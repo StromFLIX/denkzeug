@@ -10,7 +10,8 @@
         </button>
       </div>
     </div>
-    <p v-if="!configurationReady" class="composer__notice caption" role="status">Loading chat defaults…</p>
+    <!-- Keep the draft area clean while startup auth is still checking. -->
+    <p v-if="!configurationReady && account.user" class="composer__notice caption" role="status">Loading chat defaults…</p>
     <p v-if="imageError" class="composer__notice caption" role="alert">{{ imageError }}</p>
     <p v-if="voiceNotice" class="composer__notice caption" role="status">{{ voiceNotice }}</p>
     <p v-if="imageSupport !== true && hasImages" class="composer__notice caption" role="status">{{ imageNotice }}</p>
@@ -22,7 +23,7 @@
     <!-- Disabling or making the native editor readonly dismisses the IME.
          Freeze edits during preparation without taking away editor focus. -->
     <textarea ref="input" class="composer__input" :value="modelValue" :placeholder="placeholder" aria-label="Message"
-      :rows="variant === 'welcome' ? 3 : 1" :aria-disabled="busy || voiceActive || undefined"
+      :rows="variant === 'welcome' && !narrow ? 3 : 1" :aria-disabled="busy || voiceActive || undefined"
       @beforeinput="(busy || voiceActive) && $event.preventDefault()" @input="onInput"
       @focus="focused = true" @blur="focused = false" @keydown="onKeydown" />
 
@@ -158,7 +159,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
 import ModelPicker from './ModelPicker.vue'
 import VoiceControl from './VoiceControl.vue'
 import AgentPicker from './AgentPicker.vue'
@@ -190,6 +191,11 @@ const props = defineProps({
 const emit = defineEmits(['update:attachments', 'update:modelValue', 'update:agentId', 'update:agentSet', 'update:model', 'update:reasoningEffort', 'update:tools', 'update:projectIds', 'update:packages', 'send', 'stop'])
 const input = ref(null)
 const focused = ref(false)
+const narrowMedia = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 900px)') : null
+const narrow = ref(Boolean(narrowMedia?.matches))
+const updateNarrow = event => { narrow.value = event.matches }
+onMounted(() => narrowMedia?.addEventListener('change', updateNarrow))
+onUnmounted(() => narrowMedia?.removeEventListener('change', updateNarrow))
 const fileInput = ref(null)
 const imageError = ref('')
 const voiceActive = ref(false)

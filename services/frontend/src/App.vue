@@ -2,9 +2,9 @@
   <div class="app-frame" :class="{ 'app-frame--desktop-overlay': desktopOverlay }">
     <div v-if="desktopOverlay" class="desktop-titlebar" aria-hidden="true" />
     <EnvironmentBanner />
-    <AccountGate v-if="gate" :fragment="authFragment" @done="authFragment = null" />
+    <AccountGate v-if="showAccountGate" :fragment="authFragment" @done="authFragment = null" />
     <ReauthDialog />
-  <div v-if="!gate" :key="account.user.id" class="shell" data-skin-part="shell" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--collapsed': sideCollapsed }">
+  <div v-if="showShell" :key="shellKey" class="shell" data-skin-part="shell" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--collapsed': sideCollapsed }">
     <NavRail class="shell__rail" :mobile="mobile" :sidebar-collapsed="sideCollapsed" @open-sidebar="openSidebar" />
     <template v-if="!fullPage">
       <aside v-show="!sideCollapsed" data-skin-part="sidebar" id="shell-sidebar" class="shell__side" :style="{ width: `${sideWidth}px` }">
@@ -63,7 +63,16 @@ const searchEntry = ref({ scope: 'all' })
 const sideWidth = computed({ get: () => preferences.sideWidth, set: value => { preferences.sideWidth = value } })
 const dragging = ref(false)
 const authFragment = ref(initialAuthFragment)
+// While startup auth is still checking, keep the login gate hidden so returning
+// users go straight into the chat composer without flashing workspace-login UI.
+const startupAuth = computed(() => !account.ready && !authFragment.value)
 const gate = computed(() => !account.ready || !account.user || account.user.must_change_password || Boolean(authFragment.value))
+const showAccountGate = computed(() => gate.value && !startupAuth.value)
+const showShell = computed(() => !gate.value || (startupAuth.value && welcomeOpen.value))
+const shellKey = ref('session')
+watch(() => account.user?.id, (next, prev) => {
+  if (prev && next && prev !== next) shellKey.value = next
+})
 
 const welcomeOpen = computed(() => route.name === 'chats' && !route.params.id && route.query.welcome === '1')
 const hasSelection = computed(() => Boolean(route.params.id || route.params.name) || welcomeOpen.value || (route.name === 'workflows' && route.query.view === 'runs'))

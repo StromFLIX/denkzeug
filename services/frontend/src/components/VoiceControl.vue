@@ -18,28 +18,31 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
+import { account } from '../auth-session.js'
 import { createRecorder } from '../speech'
 
 const props = defineProps({ modelValue: { type: String, default: '' }, disabled: Boolean, language: { type: String, default: 'en' } })
 const emit = defineEmits(['update:modelValue', 'active', 'notice'])
 const available = ref(false), unavailable = ref('Checking dictation availability…')
 const processing = ref(false), connecting = ref(false)
-let disposed = false, controller, session, deadline, base = '', inserted = ''
+let disposed = false, controller, session, deadline, base = '', inserted = '', checkedEpoch = -1
 const { state, seconds, level, start, stop, cancel: cancelRecording, dispose } = createRecorder({ onFinish: endRecording, onError: fail })
 const recording = computed(() => state.value === 'recording')
 const active = computed(() => connecting.value || processing.value || state.value !== 'idle')
 watch(active, value => emit('active', value), { flush: 'sync' })
 
-onMounted(async () => {
+watch(() => [account.user?.id, account.epoch], async ([userId, epoch]) => {
+  if (!userId || checkedEpoch === epoch) return
+  checkedEpoch = epoch
   try {
     await api.speech()
-    if (disposed) return
+    if (disposed || checkedEpoch !== epoch) return
     available.value = Boolean(globalThis.isSecureContext && navigator.mediaDevices?.getUserMedia && (globalThis.AudioContext || globalThis.webkitAudioContext) && globalThis.WebSocket)
     unavailable.value = available.value ? '' : 'Live dictation requires HTTPS and Web Audio support.'
-  } catch { unavailable.value = 'Dictation is currently unavailable.' }
-})
+  } catch { if (!disposed && checkedEpoch === epoch) unavailable.value = 'Dictation is currently unavailable.' }
+}, { immediate: true })
 function append (text) { return base + (base && text && !/\s$/.test(base) ? '\n' : '') + text }
 function publish (text) { inserted = text; emit('update:modelValue', append(text)) }
 async function begin () {

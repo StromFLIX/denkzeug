@@ -32,6 +32,7 @@ export function useChatDraft (key) {
   const unsubscribe = chatDrafts.subscribe(changed => { if (changed === current?.key) apply() })
   watch(key, id => {
     if (current) chatDrafts.sync(current.id)
+    if (!id) { current = null; return }
     current = chatDrafts.entry(id)
     apply()
     chatDrafts.open(id)

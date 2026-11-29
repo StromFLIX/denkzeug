@@ -9,26 +9,28 @@
         <h1 class="welcome__title">What should happen next?</h1>
         <p class="welcome__lead">A little more room for what’s on your mind.</p>
       </div>
-      <Composer v-if="account.user?.role === 'admin' || !store.catalogLoaded || store.catalog.agents?.length" ref="composer" v-model="text" v-model:attachments="attachments" :agent-id="config.agent_id" :agent-name="config.agent_name || ''" :agent-customized="Boolean(config.agent_customized)" :system-prompt="config.system_prompt || ''"
-        :agent-set="config.agent_set" :model="config.model" :reasoning-effort="config.reasoning_effort" :tools="config.tools" :project-ids="config.project_ids" :packages="config.packages || []"
-        variant="welcome" :busy="busy" :configuration-ready="store.catalogLoaded" placeholder="Ask, build, or automate…"
-        @update:agent-id="chooseAgent" @update:agent-set="override('agent_set', $event)" @update:model="override('model', $event)"
-        @update:reasoning-effort="override('reasoning_effort', $event)" @update:tools="override('tools', $event)" @update:project-ids="override('project_ids', $event)"
-        @update:packages="override('packages', $event)"
-        @send="$emit('start', { text, configuration: config, attachments })" />
+      <div class="welcome__composer">
+        <Composer v-if="!account.ready || account.user?.role === 'admin' || !store.catalogLoaded || store.catalog.agents?.length" ref="composer" v-model="text" v-model:attachments="attachments" :agent-id="config.agent_id" :agent-name="config.agent_name || ''" :agent-customized="Boolean(config.agent_customized)" :system-prompt="config.system_prompt || ''"
+          :agent-set="config.agent_set" :model="config.model" :reasoning-effort="config.reasoning_effort" :tools="config.tools" :project-ids="config.project_ids" :packages="config.packages || []"
+          variant="welcome" :busy="busy" :configuration-ready="Boolean(account.user) && store.catalogLoaded" placeholder="Ask, build, or automate…"
+          @update:agent-id="chooseAgent" @update:agent-set="override('agent_set', $event)" @update:model="override('model', $event)"
+          @update:reasoning-effort="override('reasoning_effort', $event)" @update:tools="override('tools', $event)" @update:project-ids="override('project_ids', $event)"
+          @update:packages="override('packages', $event)"
+          @send="$emit('start', { text, configuration: config, attachments })" />
 
-      <div v-else class="notice" role="status">Your account is ready. Ask an administrator to share an agent with you to start chatting. Your conversations will stay private. <button class="btn" @click="actions.loadCatalog(true)">Refresh access</button></div>
-      <nav class="welcome__paths" aria-label="Ways to work">
-        <RouterLink v-if="account.user?.role === 'admin'" to="/settings/creative-apps"><i class="welcome__tile welcome__tile--create" aria-hidden="true" /><span>Create<small>Code, slides, drawings</small></span></RouterLink>
-        <RouterLink v-if="account.user?.role === 'admin' || store.workflows.length" to="/workflows"><i class="welcome__tile welcome__tile--process" aria-hidden="true" /><span>Process<small>Repeatable workflows</small></span></RouterLink>
-      </nav>
-      <p v-if="draftError" class="caption" role="alert">{{ draftError }}</p>
-      <p v-if="!store.catalogLoaded && store.catalogError" class="caption" role="alert">{{ store.catalogError }} <button class="btn btn--sm" @click="actions.loadCatalog(true)">Retry defaults</button></p>
+        <div v-else class="notice" role="status">Your account is ready. Ask an administrator to share an agent with you to start chatting. Your conversations will stay private. <button class="btn" @click="actions.loadCatalog(true)">Refresh access</button></div>
+        <nav class="welcome__paths" aria-label="Ways to work">
+          <RouterLink v-if="account.user?.role === 'admin'" to="/settings/creative-apps"><i class="welcome__tile welcome__tile--create" aria-hidden="true" /><span>Create<small>Code, slides, drawings</small></span></RouterLink>
+          <RouterLink v-if="account.user?.role === 'admin' || store.workflows.length" to="/workflows"><i class="welcome__tile welcome__tile--process" aria-hidden="true" /><span>Process<small>Repeatable workflows</small></span></RouterLink>
+        </nav>
+        <p v-if="draftError" class="caption" role="alert">{{ draftError }}</p>
+        <p v-if="account.user && !store.catalogLoaded && store.catalogError" class="caption" role="alert">{{ store.catalogError }} <button class="btn btn--sm" @click="actions.loadCatalog(true)">Retry defaults</button></p>
 
-      <div v-if="store.ready && store.system.model_key_present === false" class="welcome__warn" role="status">
-        <span class="material-icons" aria-hidden="true">info_outline</span>
-        <span class="grow">Connect a model to start chatting.</span>
-        <button class="btn btn--sm btn--outline" @click="actions.openSettings('agents')">Connect model<span class="material-icons" aria-hidden="true">arrow_outward</span></button>
+        <div v-if="store.ready && store.system.model_key_present === false" class="welcome__warn" role="status">
+          <span class="material-icons" aria-hidden="true">info_outline</span>
+          <span class="grow">Connect a model to start chatting.</span>
+          <button class="btn btn--sm btn--outline" @click="actions.openSettings('agents')">Connect model<span class="material-icons" aria-hidden="true">arrow_outward</span></button>
+        </div>
       </div>
     </div>
   </div>
@@ -51,21 +53,38 @@ import { useChatDraft } from '../chat-drafts'
 
 defineProps({ busy: { type: Boolean, default: false } })
 defineEmits(['start'])
-const { text, attachments, error: draftError } = useChatDraft(ref('local:welcome'))
+const draftKey = ref(account.user ? 'local:welcome' : '')
+const { text, attachments, error: draftError } = useChatDraft(draftKey)
 // Capture history once per new-chat draft, so saving an override cannot feed back
 // into its own source. With no history (or in defaults mode), follow async defaults.
-const scope = chatCacheScope()
-const remembered = chatSettings.load(scope)
+const scope = ref(chatCacheScope())
+const remembered = ref(account.user ? chatSettings.load(scope.value) : null)
+watch(() => account.user?.id, id => {
+  if (!id) return
+  const nextScope = chatCacheScope()
+  // Carry over anything typed during the startup auth check into the signed-in draft.
+  const pendingText = text.value
+  const pendingAttachments = attachments.value.map(item => ({ ...item }))
+  scope.value = nextScope
+  remembered.value = chatSettings.load(nextScope)
+  if (draftKey.value !== 'local:welcome') {
+    draftKey.value = 'local:welcome'
+    if (pendingText || pendingAttachments.length) {
+      text.value = pendingText
+      attachments.value = pendingAttachments
+    }
+  }
+})
 const route = useRoute(), router = useRouter()
 const composer = ref(null)
 async function focusWelcome () {
   // /chats itself is the list on mobile: never focus its hidden composer.
-  if (route.query.welcome !== '1' || !account.user) return
+  if (route.query.welcome !== '1' || (account.ready && !account.user)) return
   await nextTick()
   composer.value?.focus()
 }
 onMounted(focusWelcome)
-watch(() => [route.query.welcome, account.user], focusWelcome)
+watch(() => [route.query.welcome, account.ready, account.user], focusWelcome)
 const selectedAgent = ref(typeof route.query.agent === 'string' ? route.query.agent : undefined)
 const overrides = ref({})
 const customized = ref(false)
@@ -74,8 +93,8 @@ watch(() => route.query.agent, id => {
 })
 const source = computed(() => {
   if (selectedAgent.value !== undefined) return agentConfig(store.catalog, selectedAgent.value)
-  if (preferences.newChatSettings === 'last' && remembered) {
-    const saved = store.catalogLoaded ? reusableChatSettings(store.catalog, remembered) : copyConfig(remembered)
+  if (preferences.newChatSettings === 'last' && remembered.value) {
+    const saved = store.catalogLoaded ? reusableChatSettings(store.catalog, remembered.value) : copyConfig(remembered.value)
     return { ...saved, agent_name: agentConfig(store.catalog, saved.agent_id)?.agent_name ?? null }
   }
   return defaultChatConfig(store.catalog)
@@ -86,8 +105,8 @@ const config = computed(() => ({ ...resolveAgentConfig(overrides.value, source.v
   agent_customized: customized.value || Boolean((source.value || lastSource.value).agent_customized) }))
 watch([config, () => store.catalogLoaded], () => {
   // Remember deliberate choices, including unsent drafts, but never loading placeholders.
-  if (store.catalogLoaded && scope === chatCacheScope() && (selectedAgent.value !== undefined || Object.keys(overrides.value).length)) {
-    chatSettings.remember(config.value, scope)
+  if (account.user && store.catalogLoaded && scope.value === chatCacheScope() && (selectedAgent.value !== undefined || Object.keys(overrides.value).length)) {
+    chatSettings.remember(config.value, scope.value)
   }
 }, { deep: true })
 function chooseAgent (id) {
@@ -125,15 +144,59 @@ function override (key, value) {
 .welcome__warn { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 24px; padding: 12px 14px; border: 1px solid var(--warning-soft); border-radius: var(--radius-md); background: var(--warning-soft); color: var(--warning); font-size: 0.75rem; }
 .welcome__warn .material-icons { font-size: 1.0625rem; }
 @media (max-width: 900px) {
-  .welcome { padding: calc(56px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
-  .welcome__back { display: inline-flex; position: absolute; top: calc(8px + env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); }
-  .welcome__intro { margin-bottom: 20px; }
-  .welcome__wordmark { margin-bottom: 18px; }
+  .welcome {
+    padding: calc(52px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    overflow: hidden;
+  }
+  .welcome::before { opacity: .2; }
+  .welcome__back { display: inline-flex; position: absolute; top: calc(8px + env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); z-index: 1; }
+  .welcome__inner {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+  .welcome__intro {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    margin: 0;
+    padding: 0 12px 16px;
+    min-height: 0;
+  }
+  .welcome__wordmark { gap: 10px; margin-bottom: 12px; }
+  .welcome__mark { width: 32px; height: 32px; }
+  .welcome__wordmark > span { display: none; }
+  .welcome__title { font-size: clamp(1.25rem, 5.5vw, 1.5rem); font-weight: 500; }
+  .welcome__lead, .welcome__paths { display: none; }
+  .welcome__composer {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    max-height: 100%;
+  }
+  .welcome__composer :deep(.composer--welcome) {
+    border-radius: var(--radius-lg);
+    box-shadow: none;
+  }
+  .welcome__composer :deep(.composer--welcome .composer__input) {
+    min-height: 44px;
+    padding: 12px 14px 6px;
+  }
+  .welcome__warn { margin-top: 0; }
 }
-/* Keep the invitation and editor together when a phone keyboard reduces the viewport. */
-@media (max-width: 900px) and (max-height: 600px) {
-  .welcome { padding-top: calc(48px + env(safe-area-inset-top)); }
-  .welcome__wordmark, .welcome__lead, .welcome__paths { display: none; }
-  .welcome__intro { margin-bottom: 16px; }
+/* Keep the quiet greeting and bottom composer together when a phone keyboard shrinks the viewport. */
+@media (max-width: 900px) and (max-height: 520px) {
+  .welcome { padding-top: calc(44px + env(safe-area-inset-top)); }
+  .welcome__intro { padding-bottom: 8px; }
+  .welcome__wordmark { display: none; }
+  .welcome__title { font-size: 1.125rem; }
+}
+@media (max-width: 900px) and (max-height: 340px) {
+  .welcome__intro { display: none; }
 }
 </style>

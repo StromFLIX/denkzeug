@@ -40,6 +40,15 @@ for (const width of [1440, 390, 320]) {
     await message(page).fill('Ready to chat from launch')
     if (width <= 900) {
       await expect(page.locator('#shell-sidebar')).toBeHidden()
+      await expect(page.locator('.welcome__lead')).toBeHidden()
+      await expect(page.getByRole('navigation', { name: 'Ways to work' })).toBeHidden()
+      // On mobile, the composer sits anchored near the bottom with a quiet centered welcome above it.
+      const [headingBox, composerBox] = await Promise.all([
+        page.getByRole('heading', { name: 'What should happen next?', exact: true }).boundingBox(),
+        page.locator('.composer').boundingBox()
+      ])
+      expect(composerBox.y + composerBox.height).toBeGreaterThan(844 - 32)
+      expect(headingBox.y + headingBox.height).toBeLessThan(composerBox.y - 40)
       // Approximate the viewport left above an on-screen keyboard.
       await page.setViewportSize({ width, height: 380 })
       await expect(message(page)).toBeInViewport()
@@ -59,6 +68,42 @@ for (const width of [1440, 390, 320]) {
     await expect(page).toHaveURL(/\/chats\/created-1$/)
     await expect.poll(() => state.sent.length).toBe(1)
     expect(state.sent[0].text).toBe('Ready to chat from launch')
+  })
+}
+
+for (const width of [1440, 390]) {
+  test(`first render opens the chat composer without flashing login UI while auth settles at ${width}px`, async ({ page, context }) => {
+    const state = await mockAgents(context)
+    const authReady = deferred()
+    let nonAuthBeforeReady = []
+    let ready = false
+    await page.route('**/api/**', async route => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/api/auth/me') {
+        await authReady.promise
+        ready = true
+        return route.fulfill({ json: fixtureAccount })
+      }
+      if (!ready && !path.startsWith('/api/auth/')) nonAuthBeforeReady.push(path)
+      return route.fallback()
+    })
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/')
+    // Immediately on first render: composer is focused and ready to type, no workspace login artifacts.
+    await expect(message(page)).toBeVisible()
+    await expect(message(page)).toBeFocused()
+    await expect(page.getByText('Opening your workspace…')).toHaveCount(0)
+    await expect(page.getByText('Your space')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toHaveCount(0)
+    await message(page).fill('Typed before auth finished')
+    expect(nonAuthBeforeReady).toEqual([])
+    authReady.resolve()
+    await expect(message(page)).toHaveValue('Typed before auth finished')
+    await expect(send(page)).toBeEnabled()
+    await send(page).click()
+    await expect(page).toHaveURL(/\/chats\/created-1$/)
+    await expect.poll(() => state.sent.length).toBe(1)
+    expect(state.sent[0].text).toBe('Typed before auth finished')
   })
 }
 
