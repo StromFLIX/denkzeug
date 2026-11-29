@@ -1,7 +1,8 @@
 <template>
   <div class="chat-list-item" :class="{ 'chat-list-item--menu-open': menuOpen, 'chat-list-item--unread': unread }" :data-tree-depth="treeDepth">
     <RouterLink
-      :to="chatLocation(chat.id)" :aria-describedby="statusId"
+      :to="chatLocation(chat.id)" :aria-describedby="statusId" aria-haspopup="menu" :aria-expanded="menuOpen"
+      @click.capture="guardNavigation" @keydown="openContextMenu"
       class="row-item" :class="{
         'row-item--active': activeRouteId === chat.id,
         'row-item--running': active,
@@ -9,6 +10,12 @@
       }"
     >
       <span class="row-item__title truncate" :title="chat.title">{{ chat.title }}</span>
+      <q-menu ref="contextMenu" v-model="menuOpen" context-menu anchor="bottom right" self="top right" class="pick-menu">
+        <ChatMenuItems :chat="chat" :unread="chat.unread" :read-busy="readBusy === chat.id"
+          :title-busy="titleBusy" :has-messages="Boolean(chat.message_count)" :settings-busy="settingsBusy" :branch-busy="branchBusy" @branch="branch"
+          @toggle-unread="$emit('toggle-unread', chat, $event)" @rename="rename" @regenerate-title="regenerateTitle"
+          @toggle-timeout="save({ timeout_exempt: $event })" @delete="remove" />
+      </q-menu>
     </RouterLink>
     <div class="chat-list-item__meta">
       <div class="chat-list-item__status">
@@ -28,14 +35,9 @@
           type="button" class="btn btn--icon btn--sm chat-list-item__menu"
           :aria-label="`Options for ${chat.title}`" aria-haspopup="true" :aria-expanded="menuOpen"
           :title="activityAt ? `Last activity ${fullTime(activityAt)}` : undefined"
+          @click="contextMenu.show($event)"
         >
           <span class="material-icons" aria-hidden="true">more_vert</span>
-          <q-menu v-model="menuOpen" anchor="bottom right" self="top right" class="pick-menu">
-            <ChatMenuItems :chat="chat" :unread="chat.unread" :read-busy="readBusy === chat.id"
-              :title-busy="titleBusy" :has-messages="Boolean(chat.message_count)" :settings-busy="settingsBusy" :branch-busy="branchBusy" @branch="branch"
-              @toggle-unread="$emit('toggle-unread', chat, $event)" @rename="rename" @regenerate-title="regenerateTitle"
-              @toggle-timeout="save({ timeout_exempt: $event })" @delete="remove" />
-          </q-menu>
         </button>
       </div>
     </div>
@@ -75,6 +77,20 @@ const $q = useQuasar()
 const route = useRoute()
 const router = useRouter()
 const menuOpen = ref(false)
+const contextMenu = ref(null)
+
+function guardNavigation (event) {
+  // Touch release may synthesize a click after the hold opened the menu.
+  if (!menuOpen.value) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+}
+
+function openContextMenu (event) {
+  if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
+  event.preventDefault()
+  contextMenu.value?.show(event)
+}
 const titleBusy = ref(false)
 const settingsBusy = ref(false)
 const { branch, branchBusy } = useChatBranch(() => props.chat)
@@ -260,8 +276,8 @@ function remove () {
   pointer-events: auto;
 }
 
-/* Touch retains a 44px target and visible options; last activity is available
-   in the options tooltip rather than occupying another column. */
+/* Keep touch rows and tree toggles at least 44px. The link owns Quasar's
+   cancellable touch hold; tree toggles remain independent sibling controls. */
 @media (max-width: 900px), (pointer: coarse) {
   .chat-list-item {
     --chat-menu-width: 44px;
@@ -281,5 +297,19 @@ function remove () {
     opacity: 1;
     pointer-events: auto;
   }
+}
+
+@media (max-width: 900px), (pointer: coarse) {
+  .chat-list-item > .row-item { -webkit-touch-callout: none; user-select: none; }
+  .row-item__time,
+  .chat-list-item:is(:hover, :focus-within, .chat-list-item--menu-open) .row-item__time { visibility: visible; }
+  .chat-list-item__menu,
+  .chat-list-item:is(:hover, :focus-within, .chat-list-item--menu-open) .chat-list-item__menu {
+    opacity: 0;
+    pointer-events: none;
+  }
+  /* Hidden visually, not from assistive technology or keyboard navigation. */
+  .chat-list-item .chat-list-item__menu:focus-visible { opacity: 1; pointer-events: auto; }
+  .chat-list-item__trailing:has(.chat-list-item__menu:focus-visible) .row-item__time { visibility: hidden; }
 }
 </style>
