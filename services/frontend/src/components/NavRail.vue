@@ -59,7 +59,7 @@ const items = computed(() => {
   if (admin || store.workflows.length || store.runs.length) {
     workspace.push({ name: 'workflows', label: 'Workflows', icon: 'account_tree', tone: 'var(--workflow-color)', to: '/workflows', badge: draftCount.value || 0 })
   }
-  return props.mobile ? [settings, ...workspace] : [...workspace, settings]
+  return [...workspace, settings]
 })
 </script>
 

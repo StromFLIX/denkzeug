@@ -71,7 +71,7 @@ const gate = computed(() => !account.ready || !account.user || account.user.must
 
 const welcomeOpen = computed(() => route.name === 'chats' && !route.params.id && route.query.welcome === '1')
 const hasSelection = computed(() => Boolean(route.params.id || route.params.name) || welcomeOpen.value || (route.name === 'workflows' && route.query.view === 'runs'))
-// Settings replaces the list, but keeps the desktop navigation in reach.
+// Settings replaces the list, but keeps the main navigation in reach.
 const fullPage = computed(() => route.name === 'settings')
 const mobileMedia = window.matchMedia('(max-width: 900px)')
 const mobile = ref(mobileMedia.matches)
@@ -263,7 +263,10 @@ onUnmounted(() => {
     grid-template-rows: minmax(0, 1fr);
   }
 
-  .shell--full .shell__rail { display: none; }
+  /* Reserve space for the dock, including settings categories and deep links. */
+  .shell--full .shell__main {
+    padding-bottom: calc(var(--mobile-nav-clearance) + 10px);
+  }
 
   .shell__side {
     grid-row: 1;
@@ -290,7 +293,7 @@ onUnmounted(() => {
   }
 
   /* A detail view is the whole screen: its own back button is the way out. */
-  .shell--detail .shell__rail {
+  .shell--detail:not(.shell--full) .shell__rail {
     display: none;
   }
 
