@@ -71,6 +71,52 @@ for (const width of [1440, 390, 320]) {
   })
 }
 
+for (const width of [1440, 390, 320]) {
+  test(`welcome shows top 5 agent avatars below the heading with top 1 selected and quick-switching focuses the composer at ${width}px`, async ({ page, context }) => {
+    const state = await mockAgents(context)
+    const agents = ['Ada', 'Bram', 'Cleo', 'Dax', 'Elin', 'Finn'].map(name => state.addAgent(name))
+    state.agentUsage7d = { [agents[2].id]: 40, [agents[4].id]: 30, [agents[0].id]: 20, [agents[5].id]: 10, [agents[1].id]: 5, [agents[3].id]: 1 }
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/')
+    const group = page.getByRole('group', { name: 'Quick switch agent', exact: true })
+    await expect(group).toBeVisible()
+    const buttons = group.getByRole('button')
+    await expect(buttons).toHaveCount(5)
+    // Top 5 by 7-day usage: Cleo, Elin, Ada, Finn, Bram (Dax is 6th and omitted).
+    const names = await buttons.evaluateAll(els => els.map(el => el.getAttribute('aria-label')))
+    expect(names).toEqual(['Cleo', 'Elin', 'Ada', 'Finn', 'Bram'])
+    await expect(buttons.nth(0)).toHaveAttribute('aria-pressed', 'true')
+    await expect(buttons.nth(1)).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.getByRole('button', { name: 'Select agent', exact: true })).toContainText('Cleo')
+
+    // Positioned below the heading and above the composer.
+    const [headingBox, groupBox, composerBox] = await Promise.all([
+      page.getByRole('heading', { name: 'What should happen next?', exact: true }).boundingBox(),
+      group.boundingBox(),
+      page.locator('.composer').boundingBox()
+    ])
+    expect(groupBox.y).toBeGreaterThanOrEqual(headingBox.y + headingBox.height)
+    expect(groupBox.y + groupBox.height).toBeLessThanOrEqual(composerBox.y)
+
+    if (width === 390) await page.screenshot({ path: '/tmp/mobile-welcome-top-agents.png' })
+    if (width === 1440) await page.screenshot({ path: '/tmp/desktop-welcome-top-agents.png' })
+
+    // Switching to another agent updates selection, focuses the composer, and sends to that agent.
+    await buttons.nth(2).click()
+    await expect(buttons.nth(2)).toHaveAttribute('aria-pressed', 'true')
+    await expect(buttons.nth(0)).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.getByRole('button', { name: 'Select agent', exact: true })).toContainText('Ada')
+    await expect(message(page)).toBeFocused()
+
+    await message(page).fill('Quick-switched to Ada')
+    await send(page).click()
+    await expect(page).toHaveURL(/\/chats\/created-1$/)
+    await expect.poll(() => state.created.length).toBe(1)
+    expect(state.created[0].agent_id).toBe(agents[0].id)
+    expect(state.sent[0].text).toBe('Quick-switched to Ada')
+  })
+}
+
 for (const width of [1440, 390]) {
   test(`first render opens the chat composer without flashing login UI while auth settles at ${width}px`, async ({ page, context }) => {
     const state = await mockAgents(context)

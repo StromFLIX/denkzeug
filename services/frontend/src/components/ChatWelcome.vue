@@ -8,6 +8,15 @@
         <div class="welcome__wordmark"><BrandMark class="welcome__mark" /><span>{{ brand.name }}</span></div>
         <h1 class="welcome__title">What should happen next?</h1>
         <p class="welcome__lead">A little more room for what’s on your mind.</p>
+        <div v-if="quickAgents.length" class="welcome__agents" role="group" aria-label="Quick switch agent">
+          <button v-for="agent in quickAgents" :key="agent.id" type="button" class="welcome__agent"
+            :aria-label="agent.name" :aria-pressed="config.agent_id === agent.id"
+            :disabled="!store.catalogLoaded || busy"
+            @click="pickQuickAgent(agent.id)">
+            <AgentAvatar :agent="agent" class="welcome__agent-avatar" />
+            <q-tooltip anchor="bottom middle" self="top middle" :offset="[0, 8]">{{ agent.name }}</q-tooltip>
+          </button>
+        </div>
       </div>
       <div class="welcome__composer">
         <Composer v-if="!account.ready || account.user?.role === 'admin' || !store.catalogLoaded || store.catalog.agents?.length" ref="composer" v-model="text" v-model:attachments="attachments" :agent-id="config.agent_id" :agent-name="config.agent_name || ''" :agent-customized="Boolean(config.agent_customized)" :system-prompt="config.system_prompt || ''"
@@ -42,11 +51,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { backTo, chatLocation } from '../router'
 import Composer from './Composer.vue'
 import BrandMark from './BrandMark.vue'
+import AgentAvatar from './AgentAvatar.vue'
 import { brand } from '../brand'
 import { actions, chatSettings, store } from '../store'
 import { preferences } from '../preferences'
 import { account } from '../auth-session.js'
 import { agentConfig, copyConfig, defaultChatConfig, resolveAgentConfig } from '../agent-config'
+import { topAgents } from '../agent-ranking'
 import { reusableChatSettings } from '../new-chat-settings'
 import { chatCacheScope } from '../chat-cache'
 import { useChatDraft } from '../chat-drafts'
@@ -99,19 +110,45 @@ const source = computed(() => {
   }
   return defaultChatConfig(store.catalog)
 })
+const hasExplicitDefault = computed(() => Boolean(
+  selectedAgent.value !== undefined
+  || (preferences.newChatSettings === 'last' && remembered.value)
+  || store.catalog.default_agent_id
+))
 const lastSource = ref(defaultChatConfig(store.catalog))
 watch(source, value => { if (value) lastSource.value = copyConfig(value) }, { immediate: true, deep: true })
-const config = computed(() => ({ ...resolveAgentConfig(overrides.value, source.value || lastSource.value),
-  agent_customized: customized.value || Boolean((source.value || lastSource.value).agent_customized) }))
+const availableAgents = computed(() => store.catalog.agents?.length ? store.catalog.agents : store.agentNavigation.agents)
+const topQuickAgents = computed(() => topAgents(availableAgents.value, {
+  limit: 5,
+  order: preferences.agentOrder,
+  usage: store.agentUsage7d
+}))
+const effectiveSource = computed(() => {
+  const base = source.value || lastSource.value
+  if (hasExplicitDefault.value || base.agent_id || !store.catalogLoaded || !topQuickAgents.value.length) return base
+  return agentConfig(store.catalog, topQuickAgents.value[0].id) || base
+})
+const config = computed(() => ({ ...resolveAgentConfig(overrides.value, effectiveSource.value),
+  agent_customized: customized.value || Boolean(effectiveSource.value.agent_customized) }))
 watch([config, () => store.catalogLoaded], () => {
   // Remember deliberate choices, including unsent drafts, but never loading placeholders.
   if (account.user && store.catalogLoaded && scope.value === chatCacheScope() && (selectedAgent.value !== undefined || Object.keys(overrides.value).length)) {
     chatSettings.remember(config.value, scope.value)
   }
 }, { deep: true })
+const quickAgents = computed(() => topAgents(availableAgents.value, {
+  limit: 5,
+  order: preferences.agentOrder,
+  usage: store.agentUsage7d,
+  activeId: config.value.agent_id
+}))
 function chooseAgent (id) {
   selectedAgent.value = id; overrides.value = {}; customized.value = false
   if (route.query.agent && route.query.agent !== id) router.replace(chatLocation('', null))
+}
+function pickQuickAgent (id) {
+  chooseAgent(id)
+  nextTick(() => composer.value?.focus())
 }
 function override (key, value) {
   if (JSON.stringify(value) === JSON.stringify(config.value[key])) return
@@ -132,6 +169,63 @@ function override (key, value) {
 .welcome__mark { width: 44px; height: 44px; }
 .welcome__title { margin: 0; font-size: clamp(1.3rem, 2vw, 1.75rem); font-weight: 500; line-height: 1.25; letter-spacing: -.05em; }
 .welcome__lead { margin: 14px 0 0; color: var(--text-muted); font-family: 'Source Serif', Georgia, serif; font-size: 1.125rem; line-height: 1.5; }
+.welcome__agents {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 22px;
+  max-width: 100%;
+}
+.welcome__agent {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  padding: 3px;
+  border: 2px solid transparent;
+  border-radius: calc(var(--radius-sm) + 4px);
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  --agent-avatar-size: 40px;
+  opacity: 0.72;
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 160ms ease-out, border-color 160ms ease-out, background 160ms ease-out, box-shadow 160ms ease-out;
+}
+.welcome__agent:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.welcome__agent:disabled {
+  cursor: default;
+}
+.welcome__agent[aria-pressed="true"] {
+  opacity: 1;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.welcome__agent:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .welcome__agent:hover:not(:disabled) {
+    opacity: 1;
+    background: var(--surface-hover);
+  }
+  .welcome__agent[aria-pressed="true"]:hover:not(:disabled) {
+    background: var(--accent-soft);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome__agent { transition: opacity 140ms ease, border-color 140ms ease, background 140ms ease; }
+  .welcome__agent:active:not(:disabled) { transform: none; }
+}
 .welcome__paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 24px; }
 .welcome__paths a { display: flex; align-items: flex-start; gap: 9px; min-width: 0; min-height: 44px; padding: 8px 0; color: var(--text); text-decoration: none; font-size: .75rem; }
 .welcome__paths small { display: block; color: var(--text-muted); font-size: .625rem; margin-top: 3px; }
@@ -170,6 +264,8 @@ function override (key, value) {
   .welcome__mark { width: 32px; height: 32px; }
   .welcome__wordmark > span { display: none; }
   .welcome__title { font-size: clamp(1.25rem, 5.5vw, 1.5rem); font-weight: 500; }
+  .welcome__agents { gap: 8px; margin-top: 18px; }
+  .welcome__agent { width: 52px; height: 52px; --agent-avatar-size: 44px; }
   .welcome__lead, .welcome__paths { display: none; }
   .welcome__composer {
     flex: none;
@@ -195,8 +291,14 @@ function override (key, value) {
   .welcome__intro { padding-bottom: 8px; }
   .welcome__wordmark { display: none; }
   .welcome__title { font-size: 1.125rem; }
+  .welcome__agents { gap: 6px; margin-top: 10px; }
+  .welcome__agent { width: 44px; height: 44px; --agent-avatar-size: 36px; }
 }
 @media (max-width: 900px) and (max-height: 340px) {
   .welcome__intro { display: none; }
+}
+@media (max-width: 360px) {
+  .welcome__agents { gap: 4px; }
+  .welcome__agent { width: 46px; height: 46px; --agent-avatar-size: 38px; }
 }
 </style>

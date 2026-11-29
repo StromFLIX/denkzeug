@@ -41,16 +41,11 @@ import { chatLocation } from '../router'
 import AgentAvatar from './AgentAvatar.vue'
 import AgentActivity from './AgentActivity.vue'
 import { agentActivity, activityLabel } from '../agent-activity'
+import { sortAgents } from '../agent-ranking'
 import { preferences } from '../preferences'
 
 const route = useRoute(), router = useRouter()
-const agents = computed(() => {
-  const usage = store.agentUsage7d
-  return [...store.agentNavigation.agents].sort((a, b) => (
-    (preferences.agentOrder === 'usage' ? (usage?.[b.id] ?? 0) - (usage?.[a.id] ?? 0) : 0)
-    || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
-  ))
-})
+const agents = computed(() => sortAgents(store.agentNavigation.agents, { order: preferences.agentOrder, usage: store.agentUsage7d }))
 const selectedId = computed(() => typeof route.query.agent === 'string' ? route.query.agent : null)
 const allButton = useTemplateRef('allButton')
 const overflowId = useId()
