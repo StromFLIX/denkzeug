@@ -40,7 +40,7 @@ async function liveBackend (context) {
   }
 }
 
-const notice = page => page.getByRole('status', { name: 'Live connection', exact: true })
+const notice = page => page.locator('.pane-head .connection-status')
 const streams = backend => backend.requests.filter(request => request.method === 'GET')
 
 // These also run in WebKit in CI: recovery must work on Safari/iOS, not just Chromium.
@@ -49,13 +49,12 @@ test('temporary HTTP 503 at connection time recovers chat and global updates wit
   try {
     backend.status = 503
     await page.goto('/chats/alpha')
-    await expect(notice(page)).toContainText('Reconnecting automatically')
-    await expect(page.locator('.pane-head')).toContainText('Reconnecting')
+    await expect(notice(page)).toHaveAccessibleName('Connecting…. Connection details')
+    await expect(notice(page)).toBeVisible({ timeout: 8000 })
     await expect.poll(() => backend.requests.filter(request => request.method === 'HEAD').length).toBeGreaterThanOrEqual(2)
     backend.status = 200
     await expect.poll(() => backend.clients.size).toBe(2)
-    await expect(notice(page)).toHaveCount(0)
-    await expect(page.locator('.pane-head')).not.toContainText('Reconnecting')
+    await expect(notice(page)).not.toBeVisible()
     backend.state.data.chat.title = 'Recovered global updates'
     backend.emit('/api/events', { kind: 'chat.updated' })
     await expect(page.locator('.row-item__title').filter({ hasText: 'Recovered global updates' })).toBeVisible()
@@ -75,11 +74,10 @@ test('a disconnect after connection is recovered without replaying a message or 
     const element = await editor.elementHandle()
     backend.status = 503
     backend.disconnect()
-    await expect(notice(page)).toBeVisible()
+    await expect(notice(page)).toBeVisible({ timeout: 8000 })
     backend.status = 200
     await expect.poll(() => streams(backend).length).toBeGreaterThanOrEqual(4)
-    await expect(notice(page)).toHaveCount(0)
-    await expect(page.locator('.pane-head')).not.toContainText('Reconnecting')
+    await expect(notice(page)).not.toBeVisible()
     await expect(editor).toHaveValue('Keep this unsent draft')
     expect(await editor.evaluate((current, original) => current === original, element)).toBe(true)
   } finally { await context.close(); await backend.close() }
@@ -92,11 +90,10 @@ test('stalled OPEN streams recover when the watchdog expires', async ({ context,
     await page.goto('/chats/alpha')
     await expect.poll(() => backend.clients.size).toBe(2)
     await page.clock.fastForward(60_001)
-    await expect(notice(page)).toBeVisible()
+    await expect(notice(page)).not.toBeVisible()
     await page.clock.fastForward(1001)
     await expect.poll(() => streams(backend).length).toBeGreaterThanOrEqual(4)
-    await expect(notice(page)).toHaveCount(0)
-    await expect(page.locator('.pane-head')).not.toContainText('Reconnecting')
+    await expect(notice(page)).not.toBeVisible()
   } finally { await context.close(); await backend.close() }
 })
 
@@ -108,7 +105,7 @@ test('HTTP 401 closes private views; signing in reconnects both streams', async 
     await expect.poll(() => backend.clients.size).toBe(2)
     backend.status = 401
     backend.disconnect()
-    await expect(notice(page)).toBeVisible()
+    await expect(notice(page)).not.toBeVisible()
     await page.clock.fastForward(1100)
     const username = page.getByLabel('Username', { exact: true })
     await expect(username).toBeVisible()
@@ -123,7 +120,6 @@ test('HTTP 401 closes private views; signing in reconnects both streams', async 
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(username).toHaveCount(0)
     await expect.poll(() => backend.clients.size).toBe(2)
-    await expect(notice(page)).toHaveCount(0)
-    await expect(page.locator('.pane-head')).not.toContainText('Reconnecting')
+    await expect(notice(page)).not.toBeVisible()
   } finally { await context.close(); await backend.close() }
 })

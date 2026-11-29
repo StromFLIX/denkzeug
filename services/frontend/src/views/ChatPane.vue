@@ -17,8 +17,6 @@
           <span class="caption dim truncate">
             {{ messages.length }} messages · {{ chat?.agent_name || chat?.agent_set }}
             <span v-if="chat?.timeout_exempt" title="Agent timeout disabled for newly sent messages in this chat"> · No agent timeout</span>
-            <template v-if="connectionError"> · Live updates unavailable</template>
-            <template v-else-if="reconnecting"> · Reconnecting...</template>
             <template v-if="chat?.promoted_to"> · → {{ chat.promoted_to }}</template>
           </span>
         </span>
@@ -27,6 +25,7 @@
         <span class="material-icons" style="font-size: 0.9375rem">account_tree</span>
         {{ chat.promoted_to }}
       </RouterLink>
+      <ConnectionStatus :status="connectionError ? 'failed' : reconnecting ? 'reconnecting' : 'connected'" :error="connectionError" @retry="retryConnection" />
       <ContextRing :context="context" :model="chat?.model || store.catalog.default_model" />
       <button v-if="chatId" class="btn btn--icon" aria-label="Chat options">
         <span class="material-icons">more_vert</span>
@@ -52,7 +51,8 @@
     <ChatOutputs v-if="chatId && activeTab === 'outputs'" id="chat-outputs-panel" :key="chatId" role="tabpanel" aria-labelledby="chat-outputs-tab"
       v-model:selected-id="selectedOutputId" v-model:selected-revision="selectedOutputRevision" :chat-id="chatId" :outputs="outputs" />
 
-    <div v-show="activeTab === 'chat'" id="chat-conversation-panel" ref="scroller" :role="chatId ? 'tabpanel' : undefined" :aria-labelledby="chatId ? 'chat-conversation-tab' : undefined" data-skin-part="conversation" class="thread__body scroll-y grow" @scroll.passive="acknowledgeRead">
+    <div v-show="activeTab === 'chat'" class="thread__conversation grow">
+    <div id="chat-conversation-panel" ref="scroller" :role="chatId ? 'tabpanel' : undefined" :aria-labelledby="chatId ? 'chat-conversation-tab' : undefined" data-skin-part="conversation" class="thread__body scroll-y grow" @scroll.passive="conversationScrolled">
       <div class="thread__inner">
         <p v-if="!isNewChat && !conversation.messages.length && !conversation.activeTurn" class="caption dim" role="status">
           {{ connectionError ? 'Live updates unavailable.' : reconnecting ? 'Waiting for connection. No saved messages on this device.' : 'No messages yet.' }}
@@ -94,17 +94,16 @@
       </div>
     </div>
 
+    <button v-if="newMessages" class="btn btn--sm thread__new-messages" type="button" @click="showNewMessages">New messages ↓</button>
+    </div>
+
     <div v-show="activeTab === 'chat'" class="thread__foot scroll-y">
-      <div v-if="(isNewChat && starting) || creationError || connectionError || cacheError || (draftError && (draft || attachments.length)) || controlError || readError" class="thread__notices scroll-y" role="region" aria-label="Chat notices" tabindex="0">
+      <div v-if="(isNewChat && starting) || creationError || cacheError || (draftError && (draft || attachments.length)) || controlError || readError" class="thread__notices scroll-y" role="region" aria-label="Chat notices" tabindex="0">
       <p v-if="isNewChat && starting" class="thread__creation caption dim" role="status">Creating chat… You can start typing.</p>
       <p v-if="creationError" class="thread__creation caption" role="alert">
         {{ creationError }}
         <button class="btn btn--sm" @click="createNewChat">Retry creation</button>
         <RouterLink to="/settings/general">Review defaults</RouterLink>
-      </p>
-      <p v-if="connectionError" class="caption" role="alert">
-        {{ connectionError }}
-        <button class="btn btn--sm" @click="connectChat">Reconnect live updates</button>
       </p>
       <p v-if="cacheError" class="caption" role="alert">{{ cacheError }}</p>
       <p v-if="draftError && (draft || attachments.length)" class="caption" role="alert">{{ draftError }}</p>
@@ -153,6 +152,9 @@
 </template>
 
 <script setup>
+import ConnectionStatus from '../components/ConnectionStatus.vue'
+import { isTransientConnectionError } from '../connection-feedback.js'
+import { captureReadingPosition, isFollowingConversation } from '../conversation-scroll.js'
 import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
@@ -235,6 +237,7 @@ const liveStatus = computed(() => activeTurn.value?.stop_requested ? 'Stopping..
 const starting = ref(false)
 const creationError = ref('')
 const scroller = ref(null)
+const newMessages = ref(false)
 const composer = ref(null)
 const composerKey = ref(0)
 
@@ -290,12 +293,13 @@ async function acknowledgeRead () {
   try {
     await api.updateChatReadState(id, { message_id: messageId, revision, clear_manual: clearManual })
     if (chatId.value === id) readError.value = ''
-    await actions.loadChats()
+    // The read write already succeeded; list discovery is best effort.
+    await actions.loadChats().catch(() => {})
   } catch (error) {
     if (readKey === key) {
       readKey = ''
       clearManualOnOpen = clearManual
-      readError.value = `Could not save read status: ${error.message}`
+      readError.value = isTransientConnectionError(error) ? '' : `Could not save read status: ${error.message}`
     }
   }
 }
@@ -316,7 +320,11 @@ async function markUnread () {
 
 function applySnapshot (data, cached = false) {
   const el = scroller.value
-  const atBottom = activeTab.value === 'chat' && (!savedMessages.value.length || !el || el.scrollHeight - el.scrollTop - el.clientHeight < 100)
+  const atBottom = activeTab.value === 'chat' && isFollowingConversation(el)
+  const restorePosition = atBottom ? () => {} : captureReadingPosition(el)
+  const savedIds = new Set(savedMessages.value.map(message => message.id))
+  const addedMessages = data.messages.some(message => !savedIds.has(message.id))
+  if (!atBottom && !cached && addedMessages) newMessages.value = true
   chat.value = data.chat
   if (!cached && route.query.agent && !belongsToAgent(data.chat, route.query.agent)) {
     router.replace(chatLocation(chatId.value, null))
@@ -330,9 +338,27 @@ function applySnapshot (data, cached = false) {
     reconnecting.value = false
   }
   nextTick(() => {
-    if (!revealSearchMessage() && atBottom) scrollDown('instant')
+    if (!revealSearchMessage() && !selectionPaused.value) {
+      if (atBottom) scrollDown('instant')
+      else restorePosition()
+    }
     if (!cached) acknowledgeRead()
   })
+}
+
+function retryConnection () {
+  if (store.liveStatus !== 'connected') actions.connect()
+  else connectChat()
+}
+
+function conversationScrolled () {
+  if (isFollowingConversation(scroller.value)) newMessages.value = false
+  acknowledgeRead()
+}
+function showNewMessages () {
+  newMessages.value = false
+  scrollDown('instant')
+  nextTick(acknowledgeRead)
 }
 
 function connectChat () {
@@ -347,7 +373,7 @@ function connectChat () {
   let streamReceived = false
   const scope = chatCacheScope()
   chatCache.get(id, scope).then((data) => {
-    if (data && version === generation && !received && scope === chatCacheScope()) applySnapshot(data, true)
+    if (data && !chat.value && version === generation && !received && scope === chatCacheScope()) applySnapshot(data, true)
   })
   api.chat(id).then((data) => {
     if (version === generation && !received) {
@@ -627,6 +653,7 @@ watch(() => route.params.id, (id, previous) => {
   readKey = ''
   clearManualOnOpen = true
   readError.value = ''
+  newMessages.value = false
   controlBusy.value = false
   controlError.value = ''
   titleBusy.value = false
@@ -672,8 +699,10 @@ onMounted(() => {
   document.addEventListener('visibilitychange', resumeRead)
   offDelivery = onDelivery((message) => {
     if (message.chat_id === chatId.value && !savedMessages.value.some((saved) => saved.id === message.id)) {
+      const atBottom = isFollowingConversation(scroller.value)
       savedMessages.value.push(message)
-      scrollDown()
+      if (atBottom) scrollDown('instant')
+      else newMessages.value = true
     }
   })
 })
@@ -693,6 +722,7 @@ onUnmounted(() => {
 .msg--search-match { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-sm); scroll-margin: 24px; }
 .thread__queued-images { display: flex; flex-wrap: wrap; gap: 8px; }
 .thread {
+  container: chat / size;
   min-width: 0;
   overflow: hidden;
 }
@@ -702,6 +732,8 @@ onUnmounted(() => {
 .thread__tabs > button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); }
 .thread__output-count { padding: 0 6px; border-radius: var(--radius-pill); background: var(--surface-active); color: var(--text); font-size: 0.75rem; }
 
+.thread__conversation { position: relative; display: flex; flex-direction: column; min-height: 36px; }
+.thread__new-messages { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 1; background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-sm); white-space: nowrap; min-height: 44px; }
 .thread__body {
   padding: 18px 0;
 }
@@ -828,12 +860,11 @@ onUnmounted(() => {
 }
 
 @media (max-width: 900px) {
-  .thread { container: chat / size; }
-
   .pane-head__back {
     display: grid;
   }
 
+  .thread__conversation { min-height: min(72px, 16%); }
   .thread__body {
     min-height: min(72px, 16%);
     padding-top: 12px;
@@ -845,6 +876,7 @@ onUnmounted(() => {
     padding-left: max(12px, env(safe-area-inset-left));
   }
 
+  .thread:has(.composer--configuration) .thread__conversation,
   .thread:has(.composer--configuration) .thread__body { min-height: 0; }
 
   .thread__foot {
@@ -853,6 +885,7 @@ onUnmounted(() => {
 }
 
 @container chat (max-height: 480px) {
+  .thread__conversation:has(+ .thread__foot .composer--configuration) { min-height: 0; }
   .thread__body { padding-block: 0; }
   .pane-head { min-height: calc(56px + env(safe-area-inset-top)); }
   .pane-head__identity > .caption { display: none; }

@@ -2,7 +2,7 @@
   <section v-if="visibleProjects.length || error" class="project-changes" aria-label="Project changes">
     <p v-if="error" class="project-changes__notice" role="status">{{ error }}</p>
     <details v-for="project in visibleProjects" :key="`${chatId}:${project.id}`" class="project-changes__project">
-      <summary :aria-label="`${project.full_name}: ${project.error ? 'changes unavailable' : `${project.file_count} changed files`}`">
+      <summary :title="stale ? 'Showing last known counts; updates will retry automatically' : undefined" :aria-label="`${project.full_name}: ${project.error ? 'changes unavailable' : `${project.file_count} changed files`}`">
         <span v-if="!project.error" class="project-changes__stats" :aria-label="`${project.additions} lines added, ${project.deletions} lines deleted`">
           <span class="project-changes__added">+{{ number(project.additions) }}</span>
           <span class="project-changes__deleted">−{{ number(project.deletions) }}</span>
@@ -28,6 +28,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { api } from '../api'
+import { isTransientConnectionError } from '../connection-feedback.js'
 import { buildChangeTree } from '../projectChanges'
 import ProjectChangeTree from './ProjectChangeTree.vue'
 
@@ -38,6 +39,7 @@ const props = defineProps({
 })
 const projects = ref([])
 const error = ref('')
+const stale = ref(false)
 const visibleProjects = computed(() => projects.value.filter((project) =>
   props.projectIds.includes(project.id) && (project.file_count > 0 || project.error))
   .map((project) => ({ ...project, tree: buildChangeTree(project.files) })))
@@ -46,6 +48,7 @@ const number = (value) => new Intl.NumberFormat().format(value)
 watch([() => props.chatId, () => props.projectIds.join(','), () => props.running], ([chatId, selected], previous, onCleanup) => {
   if (previous?.[0] !== chatId) projects.value = []
   error.value = ''
+  stale.value = false
   if (!chatId || !selected) return
   let stopped = false
   let pending = false
@@ -60,11 +63,14 @@ watch([() => props.chatId, () => props.projectIds.join(','), () => props.running
       if (!stopped) {
         projects.value = result.projects || []
         error.value = ''
+        stale.value = false
       }
-    } catch {
-      if (!stopped) error.value = projects.value.length
-        ? 'Change updates unavailable · showing last known counts'
-        : 'Project changes unavailable · retrying automatically'
+    } catch (failure) {
+      if (!stopped) {
+        stale.value = true
+        // Keep existing counts and panel height during routine mobile outages.
+        error.value = isTransientConnectionError(failure) ? '' : 'Project changes unavailable · retrying automatically'
+      }
     } finally {
       pending = false
       if (!stopped) timer = setTimeout(refresh, props.running ? 3000 : 15000)

@@ -96,6 +96,7 @@ export function createDraftStore ({ storage, remote, upload, scope, uuid = () =>
             entry.attachments = saved.attachments.map(item => ({ ...item, uploaded: item, uploadedChat: entry.id }))
             entry.revision = saved.revision
             entry.error = ''
+            entry.syncError = null
             persist(entry)
             notify(entry)
           } else if (entry.revision === null) {
@@ -120,10 +121,12 @@ export function createDraftStore ({ storage, remote, upload, scope, uuid = () =>
         entry.revision = saved.revision
         if (entry.mutation === submitted.mutation) entry.dirty = false
         entry.error = ''
+        entry.syncError = null
         persist(entry)
         notify(entry)
         if (entry.dirty) entry.again = true
       } catch (error) {
+        entry.syncError = error
         entry.error = error.status === 409
           ? 'Draft sync conflict: another device has a different draft. This device’s draft is kept locally; neither copy was overwritten.'
           : 'Draft sync unavailable. Your draft is kept on this device and will retry when connected.'
