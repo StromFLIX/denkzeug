@@ -220,10 +220,10 @@ jobs:
       - name: Streaming text selection and copying (WebKit)
         run: npx playwright test tests/clipboard.spec.js --browser=webkit --grep 'selection survives|a drag is protected' --workers=1 --reporter=dot,github
 
-      - name: Mobile send focus and button activation (WebKit)
+      - name: Mobile reconnect layout, reading position and send focus (WebKit)
         run: >-
           npx playwright test tests/chat.spec.js --browser=webkit
-          --grep 'mobile composer activation|send preserves mouse focus'
+          --grep 'mobile composer activation|send preserves mouse focus|reconnection is|live-only snapshots|permanent chat-stream failure|workspace connection indicator'
           --workers=1 --reporter=dot,github
 
   speech:

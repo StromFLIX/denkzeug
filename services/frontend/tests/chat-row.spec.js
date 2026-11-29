@@ -278,6 +278,22 @@ test('changing a tree count or removing its last agent never shifts the tile or 
   expect((await row.locator('.row-item__title').boundingBox()).width).toBeCloseTo(before.width)
 })
 
+// Playwright exposes native hold/move injection only through Chromium CDP.
+// Other engines exercise the same touch handlers with DOM events, then use a
+// real touchscreen tap to verify navigation. Do not call CDP in WebKit.
+async function touchDriver (context, page, target, browserName) {
+  if (browserName === 'chromium') return context.newCDPSession(page)
+  return {
+    send: (_, { type, touchPoints }) => target.evaluate((element, { type, touchPoints }) => {
+      const event = new Event({ touchStart: 'touchstart', touchMove: 'touchmove', touchEnd: 'touchend', touchCancel: 'touchcancel' }[type], { bubbles: true, cancelable: true })
+      const touches = touchPoints.map((point, identifier) => ({ ...point, identifier, target: element, clientX: point.x, clientY: point.y, pageX: point.x + scrollX, pageY: point.y + scrollY }))
+      Object.defineProperty(event, 'touches', { value: touches })
+      Object.defineProperty(event, 'changedTouches', { value: touches })
+      element.dispatchEvent(event)
+    }, { type, touchPoints })
+  }
+}
+
 test.describe('touch actions', () => {
   test.use({ hasTouch: true })
   test('tree badges share the standalone tile column on touch at 150%', async ({ page, context }) => {
@@ -291,22 +307,70 @@ test.describe('touch actions', () => {
       expect(box.height).toBeGreaterThanOrEqual(44)
     }
   })
+  test('quick taps navigate, scrolling and cancelled holds do not open actions', async ({ page, context, browserName }) => {
+    await fixture(context)
+    await page.setViewportSize({ width: 390, height: 900 })
+    await page.goto('/chats')
+    const link = chatRow(page).locator('a')
+    const box = await link.boundingBox()
+    const client = await touchDriver(context, page, link, browserName)
+    const point = { x: box.x + 30, y: box.y + box.height / 2 }
+    const markUnread = page.getByRole('button', { name: 'Mark as unread', exact: true })
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, y: point.y + 60 }] })
+    await page.waitForTimeout(400) // Beyond Quasar's 300ms hold threshold.
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(markUnread).toBeHidden()
+    await expect(page).toHaveURL(/\/chats$/)
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+    await client.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+    await page.waitForTimeout(400)
+    await expect(markUnread).toBeHidden()
+    await link.tap()
+    await expect(page).toHaveURL(/\/chats\/alpha$/)
+    await expect(markUnread).toBeHidden()
+  })
+
+  test('mobile keyboard users can reveal the button or open actions from the link', async ({ page, context, browserName }) => {
+    await fixture(context)
+    await page.setViewportSize({ width: 390, height: 900 })
+    await page.goto('/chats')
+    await chatRow(page).locator('a').focus()
+    await page.keyboard.press('Shift+F10')
+    await expect(page.getByRole('button', { name: 'Mark as unread', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.q-menu')).toHaveCount(0)
+    await expect(chatRow(page).locator('a')).toBeFocused()
+    // WebKit's default Tab traversal excludes buttons; Option+Tab includes them.
+    await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab')
+    await expect(options(page)).toBeFocused()
+    await expect(options(page)).toHaveCSS('opacity', '1')
+    await expectActionFits(chatRow(page), options(page))
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: 'Mark as unread', exact: true })).toBeVisible()
+    await expect(page).toHaveURL(/\/chats$/)
+  })
+
   for (const width of [390, 1440]) {
-    test(`options remain visible and tappable without hover at ${width}px`, async ({ page, context }) => {
+    test(`long press replaces dots without navigating at ${width}px`, async ({ page, context, browserName }) => {
       await fixture(context, { interfaceSize: 150 })
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/chats')
       const row = chatRow(page)
       const menu = options(page)
-      await expect(menu).toHaveCSS('opacity', '1')
-      const box = await menu.boundingBox()
-      expect(box.width).toBeGreaterThanOrEqual(44)
-      expect(box.height).toBeGreaterThanOrEqual(44)
+      await expect(menu).toHaveCSS('opacity', '0')
+      await expect(menu).toHaveCSS('pointer-events', 'none')
+      await expect(row.locator('.row-item__time')).toBeVisible()
       await expectFullWidth(row)
-      await expectActionFits(row, menu)
-      await page.screenshot({ path: `/tmp/nautionette-chat-row-touch-${width}.png` })
-      await menu.tap()
+      await page.screenshot({ path: `/tmp/nautionette-chat-row-touch-${width}-idle.png` })
+      const box = await row.locator('a').boundingBox()
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      const client = await touchDriver(context, page, row.locator('a'), browserName)
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 30, y: box.y + box.height / 2 }] })
       await expect(page.getByRole('button', { name: 'Mark as unread', exact: true })).toBeVisible()
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await expect(page.getByRole('button', { name: 'Mark as unread', exact: true })).toBeVisible()
+      await page.screenshot({ path: `/tmp/nautionette-chat-row-touch-${width}.png` })
       await expect(page).toHaveURL(/\/chats$/)
       expect(await page.locator('.side__list').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     })

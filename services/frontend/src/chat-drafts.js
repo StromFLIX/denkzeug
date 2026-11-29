@@ -1,5 +1,6 @@
 import { onUnmounted, ref, toRaw, watch } from 'vue'
 import { api } from './api.js'
+import { isTransientConnectionError } from './connection-feedback.js'
 import { uploadAttachments } from './attachments.js'
 import { chatCacheScope } from './chat-cache.js'
 import { createDraftStorage, createDraftStore } from './draft-storage.js'
@@ -23,7 +24,9 @@ export function useChatDraft (key) {
     applying = true
     text.value = current.text
     attachments.value = current.attachments.map(item => ({ ...item }))
-    error.value = current.localError || current.error
+    // Background network recovery is handled by the one header indicator.
+    // Local data loss and conflicts still need an actionable warning.
+    error.value = current.localError || (isTransientConnectionError(current.syncError) ? '' : current.error)
     applying = false
   }
   const unsubscribe = chatDrafts.subscribe(changed => { if (changed === current?.key) apply() })

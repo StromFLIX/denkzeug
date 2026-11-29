@@ -17,7 +17,7 @@ async function mockChats (context, state) {
     const method = route.request().method()
     if (path.startsWith('/api/auth/')) return fulfillAccount(route)
     if (state.disconnected) return route.abort('internetdisconnected')
-    if (path === '/api/events') return sse(route, () => state.disconnected ? null : ': connected\n\n')
+    if (path === '/api/events') return sse(route, () => state.disconnected || state.eventsDisconnected ? null : ': connected\n\n')
     if (path === '/api/system') {
       if (state.systemOffline) return route.abort('internetdisconnected')
       return route.fulfill({ json: { components: [], agent_sets: [] } })
@@ -122,7 +122,8 @@ async function mockChats (context, state) {
         return route.fulfill({ json: data })
       }
       if (action === 'stream') {
-        return sse(route, () => state.disconnected ? null : snapshotFrame(state.chats[chatId] ? refreshReadState(state.chats[chatId]) : { chat: null, messages: [], active_turn: null }))
+        if (state.streamStatus) return route.fulfill({ status: state.streamStatus })
+        return sse(route, () => state.disconnected || state.chatDisconnected ? null : snapshotFrame(state.chats[chatId] ? refreshReadState(state.chats[chatId]) : { chat: null, messages: [], active_turn: null }))
       }
       if (action === 'messages' && method === 'POST') {
         const payload = route.request().postDataJSON()
@@ -165,6 +166,128 @@ async function filteredChats (context, preferences = {}) {
   }, { key: PREFERENCES_KEY, preferences })
   return state
 }
+
+async function connectionGeometry (page) {
+  return page.evaluate(() => Object.fromEntries(['.pane-head', '.thread__body', '.composer'].map(selector => {
+    const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
+    return [selector, { x, y, width, height }]
+  })))
+}
+
+for (const [width, height] of [[320, 700], [390, 700], [390, 420], [1440, 700]]) test(`mobile reconnection is delayed, consolidated and layout-stable at ${width}×${height}`, async ({ page, context }) => {
+  const state = changeFixture()
+  state.syncDrafts = true
+  state.chats.alpha.messages = Array.from({ length: 30 }, (_, index) => ({ id: `saved-${index}`, role: 'assistant', content: `Saved reply ${index}\n\n${'More conversation. '.repeat(30)}`, meta: {} }))
+  await mockChats(context, state)
+  await page.setViewportSize({ width, height })
+  await page.goto('/chats/alpha')
+  await expect(page.locator('.msg--assistant')).toHaveCount(31)
+  await expect(page.locator('.project-changes__project')).toHaveCount(2)
+  const input = page.getByRole('textbox', { name: 'Message', exact: true })
+  await input.fill('My offline draft')
+  const geometry = await connectionGeometry(page)
+  const status = page.locator('.pane-head .connection-status')
+  await expect(status).not.toBeVisible()
+  state.disconnected = true
+  await page.waitForTimeout(1200)
+  await expect(status).not.toBeVisible()
+  expect(await connectionGeometry(page)).toEqual(geometry)
+  state.disconnected = false
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await page.waitForTimeout(500)
+  await expect(status).not.toBeVisible()
+
+  state.disconnected = true
+  state.changesFailure = true
+  state.readFailure = true
+  await input.fill('My updated draft')
+  await expect(status).toBeVisible({ timeout: 8000 })
+  await expect(status).toHaveAccessibleName('Connecting…. Connection details')
+  await expect(page.locator('.connection-status:visible')).toHaveCount(1)
+  await expect(page.locator('.connection-notice, .thread__notices, .project-changes__notice')).toHaveCount(0)
+  expect(await connectionGeometry(page)).toEqual(geometry)
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('My updated draft')
+  if (width === 390) await page.screenshot({ path: `/workspace/reconnection-offline-mobile-${height}.png` })
+  await page.locator('.thread__body').evaluate(el => { el.scrollTop = 300 })
+  const before = await page.locator('#message-saved-1').evaluate(el => el.getBoundingClientRect().top)
+  state.chats.alpha.messages.push({ id: 'new-reply', role: 'assistant', content: 'Reply that arrived while offline', meta: {} })
+  state.disconnected = false
+  state.changesFailure = false
+  state.readFailure = false
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(status).not.toBeVisible({ timeout: 10000 })
+  await expect(page.locator('#message-new-reply')).toHaveCount(1)
+  expect(await page.locator('#message-saved-1').evaluate(el => el.getBoundingClientRect().top)).toBeCloseTo(before, 0)
+  await expect(input).toBeFocused()
+  await expect(page.getByRole('button', { name: 'New messages ↓' })).toBeVisible()
+  await page.getByRole('button', { name: 'New messages ↓' }).click()
+  await expect(page.getByRole('button', { name: 'New messages ↓' })).toHaveCount(0)
+  expect(await page.locator('.thread__body').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(100)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  if (width === 390) await page.screenshot({ path: `/workspace/reconnection-mobile-${height}.png` })
+})
+
+test('live-only snapshots do not force a reader to the bottom', async ({ page, context }) => {
+  const state = initial()
+  state.syncDrafts = true
+  state.chats.alpha.active_turn = { id: 'turn', steps: [{ kind: 'text', text: 'Long live response.\n\n'.repeat(100) }] }
+  await mockChats(context, state)
+  await page.setViewportSize({ width: 390, height: 700 })
+  await page.goto('/chats/alpha')
+  await expect(page.locator('.msg--assistant')).toContainText('Long live response.')
+  await page.locator('.thread__body').evaluate(el => { el.scrollTop = 200 })
+  state.chats.alpha.active_turn.steps[0].text += '\n\nAdditional streamed text'
+  await expect(page.locator('.msg--assistant')).toContainText('Additional streamed text')
+  expect(await page.locator('.thread__body').evaluate(el => el.scrollTop)).toBeCloseTo(200, 0)
+})
+
+test('permanent chat-stream failure exposes one header retry and retains the conversation', async ({ page, context }) => {
+  const state = initial()
+  state.syncDrafts = true
+  state.chats.alpha.messages = [{ id: 'saved', role: 'assistant', content: 'Retain this reply', meta: {} }]
+  await mockChats(context, state)
+  await page.goto('/chats/alpha')
+  await expect(page.locator('#message-saved')).toBeVisible()
+  state.chatDisconnected = true
+  state.streamStatus = 403
+  const status = page.locator('.pane-head .connection-status')
+  await expect(status).toHaveAccessibleName('Live updates paused. Connection details')
+  await expect(status).toBeVisible()
+  await expect(page.locator('.thread__notices')).toHaveCount(0)
+  await status.click()
+  await expect(page.getByText('Live connection unavailable (HTTP 403).', { exact: true })).toBeVisible()
+  state.chatDisconnected = false
+  state.streamStatus = null
+  await page.getByRole('button', { name: 'Retry connection', exact: true }).click()
+  await expect(status).not.toBeVisible()
+  await expect(page.locator('#message-saved')).toBeVisible()
+})
+
+test('workspace connection indicator stays in the navigation and disappears quietly after offline recovery', async ({ page, context }) => {
+  const state = initial()
+  await mockChats(context, state)
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('/chats')
+  await expect(page.locator('a[href="/chats/alpha"]')).toBeVisible()
+  const nav = page.getByRole('navigation', { name: 'Main navigation' })
+  const before = await nav.boundingBox()
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+    window.dispatchEvent(new Event('offline'))
+  })
+  await expect(nav.getByRole('button', { name: 'Offline. Connection details' })).toBeVisible({ timeout: 6000 })
+  expect(await nav.boundingBox()).toEqual(before)
+  await nav.getByRole('button', { name: 'Offline. Connection details' }).click()
+  await expect(page.getByRole('button', { name: 'Retry connection' })).toBeDisabled()
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+    window.dispatchEvent(new Event('online'))
+  })
+  await expect(nav.locator('.connection-status')).not.toBeVisible()
+  await expect(page.locator('.q-menu')).toHaveCount(0)
+  expect(await nav.boundingBox()).toEqual(before)
+})
 
 test('saved chat renders LaTeX without interpreting code, prices, or unsafe commands', async ({ page, context }) => {
   const state = initial()
@@ -844,7 +967,8 @@ test('project changes retain stale counts on failure, recover, and clear on navi
   const bar = page.locator('.project-changes')
   await expect(bar.locator('.project-changes__project')).toHaveCount(2)
   state.changesFailure = true
-  await expect(bar).toContainText('showing last known counts', { timeout: 10000 })
+  await expect(bar.locator('summary').first()).toHaveAttribute('title', /Showing last known counts/, { timeout: 10000 })
+  await expect(bar.locator('.project-changes__notice')).toHaveCount(0)
   await expect(bar.locator('.project-changes__project')).toHaveCount(2)
   state.changesFailure = false
   state.changes.alpha = []
@@ -888,13 +1012,11 @@ for (const width of [1440, 320]) {
     await expect(alpha).toHaveCSS('border-left-width', '0px')
     await expect(beta).not.toHaveClass(/row-item--running/)
     await expect(beta).toHaveAccessibleDescription('Inactive · Unread messages')
-    await beta.hover()
-    await page.getByRole('button', { name: 'Options for beta' }).click()
+    await beta.click({ button: 'right' })
     await page.getByRole('button', { name: 'Mark as read', exact: true }).click()
     await expect(beta).toHaveAccessibleDescription('Inactive')
     await expect(idle).toHaveAttribute('aria-label', 'Inactive')
-    await alpha.hover()
-    await page.getByRole('button', { name: 'Options for alpha' }).click()
+    await alpha.click({ button: 'right' })
     await page.getByRole('button', { name: 'Mark as unread', exact: true }).click()
     await expect(alpha).toHaveAccessibleDescription('Active · Unread messages')
     await page.reload()

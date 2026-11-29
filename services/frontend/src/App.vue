@@ -4,10 +4,6 @@
     <EnvironmentBanner />
     <AccountGate v-if="gate" :fragment="authFragment" @done="authFragment = null" />
     <ReauthDialog />
-    <div v-if="!gate && ['reconnecting', 'failed'].includes(store.liveStatus)" class="connection-notice" role="status" aria-label="Live connection">
-      {{ store.liveStatus === 'failed' ? 'Live updates are disconnected.' : 'Connection interrupted. Reconnecting automatically…' }}
-      <button v-if="store.liveStatus === 'failed'" class="btn" @click="actions.connect()">Reconnect</button>
-    </div>
   <div v-if="!gate" :key="account.user.id" class="shell" data-skin-part="shell" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--collapsed': sideCollapsed }">
     <NavRail class="shell__rail" :mobile="mobile" :sidebar-collapsed="sideCollapsed" @open-sidebar="openSidebar" />
     <template v-if="!fullPage">
@@ -50,7 +46,7 @@ import AgentRail from './components/AgentRail.vue'
 import SidePanel from './components/SidePanel.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import McpLoginDialog from './components/McpLoginDialog.vue'
-import { actions, store } from './store'
+import { actions } from './store'
 import { currentTokens, preferences } from './preferences'
 import { syncSystemBars } from './system-bars'
 import { useChatActivity } from './chat-activity'
@@ -171,7 +167,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.connection-notice { flex: none; padding: 6px 16px; background: var(--surface-raised); color: var(--text-muted); font-size: 0.875rem; text-align: center; }
 .app-frame {
   display: flex;
   flex-direction: column;

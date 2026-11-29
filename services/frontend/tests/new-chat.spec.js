@@ -329,8 +329,12 @@ for (const entry of ['sidebar', 'welcome']) {
     await expect.poll(() => state.sent.length).toBe(1)
     await expect(chatRow(page, 'created-1')).toBeVisible()
     expect(state.created).toHaveLength(1)
+    const failedRefresh = page.waitForResponse(response => response.url().endsWith('/api/chats') && response.request().method() === 'GET' && response.status() === 503)
     list.resolve()
-    await expect(page.getByRole('alert')).toContainText('Chat list unavailable')
+    await (await failedRefresh).finished()
+    // A successful send must not produce a second outage warning for background discovery.
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(chatRow(page, 'created-1')).toBeVisible()
     await expect(page).toHaveURL(/\/chats\/created-1$/)
     await expect(page.getByRole('button', { name: 'Retry creation', exact: true })).toHaveCount(0)
   })

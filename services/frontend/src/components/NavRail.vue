@@ -21,6 +21,7 @@
           <span v-if="item.name === 'settings' && health !== 'ok'" class="dot rail__settings-dot" :class="{ 'dot--bad': health === 'degraded' }" />
         </RouterLink>
       </div>
+      <ConnectionStatus v-if="!chatHeader" compact @retry="actions.connect()" />
     </div>
 
     <WorkspaceSearchButton v-if="!mobile" class="rail__search" label="Search workspace" scope="all" :shortcut="searchShortcut"
@@ -35,7 +36,8 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { draftCount, health, store } from '../store'
+import { actions, draftCount, health, store } from '../store'
+import ConnectionStatus from './ConnectionStatus.vue'
 import BrandMark from './BrandMark.vue'
 import WorkspaceSearchButton from './WorkspaceSearchButton.vue'
 import { account } from '../auth-session.js'
@@ -50,6 +52,7 @@ const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ct
 const route = useRoute()
 const router = useRouter()
 const active = computed(() => route.meta.section || route.name)
+const chatHeader = computed(() => route.name === 'chats' && Boolean(route.params.id))
 const items = computed(() => {
   const admin = account.user?.role === 'admin'
   const settings = { name: 'settings', label: 'Settings', icon: 'settings',
@@ -135,6 +138,17 @@ const items = computed(() => {
     box-shadow: var(--shadow-md);
   }
   .rail__start { flex: 1; min-width: 0; align-items: stretch; gap: 0; }
+  /* Connection feedback must not reserve a fourth, empty tab while healthy. */
+  .rail__start > :deep(.connection-slot) {
+    position: absolute;
+    inset-block-end: calc(100% + 8px);
+    inset-inline-start: calc(50% - 22px);
+  }
+  .rail__start :deep(.connection-status) {
+    background: var(--surface-raised);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+  }
   .rail__nav {
     display: grid;
     flex: 1;

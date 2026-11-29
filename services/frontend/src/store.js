@@ -222,9 +222,8 @@ export const actions = {
     state.liveStatus = 'connecting'
     const scope = chatCacheScope()
     chatsRequest++
-    state.chats = []
-    state.chatActivity = null
-    state.agentUsage7d = null
+    // resetAccount owns clearing account data. Retrying the same connection
+    // must keep the current list and activity intact until fresh data arrives.
     chatCache.list(scope).then((chats) => {
       if (scope === chatCacheScope() && !state.chats.length) state.chats = chats || []
     })

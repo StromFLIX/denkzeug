@@ -171,7 +171,7 @@ for (const [width, interfaceSize] of [[390, 125], [320, 150]]) {
 }
 
 for (const [width, interfaceSize] of [[320, 100], [390, 100], [390, 150], [900, 100]]) {
-  test(`mobile tabs fill the dock evenly at ${width}px and ${interfaceSize}%`, async ({ page, context }) => {
+  test(`mobile tabs fill the dock evenly at ${width}px and ${interfaceSize}%`, async ({ page, context }, testInfo) => {
     await mockDesign(context)
     await context.addInitScript(({ key, interfaceSize }) => localStorage.setItem(key, JSON.stringify({ interfaceSize })), { key: PREFERENCES_KEY, interfaceSize })
     await page.setViewportSize({ width, height: 900 })
@@ -192,6 +192,19 @@ for (const [width, interfaceSize] of [[320, 100], [390, 100], [390, 150], [900, 
       expect(Math.abs(left - right)).toBeLessThan(1)
       for (const tab of bounds) expect(Math.abs(tab.width - bounds[0].width)).toBeLessThan(1)
     }
+    await page.screenshot({ path: testInfo.outputPath('mobile-dock-even-tabs.png') })
+    const before = await nav.getByRole('link').evaluateAll(tabs => tabs.map(tab => ({ x: tab.getBoundingClientRect().x, width: tab.getBoundingClientRect().width })))
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false })
+      window.dispatchEvent(new Event('offline'))
+    })
+    const connection = nav.getByRole('button', { name: 'Offline. Connection details', exact: true })
+    await expect(connection).toBeVisible({ timeout: 6000 })
+    const [status, dock] = await Promise.all([connection.boundingBox(), nav.boundingBox()])
+    expect(status.y + status.height).toBeLessThan(dock.y)
+    expect(status.x).toBeGreaterThanOrEqual(dock.x)
+    expect(status.x + status.width).toBeLessThanOrEqual(dock.x + dock.width)
+    expect(await nav.getByRole('link').evaluateAll(tabs => tabs.map(tab => ({ x: tab.getBoundingClientRect().x, width: tab.getBoundingClientRect().width })))).toEqual(before)
   })
 }
 
