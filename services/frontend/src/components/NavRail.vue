@@ -134,10 +134,17 @@ const items = computed(() => {
     border-radius: var(--radius-pill);
     box-shadow: var(--shadow-md);
   }
-  .rail__start { display: contents; }
-  .rail__nav { flex: 1 1 auto; align-items: stretch; gap: 2px; min-width: 0; }
+  .rail__start { flex: 1; min-width: 0; align-items: stretch; gap: 0; }
+  .rail__nav {
+    display: grid;
+    flex: 1;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 2px;
+    min-width: 0;
+  }
   .rail__item {
-    flex: 1 1 0;
     flex-direction: column;
     gap: 4px;
     min-width: 0;

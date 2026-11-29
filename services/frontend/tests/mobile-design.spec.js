@@ -170,6 +170,31 @@ for (const [width, interfaceSize] of [[390, 125], [320, 150]]) {
   })
 }
 
+for (const [width, interfaceSize] of [[320, 100], [390, 100], [390, 150], [900, 100]]) {
+  test(`mobile tabs fill the dock evenly at ${width}px and ${interfaceSize}%`, async ({ page, context }) => {
+    await mockDesign(context)
+    await context.addInitScript(({ key, interfaceSize }) => localStorage.setItem(key, JSON.stringify({ interfaceSize })), { key: PREFERENCES_KEY, interfaceSize })
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/chats')
+    const nav = page.getByRole('navigation', { name: 'Main navigation' })
+    for (const label of ['Chats', 'Workflows', 'Settings']) {
+      await nav.getByRole('link', { name: label, exact: true }).click()
+      await expect(nav).toBeInViewport({ ratio: 1 })
+      const box = await nav.boundingBox()
+      const tabs = await nav.getByRole('link').all()
+      expect(tabs).toHaveLength(3)
+      const bounds = await Promise.all(tabs.map(tab => tab.boundingBox()))
+      const left = bounds[0].x - box.x
+      const last = bounds.at(-1)
+      const right = box.x + box.width - last.x - last.width
+      expect(left).toBeLessThanOrEqual(5)
+      expect(right).toBeLessThanOrEqual(5)
+      expect(Math.abs(left - right)).toBeLessThan(1)
+      for (const tab of bounds) expect(Math.abs(tab.width - bounds[0].width)).toBeLessThan(1)
+    }
+  })
+}
+
 test('settings Back restores agent query and sign-out actions fit at 150%', async ({ page, context }) => {
   const state = await mockAgents(context)
   const agent = state.addAgent('Research Assistant')
