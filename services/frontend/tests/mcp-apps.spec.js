@@ -331,6 +331,62 @@ test('cards lazy-load once and retain dark frame surfaces and local state while 
   expect(await originalFrame.evaluate(node => node.isConnected)).toBe(false)
 })
 
+for (const width of [1440, 390]) {
+ test(`app-heavy chat stays stable through loading and resizing at ${width}px`, async ({ page, context }) => {
+  await page.setViewportSize({ width, height: 1000 })
+  const state = await mockAgents(context)
+  state.data.messages = Array.from({ length: 12 }, (_, index) => ({
+    id: `result-${index}`, role: 'assistant', content: `Saved summary ${index}`, meta: {
+      apps: [{ id: `app-${index}`, title: `Report ${index}`, app_id: 'report', revision: 1 }]
+    }
+  }))
+  const loads = []
+  let releaseLatest
+  const latestGate = new Promise(resolve => { releaseLatest = resolve })
+  await context.route('**/api/mcp-apps/runtime', route => route.fulfill({ json: { sandbox_url: 'http://127.0.0.1:8092' } }))
+  await context.route('**/api/chats/alpha/apps/*', async route => {
+    const id = route.request().url().split('/').at(-1)
+    loads.push(id)
+    if (id === 'app-11') await latestGate
+    await route.fulfill({ json: { html: appHtml, title: `Report ${id.slice(4)}`, result: { content: [], structuredContent: { notes: `Loaded ${id}` } } } })
+  })
+  await page.goto('/chats/alpha')
+  const latest = page.getByRole('region', { name: 'Report 11', exact: true })
+  await expect(latest).toBeInViewport()
+  await expect.poll(() => loads.includes('app-11')).toBe(true)
+  expect(loads).not.toContain('app-0')
+  const bounds = () => latest.evaluate(node => {
+    const box = node.getBoundingClientRect()
+    return { top: box.top, height: box.height }
+  })
+  const before = await bounds()
+  releaseLatest()
+  const frame = latest.locator('iframe')
+  const proxy = page.frameLocator('iframe[title="Report 11"]')
+  await expect(proxy.frameLocator('iframe').locator('#result')).toHaveText('Loaded app-11')
+  expect(await bounds()).toEqual(before)
+  // Send the actual SDK notification from the origin-bound proxy window.
+  for (const height of [1400, 100, 900, 320]) {
+    await proxy.locator('body').evaluate((_, height) => parent.postMessage({
+      jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height }
+    }, 'http://127.0.0.1:9012'), height)
+    await expect(frame).toHaveCSS('height', `${height}px`)
+    expect(await bounds()).toEqual(before)
+    await expect(latest).toBeInViewport()
+    if (height === 1400) {
+      const area = latest.locator('.mcp-app__viewport')
+      await area.focus()
+      await page.keyboard.press('End')
+      await expect.poll(() => area.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+      expect(await bounds()).toEqual(before)
+      await page.keyboard.press('Home')
+    }
+  }
+  await expect(latest.locator('.mcp-app__viewport')).toHaveJSProperty('clientHeight', 420)
+  await page.screenshot({ path: `/workspace/mcp-app-stable-chat-${width}.png` })
+ })
+}
+
 test('same-origin and malformed sandbox requests fail closed', async ({ request }) => {
   const denied = await request.get('http://127.0.0.1:8092/sandbox.html?parent=https%3A%2F%2Fevil.example')
   expect(denied.status()).toBe(400)

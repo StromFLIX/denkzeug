@@ -1,17 +1,21 @@
 <template>
-  <section ref="root" class="mcp-app" :aria-label="title" :style="document ? { minHeight: `${height}px` } : {}">
-    <div v-if="!visible" class="mcp-app__notice caption dim">Interactive result loads when visible.</div>
-    <p v-else-if="loading" class="mcp-app__notice caption" role="status">Loading {{ title }}…</p>
-    <div v-if="failure" class="mcp-app__notice">
-      <p class="caption" role="status">{{ failure }}</p>
-      <button class="btn btn--sm btn--outline" @click="restart">Reload interface</button>
+  <section ref="root" class="mcp-app" :aria-label="title">
+    <div class="mcp-app__title caption">{{ title }}</div>
+    <div class="mcp-app__viewport" tabindex="0" :aria-label="`${title} app area`">
+      <div v-if="!visible" class="mcp-app__notice caption dim">Interactive result loads when visible.</div>
+      <p v-else-if="loading" class="mcp-app__notice mcp-app__loading caption" role="status">Loading {{ title }}…</p>
+      <div v-if="failure" class="mcp-app__notice">
+        <p class="caption" role="status">{{ failure }}</p>
+        <button class="btn btn--sm btn--outline" @click="restart">Reload interface</button>
+      </div>
+      <iframe v-if="document && visible && !failure" ref="frame" class="mcp-app__frame" :title="title" :style="{ height: `${height}px` }" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" />
     </div>
-    <iframe v-if="document && visible && !failure" ref="frame" class="mcp-app__frame" :title="title" :style="{ height: `${height}px` }" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" />
     <p v-if="pendingLink" class="mcp-app__notice caption"><a :href="pendingLink" target="_blank" rel="noopener noreferrer" @click="pendingLink = ''">Open {{ linkHost }} in a new tab</a></p>
-    <details v-if="fallbackText.trim() || fallback" class="mcp-app__fallback" :open="Boolean(failure)">
+    <details class="mcp-app__fallback" :open="Boolean(failure)">
       <summary class="caption">Original result</summary>
       <MarkdownBody v-if="fallbackText.trim()" :text="fallbackText" />
-      <pre v-else>{{ fallback }}</pre>
+      <pre v-else-if="fallback">{{ fallback }}</pre>
+      <p v-else class="caption dim">{{ failure ? 'The original result is in the conversation.' : 'Original result available when the app loads.' }}</p>
     </details>
   </section>
 </template>
@@ -110,7 +114,7 @@ onMounted(() => {
     visible.value = true
     observer.disconnect()
     load()
-  }, { rootMargin: '600px' })
+  }, { rootMargin: '0px' })
   observer.observe(root.value)
 })
 onBeforeUnmount(() => { destroyed = true; ++generation; observer?.disconnect(); controller?.abort(); close() })
@@ -118,6 +122,12 @@ onBeforeUnmount(() => { destroyed = true; ++generation; observer?.disconnect(); 
 
 <style scoped>
 .mcp-app { min-width: 0; margin: 10px 0; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-app); }
+/* Reserve the same space before loading and after every app size notification.
+   App content scrolls here instead of moving the surrounding conversation. */
+.mcp-app__viewport { position: relative; height: 420px; max-height: 60svh; overflow: auto; }
+.mcp-app__viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mcp-app__title { padding: 8px 14px; border-bottom: 1px solid var(--border); color: var(--text-muted); }
+.mcp-app__loading { position: absolute; inset: 0 0 auto; background: var(--surface-app); z-index: 1; }
 .mcp-app__frame { display: block; border: 0; width: 100%; max-height: 1400px; background: var(--surface-app); color-scheme: inherit; }
 .mcp-app__notice { padding: 10px 14px; margin: 0; }
 .mcp-app__notice p { margin: 0 0 8px; }
