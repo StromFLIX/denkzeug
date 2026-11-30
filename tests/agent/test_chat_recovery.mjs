@@ -434,3 +434,39 @@ test('a previous answer cannot mask incomplete native follow-up work', () => {
   h.receive(settled)
   assert.match(h.recovery.error, /before completing/)
 })
+
+test('same-provider tier fallback switches model on transient or 404 errors and continues in session', () => {
+  const sent = []
+  const events = []
+  const timers = []
+  const switched = []
+  let finishes = 0
+  const control = createChatControl({ send: (msg) => sent.push(msg), emit: (ev) => events.push(ev) })
+  const recovery = createChatRecovery({
+    control,
+    emit: (ev) => events.push(ev),
+    finish: () => finishes++,
+    schedule: (fn, delay) => { const entry = { fn, delay, cancelled: false }; timers.push(entry); return entry },
+    cancel: (entry) => { entry.cancelled = true },
+    fallbackModels: ['copilot/gpt-6.1-terra', 'copilot/claude-sonnet-5.5'],
+    switchModel: (id, modelId) => { switched.push({ id, modelId }); return true },
+  })
+  const receive = (ev) => { control.receive(ev); recovery.observe(ev); if (ev.type === 'agent_settled') recovery.settle() }
+
+  receive(failed('404 model not found'))
+  receive(settled)
+  assert.equal(finishes, 0)
+  assert.equal(events.filter(e => e.type === 'recovery').length, 1)
+  assert.equal(events.find(e => e.type === 'recovery').fallback_model, 'copilot/gpt-6.1-terra')
+  timers[0].fn()
+  assert.equal(switched.length, 1)
+  assert.equal(switched[0].modelId, 'copilot/gpt-6.1-terra')
+  receive({ type: 'response', id: switched[0].id, command: 'set_model', success: true, data: { id: 'copilot/gpt-6.1-terra' } })
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].message, /copilot\/gpt-6\.1-terra/)
+  receive({ type: 'agent_start' })
+  receive(answered('Recovered on fallback'))
+  receive(settled)
+  assert.equal(finishes, 1)
+  assert.equal(recovery.error, '')
+})

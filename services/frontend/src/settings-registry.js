@@ -72,6 +72,16 @@ export const SETTINGS_SECTIONS = [
     ]
   },
   {
+    key: 'model-tiers', label: 'Model tiers', icon: 'scatter_plot', group: 'Build & connect', scope: 'Instance',
+    scopeNote: 'Global OpenRouter benchmark clusters mapped onto each provider for Pareto-ordered fallback routing.',
+    load: () => import('./components/settings/ModelTiersPane.vue'),
+    entries: [
+      entry('model-tiers-overview', 'Smartness tiers & Pareto routing', 'Daily k-means clustering of intelligence vs. your usage-weighted composite price.', 'cheap general smart genius pareto frontier fallback openrouter intelligence kmeans'),
+      entry('model-tiers-chart', 'Intelligence vs. composite price scatter plot', 'Interactive cluster plot showing global tiers and per-provider mapped models.', 'scatter chart graph clusters centroids'),
+      entry('model-tiers-providers', 'Per-provider tier mapping & fallback order', 'Inspect how each provider maps to tiers and the exact Pareto fallback sequence.', 'provider fallback retry order chain')
+    ]
+  },
+  {
     key: 'packages', label: 'Extension library', icon: 'inventory_2', group: 'Build & connect', scope: 'Workspace',
     scopeNote: 'Install once for the workspace; enable separately in each agent or chat.',
     load: () => import('./components/settings/PackagesPane.vue'),

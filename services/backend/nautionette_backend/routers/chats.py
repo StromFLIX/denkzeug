@@ -23,6 +23,7 @@ from .. import (
     chat_branches,
     chat_drafts,
     chat_sessions,
+    model_tiers,
     project_changes,
     projects,
     provenance,
@@ -443,7 +444,9 @@ async def submit_message(
     with trace.get_tracer(__name__).start_as_current_span(
         "chat.admission.model_catalog", record_exception=False
     ):
-        model_info = await catalog.model_info(model_id)
+        resolved_model = await model_tiers.resolve_selection(model_id)
+        model_info = resolved_model["model_info"]
+    effective_model_id = resolved_model["primary_model"]
     if model_override is not None and not model_info:
         raise HTTPException(422, "Unknown model ID; choose a model from the configured catalog")
     effort = _effort(chat.get("reasoning_effort") if model_id == chat_model else None, model_info)
@@ -508,7 +511,7 @@ async def submit_message(
         ).rowcount
         if changed:
             spawn(
-                rewrite_chat_title(chat_id, title_source[:12000], model_id, preview),
+                rewrite_chat_title(chat_id, title_source[:12000], effective_model_id, preview),
                 name=f"chat-title-{chat_id}",
             )
 
@@ -516,7 +519,7 @@ async def submit_message(
         prompt=text,
         mode="interactive",
         agent_set=chat["agent_set"],
-        model=model_id,
+        model=effective_model_id,
         tools=tools,
         run_id=f"chat-{chat_id}",
         timeout_seconds=settings.agent_run_timeout_seconds,
@@ -552,6 +555,39 @@ async def submit_message(
             "efforts": model_info.get("reasoning_efforts", []),
             "format": model_info.get("reasoning_format", "openai"),
         },
+        **(
+            {
+                "model_tier": {
+                    "selection": resolved_model["requested"],
+                    "integration": resolved_model["integration"],
+                    "integration_label": resolved_model.get("integration_label"),
+                    "tier": resolved_model["tier"],
+                    "tier_label": resolved_model.get("tier_label"),
+                    "primary_model": effective_model_id,
+                },
+                "model_fallbacks": [
+                    {
+                        "id": fb["id"],
+                        "name": fb["name"],
+                        "api": fb.get("api") or "openai-completions",
+                        "supports_images": fb.get("supports_images"),
+                        "limits": {
+                            "context_window": fb.get("context_length"),
+                            "max_input_tokens": fb.get("max_input_tokens"),
+                            "max_output_tokens": fb.get("max_output_tokens"),
+                        },
+                        "reasoning": {
+                            "supported": fb.get("supports_reasoning"),
+                            "efforts": fb.get("reasoning_efforts", []),
+                            "format": fb.get("reasoning_format", "openai"),
+                        },
+                    }
+                    for fb in resolved_model["fallbacks"]
+                ],
+            }
+            if resolved_model["is_tier"]
+            else {}
+        ),
     )
     if dream_owner_id and chat.get("agent_id"):
         job["dream_owner_id"] = dream_owner_id

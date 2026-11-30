@@ -58,7 +58,63 @@ export default async function (pi: ExtensionAPI) {
   pi.on("session_shutdown", () => Promise.all([transport.close(), control.close()]));
   const api = await timed("model_api", () => modelApi(MODEL, GATEWAY));
   const reasoning = reasoningConfig();
-  console.error(`[nautionette] model ${MODEL} uses ${api} through agentgateway`);
+  const rawFallbacks: any[] = (() => {
+    try {
+      const parsed = JSON.parse(process.env.NAUTIONETTE_MODEL_FALLBACKS || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  })();
+
+  const modelConfigs = new Map<string, { api: string; reasoning: ReturnType<typeof reasoningConfig> }>();
+  modelConfigs.set(MODEL, { api, reasoning });
+  const registeredModels: any[] = [
+    {
+      id: MODEL,
+      name: `${MODEL} (via agentgateway)`,
+      api,
+      reasoning: reasoning.reasoning,
+      thinkingLevelMap: reasoning.thinkingLevelMap,
+      compat: {
+        supportsDeveloperRole: false,
+        supportsReasoningEffort: reasoning.reasoning,
+        thinkingFormat: reasoning.format,
+      },
+      // Unknown catalogs must not cause Pi to silently strip image blocks.
+      input: process.env.NAUTIONETTE_MODEL_IMAGES === "false" ? ["text"] : ["text", "image"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      ...modelLimits(),
+    },
+  ];
+  for (const fb of rawFallbacks) {
+    if (!fb || typeof fb.id !== "string" || !fb.id || modelConfigs.has(fb.id)) continue;
+    const fbApi = fb.api === "openai-responses" ? "openai-responses" : "openai-completions";
+    const fbReasoning = reasoningConfig({
+      NAUTIONETTE_MODEL_REASONING: JSON.stringify(fb.reasoning || {}),
+      NAUTIONETTE_REASONING_EFFORT: "",
+    });
+    const fbLimits = modelLimits({
+      NAUTIONETTE_MODEL_LIMITS: JSON.stringify(fb.limits || {}),
+    });
+    modelConfigs.set(fb.id, { api: fbApi, reasoning: fbReasoning });
+    registeredModels.push({
+      id: fb.id,
+      name: `${fb.id} (via agentgateway)`,
+      api: fbApi,
+      reasoning: fbReasoning.reasoning,
+      thinkingLevelMap: fbReasoning.thinkingLevelMap,
+      compat: {
+        supportsDeveloperRole: false,
+        supportsReasoningEffort: fbReasoning.reasoning,
+        thinkingFormat: fbReasoning.format,
+      },
+      input: fb.supports_images === false ? ["text"] : ["text", "image"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      ...fbLimits,
+    });
+  }
+  console.error(`[nautionette] model ${MODEL} uses ${api} through agentgateway (${registeredModels.length - 1} fallback(s))`);
   pi.registerProvider(PROVIDER, {
     name: `${brand.name} gateway`,
     baseUrl: `${GATEWAY}/v1`,
@@ -66,23 +122,7 @@ export default async function (pi: ExtensionAPI) {
     apiKey: "gateway",
     api,
     authHeader: true,
-    models: [
-      {
-        id: MODEL,
-        name: `${MODEL} (via agentgateway)`,
-        reasoning: reasoning.reasoning,
-        thinkingLevelMap: reasoning.thinkingLevelMap,
-        compat: {
-          supportsDeveloperRole: false,
-          supportsReasoningEffort: reasoning.reasoning,
-          thinkingFormat: reasoning.format,
-        },
-        // Unknown catalogs must not cause Pi to silently strip image blocks.
-        input: process.env.NAUTIONETTE_MODEL_IMAGES === "false" ? ["text"] : ["text", "image"],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        ...modelLimits(),
-      },
-    ],
+    models: registeredModels,
   });
 
   pi.on("session_start", async (_event, ctx) => {
@@ -92,8 +132,10 @@ export default async function (pi: ExtensionAPI) {
   });
 
   pi.on("before_provider_request", (event, ctx) => {
-    if (ctx.model?.provider !== PROVIDER || ctx.model.id !== MODEL) return;
-    return toolSchemaPayload(reasoningPayload(event.payload as Record<string, any>, api, reasoning), MODEL, api);
+    if (ctx.model?.provider !== PROVIDER) return;
+    const cfg = modelConfigs.get(ctx.model.id);
+    if (!cfg) return;
+    return toolSchemaPayload(reasoningPayload(event.payload as Record<string, any>, cfg.api, cfg.reasoning), ctx.model.id, cfg.api);
   });
 
   // Local first-party tools hold a private, turn-scoped capability. The raw

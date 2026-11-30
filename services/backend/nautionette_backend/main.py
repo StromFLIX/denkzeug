@@ -28,6 +28,7 @@ from . import (
     github_mentions,
     mcp_oauth,
     mcp_servers,
+    model_tiers,
     output_maintenance,
     pi_packages,
     runs,
@@ -80,6 +81,7 @@ async def lifespan(_: FastAPI):
     # agentgateway may still be starting, so this retries in the background
     # rather than holding the port closed.
     spawn(bootstrap(), name="integration-bootstrap")
+    spawn(model_tiers.maintenance(), name="model-tiers-maintenance")
     runs.resume_unfinished()
     spawn(runs.reconcile_schedules(), name="schedule-reconciliation")
     spawn(dream_workflow.serve(), name="dream-system-worker")

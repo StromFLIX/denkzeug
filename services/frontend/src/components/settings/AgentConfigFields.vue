@@ -12,7 +12,7 @@
         </template>
       </div>
       <button v-if="field.key === 'model'" :id="`${prefix}-input-model`" class="field field--button" type="button" :disabled="disabled">
-        <span class="grow truncate">{{ selectedModel?.name || effective.model || 'Choose a model' }}</span>
+        <span class="grow truncate">{{ selectedModelLabel }}</span>
         <span class="material-icons" aria-hidden="true">expand_more</span>
         <ModelPicker :model-value="effective.model" @update:model-value="update('model', $event)" />
       </button>
@@ -55,6 +55,7 @@ import ToolPicker from '../ToolPicker.vue'
 import ProjectPicker from '../ProjectPicker.vue'
 import { store } from '../../store'
 import { CONFIG_FIELDS, resolveAgentConfig, toolLabel, projectLabel } from '../../agent-config'
+import { tierLabelForId } from '../../model-tiers'
 
 const props = defineProps({
   modelValue: { type: Object, required: true }, defaults: { type: Object, required: true },
@@ -63,7 +64,14 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 const effective = computed(() => resolveAgentConfig(props.modelValue, props.defaults))
-const selectedModel = computed(() => store.catalog.models?.find(model => model.id === effective.value.model) || null)
+const selectedTier = computed(() => (store.catalog.model_tiers || []).find(tier => tier.id === effective.value.model) || null)
+const selectedModel = computed(() => selectedTier.value || store.catalog.models?.find(model => model.id === effective.value.model) || null)
+const selectedModelLabel = computed(() => {
+  if (selectedTier.value) return `${selectedTier.value.name} · ${selectedTier.value.primary_name}`
+  const fallbackTier = tierLabelForId(effective.value.model, store.catalog.model_tiers)
+  if (fallbackTier) return fallbackTier
+  return selectedModel.value?.name || effective.value.model || 'Choose a model'
+})
 const environments = computed(() => {
   const sets = store.catalog.agent_sets || []
   return sets.some(set => set.name === effective.value.agent_set) ? sets : [{ name: effective.value.agent_set }, ...sets]

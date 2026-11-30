@@ -1,0 +1,95 @@
+/** Pure helpers for Model Tiers scatter plot, formatting, and Pareto visualization. */
+
+export const TIER_ORDER = ['cheap', 'general', 'smart', 'genius']
+
+export const TIER_META = {
+  cheap: { label: 'Cheap', color: 'var(--text-muted, #637d8c)', hex: '#637d8c' },
+  general: { label: 'General', color: 'var(--success, #238c73)', hex: '#238c73' },
+  smart: { label: 'Smart', color: 'var(--accent, #3176c6)', hex: '#3176c6' },
+  genius: { label: 'Genius', color: 'var(--lilac, #a35bc0)', hex: '#a35bc0' }
+}
+
+export function formatUsdPerMillion (value) {
+  if (value == null || !Number.isFinite(value)) return '—'
+  if (value === 0) return 'Free'
+  if (value < 0.01) return `$${value.toFixed(4)}`
+  if (value < 1) return `$${value.toFixed(3)}`
+  return `$${value.toFixed(2)}`
+}
+
+export function formatPercent (fraction) {
+  if (fraction == null || !Number.isFinite(fraction)) return '0%'
+  return `${(fraction * 100).toFixed(1)}%`
+}
+
+export function formatScore (score) {
+  if (score == null || !Number.isFinite(score)) return '—'
+  return Number(score).toFixed(1)
+}
+
+export function tierLabelForId (id, tiers = []) {
+  if (!id || !id.startsWith('tier:')) return null
+  const found = (tiers || []).find(item => item.id === id)
+  if (found) return found.name
+  const parts = id.slice(5).split(':')
+  if (parts.length !== 2) return id
+  const [integration, tier] = parts
+  const label = TIER_META[tier]?.label || tier
+  return `${label} (${integration})`
+}
+
+/** Monotone chain convex hull for observed cluster envelopes on screen coordinates. */
+export function convexHull (points) {
+  if (!points || points.length < 3) return points || []
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+  const lower = []
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop()
+    lower.push(p)
+  }
+  const upper = []
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i]
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop()
+    upper.push(p)
+  }
+  return lower.slice(0, -1).concat(upper.slice(0, -1))
+}
+
+/** Map a positive price to a logarithmic x position, reserving a separate Free lane on the left. */
+export function scatterLayout (models, { width = 760, height = 400 } = {}) {
+  const pad = { top: 24, right: 28, bottom: 44, left: 52 }
+  const freeX = pad.left + 16
+  const dividerX = pad.left + 44
+  const logLeft = pad.left + 64
+  const plotRight = width - pad.right
+  const plotBottom = height - pad.bottom
+
+  const positives = models.map(m => m.composite_usd_per_million).filter(v => v > 0)
+  const minPos = positives.length ? Math.min(...positives, 0.03) : 0.03
+  const maxPos = positives.length ? Math.max(...positives, 15) : 15
+  const logMin = Math.log10(Math.max(0.005, minPos * 0.85))
+  const logMax = Math.log10(maxPos * 1.18)
+  const maxScore = Math.max(70, Math.ceil((Math.max(0, ...models.map(m => m.intelligence_index || 0)) + 5) / 10) * 10)
+
+  const px = (price) => {
+    if (!price || price <= 0) return freeX
+    const ratio = (Math.log10(price) - logMin) / Math.max(1e-6, logMax - logMin)
+    return logLeft + Math.max(0, Math.min(1, ratio)) * (plotRight - logLeft)
+  }
+  const py = (score) => {
+    const ratio = Math.max(0, Math.min(1, (score || 0) / maxScore))
+    return plotBottom - ratio * (plotBottom - pad.top)
+  }
+
+  const candidateTicks = [0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100]
+  const xTicks = candidateTicks
+    .filter(v => Math.log10(v) >= logMin && Math.log10(v) <= logMax)
+    .map(value => ({ value, x: px(value), label: `$${value}` }))
+
+  const yTicks = []
+  for (let s = 0; s <= maxScore; s += 10) yTicks.push({ value: s, y: py(s) })
+
+  return { width, height, pad, freeX, dividerX, logLeft, plotRight, plotBottom, maxScore, px, py, xTicks, yTicks }
+}

@@ -165,6 +165,7 @@ import VoiceControl from './VoiceControl.vue'
 import AgentPicker from './AgentPicker.vue'
 import AgentAvatar from './AgentAvatar.vue'
 import { agentConfig, sameConfig } from '../agent-config'
+import { tierLabelForId } from '../model-tiers'
 import ReasoningPicker from './ReasoningPicker.vue'
 import ChatAttachment from './ChatAttachment.vue'
 import { addAttachments, isImage } from '../attachments'
@@ -229,7 +230,10 @@ const customConfiguration = computed(() => props.agentCustomized || !sameConfig(
   agent_set: props.agentSet || 'default', model: props.model || store.catalog.default_model,
   reasoning_effort: props.reasoningEffort, tools: props.tools, project_ids: props.projectIds, packages: props.packages, system_prompt: props.systemPrompt
 }))
-const selectedModel = computed(() => store.catalog.models?.find(m => m.id === (props.model || store.catalog.default_model)))
+const selectedModel = computed(() => {
+  const id = props.model || store.catalog.default_model
+  return (store.catalog.model_tiers || []).find(t => t.id === id) || store.catalog.models?.find(m => m.id === id)
+})
 const imageSupport = computed(() => selectedModel.value?.supports_images)
 const hasImages = computed(() => props.attachments.some(isImage))
 const hasDraft = computed(() => Boolean(props.modelValue.trim() || props.attachments.length))
@@ -268,7 +272,7 @@ const allTools = computed(() => store.catalog.tools || [])
 const toolCount = computed(() => props.tools === null ? allTools.value.length : props.tools.length)
 const toolLabel = computed(() => props.tools === null ? `${allTools.value.length} tools` : `${props.tools.length}/${allTools.value.length} tools`)
 const meter = computed(() => contextMeter(props.context, modelContextWindow(store.catalog, props.model)))
-const shortModel = computed(() => selectedModel.value?.name || (props.model || store.catalog.default_model || 'Choose model').split('/').pop())
+const shortModel = computed(() => selectedModel.value?.name || tierLabelForId(props.model || store.catalog.default_model, store.catalog.model_tiers) || (props.model || store.catalog.default_model || 'Choose model').split('/').pop())
 const commandSuggestions = computed(() => /^\/[^\s]*$/.test(props.modelValue)
   ? props.commands.filter(command => command.name.startsWith(props.modelValue.slice(1))).slice(0, 8) : [])
 function chooseCommand (name) { emit('update:modelValue', `/${name} `); input.value?.focus() }

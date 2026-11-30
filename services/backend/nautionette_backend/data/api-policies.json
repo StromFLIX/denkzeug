@@ -371,6 +371,11 @@
     "authentication": "account",
     "resource": null
   },
+  "GET /api/model-tiers": {
+    "scope": "integrations:read",
+    "authentication": "account",
+    "resource": null
+  },
   "GET /api/openapi.json": {
     "scope": null,
     "authentication": "session",
@@ -872,6 +877,11 @@
     "resource": null
   },
   "POST /api/model-integrations/{instance}/test": {
+    "scope": "integrations:manage",
+    "authentication": "account",
+    "resource": null
+  },
+  "POST /api/model-tiers/refresh": {
     "scope": "integrations:manage",
     "authentication": "account",
     "resource": null

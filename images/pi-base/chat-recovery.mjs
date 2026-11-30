@@ -6,10 +6,13 @@ import brand from "./brand.json" with { type: "json" };
 
 export const RECOVERY_DELAYS_MS = Object.freeze([2000, 5000]);
 
-export function recoveryReason(error) {
+export function recoveryReason(error, { allowModelFallback = false } = {}) {
   const text = String(error || "");
-  // Permanent failures outrank transient-looking words/statuses in their details.
-  if (/\b(?:400|401|402|403|404|405|413|422|501)\b|auth(?:entication|orization)?|unauthori[sz]ed|forbidden|permission|access.denied|api.key|credentials?|billing|credits?|quota|payment|spend.limit|budget|context.{0,30}(?:length|window|limit|overflow)|too.many.tokens|prompt.{0,20}too.long|invalid.(?:request|argument|parameter|model)|unsupported|not.found|content.filter|safety|policy|cancelled|canceled|aborted/i.test(text)) return null;
+  // Permanent account/policy/request failures outrank transient-looking words/statuses in their details.
+  if (/\b(?:400|401|402|403|405|413|422|501)\b|auth(?:entication|orization)?|unauthori[sz]ed|forbidden|permission|access.denied|api.key|credentials?|billing|credits?|quota|payment|spend.limit|budget|context.{0,30}(?:length|window|limit|overflow)|too.many.tokens|prompt.{0,20}too.long|invalid.(?:request|argument|parameter)|unsupported|content.filter|safety|policy|cancelled|canceled|aborted/i.test(text)) return null;
+  if (/\b404\b|invalid.model|not.found/i.test(text)) {
+    return allowModelFallback ? "model unavailable" : null;
+  }
   if (/\b429\b|rate.limit|too.many.requests/i.test(text)) return "model rate limit";
   if (/\b(?:500|502|503|504|52[0-9])\b|overload|temporar(?:y|ily)|server.error|internal.error|service.unavailable/i.test(text)) return "temporary model service failure";
   if (/ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR_|fetch failed|network.error|connection.{0,30}(?:closed|reset|lost|failed|terminated)|stream.{0,30}(?:closed|disconnected|interrupted|terminated)|socket.hang.up|timed?.out|timeout|unexpected.(?:end|eof)|^terminated$/i.test(text)) return "interrupted model connection";
@@ -17,30 +20,46 @@ export function recoveryReason(error) {
   return null;
 }
 
-function continuationPrompt(reason) {
+function continuationPrompt(reason, fallbackModel = null) {
   // Never interpolate the provider's raw error: it is untrusted diagnostic data
   // and can contain secrets or instructions. The reason is a local fixed label.
-  return `${brand.name} automatic recovery notice (not a new user request): ${reason}.
+  const switchNote = fallbackModel
+    ? `\nThe runtime switched within the same provider tier to fallback model ${fallbackModel} because the previous model failed (${reason}).`
+    : "";
+  return `${brand.name} automatic recovery notice (not a new user request): ${reason}.${switchNote}
 The previous model request failed. This is the SAME live session and workspace; completed tool calls and their results are still in context.
 Review the user's latest instructions, work already completed, and tool results. Then continue only the unfinished work from the point of failure; do not restart the task or repeat completed actions.
 Preserve existing edits and commits. Before retrying any failed or uncertain external action, inspect its current state with a read-only check. If you cannot establish whether it already succeeded, stop and report that concrete blocker instead of risking a duplicate action.
 Do not change permissions, credentials, model, configuration, or the scope of the user's request to get past an error. Follow all existing instructions and stop requests. Briefly report the recovery and continue; if the task is already complete, give the final answer.`;
 }
 
-export function createChatRecovery({ control, emit, finish, schedule = setTimeout, cancel = clearTimeout }) {
+export function createChatRecovery({
+  control,
+  emit,
+  finish,
+  schedule = setTimeout,
+  cancel = clearTimeout,
+  fallbackModels = [],
+  switchModel = null,
+}) {
   let modelError = "";
   let compactionError = "";
   let compactionStopped = false;
   let fatalError = "";
   let promptId = null;
+  let switchId = null;
+  let pendingFallback = null;
+  let pendingReason = "";
   let lastStopReason = null;
   let continuationPending = false;
   let cancelled = false;
   let settled = false;
   let attempts = 0;
+  let fallbackIndex = 0;
   let timer = null;
   let closed = false;
   const tools = new Set();
+  const maxAttempts = Math.max(RECOVERY_DELAYS_MS.length, fallbackModels.length);
 
   function observe(event) {
     if (event.type === "agent_start") lastStopReason = null;
@@ -52,6 +71,26 @@ export function createChatRecovery({ control, emit, finish, schedule = setTimeou
         timer = null;
         control.cancelRecovery();
       }
+    }
+    if (event.type === "response" && switchId && event.id === switchId) {
+      switchId = null;
+      const target = pendingFallback;
+      const reason = pendingReason;
+      pendingFallback = null;
+      pendingReason = "";
+      if (!event.success) {
+        fatalError = event.error || `Could not switch to fallback model ${target}.`;
+        finish();
+        return;
+      }
+      promptId = `nautionette-recovery-${randomUUID()}`;
+      if (cancelled || fatalError || !control.continueRecovery(promptId, continuationPrompt(reason, target))) {
+        settled = true;
+        finish();
+        return;
+      }
+      emit({ type: "status", state: "recovering", message: `Switched to ${target}; continuing in the same session` });
+      return;
     }
     if (event.type === "response" && promptId && event.id === promptId) {
       promptId = null;
@@ -117,17 +156,43 @@ export function createChatRecovery({ control, emit, finish, schedule = setTimeou
     if (!modelError && !compactionError && !cancelled && lastStopReason !== "stop") {
       fatalError ||= "The model stopped before completing its response. Partial work was retained.";
     }
-    const reason = !fatalError && !compactionError && !cancelled && recoveryReason(modelError);
-    if (reason && attempts < RECOVERY_DELAYS_MS.length && control.beginRecovery()) {
-      const delay = RECOVERY_DELAYS_MS[attempts++];
+    const hasFallback = fallbackIndex < fallbackModels.length && typeof switchModel === "function";
+    const reason = !fatalError && !compactionError && !cancelled && recoveryReason(modelError, { allowModelFallback: hasFallback });
+    if (reason && attempts < maxAttempts && control.beginRecovery()) {
+      const delay = RECOVERY_DELAYS_MS[Math.min(attempts, RECOVERY_DELAYS_MS.length - 1)];
+      attempts++;
+      const nextFallback = hasFallback ? fallbackModels[fallbackIndex++] : null;
       continuationPending = true;
-      emit({ type: "recovery", attempt: attempts, max_attempts: RECOVERY_DELAYS_MS.length,
-        reason, message: `Automatic recovery ${attempts}/${RECOVERY_DELAYS_MS.length}: ${reason}` });
-      emit({ type: "status", state: "recovering",
-        message: `Recovering automatically in ${delay / 1000}s (${attempts}/${RECOVERY_DELAYS_MS.length}); keeping completed work` });
+      emit({
+        type: "recovery",
+        attempt: attempts,
+        max_attempts: maxAttempts,
+        reason,
+        ...(nextFallback ? { fallback_model: nextFallback } : {}),
+        message: nextFallback
+          ? `Automatic fallback ${attempts}/${maxAttempts} to ${nextFallback}: ${reason}`
+          : `Automatic recovery ${attempts}/${maxAttempts}: ${reason}`,
+      });
+      emit({
+        type: "status",
+        state: "recovering",
+        message: nextFallback
+          ? `Switching to ${nextFallback} in ${delay / 1000}s (${attempts}/${maxAttempts}); keeping completed work`
+          : `Recovering automatically in ${delay / 1000}s (${attempts}/${maxAttempts}); keeping completed work`,
+      });
       timer = schedule(() => {
         timer = null;
         if (closed) return;
+        if (nextFallback) {
+          switchId = `nautionette-fallback-${randomUUID()}`;
+          pendingFallback = nextFallback;
+          pendingReason = reason;
+          if (cancelled || fatalError || !switchModel(switchId, nextFallback)) {
+            settled = true;
+            finish();
+          }
+          return;
+        }
         promptId = `nautionette-recovery-${randomUUID()}`;
         if (cancelled || fatalError || !control.continueRecovery(promptId, continuationPrompt(reason))) {
           settled = true;

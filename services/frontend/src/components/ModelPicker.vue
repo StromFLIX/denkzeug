@@ -12,6 +12,25 @@
     </div>
 
     <div class="picker__scroll scroll-y">
+      <template v-if="filteredTiers.length">
+        <div class="picker__label section-label">
+          <span class="material-icons" style="font-size: 0.8125rem">scatter_plot</span>
+          Smartness tiers (auto-fallback)
+        </div>
+        <button
+          v-for="tier in filteredTiers" :key="tier.id" class="picker__row"
+          :class="{ 'picker__row--on': tier.id === modelValue }"
+          :title="`Primary: ${tier.primary_name}${tier.fallback_models?.length ? ` · ${tier.fallback_models.length} fallback(s)` : ''}`"
+          @click="choose(tier.id)"
+        >
+          <span class="material-icons picker__tick">
+            {{ tier.id === modelValue ? 'radio_button_checked' : 'radio_button_unchecked' }}
+          </span>
+          <span class="grow truncate">{{ tier.name }}</span>
+          <span class="picker__meta">{{ tier.count }} model{{ tier.count === 1 ? '' : 's' }}</span>
+        </button>
+      </template>
+
       <template v-if="!query && quick.length">
         <div class="picker__label section-label">Quick select</div>
         <button
@@ -81,6 +100,14 @@ const opened = ref(new Set())
 const recent = ref(JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'))
 
 const models = computed(() => store.catalog.models || [])
+const modelTiers = computed(() => store.catalog.model_tiers || [])
+
+const filteredTiers = computed(() => {
+  const needle = query.value.trim().toLowerCase()
+  if (!needle) return modelTiers.value
+  return modelTiers.value.filter((tier) =>
+    `${tier.id} ${tier.name} ${tier.tier} ${tier.gateway} ${tier.primary_model}`.toLowerCase().includes(needle))
+})
 
 const filtered = computed(() => {
   const needle = query.value.trim().toLowerCase()
@@ -172,6 +199,7 @@ function choose (id) {
 }
 
 function chooseFirst () {
+  if (filteredTiers.value.length) { choose(filteredTiers.value[0].id); return }
   const first = groups.value[0]?.providers[0]?.models[0]
   if (first) choose(first.id)
 }

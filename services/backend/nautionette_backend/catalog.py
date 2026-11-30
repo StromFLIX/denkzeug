@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import HTTPException
 from nautionette.artcraft import TOOL_NAMES as CRAFT_TOOL_NAMES
 
-from . import agent_profiles
+from . import agent_profiles, model_tiers
 from .background import spawn
 from .chat_outputs import RESERVED_TOOL_NAMES
 from .clients import broker, gateway
@@ -240,10 +240,12 @@ async def _discover(generation: int, *, strict: bool) -> dict[str, Any]:
         if isinstance(result, BaseException):
             raise result
     agent_sets, models, (tools, servers) = results
+    tiers = await model_tiers.tier_options(catalog_models=models)
     return {
         "agent_sets": agent_sets or [{"name": settings.default_agent_set, "ready": True}],
         "default_agent_set": runtime("default_agent_set"),
         "models": models,
+        "model_tiers": tiers,
         "default_model": runtime("default_model"),
         "gateways": sorted({model["gateway"] for model in models}),
         "tools": tools,
@@ -308,6 +310,12 @@ async def model_info(model: str | None) -> dict[str, Any]:
             await ensure_defaults()
         config = await attempt(gateway.config(), dict(EMPTY_CONFIG))
         available = cache_models(await model_catalog(config))
+    if model_tiers.is_tier_selection(model):
+        try:
+            resolved = await model_tiers.resolve_selection(str(model), catalog_models=available)
+            return resolved["model_info"]
+        except HTTPException:
+            return {}
     return next((item for item in available if item["id"] == model), {})
 
 

@@ -247,6 +247,7 @@ async function main() {
       NAUTIONETTE_MODEL_API: job.model_api || "",
       NAUTIONETTE_MODEL_LIMITS: JSON.stringify(job.model_limits || {}),
       NAUTIONETTE_MODEL_REASONING: JSON.stringify(job.model_reasoning || {}),
+      NAUTIONETTE_MODEL_FALLBACKS: JSON.stringify(job.model_fallbacks || []),
       NAUTIONETTE_REASONING_EFFORT: job.reasoning_effort ?? "",
       NAUTIONETTE_MODE: mode,
       NAUTIONETTE_PI_STARTUP_TIMING: telemetry.enabled ? "1" : "0",
@@ -269,8 +270,24 @@ async function main() {
     onConsumed: (id, timestamp) => continuity?.consumed(id || job.turn_id, timestamp),
     onRejected: (id) => continuity?.release(id),
   }) : null;
+  const fallbackModels = Array.isArray(job.model_fallbacks)
+    ? job.model_fallbacks.map((item) => item?.id).filter((id) => typeof id === "string" && id)
+    : [];
+  let activeModel = model;
   const controlServer = control ? listenForChatControl(control) : null;
-  const recovery = createChatRecovery({ control, emit, finish: () => child.kill() });
+  const recovery = createChatRecovery({
+    control,
+    emit,
+    finish: () => child.kill(),
+    fallbackModels,
+    switchModel: fallbackModels.length
+      ? (id, nextModel) => {
+          activeModel = nextModel;
+          send({ id, type: "set_model", provider: "nautionette", modelId: nextModel });
+          return true;
+        }
+      : null,
+  });
   child.stdin?.on("error", (error) => log("pi input closed:", error.message));
 
   let finalText = "";
@@ -370,7 +387,7 @@ async function main() {
         // One-shot JSON agents have no commands RPC.
         telemetry.end(piSpan);
         telemetry.end(modelSpan, true);
-        modelSpan = telemetry.start("gen_ai.chat", { "gen_ai.request.model": model, "gen_ai.operation.name": "chat" });
+        modelSpan = telemetry.start("gen_ai.chat", { "gen_ai.request.model": activeModel, "gen_ai.operation.name": "chat" });
         // This precedes the provider stream (and its first byte). Waiting for a
         // thinking/text block would charge prefill and hidden reasoning to Other.
         emit({ type: "phase", phase: "model" });
@@ -423,7 +440,7 @@ async function main() {
             "gen_ai.usage.output_tokens": message.usage?.output || 0,
           });
           modelSpan = null;
-          context = contextUsage(message, model);
+          context = contextUsage(message, message.model || activeModel);
           usage = context ? message.usage : null;
           // Context remains the latest response; accounting needs every response
           // separately, including tool-loop turns and partially failed requests.
