@@ -4,10 +4,14 @@
     <button type="button" class="btn btn--sm btn--outline" :disabled="loading || !!busy" @click="load">Refresh usage</button>
   </div>
   <p class="settings__intro">Output files, editable sources and safe previews live in private S3-compatible storage. SQLite keeps the chat ownership and revision manifests, not new file bytes.</p>
+  <ManagementViews :model-value="view" label="Storage views" :views="views" @update:model-value="selectView" />
+  <p v-if="status?.policy.retention_days" class="caption storage-warning">Automatic permanent cleanup is enabled: revisions older than {{ status.policy.retention_days }} days are removed{{ status.policy.retention_keep_latest ? ', keeping current revisions' : ', including current revisions' }}. <button class="btn btn--sm" @click="selectView('limits')">Review retention</button></p>
+  <p v-if="status?.health.error || status?.maintenance.errors?.length || cleanupErrors.length" class="caption storage-warning" role="status">Storage needs attention. <button class="btn btn--sm" @click="selectView('maintenance')">Open maintenance</button></p>
   <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }} <button type="button" class="btn btn--sm" @click="load">Retry loading</button></p>
   <p v-if="notice" class="caption storage-notice" role="status">{{ notice }}</p>
   <p v-if="loading && !status" class="caption dim" role="status">Loading storage usage…</p>
   <template v-if="status">
+    <div v-show="view === 'overview'">
     <section class="storage-box" aria-label="Output storage usage">
       <h3>{{ status.provider }}</h3>
       <p class="caption"><strong>{{ status.health.status === 'ok' ? 'Connected' : 'Unavailable' }}</strong> · {{ status.bucket }}</p>
@@ -41,7 +45,8 @@
       </section>
     </div>
 
-    <form class="storage-box" @submit.prevent="save">
+    </div>
+    <form v-show="view === 'limits'" class="storage-box" @submit.prevent="save">
       <h3 id="storage-limits">Storage limits</h3>
       <p class="caption dim">Enforced on prepare and commit, including simultaneous uploads. Limits can be lowered below current usage; further publications are blocked until space is freed. These settings do not delete files.</p>
       <div class="storage-fields">
@@ -52,18 +57,20 @@
       <p class="caption dim">Protocol safety ceilings: 1 GiB per file, 2 GiB per publication, 8 files per snapshot, 50 outputs per chat and 64 revision numbers per output. Deleted revision numbers are never reused.</p>
       <h3 id="storage-retention">Automatic retention</h3>
       <label class="storage-check caption"><input v-model="retentionEnabled" type="checkbox" :disabled="!!busy" /> Enable automatic permanent cleanup</label>
-      <div class="storage-retention" v-if="retentionEnabled">
+      <div class="storage-retention" v-show="retentionEnabled">
         <label class="caption" for="storage-retention-days">Remove revisions older than (days)
-          <input id="storage-retention-days" v-model.number="retentionDays" class="field" type="number" min="1" max="36500" step="1" required :disabled="!!busy" />
+          <input id="storage-retention-days" v-model.number="retentionDays" class="field" type="number" min="1" max="36500" step="1" :required="retentionEnabled" :disabled="!!busy || !retentionEnabled" />
         </label>
         <label class="storage-check caption"><input v-model="keepLatest" type="checkbox" :disabled="!!busy" /> Keep each output's current revision</label>
         <p class="caption storage-warning">Once saved, matching revisions will be permanently removed by background maintenance. Age is measured from each revision's publication, not when you last viewed it. Back up anything you need first.</p>
       </div>
-      <p v-else class="caption dim">Off by default. No age-based cleanup is running.</p>
+      <p v-if="!retentionEnabled" class="caption dim">Saving with cleanup disabled stops future age-based deletion; it does not restore removed files. Enable it only if you want matching revisions permanently deleted.</p>
+      <p v-if="dirty" class="caption dim" role="status">Unsaved storage settings.</p>
       <button type="submit" class="btn btn--primary" :disabled="!!busy">{{ busy === 'save' ? 'Saving…' : 'Save storage settings' }}</button>
     </form>
 
-    <section class="storage-box" aria-label="Migration and maintenance">
+    <section v-show="view === 'maintenance'" id="storage-maintenance" class="storage-box" aria-label="Migration and maintenance">
+      <p v-if="status.health.error" class="caption field-hint--bad" role="alert">{{ message(status.health.error) }}</p>
       <h3>Migration &amp; maintenance</h3>
       <p class="caption">Legacy files still in SQLite: <strong>{{ status.usage.legacy_file_count }}</strong>. Each original and preview is copied and read back with checksum verification before its database bytes are released. Failed migrations retain the original data and retry.</p>
       <p class="caption">SQLite and WAL: {{ bytes(status.database.bytes) }} · Reusable pages: {{ bytes(status.database.reclaimable_bytes) }}.</p>
@@ -76,6 +83,7 @@
     </section>
   </template>
 
+  <div v-show="view === 'outputs'">
   <h3 id="storage-outputs" class="storage-subtitle">Stored outputs</h3>
   <p class="caption dim">Every stored revision, including historical snapshots. Sort largest first to find big files. Deleting a whole output removes all its revisions; deleting its current revision falls back to the newest retained snapshot.</p>
   <form class="storage-filters" @submit.prevent="offset = 0; loadInventory()">
@@ -105,7 +113,8 @@
     <button type="button" class="btn btn--sm" :disabled="!offset || inventoryLoading" @click="offset = Math.max(0, offset - 50); loadInventory()">Previous page</button>
     <button type="button" class="btn btn--sm" :disabled="offset + rows.length >= total || inventoryLoading" @click="offset += 50; loadInventory()">Next page</button>
   </div>
-  <section class="storage-box" aria-label="Age-based cleanup">
+  </div>
+  <section v-show="view === 'maintenance'" class="storage-box" aria-label="Age-based cleanup">
     <h3>Remove old outputs</h3>
     <p class="caption dim">Manual cleanup always previews the exact affected revisions and bytes before deletion. It does not change automatic retention.</p>
     <form class="storage-filters" @submit.prevent="preview({ older_than_days: ageDays, keep_latest: ageKeepLatest })">
@@ -131,10 +140,25 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import ManagementViews from './ManagementViews.vue'
+import { guardManagementDrafts } from './management-drafts'
 import { api } from '../../api'
 import { onLiveEvent } from '../../store'
 
+const route = useRoute()
+const router = useRouter()
+const views = [{ id: 'overview', label: 'Overview' }, { id: 'limits', label: 'Limits & retention' }, { id: 'outputs', label: 'Stored outputs' }, { id: 'maintenance', label: 'Maintenance' }]
+const view = ref('overview')
+function selectView (id) {
+  view.value = id
+  router.replace({ hash: { overview: '#storage-overview', limits: '#storage-limits', outputs: '#storage-outputs', maintenance: '#storage-maintenance' }[id] })
+}
+function revealSetting (id) {
+  view.value = id.startsWith('storage-retention') || id === 'storage-limits' || quotaFields.some(field => id === `storage-${field.key}`) ? 'limits' : id === 'storage-maintenance' || id.startsWith('storage-cleanup') ? 'maintenance' : id === 'storage-outputs' || id === 'storage-search' || id === 'storage-sort' ? 'outputs' : 'overview'
+}
+defineExpose({ revealSetting })
 const MiB = 1024 * 1024, GiB = 1024 * MiB
 const quotaFields = [
   { key: 'global_limit_bytes', label: 'Instance output quota', unit: 'GiB', scale: GiB, min: 0.001, step: 'any' },
@@ -143,12 +167,20 @@ const quotaFields = [
   { key: 'max_publication_bytes', label: 'Maximum publication size', unit: 'MiB', scale: MiB, min: 0.001, max: 2048, step: 'any' },
   { key: 'minimum_free_bytes', label: 'Minimum free filesystem reserve', unit: 'MiB', scale: MiB, min: 0, step: 'any' }
 ]
+watch(() => route.hash, hash => {
+  if (!hash) return
+  try { revealSetting(decodeURIComponent(hash.slice(1))) } catch { /* Ignore malformed URL anchors. */ }
+}, { immediate: true, flush: 'sync' })
 const status = ref(null), loading = ref(true), busy = ref(''), error = ref(''), notice = ref('')
 const draft = ref({}), retentionEnabled = ref(false), retentionDays = ref(30), keepLatest = ref(true)
+const baseline = ref('')
+const draftSnapshot = () => JSON.stringify({ draft: draft.value, enabled: retentionEnabled.value, days: retentionDays.value, keepLatest: keepLatest.value })
+const dirty = computed(() => baseline.value && baseline.value !== draftSnapshot())
+guardManagementDrafts(dirty)
 const rows = ref([]), total = ref(0), offset = ref(0), sort = ref('largest'), search = ref(''), selected = ref([])
 const inventoryLoading = ref(false), inventoryError = ref(''), ageDays = ref(30), ageKeepLatest = ref(true)
 const plan = ref(null), showPlan = ref(false), deleteError = ref(''), cleanupErrors = ref([])
-let disposed = false, controller, generation = 0, timer, unsubscribe
+let disposed = false, controller, generation = 0, statusGeneration = 0, timer, unsubscribe
 const revisionKey = item => `${item.output_id}:${item.revision}`
 const revisionSelection = value => { const [output_id, revision] = value.split(':'); return { output_id, revision: Number(revision) } }
 const allSelected = computed(() => rows.value.length > 0 && rows.value.every(row => selected.value.includes(revisionKey(row))))
@@ -160,13 +192,16 @@ function syncDraft () {
   retentionEnabled.value = status.value.policy.retention_days > 0
   retentionDays.value = status.value.policy.retention_days || 30
   keepLatest.value = status.value.policy.retention_keep_latest
+  baseline.value = draftSnapshot()
 }
 async function loadStatus () {
-  try { const data = await api.outputStorage(); if (!disposed) { const initial = !status.value; status.value = data; if (initial) syncDraft(); error.value = '' } }
-  catch (failure) { if (!disposed) error.value = failure.message }
+  const current = ++statusGeneration
+  try { const data = await api.outputStorage(); if (!disposed && current === statusGeneration) { const initial = !status.value; status.value = data; if (initial) syncDraft(); error.value = '' } }
+  catch (failure) { if (!disposed && current === statusGeneration) error.value = failure.message }
 }
 async function loadInventory () {
   controller?.abort(); controller = new AbortController(); const current = ++generation
+  inventoryError.value = ''
   inventoryLoading.value = true
   try {
     const data = await api.storedOutputs({ offset: offset.value, limit: 50, sort: sort.value, query: search.value }, controller.signal)
@@ -180,9 +215,13 @@ async function save () {
   busy.value = 'save'; error.value = ''; notice.value = ''
   try {
     const changes = Object.fromEntries(quotaFields.map(field => [field.key, Math.round(draft.value[field.key] * field.scale)]))
-    await api.saveOutputStorage({ ...changes, retention_days: retentionEnabled.value ? retentionDays.value : 0, retention_keep_latest: keepLatest.value })
+    const result = await api.saveOutputStorage({ ...changes, retention_days: retentionEnabled.value ? retentionDays.value : 0, retention_keep_latest: keepLatest.value })
+    if (disposed) return
+    statusGeneration++ // Invalidate any pre-save usage response carrying the old policy.
+    status.value = { ...status.value, policy: result.policy }
+    syncDraft()
     notice.value = 'Storage settings saved. Quotas apply to new publications immediately.'
-    await loadStatus(); syncDraft()
+    await loadStatus()
   } catch (failure) { error.value = failure.message }
   finally { busy.value = '' }
 }
@@ -198,14 +237,14 @@ async function remove () {
     const result = await api.deleteStoredOutputs(plan.value.plan_id)
     cleanupErrors.value = result.collection.errors
     showPlan.value = false; selected.value = []; offset.value = 0
-    notice.value = `Removed ${result.deleted_revisions} revisions. ${bytes(result.collection.reclaimed_bytes)} reclaimed now.${result.collection.errors.length ? ' Object deletion is pending and will retry; check maintenance errors below.' : ''}`
+    notice.value = `Removed ${result.deleted_revisions} revisions. ${bytes(result.collection.reclaimed_bytes)} reclaimed now.${result.collection.errors.length ? ' Object deletion is pending and will retry; open Maintenance for errors.' : ''}`
     await load()
   } catch (failure) { deleteError.value = failure.message }
   finally { busy.value = '' }
 }
 async function maintain () {
   busy.value = 'maintenance'; error.value = ''; notice.value = ''
-  try { const result = await api.maintainOutputStorage(); cleanupErrors.value = []; notice.value = `Maintenance finished: ${result.migrated_files} files migrated; ${result.deleted_revisions} revisions removed by enabled retention.${result.errors.length ? ' Some operations need attention; see the errors below.' : ''}`; await load() }
+  try { const result = await api.maintainOutputStorage(); cleanupErrors.value = []; notice.value = `Maintenance finished: ${result.migrated_files} files migrated; ${result.deleted_revisions} revisions removed by enabled retention.${result.errors.length ? ' Some operations need attention; open Maintenance for errors.' : ''}`; await load() }
   catch (failure) { error.value = failure.message }
   finally { busy.value = '' }
 }
@@ -259,5 +298,8 @@ onUnmounted(() => { disposed = true; controller?.abort(); clearTimeout(timer); u
 .storage-confirm { max-width: 540px; width: 100%; padding: 24px; background: var(--surface-panel); color: var(--text); border-radius: var(--radius-md); overflow-wrap: anywhere; }
 .storage-confirm p, .storage-confirm li { line-height: 1.7; }
 .storage-confirm .storage-actions { justify-content: flex-end; margin-top: 20px; }
-@media (max-width: 640px) { .storage-box { padding: 14px; } .storage-output { flex-wrap: wrap; } .storage-output > .grow { flex-basis: calc(100% - 40px); } .storage-output__size { width: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 10px; } .storage-confirm { padding: 18px; } }
+@media (max-width: 640px) {
+  .storage-filters { flex-direction: column; align-items: stretch; }
+  .storage-filters .grow { flex: none; min-width: 0; }
+  .storage-box { padding: 14px; } .storage-output { flex-wrap: wrap; } .storage-output > .grow { flex-basis: calc(100% - 40px); } .storage-output__size { width: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 10px; } .storage-confirm { padding: 18px; } }
 </style>

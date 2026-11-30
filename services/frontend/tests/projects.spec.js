@@ -127,6 +127,7 @@ for (const width of [1440, 320]) {
     await page.setViewportSize({ width, height: 1000 })
     await page.goto('/settings/projects')
     await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible({ timeout: 20000 })
+    await page.getByRole('navigation', { name: 'Project views' }).getByRole('button', { name: 'GitHub connections & mentions' }).click()
     const team = page.locator('.project-connection').filter({ hasText: 'Installation 10' })
     const personal = page.locator('.project-connection').filter({ hasText: 'Installation 20' })
     const ids = team.getByRole('textbox', { name: 'Authorized GitHub user IDs for team-app' })
@@ -185,6 +186,7 @@ for (const instanceUrl of ['', 'https://instance.example.com']) {
       if (url) { globalThis.denkzeugDesktop = {}; localStorage.setItem('nautionette.server', url) }
     }, instanceUrl)
     await page.goto('/settings/projects')
+    await page.getByRole('navigation', { name: 'Project views' }).getByRole('button', { name: 'GitHub connections & mentions' }).click()
     await expect(page.getByRole('button', { name: 'Connect GitHub' })).toBeEnabled()
     await expect(page.getByLabel('Public instance URL')).toHaveValue(instanceUrl || new URL(page.url()).origin)
   })
@@ -198,12 +200,15 @@ for (const width of [1440, 320]) {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 1000 })
     await page.goto('/settings/projects')
     await expect(page.locator('input[type="file"]')).toHaveCount(0)
+    await page.getByRole('navigation', { name: 'Project views' }).getByRole('button', { name: 'GitHub connections & mentions' }).click()
     await page.getByLabel('Public instance URL').fill('https://nautionette.example.com')
     await page.getByLabel('App owner').selectOption('organization')
     await page.getByLabel('Organization', { exact: true }).fill('team')
     await page.screenshot({ path: `/tmp/nautionette-github-connect-${width}.png`, fullPage: true })
     await page.getByRole('button', { name: 'Connect GitHub' }).click()
+    await page.getByRole('navigation', { name: 'Project views' }).getByRole('button', { name: 'GitHub connections & mentions' }).click()
     await expect(page.getByText('Connected', { exact: true })).toBeVisible()
+    await page.getByRole('navigation', { name: 'Project views' }).getByRole('button', { name: 'Repositories', exact: true }).click()
     expect(state.saved).toEqual({ public_url: 'https://nautionette.example.com', organization: 'team', new_app: false })
     await page.getByRole('button', { name: 'download Add', exact: true }).click()
     await expect(page.getByText('Downloading', { exact: true })).toBeVisible()
@@ -349,7 +354,7 @@ test('unavailable selected projects can be removed without being silently replac
 test('registered Apps can resume installation without uploading credentials', async ({ page, context }) => {
   const state = await mockProjects(context)
   state.app = { configured: false, registered: true, public_url: 'https://nautionette.example.com' }
-  await page.goto('/settings/projects?github=pending')
+  await page.goto('/settings/projects?github=pending#github-app')
   await expect(page.getByText('Waiting for organization approval.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Complete installation' })).toBeEnabled()
   await expect(page.getByLabel('Public instance URL')).toHaveValue(state.app.public_url)
@@ -364,8 +369,10 @@ for (const width of [1440, 320]) {
     state.app = { configured: true, registered: false, connections: [teamConnection, personalConnection] }
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/settings/projects')
+    await page.getByRole('navigation', { name: 'Project views' }).getByRole('button', { name: 'GitHub connections & mentions' }).click()
     await expect(page.getByText('Connected', { exact: true })).toHaveCount(2)
     await expect(page.getByRole('button', { name: 'Add GitHub connection' })).toBeEnabled()
+    await page.getByRole('navigation', { name: 'Project views' }).getByRole('button', { name: 'Repositories', exact: true }).click()
     const selector = page.getByLabel('GitHub connection', { exact: true })
     await expect(selector).toHaveValue(teamConnection.id)
     await expect(page.locator('#available-repositories')).toContainText(repository.full_name)
@@ -436,7 +443,7 @@ test('repository access reopens only the chosen connection', async ({ page, cont
     state.saved = route.request().postDataJSON()
     await route.fulfill({ status: 409, json: { detail: 'Test stops before navigating to GitHub' } })
   })
-  await page.goto('/settings/projects')
+  await page.goto('/settings/projects#github-app')
   await page.getByRole('button', { name: 'Repository access for personal', exact: true }).click()
   await expect.poll(() => state.saved).toEqual({ public_url: personalConnection.public_url, connection_id: personalConnection.id })
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(2)
@@ -449,7 +456,7 @@ test('pending registration can be resumed or bypassed to add another account', a
     state.saved = route.request().postDataJSON()
     await route.fulfill({ status: 409, json: { detail: 'Test stops before navigating to GitHub' } })
   })
-  await page.goto('/settings/projects')
+  await page.goto('/settings/projects#github-app')
   await expect(page.getByRole('button', { name: 'Complete installation' })).toBeEnabled()
   await page.getByRole('button', { name: 'Connect another account' }).click()
   await expect(page.getByLabel('App owner')).toBeVisible()
@@ -467,7 +474,9 @@ test('suspended connections do not prevent browsing healthy accounts', async ({ 
   const state = await mockProjects(context)
   state.app = { configured: true, connections: [{ ...teamConnection, configured: false, installation_status: 'suspended' }, personalConnection] }
   await page.goto('/settings/projects')
+  await page.getByRole('navigation', { name: 'Project views' }).getByRole('button', { name: 'GitHub connections & mentions' }).click()
   await expect(page.getByText('Suspended', { exact: true })).toBeVisible()
+  await page.getByRole('navigation', { name: 'Project views' }).getByRole('button', { name: 'Repositories', exact: true }).click()
   await expect(page.getByLabel('GitHub connection', { exact: true })).toHaveValue(personalConnection.id)
   await expect(page.locator('#available-repositories')).toContainText(privateRepository.full_name)
   expect(state.repositoryRequests).toEqual([personalConnection.id])
@@ -476,9 +485,84 @@ test('suspended connections do not prevent browsing healthy accounts', async ({ 
 test('connection errors leave a retryable form', async ({ page, context }) => {
   await mockProjects(context)
   await context.route('**/api/projects/github-app/connect', (route) => route.fulfill({ status: 422, json: { detail: 'GitHub needs a public HTTPS instance URL' } }))
-  await page.goto('/settings/projects')
+  await page.goto('/settings/projects#github-app')
   await page.getByLabel('Public instance URL').fill('http://localhost:8080')
   await page.getByRole('button', { name: 'Connect GitHub' }).click()
   await expect(page.getByRole('alert')).toHaveText('GitHub needs a public HTTPS instance URL')
   await expect(page.getByRole('button', { name: 'Connect GitHub' })).toBeEnabled()
+})
+
+test('project discovery failures are local, retryable and not empty states', async ({ page, context }) => {
+  const state = await mockProjects(context)
+  state.app = { configured: true, connections: [teamConnection] }
+  let projectsFail = true, appFail = true, repositoriesFail = true
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await context.route('**/api/projects', async route => {
+    if (!projectsFail) return route.fallback()
+    await gate
+    return route.fulfill({ status: 503, json: { detail: 'Project index unavailable' } })
+  })
+  await context.route('**/api/projects/github-app', route => appFail ? route.fulfill({ status: 503, json: { detail: 'Connections unavailable' } }) : route.fallback())
+  await context.route('**/api/projects/repositories?**', route => repositoriesFail ? route.fulfill({ status: 503, json: { detail: 'GitHub inventory unavailable' } }) : route.fallback())
+  await page.goto('/settings/projects')
+  await expect(page.getByText('Loading projects...')).toBeVisible()
+  await expect(page.getByText('No projects added.', { exact: false })).toHaveCount(0)
+  // Connections are independent of the pending repository-index request.
+  await expect(page.getByRole('button', { name: 'Retry repository access' })).toBeVisible()
+  release()
+  await expect(page.getByRole('button', { name: 'Retry projects' })).toBeVisible()
+  projectsFail = false
+  await page.getByRole('button', { name: 'Retry projects' }).click()
+  await expect(page.getByText('No projects added.', { exact: false })).toBeVisible()
+  appFail = false
+  await page.getByRole('button', { name: 'Retry repository access' }).click()
+  await expect(page.locator('#available-repositories').getByRole('alert')).toContainText('GitHub inventory unavailable')
+  await expect(page.getByText('No matching repositories on this page.')).toHaveCount(0)
+  repositoriesFail = false
+  await page.getByRole('button', { name: 'Retry repositories', exact: true }).click()
+  await expect(page.locator('#available-repositories')).toContainText(repository.full_name)
+})
+
+test('mention and retention drafts survive subviews, refresh and cancelled category exit', async ({ page, context }) => {
+  const state = await mockProjects(context)
+  state.app = { configured: true, connections: [{ ...teamConnection, mention_user_ids: [42] }] }
+  await page.goto('/settings/projects#github-app')
+  const views = page.getByRole('navigation', { name: 'Project views' })
+  const ids = page.getByLabel('Authorized GitHub user IDs for team-app')
+  await ids.fill('42, 77')
+  await views.getByRole('button', { name: 'Repositories', exact: true }).click()
+  await expect(page.locator('#repositories')).toBeVisible()
+  await expect(ids).toBeHidden()
+  await views.getByRole('button', { name: 'GitHub connections & mentions' }).click()
+  await page.getByRole('button', { name: 'Refresh GitHub connections' }).click()
+  await expect(ids).toHaveValue('42, 77')
+  await page.evaluate(() => { location.hash = 'worktree-retention' })
+  await expect(page.getByLabel('Clean, pushed retention (days)')).toBeVisible()
+  await page.getByLabel('Clean, pushed retention (days)').fill('14')
+  await views.getByRole('button', { name: 'Repositories', exact: true }).click()
+  await page.evaluate(() => document.querySelector('a[href="/settings/storage"]').click())
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Discard unsaved changes?')
+  await dialog.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(page).toHaveURL(/\/settings\/projects/)
+  await views.getByRole('button', { name: 'Worktree retention', exact: true }).click()
+  await expect(page.getByLabel('Clean, pushed retention (days)')).toHaveValue('14')
+  await views.getByRole('button', { name: 'GitHub connections & mentions' }).click()
+  await expect(ids).toHaveValue('42, 77')
+  await page.evaluate(() => document.querySelector('a[href="/settings/storage"]').click())
+  await dialog.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(page).toHaveURL(/\/settings\/storage/)
+})
+
+test('worktree retention failure stops loading and offers a local retry', async ({ page, context }) => {
+  await mockProjects(context)
+  let failed = true
+  await context.route('**/api/settings/worktrees', route => failed ? route.fulfill({ status: 503, json: { detail: 'Retention unavailable' } }) : route.fallback())
+  await page.goto('/settings/projects#worktree-retention')
+  await expect(page.locator('#worktree-retention').getByRole('alert')).toContainText('Retention unavailable')
+  await expect(page.getByText('Loading worktree retention…')).toHaveCount(0)
+  failed = false
+  await page.getByRole('button', { name: 'Retry retention' }).click()
+  await expect(page.getByLabel('Clean, pushed retention (days)')).toHaveValue('3')
 })

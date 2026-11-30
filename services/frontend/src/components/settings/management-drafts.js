@@ -1,0 +1,21 @@
+import { onMounted, onUnmounted } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { useQuasar } from 'quasar'
+
+// Subview changes keep mounted forms. Category changes must not silently lose
+// permission or permanent-retention drafts (including browser back navigation).
+export function guardManagementDrafts (dirty) {
+  const $q = useQuasar()
+  const leave = (to, from) => {
+    if (to.path === from.path || !dirty.value) return true
+    return new Promise(resolve => {
+      $q.dialog({ title: 'Discard unsaved changes?', message: 'Your permission or storage settings have not been saved. Stay here to save them, or discard this draft.', cancel: { label: 'Keep editing' }, ok: { label: 'Discard changes' } })
+        .onOk(() => resolve(true)).onCancel(() => resolve(false)).onDismiss(() => resolve(false))
+    })
+  }
+  onBeforeRouteLeave(leave)
+  onBeforeRouteUpdate(leave)
+  const beforeUnload = event => { if (dirty.value) { event.preventDefault(); event.returnValue = '' } }
+  onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+  onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
+}
