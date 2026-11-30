@@ -1,17 +1,30 @@
 <template>
   <h2 class="settings__title">MCP servers</h2>
   <p class="settings__intro">Connect external tools and services. Agents and chats choose which connected tools they can use.</p>
-  <div id="mcp-servers" class="setting">
+  <section id="mcp-servers" class="setting connection-pane" aria-label="MCP connections">
     <div class="row integration-head">
       <div class="setting__label grow">Servers</div>
-      <button class="btn btn--sm btn--outline" :disabled="loading" @click="refresh">
+      <button class="btn btn--sm btn--outline" :disabled="loading || Boolean(busy)" @click="refresh">
         {{ loading ? 'Checking…' : 'Refresh' }}
       </button>
-      <button class="btn btn--sm btn--primary" :disabled="!state.writable || adding" @click="openForm(null)">
+      <button class="btn btn--sm btn--primary" :disabled="!state.writable || adding || Boolean(busy)" @click="openForm(null)">
         Add server
       </button>
     </div>
     <p class="caption dim">Connected tools are available in every chat.</p>
+    <p v-if="loading" class="caption dim" role="status">Loading server connections…</p>
+    <div v-if="loadError" class="connection-error" role="alert">
+      <p>{{ loadError }}</p>
+      <p v-if="loadedAt" class="caption dim">Showing cached connections. Last check: {{ checkedAt(loadedAt) }}.</p>
+      <button class="btn btn--outline" :disabled="loading" @click="load">Retry loading connections</button>
+    </div>
+    <p v-if="loadedAt && !loadError" class="caption dim">Last connection check: {{ checkedAt(loadedAt) }}</p>
+    <p v-if="loadedAt && !state.writable" class="caption dim">Connections are managed by gateway configuration and cannot be changed here.</p>
+    <div v-if="capabilityError" class="connection-error" role="alert">
+      <p>Sign-in setup capabilities could not be checked: {{ capabilityError }}</p>
+      <button class="btn btn--outline" :disabled="loading" @click="loadCapabilities">Retry sign-in setup check</button>
+    </div>
+    <p v-if="store.mcpAuth.error" class="connection-error" role="alert">{{ store.mcpAuth.error }} Use Sign in again to retry.</p>
     <div v-if="store.mcpAuth.snoozedUntil" class="row integration-snooze" role="status">
       <p class="caption grow">Login reminders on this device are snoozed until {{ new Date(store.mcpAuth.snoozedUntil).toLocaleString() }}. Other devices are unaffected.</p>
       <button class="btn btn--sm btn--outline" @click="actions.resumeMcpLoginReminders()">Resume login reminders</button>
@@ -58,7 +71,8 @@
             :credential="editingCredential"
             :disabled="Boolean(busy)"
           />
-          <template v-else>
+          <details v-else :open="oauthOverrides" class="integration-details" @toggle="oauthOverrides = $event.target.open">
+            <summary>OAuth provider overrides</summary>
             <p class="caption dim">
               Provider settings are detected automatically. Only override these if the provider requires a
               custom client.
@@ -199,7 +213,7 @@
               <span class="caption">Registration access token (write-only, optional)</span>
               <input v-model="httpConfig.registration_access_token" type="password" class="field" aria-label="Registration access token" autocomplete="new-password" :disabled="Boolean(busy)" placeholder="Leave blank to keep a stored token" />
             </label>
-          </template>
+          </details>
         </template>
         <template v-else>
           <label class="integration-field"
@@ -315,28 +329,27 @@
       </p>
       <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }}</p>
       <div class="row integration-actions">
-        <button class="btn btn--sm" @click="cancel">Cancel</button
+        <button class="btn btn--sm" @click="requestCancel">Cancel</button
         ><button class="btn btn--sm btn--primary" :disabled="Boolean(busy) || !valid" @click="connect">
-          {{ busy ? 'Connecting…' : error ? 'Try again' : editing ? 'Save connection' : 'Connect' }}
+          {{ busy && busy === draft.name ? (editing ? 'Saving…' : 'Connecting…') : error ? 'Try again' : editing ? 'Save connection' : 'Connect' }}
         </button>
       </div>
     </div>
 
-    <p v-if="!state.servers.length && !savedLogins.length && !loading" class="caption dim">
+    <p v-if="loadedAt && !loadError && !state.servers.length && !savedLogins.length && !loading" class="caption dim">
       No MCP server is configured.
     </p>
     <div v-for="server in state.servers" :key="server.name" class="integration-card">
       <div class="row">
         <span class="material-icons integration-card__icon">hub</span
         ><strong class="grow">{{ server.name }}</strong
-        ><span class="chip" :class="server.tool_count ? 'chip--success' : 'chip--warning'"
-          >{{ server.tool_count }} tools</span
-        >
+        ><span class="chip" :class="connectionStatus(server).tone ? `chip--${connectionStatus(server).tone}` : ''">{{ connectionStatus(server).label }}</span>
+        <span class="caption dim">{{ server.tool_count }} tools</span>
       </div>
       <p v-if="server.url" class="caption dim mono truncate">{{ server.url }}</p>
       <p v-if="server.oauth" class="caption dim">
         {{
-          server.oauth.status === 'connected' || server.oauth.mode === 'cli'
+          server.oauth.status === 'connected'
             ? 'Signed in'
             : 'Sign-in required'
         }}
@@ -352,27 +365,23 @@
         </p>
         <p v-if="!server.managed" class="caption dim">Managed by gateway configuration</p>
       </details>
-      <p v-if="tests[server.name]" class="caption">{{ tests[server.name].message }}</p>
-      <div v-if="server.managed" class="row integration-actions">
+      <p class="caption dim">Last test: {{ checkedAt(tests[server.name]?.checkedAt) }}</p>
+      <p v-if="tests[server.name]" class="caption" :class="{ 'connection-error': !tests[server.name].ok }" :role="tests[server.name].ok ? 'status' : 'alert'">{{ tests[server.name].message }}</p>
+      <p v-if="rowErrors[server.name]" class="connection-error" role="alert">{{ rowErrors[server.name] }} Retry Remove below.</p>
+      <div class="row integration-actions">
         <button
           v-if="server.oauth"
-          class="btn btn--sm btn--primary"
+          class="btn btn--sm" :class="connectionStatus(server).label === 'Sign-in required' ? 'btn--primary' : 'btn--outline'"
           :disabled="Boolean(busy) || Boolean(store.mcpAuth.busyName)"
           @click="actions.openMcpLogin(server)"
         >
           Sign in again
         </button>
-        <button class="btn btn--sm" :disabled="Boolean(busy)" @click="openForm(server)">
-          Connection settings
-        </button>
-        <button class="btn btn--sm btn--outline" :disabled="Boolean(busy)" @click="test(server)">Test</button
-        ><span class="grow" /><button
-          class="btn btn--sm btn--danger"
-          :disabled="Boolean(busy)"
-          @click="remove(server)"
-        >
-          Remove
-        </button>
+        <button class="btn btn--sm btn--primary" :disabled="Boolean(busy)" @click="test(server)">{{ busy === server.name && operation === 'test' ? 'Testing…' : tests[server.name]?.ok === false ? 'Retry test' : 'Test' }}</button>
+        <div v-if="server.managed" class="connection-secondary">
+          <button class="btn btn--sm btn--outline" :disabled="Boolean(busy) || !state.writable" @click="openForm(server)">Connection settings</button>
+          <button class="btn btn--sm btn--danger" :disabled="Boolean(busy) || !state.writable" @click="remove(server)">{{ busy === server.name && operation === 'remove' ? 'Removing…' : 'Remove' }}</button>
+        </div>
       </div>
     </div>
     <div v-for="item in savedLogins" :key="item.name" class="integration-card">
@@ -386,6 +395,7 @@
       <p v-if="item.status === 'storage_unavailable'" class="caption">
         Restore the backend credential-key backup.
       </p>
+      <p v-if="rowErrors[item.name]" class="connection-error" role="alert">{{ rowErrors[item.name] }} Retry Remove below.</p>
       <div class="row integration-actions">
         <button
           v-if="item.status !== 'storage_unavailable'"
@@ -394,13 +404,13 @@
           @click="actions.openMcpLogin(item)"
         >
           Login</button
-        ><span class="grow" /><button class="btn btn--sm btn--danger" @click="remove(item)">
+        ><span class="grow" /><button class="btn btn--sm btn--danger" :disabled="Boolean(busy) || !state.writable" @click="remove(item)">
           Remove saved connection
         </button>
       </div>
     </div>
-  </div>
-  <div id="tool-catalog" class="setting">
+  </section>
+  <div id="tool-catalog" class="setting connection-pane">
     <div class="setting__label">Tool catalog</div>
     <input
       v-model="toolQuery"
@@ -409,7 +419,13 @@
       placeholder="Search tools…"
       aria-label="Search tool catalog"
     />
-    <p v-if="!toolGroups.length" class="caption dim">
+    <p v-if="catalogLoading" class="caption dim" role="status">Loading tool catalog…</p>
+    <div v-if="store.catalogError" class="connection-error" role="alert">
+      <p>{{ store.catalogError }}</p>
+      <p v-if="store.catalogLoaded" class="caption dim">Showing cached tools. Last check on this page: {{ checkedAt(catalogAt) }}.</p>
+      <button class="btn btn--outline" :disabled="catalogLoading" @click="loadCatalog">Retry tool catalog</button>
+    </div>
+    <p v-if="store.catalogLoaded && !catalogLoading && !store.catalogError && !toolGroups.length" class="caption dim">
       {{ toolQuery ? 'No matching tools.' : 'No MCP server answered.' }}
     </p>
     <details
@@ -432,6 +448,9 @@
 
 <script setup>
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import { checkedAt, mcpConnectionState } from '../../connection-state.js'
+import { useConnectionDraft } from './connection-draft.js'
+import { useConnectionRequests } from './connection-requests.js'
 import { useQuasar } from 'quasar'
 import DeclaredField from './DeclaredField.vue'
 import { credentialLabel, draftIsValid, resetDraft } from './fields'
@@ -448,8 +467,11 @@ const draft = reactive({}),
 const adding = ref(false),
   editing = ref(''),
   advanced = ref(false),
-  loading = ref(false),
+  loading = ref(true),
   busy = ref('')
+const loadedAt = ref(0), loadError = ref(''), capabilityError = ref(''), checkFailedAt = ref(0)
+const catalogLoading = ref(!store.catalogLoaded), catalogAt = ref(0)
+const operation = ref(''), rowErrors = reactive({}), oauthOverrides = ref(false)
 const error = ref(''),
   stage = ref(''),
   browserUrl = ref(''),
@@ -475,6 +497,7 @@ let nextVariable = 0,
   controller = null,
   attempt = 0
 const context = () => `${instance.url}|${account.user?.id}|${account.sessionId}`
+const { capture } = useConnectionRequests(context)
 const basicFields = computed(() =>
   transport.value === 'stdio' ? state.stdio_fields : state.fields.filter((field) => field.key !== 'token'),
 )
@@ -519,7 +542,7 @@ const environmentError = computed(() => {
 })
 const valid = computed(
   () =>
-    draftIsValid(basicFields.value, draft) &&
+    !loading.value && state.writable && draftIsValid(basicFields.value, draft) &&
     (transport.value !== 'http' || authentication.value === 'token' || parsedAuthorizationParams.value !== null) &&
     (transport.value !== 'stdio' ||
       (parsedArgs.value !== null &&
@@ -547,29 +570,57 @@ const toolGroups = computed(() => {
     }))
     .filter((group) => !query || group.tools.length)
 })
+const { markClean, discard } = useConnectionDraft(
+  () => JSON.stringify([draft, transport.value, authentication.value, httpConfig, authorizationParamsText.value, argsText.value, environment.value, loginArgsText.value, setupArgsText.value, oauthProvider.value, acceptEula.value]),
+  () => adding.value, options => $q.dialog(options), () => operation.value === 'connect' && Boolean(busy.value),
+)
+const connectionStatus = server => (loadError.value || store.catalogError) && !(tests[server.name]?.ok && tests[server.name].checkedAt > checkFailedAt.value)
+  ? { label: 'Check failed — cached state', tone: 'warning' }
+  : mcpConnectionState(server, tests[server.name], store.catalog.tool_servers?.find(item => item.name === server.name))
 function addVariable() {
   environment.value.push({ id: nextVariable++, key: '', value: '', stored: false })
 }
+async function loadCapabilities() {
+  const current = capture('capabilities')
+  try {
+    const data = await api.mcpOAuthCapabilities()
+    if (current()) { Object.assign(capabilities, data); capabilityError.value = '' }
+  } catch (failure) { if (current()) capabilityError.value = failure.message }
+}
 async function load() {
+  const current = capture('load')
   loading.value = true
   try {
-    Object.assign(state, await api.mcpServers())
-    Object.assign(capabilities, await api.mcpOAuthCapabilities().catch(() => ({})))
+    const data = await api.mcpServers()
+    if (!current()) return
+    Object.assign(state, data)
+    loadedAt.value = Date.now()
+    loadError.value = ''
   } catch (failure) {
-    error.value = failure.message
+    if (current()) { loadError.value = failure.message; checkFailedAt.value = Date.now() }
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
-async function refresh() {
-  await Promise.all([load(), actions.loadCatalog(true), actions.loadMcpAuth()])
+async function loadCatalog() {
+  catalogLoading.value = true
+  try {
+    if (await actions.loadCatalog(true)) catalogAt.value = Date.now()
+    else if (store.catalogError) checkFailedAt.value = Date.now()
+  }
+  finally { catalogLoading.value = false }
 }
-function openForm(server) {
+async function refresh() {
+  await Promise.all([load(), loadCatalog(), actions.loadMcpAuth()])
+}
+async function openForm(server) {
+  if (busy.value || !await discard()) return
   adding.value = true
   editing.value = server?.name || ''
   transport.value = server?.transport || 'http'
   authentication.value = server?.oauth ? 'oauth' : server?.credential?.mode === 'stored' ? 'token' : 'auto'
-  advanced.value = Boolean(server)
+  advanced.value = server?.transport === 'stdio'
+  oauthOverrides.value = false
   error.value = stage.value = browserUrl.value = ''
   resetDraft(draft, [...state.fields, ...state.stdio_fields], server || {})
   storedOAuth.value = {
@@ -591,6 +642,7 @@ function openForm(server) {
   setupArgsText.value = JSON.stringify(server?.oauth?.setup_args || [])
   eulaStored.value = server?.oauth?.accept_eula === true
   acceptEula.value = false
+  markClean()
 }
 function configureCli() {
   if (oauthProvider.value === 'workiq') {
@@ -602,8 +654,15 @@ function configureCli() {
 function clearOAuthSecrets() {
   httpConfig.client_secret = httpConfig.private_key = httpConfig.registration_access_token = ''
 }
+async function requestCancel() {
+  if (busy.value || await discard()) cancel()
+}
 function cancel() {
   clearOAuthSecrets()
+  resetDraft(draft, [])
+  environment.value = []
+  argsText.value = loginArgsText.value = setupArgsText.value = '[]'
+  markClean()
   const name = busy.value
   attempt++
   controller?.cancel()
@@ -614,11 +673,14 @@ function cancel() {
   if (name) actions.finishMcpLogin(name)
 }
 async function connect() {
+  if (busy.value || !valid.value) return
+  operation.value = 'connect'
   const name = draft.name,
     id = ++attempt,
     initial = context()
   busy.value = name
   error.value = browserUrl.value = ''
+  stage.value = transport.value === 'stdio' ? 'Saving trusted stdio configuration to agentgateway…' : editing.value ? 'Saving HTTP connection to agentgateway…' : 'Detecting authentication at the endpoint…'
   actions.beginMcpLogin(name)
   try {
     let config
@@ -630,7 +692,9 @@ async function connect() {
         env: Object.fromEntries(environment.value.map((v) => [v.key, v.stored && !v.value ? null : v.value])),
       }
       if (authentication.value !== 'oauth') {
-        Object.assign(state, await api.saveMcpServer(name, config))
+        const data = await api.saveMcpServer(name, config)
+        if (id !== attempt || initial !== context()) return
+        Object.assign(state, data)
         config = null
       } else
         config = {
@@ -641,7 +705,7 @@ async function connect() {
           accept_eula: acceptEula.value || eulaStored.value,
         }
     } else {
-      stage.value = 'Checking connection…'
+      stage.value = editing.value ? 'Saving HTTP connection to agentgateway and checking access…' : 'Detecting authentication at the endpoint…'
       const result = await api.connectMcpServer(name, {
         transport: 'http',
         url: draft.url,
@@ -662,17 +726,24 @@ async function connect() {
         if (id === attempt) stage.value = value
       })
     }
-    if (id !== attempt) return
+    if (id !== attempt || initial !== context()) return
+    stage.value = 'Connection saved. Refreshing available tools…'
     await refresh()
+    if (id !== attempt || initial !== context()) return
+    clearOAuthSecrets()
+    resetDraft(draft, [])
+    environment.value = []
+    markClean()
     adding.value = false
     controller = null
     $q.notify({ type: 'positive', message: `${name} connected` })
   } catch (failure) {
-    if (id === attempt) {
+    if (id === attempt && initial === context()) {
       error.value = failure.message
       if (failure.detail?.code === 'oauth_client_required') {
         authentication.value = 'oauth'
         advanced.value = true
+        oauthOverrides.value = true
       }
     }
   } finally {
@@ -689,31 +760,52 @@ function remove(server) {
       'Its tools and local connection credentials will be removed. Revoke provider consent separately if needed.',
     cancel: true,
   }).onOk(async () => {
+    if (loading.value || busy.value || !state.writable) return
+    const current = capture('mutation')
     busy.value = server.name
+    operation.value = 'remove'
+    delete rowErrors[server.name]
     try {
-      Object.assign(state, await api.removeMcpServer(server.name))
+      const data = await api.removeMcpServer(server.name)
+      if (!current()) return
+      Object.assign(state, data)
       await refresh()
     } catch (failure) {
-      error.value = failure.message
+      if (current()) rowErrors[server.name] = failure.message
     } finally {
       busy.value = ''
     }
   })
 }
 async function test(server) {
+  if (busy.value) return
+  const current = capture('mutation')
   busy.value = server.name
+  operation.value = 'test'
   try {
-    tests[server.name] = await api.testMcpServer(server.name)
+    const result = await api.testMcpServer(server.name)
+    if (current()) tests[server.name] = { ...result, checkedAt: Date.now() }
   } catch (failure) {
-    tests[server.name] = { message: failure.message }
+    if (current()) tests[server.name] = { ok: false, message: failure.message, checkedAt: Date.now() }
   } finally {
     busy.value = ''
   }
 }
-onMounted(load)
+onMounted(() => { load(); loadCapabilities(); if (!store.catalogLoaded) loadCatalog() })
 onBeforeUnmount(cancel)
 </script>
 <style scoped>
+.connection-pane .row { flex-wrap: wrap; }
+.connection-pane .btn { min-height: 44px; max-width: 100%; white-space: normal; }
+.connection-pane .integration-card > .row > strong { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.connection-pane .integration-head .setting__label { flex-basis: 100%; }
+.connection-pane .integration-details summary { min-height: 44px; display: flex; align-items: center; }
+.connection-error { color: var(--warning); margin-block: 12px; overflow-wrap: anywhere; }
+.connection-secondary { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+@media (max-width: 480px) {
+  .connection-secondary { width: 100%; margin-inline-start: 0; }
+  .integration-actions > .btn, .connection-secondary > .btn { flex: 1 1 auto; }
+}
 .mcp-env-row {
   display: flex;
   flex-wrap: wrap;

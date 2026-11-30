@@ -360,6 +360,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 }); await add(page)
     await page.getByText('Advanced settings', { exact: true }).click()
     await page.getByLabel('Authentication', { exact: true }).selectOption('oauth')
+    await page.getByText('OAuth provider overrides', { exact: true }).click()
     await page.getByLabel('OAuth grant').selectOption('device_code')
     await expect(page.getByLabel('Callback URI', { exact: true })).toHaveCount(0)
     await page.getByLabel('OAuth client ID').fill('confidential-client')
@@ -396,6 +397,9 @@ test('editing stored private-key settings leaves secrets blank and preserves con
   state.servers = [{ name: 'workiq', url, transport: 'http', managed: true, tool_count: 1, oauth: state.profiles.workiq }]
   await page.goto('/settings/mcp')
   await page.getByRole('button', { name: 'Connection settings', exact: true }).click()
+  await expect(page.getByLabel('OAuth client ID')).toBeHidden()
+  await page.getByText('Advanced settings', { exact: true }).click()
+  await page.getByText('OAuth provider overrides', { exact: true }).click()
   await expect(page.getByLabel('OAuth grant')).toHaveValue('client_credentials')
   await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveValue('')
   await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveAttribute('placeholder', 'Stored — leave blank to keep')

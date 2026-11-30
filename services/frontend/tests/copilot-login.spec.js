@@ -1,5 +1,8 @@
 import { test, expect } from './account-fixture.js'
 import { mockAgents } from './agent-fixture.js'
+import { mountModelIntegrations } from './connection-fixture.js'
+
+test.beforeEach(async ({ context }) => { await mountModelIntegrations(context) })
 
 async function mockCopilot (context, configured = false) {
   await mockAgents(context)
@@ -70,6 +73,13 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('link', { name: 'Open GitHub to authorize' }))
       .toHaveAttribute('href', 'https://github.com/login/device')
     await expect(page.getByLabel('GitHub token')).toBeDisabled()
+    if (width === 390) {
+      for (const action of await page.locator('.integration-add .btn:visible').all()) {
+        const box = await action.boundingBox()
+        expect(box.height).toBeGreaterThanOrEqual(44)
+        expect(box.x + box.width).toBeLessThanOrEqual(width)
+      }
+    }
     state.result = { status: 'complete' }
     await expect(page.getByText('GitHub Copilot signed in.', { exact: false })).toBeVisible()
     await expect(page.locator('.integration-card').getByText('1 models', { exact: true })).toBeVisible()
