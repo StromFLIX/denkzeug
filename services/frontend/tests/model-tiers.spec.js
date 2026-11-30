@@ -1,7 +1,7 @@
 import { test, expect } from './account-fixture.js'
 import { mockDesign } from './design-fixture.js'
 
-async function setup(context) {
+async function setup(context, { unqualified = false } = {}) {
   const state = await mockDesign(context)
   const keys = ['cheap', 'general', 'smart', 'genius']
   const levels = keys.map((key, i) => ({ key, name: ['Basic', 'General', 'Smart', 'Genius'][i], min_score: [0, 20, 40, 90][i] }))
@@ -11,6 +11,7 @@ async function setup(context) {
     composite_usd_per_million: (i + 1) ** 2 * 0.12 + j * 0.03,
     input_usd_per_million: 0.1, output_usd_per_million: 0.5, pareto_frontier: j === 3
   })))
+  if (unqualified) { levels[0].min_score = 10; models[0].tier = null }
   const tiers = Object.fromEntries(levels.map(level => {
     const items = models.filter(m => m.intelligence_index >= level.min_score)
     return [level.key, { tier: level.key, label: level.name, min_score: level.min_score,
@@ -70,6 +71,17 @@ test('picker groups eligible levels under provider and omits unavailable minimum
   await expect(levels.getByRole('button', { name: 'Genius', exact: true })).toHaveCount(0)
   await expect(levels.getByRole('button')).toHaveCount(3)
   await expect(levels.getByRole('button', { name: 'Basic', exact: true })).toBeVisible()
+})
+
+test('below-minimum reference points keep theme colors and explain ineligibility', async ({ page, context }) => {
+  await setup(context, { unqualified: true })
+  await page.goto('/settings/model-tiers')
+  const point = page.getByRole('button', { name: /Compact 1, Below minimum level/ })
+  await point.focus()
+  await expect(page.getByText('Below minimum', { exact: true })).toBeVisible()
+  const colors = await point.locator('circle').last().evaluate(el => ({ fill: getComputedStyle(el).fill,
+    expected: getComputedStyle(document.documentElement).getPropertyValue('--text-dim').trim() }))
+  expect(colors.fill).not.toBe('rgb(0, 0, 0)')
 })
 
 test('names and intelligence minimums are editable without another catalog fetch', async ({ page, context }) => {

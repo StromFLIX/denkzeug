@@ -134,7 +134,7 @@
                 :opacity="m.tier_disabled ? 0.3 : 1"
                 @keydown.enter.prevent="pinned = pinned?.id === m.id ? null : m"
                 @keydown.space.prevent="pinned = pinned?.id === m.id ? null : m"
-                :aria-label="`${m.name}, ${TIER_META[m.tier]?.label} tier, intelligence ${formatScore(m.intelligence_index)}, composite ${formatUsdPerMillion(m.composite_usd_per_million)} per million`"
+                :aria-label="`${m.name}, ${TIER_META[m.tier]?.label || 'Below minimum'} level, intelligence ${formatScore(m.intelligence_index)}, composite ${formatUsdPerMillion(m.composite_usd_per_million)} per million`"
                 @mouseenter="hovered = m"
                 @mouseleave="hovered = null"
                 @focus="hovered = m"
@@ -155,7 +155,7 @@
                   :cx="layout.px(m.composite_usd_per_million)"
                   :cy="layout.py(m.intelligence_index)"
                   :r="hovered?.id === m.id || pinned?.id === m.id ? 6.5 : 4.8"
-                  :fill="TIER_META[m.tier]?.color"
+                  :fill="TIER_META[m.tier]?.color || 'var(--text-dim)'"
                   stroke="var(--surface, #fff)"
                   stroke-width="1.3"
                 />
@@ -186,7 +186,7 @@
           <div class="tiers__inspector" role="status" aria-live="polite">
             <template v-if="inspected">
               <span class="tiers__badge" :style="{ '--tier-color': TIER_META[inspected.tier]?.color }">
-                {{ TIER_META[inspected.tier]?.label }}
+                {{ TIER_META[inspected.tier]?.label || 'Below minimum' }}
               </span>
               <strong>{{ inspected.name }}</strong>
               <span v-if="inspected.tier_disabled" class="caption dim">Level disabled for this provider</span>
