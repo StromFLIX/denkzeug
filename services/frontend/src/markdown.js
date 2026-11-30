@@ -53,6 +53,44 @@ marked.use({
   ]
 })
 
+const OBSERVABLE_LANGUAGES = new Set(['observable', 'observable-plot', 'plot'])
+
+export function isObservablePlotLanguage (lang) {
+  const language = (lang || '').trim().split(/\s+/)[0].toLowerCase()
+  return OBSERVABLE_LANGUAGES.has(language)
+}
+
+/**
+ * Split Markdown into alternating prose segments and fenced Observable Plot
+ * blocks. Keeping plot blocks as structured segments lets MarkdownBody mount
+ * interactive Observable Plot components while preserving KaTeX, GFM, and
+ * DOMPurify sanitization for all surrounding Markdown.
+ */
+export function splitMarkdownSegments (text) {
+  const source = text || ''
+  if (!source) return []
+  const tokens = marked.lexer(source)
+  const segments = []
+  let markdownBuffer = ''
+
+  const flushMarkdown = () => {
+    if (!markdownBuffer) return
+    segments.push({ kind: 'markdown', text: markdownBuffer })
+    markdownBuffer = ''
+  }
+
+  for (const token of tokens) {
+    if (token.type === 'code' && isObservablePlotLanguage(token.lang)) {
+      flushMarkdown()
+      segments.push({ kind: 'observable-plot', code: token.text || '', lang: (token.lang || '').trim() })
+    } else {
+      markdownBuffer += token.raw || ''
+    }
+  }
+  flushMarkdown()
+  return segments
+}
+
 // Anything the agent writes is untrusted, so it is parsed then scrubbed.
 export function renderMarkdown (text) {
   const formulas = []

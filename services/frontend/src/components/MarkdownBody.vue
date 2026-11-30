@@ -2,23 +2,41 @@
   <div v-if="collapsible">
     <div :id="bodyId" ref="preview" class="markdown-preview" :class="{ 'markdown-preview--clipped': clipped }"
       :style="clipped ? { maxHeight: `${previewHeight}px` } : undefined" @focusin="revealFocused">
-      <div ref="body" class="bubble__body" @click="copyCode" v-html="html" />
+      <div ref="body" class="bubble__body" @click="copyCode">
+        <template v-for="(segment, index) in renderedSegments" :key="index">
+          <div v-if="segment.kind === 'markdown'" class="markdown-segment" v-html="segment.html" />
+          <ObservablePlotBlock v-else :code="segment.code" @copy-code="emit('copy-code', $event)" />
+        </template>
+      </div>
     </div>
     <button v-if="overflows" type="button" class="btn btn--sm btn--outline markdown-toggle"
       :aria-expanded="expanded" :aria-controls="bodyId" @click="expanded = !expanded">
       {{ expanded ? 'Show less' : 'Show more' }}
     </button>
   </div>
-  <div v-else class="bubble__body" @click="copyCode" v-html="html" />
+  <div v-else class="bubble__body" @click="copyCode">
+    <template v-for="(segment, index) in renderedSegments" :key="index">
+      <div v-if="segment.kind === 'markdown'" class="markdown-segment" v-html="segment.html" />
+      <ObservablePlotBlock v-else :code="segment.code" @copy-code="emit('copy-code', $event)" />
+    </template>
+  </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
-import { renderMarkdown } from '../markdown'
+import { computed, defineAsyncComponent, nextTick, onUnmounted, ref, useId, watch } from 'vue'
+import { renderMarkdown, splitMarkdownSegments } from '../markdown'
+
+const ObservablePlotBlock = defineAsyncComponent(() => import('./ObservablePlotBlock.vue'))
 
 const props = defineProps({ text: { type: String, required: true }, collapsible: Boolean })
 const emit = defineEmits(['copy-code'])
-const html = computed(() => renderMarkdown(props.text))
+const renderedSegments = computed(() =>
+  splitMarkdownSegments(props.text).map(segment => (
+    segment.kind === 'markdown'
+      ? { kind: 'markdown', html: renderMarkdown(segment.text) }
+      : segment
+  ))
+)
 const bodyId = useId()
 const body = ref(null), preview = ref(null)
 const expanded = ref(false), overflows = ref(false)
@@ -69,6 +87,9 @@ function copyCode (event) {
 
 .bubble__body > :first-child { margin-top: 0; }
 .bubble__body > :last-child { margin-bottom: 0; }
+.bubble__body .markdown-segment > :first-child { margin-top: 0; }
+.bubble__body .markdown-segment > :last-child { margin-bottom: 0; }
+.bubble__body .markdown-segment + .markdown-segment { margin-top: 8px; }
 .bubble__body p { margin: 0 0 8px; line-height: 1.55; }
 .bubble__body ul,
 .bubble__body ol { margin: 0 0 8px; padding-left: 20px; }
