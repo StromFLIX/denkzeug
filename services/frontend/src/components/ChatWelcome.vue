@@ -179,14 +179,13 @@ function override (key, value) {
 }
 .welcome__agent {
   position: relative;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 48px;
-  height: 48px;
   padding: 3px;
   border: 2px solid transparent;
-  border-radius: calc(var(--radius-sm) + 4px);
+  border-radius: calc(var(--radius-sm) + 5px);
   background: transparent;
   cursor: pointer;
   touch-action: manipulation;
@@ -265,7 +264,7 @@ function override (key, value) {
   .welcome__wordmark > span { display: none; }
   .welcome__title { font-size: clamp(1.25rem, 5.5vw, 1.5rem); font-weight: 500; }
   .welcome__agents { gap: 8px; margin-top: 18px; }
-  .welcome__agent { width: 52px; height: 52px; --agent-avatar-size: 44px; }
+  .welcome__agent { --agent-avatar-size: 44px; }
   .welcome__lead, .welcome__paths { display: none; }
   .welcome__composer {
     flex: none;
@@ -292,13 +291,13 @@ function override (key, value) {
   .welcome__wordmark { display: none; }
   .welcome__title { font-size: 1.125rem; }
   .welcome__agents { gap: 6px; margin-top: 10px; }
-  .welcome__agent { width: 44px; height: 44px; --agent-avatar-size: 36px; }
+  .welcome__agent { --agent-avatar-size: 36px; }
 }
 @media (max-width: 900px) and (max-height: 340px) {
   .welcome__intro { display: none; }
 }
 @media (max-width: 360px) {
   .welcome__agents { gap: 4px; }
-  .welcome__agent { width: 46px; height: 46px; --agent-avatar-size: 38px; }
+  .welcome__agent { --agent-avatar-size: 38px; }
 }
 </style>

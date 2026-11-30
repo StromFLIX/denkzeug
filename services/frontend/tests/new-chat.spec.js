@@ -98,8 +98,22 @@ for (const width of [1440, 390, 320]) {
     expect(groupBox.y).toBeGreaterThanOrEqual(headingBox.y + headingBox.height)
     expect(groupBox.y + groupBox.height).toBeLessThanOrEqual(composerBox.y)
 
-    if (width === 390) await page.screenshot({ path: '/tmp/mobile-welcome-top-agents.png' })
-    if (width === 1440) await page.screenshot({ path: '/tmp/desktop-welcome-top-agents.png' })
+    // Each avatar must sit symmetrically inside its button border on every viewport.
+    const insets = await buttons.evaluateAll(els => els.map(el => {
+      const b = el.getBoundingClientRect()
+      const a = el.querySelector('.agent-avatar').getBoundingClientRect()
+      return {
+        left: +(a.left - b.left).toFixed(2),
+        right: +(b.right - a.right).toFixed(2),
+        top: +(a.top - b.top).toFixed(2),
+        bottom: +(b.bottom - a.bottom).toFixed(2)
+      }
+    }))
+    for (const inset of insets) {
+      expect(inset.left).toBe(inset.right)
+      expect(inset.top).toBe(inset.bottom)
+      expect(inset.left).toBe(inset.top)
+    }
 
     // Switching to another agent updates selection, focuses the composer, and sends to that agent.
     await buttons.nth(2).click()
