@@ -509,8 +509,28 @@ impl Launcher {
             self.create_and_start(&name, &image_id).await?
         };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(105 * 60);
+        let mut transient_poll_errors = 0u8;
         loop {
-            let state = self.state(&id).await?;
+            let state = match self.state(&id).await {
+                Ok(state) => {
+                    transient_poll_errors = 0;
+                    state
+                }
+                Err(err)
+                    if err.0 == "Cannot inspect durable maintenance state"
+                        && transient_poll_errors < 5
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    // When the controller freezes this broker cgroup mid-poll,
+                    // an in-flight status exec can time out as soon as the broker
+                    // is unpaused. Re-check boundedly; permanent controller exit
+                    // or invalid state still fails immediately.
+                    transient_poll_errors += 1;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
             if state["commit"] != self.payload.commit {
                 return Err(error(
                     "Maintenance controller has a different candidate revision",
