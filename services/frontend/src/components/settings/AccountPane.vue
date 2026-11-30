@@ -2,18 +2,22 @@
   <div class="account-settings stack">
     <header><h2 class="settings__title">{{ title }}</h2><p class="muted">{{ subtitle }}</p></header>
     <p v-if="error" role="alert" class="account-error">{{ error }}</p>
+    <div v-if="loadFailed" class="account-load-error"><p class="muted">Account settings could not be loaded. Your saved settings have not changed.</p><button class="btn" :disabled="loading || busy" @click="initialize">Retry loading</button></div>
     <p v-if="notice" role="status" class="account-notice">{{ notice }}</p>
-    <section v-if="tab === 'account'" class="account-section">
-      <h3>This session</h3>
-      <p class="caption muted">Signed in as {{ account.user.username }} · {{ account.user.role }}</p>
+    <section v-if="tab === 'account'" class="account-section account-session">
+      <div class="account-identity"><h3>{{ account.user?.display_name || account.user?.username }}</h3>
+      <p class="caption muted">@{{ account.user?.username }} · {{ account.user?.role }}</p></div>
       <div class="row account-session-actions">
-        <button class="btn" :disabled="busy" @click="perform(() => accountApi.logout())">Sign out</button>
-        <button v-if="isNative" class="btn" :disabled="busy" @click="perform(() => accountApi.switchServer(''))">Switch workspace</button>
+        <button class="btn" :disabled="busy" @click="signOut()">Sign out</button>
+        <button v-if="isNative" class="btn" :disabled="busy" @click="switchWorkspace">Switch workspace</button>
       </div>
     </section>
+    <nav v-if="tab === 'account'" class="account-subviews" aria-label="Profile and security">
+      <RouterLink v-for="view in subviews" :key="view.key" :to="{ name: route.name, params: route.params, hash: view.hash }" :aria-current="subview === view.key ? 'page' : undefined" :class="{ 'is-selected': subview === view.key }">{{ view.label }}</RouterLink>
+    </nav>
     <div v-if="loading" role="status">Loading account settings…</div>
-    <template v-else-if="tab === 'account'">
-      <section id="account-profile" class="account-section">
+    <template v-else-if="loaded && tab === 'account'">
+      <section v-if="subview === 'profile'" id="account-profile" class="account-section">
         <h3>Profile</h3>
         <p class="caption muted">{{ !account.user.email ? 'No recovery email (optional)' : account.user.email_verified ? 'Recovery email verified' : 'Recovery email not verified' }}</p>
         <form class="account-form" @submit.prevent="saveProfile">
@@ -28,7 +32,7 @@
           <button v-if="account.user.email && !account.user.email_verified && meta.mail_available" type="button" class="btn" :disabled="busy" @click="perform(() => accountApi.requestVerification(), 'Verification link queued. Your account works without verifying email.')">Verify recovery email</button>
         </form>
       </section>
-      <section id="account-password" class="account-section">
+      <section v-if="subview === 'password'" id="account-password" class="account-section">
         <h3>Password</h3>
         <form class="account-form" @submit.prevent="changePassword">
           <label>Current password<input v-model="currentPassword" class="field" type="password" required autocomplete="current-password" :disabled="busy" /></label>
@@ -38,14 +42,28 @@
           <button class="btn btn--primary" :disabled="busy">Change password</button>
         </form>
       </section>
-      <section id="account-sessions" class="account-section">
-        <h3>Devices & sessions</h3>
-        <p class="muted caption">End sessions you no longer recognize. Signing out here also closes your private workspace on this device.</p>
-        <ul class="account-list"><li v-for="session in sessions" :key="session.id"><div class="grow"><strong>{{ session.device || 'Browser or app' }}{{ session.current ? ' (this session)' : '' }}</strong><p class="caption muted">Last active {{ date(session.last_seen_at) }} · Expires {{ date(session.expires_at) }}</p></div><button class="btn" :disabled="busy" @click="endSession(session)">End session</button></li></ul>
-        <button class="btn" :disabled="busy" @click="perform(() => accountApi.logout(true))">Sign out all devices</button>
+      <section v-if="subview === 'sessions'" id="account-sessions" class="account-section">
+        <div class="account-section-heading"><h3>Devices & sessions</h3><span class="caption muted">{{ sessions.length }} signed in</span></div>
+        <p class="muted caption">Sign out devices you no longer use or recognize. Device names are estimates, not proof of identity.</p>
+        <p v-if="!sessions.length" class="muted">No active sessions found.</p>
+        <ul class="device-list">
+          <li v-for="session in devices" :key="session.id" class="device-row">
+            <span class="material-icons device-icon" aria-hidden="true">{{ session.label.icon }}</span>
+            <div class="device-content">
+              <div class="device-title"><strong>{{ session.label.name }} on {{ session.label.platform }}</strong><span v-if="session.current" class="device-current">This device</span></div>
+              <p class="caption muted">{{ relativeActivity(session.last_seen_at, now) }}</p>
+              <details class="device-details"><summary>Details<span class="sr-only"> for {{ session.label.name }} on {{ session.label.platform }}</span></summary>
+                <dl><dt>Signed in</dt><dd>{{ date(session.created_at) }}</dd><dt>Last active</dt><dd>{{ date(session.last_seen_at) }}</dd><dt>Expires</dt><dd>{{ date(session.expires_at) }}</dd><dt>Session type</dt><dd>{{ session.native ? 'Native app' : 'Browser' }}</dd><dt>User agent</dt><dd class="device-agent">{{ session.device || 'Not available' }}</dd></dl>
+              </details>
+            </div>
+            <button class="btn device-signout" :disabled="busy" :aria-label="session.current ? 'Sign out this device' : `Sign out ${session.label.name} on ${session.label.platform}`" @click="endSession(session)">Sign out</button>
+          </li>
+        </ul>
+        <div class="row account-device-actions"><button class="btn" :disabled="busy || !otherDevices" @click="signOutOthers">Sign out other devices</button><button class="btn btn--danger" :disabled="busy" @click="signOut(true)">Sign out all devices</button></div>
+        <p class="caption muted">Signing out all devices includes this one and closes your private workspace.</p>
       </section>
     </template>
-    <template v-else-if="isAdmin && tab === 'users'">
+    <template v-else-if="loaded && isAdmin && tab === 'users'">
       <section id="account-users" class="account-section">
         <p class="muted">Administrators manage accounts. Conversations stay private. Recovery codes let their recipient replace a password, expire after 30 minutes and are audited.</p>
         <div v-if="recovery" class="account-notice" role="status"><h3>Password recovery for @{{ recovery.username }}</h3><p>Share this code securely with this person only. It expires {{ date(recovery.expires_at) }} and can be used once.</p><label>Password reset code<input class="field" readonly :value="recovery.code" @focus="$event.target.select()" /></label><button class="btn" @click="perform(() => copyText(recovery.code), 'Reset code copied.')">Copy reset code</button><button v-if="recovery.link" class="btn" @click="perform(() => copyText(recovery.link), 'Reset link copied.')">Copy reset link</button><button class="btn" @click="recovery = null">Hide reset code</button></div>
@@ -53,7 +71,7 @@
         <ul class="account-list"><li v-for="user in users" :key="user.id"><div class="grow"><strong>{{ user.display_name || user.username }}</strong><p class="caption muted">@{{ user.username }} · {{ user.email || 'No recovery email' }} · {{ user.status }}{{ user.id === account.user.id ? ' · You' : '' }}</p></div><label class="account-inline">Role<select class="field" :value="user.role" :disabled="busy" @change="updateUser(user, { role: $event.target.value }, $event)"><option value="member">Member</option><option value="admin">Administrator</option></select></label><button v-if="user.status === 'active'" class="btn" :disabled="busy" @click="createRecovery(user)">Create reset code</button><button class="btn" :disabled="busy" @click="updateUser(user, { status: user.status === 'active' ? 'suspended' : 'active' })">{{ user.status === 'active' ? 'Suspend' : 'Reactivate' }}</button></li></ul>
       </section>
     </template>
-    <template v-else-if="isAdmin && tab === 'invitations'">
+    <template v-else-if="loaded && isAdmin && tab === 'invitations'">
       <section id="account-invitations" class="account-section">
         <form class="account-form" @submit.prevent="createInvitation">
           <p class="muted">Create a code, copy it and share it however you like. No email address is required.</p>
@@ -69,7 +87,7 @@
         <ul class="account-list"><li v-for="invite in invitations" :key="invite.id"><div class="grow"><strong>{{ invite.label || invite.email || `Code-only invitation · ${invite.id.slice(0, 6)}` }}</strong><p class="caption muted">{{ invite.role }} · {{ invite.status || 'pending' }} · Expires {{ date(invite.expires_at) }}</p></div><button v-if="!invite.status || ['pending', 'active'].includes(invite.status)" class="btn" :disabled="busy" @click="perform(async () => { await accountApi.revokeInvitation(invite.id); await load() }, 'Invitation revoked.')">Revoke</button></li></ul>
       </section>
     </template>
-    <template v-else-if="isAdmin && tab === 'access'">
+    <template v-else-if="loaded && isAdmin && tab === 'access'">
       <section id="account-policy" class="account-section">
         <form class="account-form" @submit.prevent="perform(async () => { policy = await accountApi.savePolicy({ registration_mode: registrationMode }); await load() }, 'Access policy saved.')">
           <label>Registration<select v-model="registrationMode" aria-label="Registration" class="field" :disabled="busy"><option value="invite_only">Invitation only</option><option value="paused">Paused</option></select></label>
@@ -84,22 +102,45 @@
   </div>
 </template>
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import { account, clearAccount, isNative } from '../../auth-session.js'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import { account, isNative } from '../../auth-session.js'
+import { accountSubview, describeDevice, relativeActivity, sessionDate } from '../../account-devices.js'
 import { accountApi } from '../../account.js'
 import { copyText } from '../../clipboard.js'
 import AccessSharing from './AccessSharing.vue'
 const route = useRoute(), tab = computed(() => route.params.tab || 'account'), isAdmin = computed(() => account.user?.role === 'admin')
 const titles = { account: 'Profile & security', users: 'Users', invitations: 'Invitations', access: 'Access policies' }
 const title = computed(() => titles[tab.value]), subtitle = computed(() => tab.value === 'account' ? 'Your identity, password and signed-in devices.' : 'Manage who can join and use this workspace.')
+const subviews = [{ key: 'profile', label: 'Profile', hash: '#account-profile' }, { key: 'password', label: 'Password', hash: '#account-password' }, { key: 'sessions', label: 'Devices', hash: '#account-sessions' }]
+const subview = computed(() => accountSubview(route.hash))
+const now = ref(Date.now()), devices = computed(() => sessions.value.map(session => ({ ...session, label: describeDevice(session) })))
+const otherDevices = computed(() => sessions.value.some(session => !session.current))
 const meta = ref({}), recovery = ref(null)
-const loading = ref(true), busy = ref(false), error = ref(''), notice = ref(''), sessions = ref([]), users = ref([]), invitations = ref([]), policy = ref({}), registrationMode = ref('paused')
+const loading = ref(true), loaded = ref(false), loadFailed = ref(false), busy = ref(false), error = ref(''), notice = ref(''), sessions = ref([]), users = ref([]), invitations = ref([]), policy = ref({}), registrationMode = ref('paused')
 const displayName = ref(account.user.display_name || ''), email = ref(account.user.email || ''), emailPassword = ref(''), currentPassword = ref(''), password = ref(''), confirmation = ref('')
 const inviteEmail = ref(''), inviteLabel = ref(''), inviteRole = ref('member'), sendEmail = ref(false), created = ref(null)
-const date = value => value ? new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value).toLocaleString() : 'Unknown'
+const date = value => sessionDate(value)?.toLocaleString(undefined, { timeZoneName: 'short' }) || 'Unknown'
+// Drafts remain in memory when changing account subviews; never persist passwords.
+const dirty = computed(() => tab.value === 'account' && account.user && (displayName.value !== (account.user.display_name || '') || email.value !== (account.user.email || '') || emailPassword.value || currentPassword.value || password.value || confirmation.value))
+function confirmDiscard () { return !dirty.value || window.confirm('Discard unsaved profile or password changes?') }
+function clearDrafts () {
+  displayName.value = account.user?.display_name || ''; email.value = account.user?.email || ''
+  emailPassword.value = currentPassword.value = password.value = confirmation.value = ''
+}
+function leaveAccount () { return !busy.value && confirmDiscard() }
+onBeforeRouteLeave(leaveAccount)
+onBeforeRouteUpdate(to => to.params.tab === 'account' && tab.value === 'account' ? true : leaveAccount())
+function beforeUnload (event) { if (dirty.value || busy.value) { event.preventDefault(); event.returnValue = '' } }
+async function initialize () {
+  loading.value = true; loaded.value = loadFailed.value = false; error.value = ''
+  try { await load(); loaded.value = true } catch (e) { loadFailed.value = true; error.value = e.message } finally { loading.value = false }
+}
 async function load () {
-  if (tab.value === 'account') { sessions.value = (await accountApi.sessions()).sessions; meta.value = await accountApi.meta() }
+  if (tab.value === 'account') {
+    const [result, metadata] = await Promise.all([accountApi.sessions(), accountApi.meta()])
+    sessions.value = result.sessions; meta.value = metadata
+  }
   else if (isAdmin.value && tab.value === 'users') users.value = (await accountApi.users()).users
   else if (isAdmin.value) {
     policy.value = await accountApi.policy(); registrationMode.value = policy.value.registration_mode
@@ -116,7 +157,25 @@ function changePassword () {
   if (password.value !== confirmation.value) { error.value = 'Passwords do not match.'; return }
   return perform(async () => { await accountApi.changePassword({ current_password: currentPassword.value, password: password.value }); currentPassword.value = password.value = confirmation.value = '' }, 'Password changed. Sign in again.')
 }
-function endSession (session) { return perform(async () => { await accountApi.revokeSession(session.id); if (session.current) clearAccount(); else await load() }, 'Session ended.') }
+function signOut (allDevices = false) {
+  if (busy.value || !confirmDiscard()) return
+  if (allDevices && !window.confirm('Sign out all devices, including this one? You will need to sign in again.')) return
+  return perform(async () => { await accountApi.logout(allDevices); clearDrafts() })
+}
+function switchWorkspace () {
+  if (busy.value || !confirmDiscard()) return
+  return perform(async () => { await accountApi.switchServer(''); clearDrafts() })
+}
+function endSession (session) {
+  // Use the existing logout path for this device: cookies, native secret storage
+  // and cross-tab private workspace cleanup must retain the same semantics.
+  if (session.current) return signOut()
+  return perform(async () => { await accountApi.revokeSession(session.id); await load() }, 'Device signed out.')
+}
+function signOutOthers () {
+  if (busy.value || !otherDevices.value || !window.confirm('Sign out all other devices? This device stays signed in.')) return
+  return perform(async () => { await accountApi.revokeOtherSessions(); await load() }, 'Other devices signed out. This device is still signed in.')
+}
 async function updateUser (user, body, event) {
   if (event) event.target.value = user.role
   if (body.role === 'admin' && user.role !== 'admin' && !window.confirm(`Give @${user.username} administrator access? Administrators manage accounts and workspace infrastructure.`)) return
@@ -126,10 +185,57 @@ async function updateUser (user, body, event) {
 function createRecovery (user) { return perform(async () => { recovery.value = { ...await accountApi.recoveryCode(user.id), username: user.username } }) }
 function createInvitation () { if (inviteRole.value === 'admin' && !window.confirm('Create an administrator invitation? Anyone you give this single-use code to can manage accounts and workspace infrastructure.')) return; return perform(async () => { created.value = await accountApi.invite({ label: inviteLabel.value.trim(), ...(inviteEmail.value.trim() ? { email: inviteEmail.value.trim() } : {}), role: inviteRole.value, expires_in_days: 7, send_email: Boolean(policy.value.mail_available && inviteEmail.value.trim() && sendEmail.value) }); inviteEmail.value = inviteLabel.value = ''; await load() }) }
 function copyInvitation () { return perform(async () => { await copyText(created.value.link) }, 'Invitation link copied.') }
-onMounted(async () => { try { await load() } catch (e) { error.value = e.message } finally { loading.value = false } })
+// A parent may reuse this pane for another administration tab.
+watch(tab, () => { clearDrafts(); initialize() })
+let activityTimer
+onMounted(() => { initialize(); window.addEventListener('beforeunload', beforeUnload); activityTimer = window.setInterval(() => { now.value = Date.now() }, 60000) })
+onUnmounted(() => { window.removeEventListener('beforeunload', beforeUnload); window.clearInterval(activityTimer) })
 </script>
 <style scoped>
-.account-settings { max-width: 48rem; gap: 1.5rem; }
+.account-settings { max-width: 48rem; gap: 1rem; min-width: 0; }
+.account-settings > header p { margin: .375rem 0 0; }
+.account-settings .account-session { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; border-top: 0; padding-top: 0; }
+.account-session .account-identity { min-width: 0; overflow-wrap: anywhere; }
+.account-session .account-identity h3 { margin: 0; }
+.account-session .account-identity p { margin: .25rem 0 0; }
+.account-session .account-session-actions { margin-top: 0; }
+.account-settings :is(#account-profile, #account-password, #account-sessions) { border-top: 0; padding-top: 0; }
+.account-subviews { position: sticky; top: 0; z-index: 1; display: flex; gap: .25rem; border-bottom: 1px solid var(--border); background: var(--surface-app); }
+/* Keep hash-linked headings below the account navigation while scrolling. */
+.account-settings .account-section { scroll-margin-top: 64px; }
+.account-subviews a { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: .5rem 1rem; border-bottom: 2px solid transparent; color: var(--text-muted); text-decoration: none; font-size: .875rem; font-weight: 500; touch-action: manipulation; }
+.account-subviews a.is-selected { color: var(--accent); border-bottom-color: var(--accent); }
+.account-subviews a:active { background: var(--surface-active); }
+.account-subviews a:focus-visible, .device-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.account-section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.account-section-heading h3 { margin-bottom: .5rem; }
+.device-list { list-style: none; margin: 1rem 0; padding: 0; }
+.device-row { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto; align-items: start; gap: .875rem; padding: 1rem 0; border-bottom: 1px solid var(--border); }
+.device-icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--text-muted); font-size: 1.375rem; }
+.device-content { min-width: 0; }
+.device-title { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .875rem; overflow-wrap: anywhere; }
+.device-current { border-radius: var(--radius-xs); padding: .2rem .5rem; background: var(--success-soft); color: var(--success); font-size: .6875rem; font-weight: 500; white-space: nowrap; }
+.device-content p { margin: .375rem 0 0; }
+.device-details { font-size: .75rem; }
+.device-details summary { cursor: pointer; width: fit-content; min-height: 32px; display: list-item; align-content: center; color: var(--text-muted); touch-action: manipulation; }
+.device-details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem .75rem; margin: .25rem 0 .5rem; }
+.device-details dt { color: var(--text-muted); }
+.device-details dd { margin: 0; overflow-wrap: anywhere; }
+.device-details .device-agent { white-space: pre-wrap; }
+.account-device-actions { flex-wrap: wrap; gap: .5rem; }
+.account-load-error p { margin-top: 0; }
+@media (hover: hover) and (pointer: fine) { .account-subviews a:hover, .device-details summary:hover { color: var(--text); } }
+@media (max-width: 600px) {
+  .account-subviews a { flex: 1; padding-inline: .5rem; }
+  .device-row { grid-template-columns: 2.25rem minmax(0, 1fr); gap: .5rem .75rem; }
+  .device-icon { width: 2.25rem; height: 2.25rem; }
+  .device-signout { grid-column: 2; justify-self: start; }
+  .device-details summary { min-height: 44px; }
+  .device-details dl { grid-template-columns: 1fr; gap: .25rem; }
+  .device-details dd { margin-bottom: .5rem; }
+  .account-device-actions .btn { flex: 1 1 100%; white-space: normal; }
+  .account-form .field { font-size: 16px; min-height: 44px; }
+}
 .account-section { border-top: 1px solid var(--border); padding-top: 1.5rem; }
 .account-section h3 { font-size: 1rem; margin: 0 0 .75rem; font-weight: 600; }
 .account-session-actions { flex-wrap: wrap; margin-top: .75rem; }
@@ -144,6 +250,13 @@ onMounted(async () => { try { await load() } catch (e) { error.value = e.message
 .account-inline select { min-height: 44px; font-size: max(16px, .875rem); }
 .account-form .account-checkbox { display: flex; align-items: center; }
 .account-checkbox input { width: 1rem; }
-.account-settings .btn { min-height: 44px; touch-action: manipulation; }
+.account-settings .btn { min-height: 44px; touch-action: manipulation; user-select: none; }
+/* Existing generic button hover styles must not stick after a phone tap. */
+@media (hover: none) {
+  .account-settings .btn:not(:disabled):hover { background: transparent; }
+  .account-settings .btn--primary:not(:disabled):hover { background: var(--action-bg); }
+  .account-settings .btn:not(:disabled):active { background: var(--surface-active); }
+  .account-settings .btn--primary:not(:disabled):active { background: var(--action-hover); }
+}
 .account-notice label { display: grid; gap: .5rem; margin-bottom: .75rem; }
 </style>

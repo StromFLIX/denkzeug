@@ -17,7 +17,7 @@ test('native login, bearer requests, refresh rotation and logout use only the se
     const { account, auth, clearAccount } = await import('./auth-session.js');
     const { request, server } = await import('./api.js');
     server.url = 'https://workspace.test';
-    let expired = false;
+    let expired = false, otherLogoutFails = false;
     const me = {user:{id:'alice',username:'alice',role:'member',status:'active'},session_id:'one',csrf_token:''};
     globalThis.fetch = async (url, options) => {
       calls.push({url, ...options});
@@ -27,7 +27,12 @@ test('native login, bearer requests, refresh rotation and logout use only the se
         expired = false;
         return Response.json({...me,access_token:'access-two',refresh_token:'refresh-two'});
       }
-      if (url.endsWith('/logout')) { assert.equal(options.headers.Authorization, 'Bearer access-two'); return Response.json({}); }
+      if (url.endsWith('/logout')) {
+        assert.equal(options.headers.Authorization, 'Bearer access-two');
+        assert.equal(options.headers['X-CSRF-Token'], undefined);
+        if (JSON.parse(options.body).other_devices && otherLogoutFails) return Response.json({detail:'Unavailable'}, {status:503});
+        return Response.json({});
+      }
       if (expired) return Response.json({detail:'Expired'}, {status:401});
       return Response.json({chats:[]});
     };
@@ -44,7 +49,16 @@ test('native login, bearer requests, refresh rotation and logout use only the se
     assert.equal(calls.at(-1).headers.Authorization, 'Bearer access-two');
     assert.ok(calls.every(call => !call.url.includes('token=')));
     assert.ok(calls.every(call => call.credentials === 'omit'));
+    await accountApi.revokeOtherSessions();
+    assert.deepEqual(JSON.parse(calls.at(-1).body), {other_devices:true});
+    assert.equal(secrets.get('https://workspace.test'), 'refresh-two');
+    assert.equal(account.user.id, 'alice'); assert.equal(auth.token, 'access-two');
+    assert.equal(stored.has('denkzeug.account.logout'), false);
+    otherLogoutFails = true;
+    await assert.rejects(accountApi.revokeOtherSessions(), error => error.status === 503);
+    assert.equal(account.user.id, 'alice'); assert.equal(secrets.size, 1);
     await accountApi.logout();
+    assert.deepEqual(JSON.parse(calls.at(-1).body), {all_devices:false});
     assert.equal(secrets.size, 0); assert.equal(account.user, null); assert.equal(auth.token, '');
     assert.throws(() => { server.url = 'http://workspace.test' }, /HTTPS/);
     clearAccount();

@@ -61,6 +61,7 @@ class Refresh(Form):
 
 class Logout(Form):
     all_devices: bool = False
+    other_devices: bool = False
 
 
 class InvitationLookup(Form):
@@ -195,7 +196,18 @@ def refresh(body: Refresh, request: Request) -> dict:
 
 @router.post("/logout")
 def logout(request: Request, response: Response, principal: User, body: Logout | None = None) -> dict:
+    if body and body.other_devices and body.all_devices:
+        fail(422, "invalid_logout", "Choose all devices or other devices, not both.")
     with store().transaction() as conn:
+        if body and body.other_devices:
+            # Same session-only authentication, origin and exact CSRF checks as
+            # ordinary logout. Keep the acting session and its cookies intact.
+            result = conn.execute(
+                "UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND id!=? AND revoked_at IS NULL",
+                (time.time(), principal.user_id, principal.session_id),
+            )
+            audit(conn, "session.others_revoked", principal.user_id, principal.user_id)
+            return {"revoked": True, "count": result.rowcount}
         if body and body.all_devices:
             auth.revoke(conn, principal.user_id)
         else:

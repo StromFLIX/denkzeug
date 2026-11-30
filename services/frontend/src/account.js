@@ -99,6 +99,8 @@ export const accountApi = {
   async profile (body) { await send('profile', body, 'PATCH'); await accountApi.me() },
   sessions: () => request('/api/auth/sessions'),
   revokeSession: id => request(`/api/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // Unlike logout(), this operation keeps the current account and native vault.
+  revokeOtherSessions: () => send('logout', { other_devices: true }),
   users: () => request('/api/auth/users'),
   updateUser: (id, body) => send(`users/${encodeURIComponent(id)}`, body, 'PATCH'),
   invitations: () => request('/api/auth/invitations'),
