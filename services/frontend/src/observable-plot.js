@@ -1,291 +1,388 @@
-const MAX_SPEC_CHARS = 200_000
-const MAX_DATA_ROWS = 10_000
-const MAX_MARKS = 32
-const MAX_DEPTH = 12
-const MAX_DIMENSION = 2400
-const MIN_DIMENSION = 120
+// Observable Plot + D3 sandbox runner.
+//
+// Accepts EITHER:
+//   1. Full JavaScript using the full `@observablehq/plot` (`Plot`) and `d3`
+//      APIs — either an expression (`Plot.plot(...)`, `d3.create('svg')...`) or
+//      multi-statement code returning an Element (or calling `render(node)`).
+//   2. A declarative JSON spec `{ title, grid, data, marks: [{ mark, ... }] }`
+//      for backwards compatibility and simple structured charts.
+//
+// Execution happens inside an isolated `<iframe sandbox="allow-scripts">`
+// with an opaque origin and a locked-down CSP (`default-src 'none'; connect-src 'none'`),
+// so model-authored code has full Plot + D3 expressive power without access to
+// the host DOM, cookies, storage, credentials, or the network.
 
-// Marks that render cleanly inside inline SVG/HTML without network fetches.
-// `image` is intentionally excluded because it can trigger arbitrary external URL loads.
-export const SUPPORTED_MARKS = new Set([
-  'area', 'areaX', 'areaY', 'arrow', 'auto',
-  'axisFx', 'axisFy', 'axisX', 'axisY',
-  'barX', 'barY', 'bollinger', 'bollingerX', 'bollingerY', 'boxX', 'boxY',
-  'cell', 'cellX', 'cellY', 'contour', 'crosshair', 'crosshairX', 'crosshairY',
-  'delaunayLink', 'delaunayMesh', 'density', 'differenceX', 'differenceY',
-  'dot', 'dotX', 'dotY', 'frame', 'geo', 'graticule',
-  'gridFx', 'gridFy', 'gridX', 'gridY', 'hexgrid', 'hull',
-  'line', 'lineX', 'lineY', 'linearRegressionX', 'linearRegressionY', 'link',
-  'raster', 'rect', 'rectX', 'rectY', 'ruleX', 'ruleY',
-  'sphere', 'spike', 'text', 'textX', 'textY', 'tickX', 'tickY', 'tip',
-  'tree', 'treeLink', 'treeNode', 'vector', 'vectorX', 'vectorY',
-  'voronoi', 'voronoiMesh', 'waffleX', 'waffleY'
-])
+export const MAX_PLOT_CODE_CHARS = 250_000
+export const MIN_PLOT_HEIGHT = 120
+export const MAX_PLOT_HEIGHT = 1600
 
-// Standard Plot transforms that compose cleanly around mark options.
-export const SUPPORTED_TRANSFORMS = new Set([
-  'bin', 'binX', 'binY', 'centroid', 'dodgeX', 'dodgeY',
-  'filter', 'geoCentroid', 'group', 'groupX', 'groupY', 'groupZ',
-  'hexbin', 'map', 'mapX', 'mapY', 'normalize', 'normalizeX', 'normalizeY',
-  'pointer', 'pointerX', 'pointerY', 'reverse',
-  'select', 'selectFirst', 'selectLast', 'selectMaxX', 'selectMaxY', 'selectMinX', 'selectMinY',
-  'shiftX', 'shiftY', 'sort',
-  'stackX', 'stackX1', 'stackX2', 'stackY', 'stackY1', 'stackY2',
-  'treeLink', 'treeNode', 'window', 'windowX', 'windowY'
-])
-
-const TWO_ARG_TRANSFORMS = new Set([
-  'bin', 'binX', 'binY', 'group', 'groupX', 'groupY', 'groupZ',
-  'hexbin', 'map', 'mapX', 'mapY', 'window', 'windowX', 'windowY'
-])
-
-const DATA_FREE_MARKS = new Set([
-  'axisFx', 'axisFy', 'axisX', 'axisY', 'frame', 'graticule',
-  'gridFx', 'gridFy', 'gridX', 'gridY', 'hexgrid', 'sphere'
-])
-
-const TOP_LEVEL_KEYS = new Set([
-  'title', 'subtitle', 'caption', 'ariaLabel', 'ariaDescription',
-  'width', 'height', 'aspectRatio', 'inset',
-  'margin', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft',
-  'grid', 'round', 'nice', 'clip', 'clamp', 'zero', 'nice',
-  'x', 'y', 'fx', 'fy', 'color', 'opacity', 'symbol', 'r', 'length', 'projection',
-  'facet', 'marks', 'data'
-])
-
-const SCALE_KEYS = new Set([
-  'type', 'domain', 'range', 'unknown', 'scheme', 'interpolate', 'pivot',
-  'symmetric', 'clamp', 'round', 'nice', 'zero', 'percent', 'reverse',
-  'padding', 'paddingInner', 'paddingOuter', 'align', 'base', 'exponent',
-  'constant', 'inset', 'insetLeft', 'insetRight', 'insetTop', 'insetBottom',
-  'axis', 'grid', 'label', 'labelAnchor', 'labelOffset', 'labelArrow',
-  'ticks', 'tickSpacing', 'tickSize', 'tickPadding', 'tickRotate',
-  'tickFormat', 'line', 'legend', 'columns', 'swatchSize', 'swatchWidth', 'swatchHeight',
-  'marginLeft', 'width', 'height', 'n', 'interval', 'transform'
-])
-
-const SAFE_URL_RE = /^https?:/i
-const BLOCKED_OPTION_KEYS = new Set([
-  '__proto__', 'constructor', 'prototype',
-  'style', 'className', 'document', 'render', 'src', 'xlinkHref'
-])
-
-function isPlainObject (value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
+export function clampPlotHeight (value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return 320
+  return Math.min(MAX_PLOT_HEIGHT, Math.max(MIN_PLOT_HEIGHT, Math.ceil(n)))
 }
 
-function clampNumber (value, min, max) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
-  return Math.min(max, Math.max(min, value))
-}
-
-function coerceDateValues (rows, dateFields) {
-  if (!Array.isArray(rows)) return rows
-  if (rows.length > MAX_DATA_ROWS) {
-    throw new Error(`Plot data exceeds the ${MAX_DATA_ROWS.toLocaleString()} row limit.`)
-  }
-  const explicit = Array.isArray(dateFields) ? new Set(dateFields.filter(f => typeof f === 'string')) : null
-  const isoRe = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
-  return rows.map((row) => {
-    if (!isPlainObject(row)) return row
-    let copy = null
-    for (const [key, value] of Object.entries(row)) {
-      if (typeof value === 'string' && (explicit ? explicit.has(key) : isoRe.test(value))) {
-        const parsed = Date.parse(value)
-        if (!Number.isNaN(parsed)) {
-          copy ||= { ...row }
-          copy[key] = new Date(parsed)
-        }
+export function detectObservableMode (raw) {
+  const trimmed = (raw || '').trim()
+  if (!trimmed) return 'empty'
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Array.isArray(parsed.marks)) {
+        return 'json'
       }
+    } catch {
+      // Not valid JSON (e.g. a JS block `{ const data = ...; return Plot.plot(...); }`).
     }
-    return copy || row
-  })
+  }
+  return 'js'
 }
 
-function sanitizeValue (value, depth = 0) {
-  if (depth > MAX_DEPTH) throw new Error('Plot specification is nested too deeply.')
-  if (value == null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
-    return value
-  }
-  if (value instanceof Date) return value
-  if (Array.isArray(value)) {
-    return value.map(item => sanitizeValue(item, depth + 1))
-  }
-  if (isPlainObject(value)) {
-    const out = {}
-    for (const [key, entry] of Object.entries(value)) {
-      if (BLOCKED_OPTION_KEYS.has(key)) continue
-      if (key === 'href') {
-        if (typeof entry === 'string' && SAFE_URL_RE.test(entry)) out.href = entry
-        continue
-      }
-      out[key] = sanitizeValue(entry, depth + 1)
-    }
-    return out
-  }
-  return undefined
-}
-
-function sanitizeScale (scale, depth = 0) {
-  if (!isPlainObject(scale)) return undefined
-  const out = {}
-  for (const [key, value] of Object.entries(scale)) {
-    if (!SCALE_KEYS.has(key) || BLOCKED_OPTION_KEYS.has(key)) continue
-    out[key] = sanitizeValue(value, depth + 1)
-  }
-  return out
-}
-
-/**
- * Parse and validate a declarative Observable Plot JSON specification.
- * Returns a normalized, safe spec object ready for buildObservablePlot().
- */
-export function parseObservablePlotSpec (raw) {
+export function validateObservableCode (raw) {
   if (typeof raw !== 'string' || !raw.trim()) {
     throw new Error('Plot block is empty.')
   }
-  if (raw.length > MAX_SPEC_CHARS) {
-    throw new Error(`Plot specification exceeds the ${MAX_SPEC_CHARS.toLocaleString()} character limit.`)
+  if (raw.length > MAX_PLOT_CODE_CHARS) {
+    throw new Error(`Plot block exceeds the ${MAX_PLOT_CODE_CHARS.toLocaleString()} character limit.`)
   }
-  let parsed
-  try {
-    parsed = JSON.parse(raw)
-  } catch (error) {
-    throw new Error(`Invalid JSON in observable plot block: ${error.message}`)
-  }
-  if (!isPlainObject(parsed)) {
-    throw new Error('Observable plot specification must be a JSON object.')
-  }
-  if (!Array.isArray(parsed.marks) || parsed.marks.length === 0) {
-    throw new Error('Observable plot specification must include a non-empty "marks" array.')
-  }
-  if (parsed.marks.length > MAX_MARKS) {
-    throw new Error(`Plot specification exceeds the ${MAX_MARKS} mark limit.`)
-  }
-
-  const rootData = parsed.data !== undefined ? coerceDateValues(sanitizeValue(parsed.data), parsed.dateFields) : undefined
-  const spec = { marks: [] }
-
-  for (const [key, value] of Object.entries(parsed)) {
-    if (key === 'marks' || key === 'data' || key === 'dateFields' || !TOP_LEVEL_KEYS.has(key)) continue
-    if (key === 'width' || key === 'height') {
-      const clamped = clampNumber(value, MIN_DIMENSION, MAX_DIMENSION)
-      if (clamped !== undefined) spec[key] = clamped
-      continue
-    }
-    if (['x', 'y', 'fx', 'fy', 'color', 'opacity', 'symbol', 'r', 'length'].includes(key)) {
-      const clean = sanitizeScale(value)
-      if (clean) spec[key] = clean
-      continue
-    }
-    spec[key] = sanitizeValue(value)
-  }
-
-  for (const markSpec of parsed.marks) {
-    if (!isPlainObject(markSpec)) {
-      throw new Error('Each entry in "marks" must be an object with a "mark" name.')
-    }
-    const markName = markSpec.mark || markSpec.type
-    if (typeof markName !== 'string' || !SUPPORTED_MARKS.has(markName)) {
-      throw new Error(`Unsupported Observable Plot mark: ${String(markName || '(missing)')}`)
-    }
-    const markData = markSpec.data !== undefined
-      ? coerceDateValues(sanitizeValue(markSpec.data), markSpec.dateFields)
-      : rootData
-    const options = markSpec.options !== undefined
-      ? sanitizeValue(markSpec.options)
-      : sanitizeValue(
-          Object.fromEntries(
-            Object.entries(markSpec).filter(([k]) => !['mark', 'type', 'data', 'options', 'transform', 'dateFields'].includes(k))
-          )
-        )
-
-    let transform = null
-    if (markSpec.transform !== undefined) {
-      transform = normalizeTransform(markSpec.transform)
-    }
-
-    spec.marks.push({
-      mark: markName,
-      data: markData,
-      options: isPlainObject(options) ? options : {},
-      transform
-    })
-  }
-
-  return spec
 }
 
-function normalizeTransform (transformSpec, depth = 0) {
-  if (depth > 4) throw new Error('Too many nested plot transforms.')
-  if (!isPlainObject(transformSpec)) {
-    throw new Error('Mark "transform" must be an object with a "type" field.')
-  }
-  const name = transformSpec.type || transformSpec.transform
-  if (typeof name !== 'string' || !SUPPORTED_TRANSFORMS.has(name)) {
-    throw new Error(`Unsupported Observable Plot transform: ${String(name || '(missing)')}`)
-  }
-  const outputs = transformSpec.outputs !== undefined ? sanitizeValue(transformSpec.outputs) : undefined
-  const options = transformSpec.options !== undefined
-    ? sanitizeValue(transformSpec.options)
-    : sanitizeValue(
-        Object.fromEntries(
-          Object.entries(transformSpec).filter(([k]) => !['type', 'transform', 'outputs', 'options', 'input'].includes(k))
-        )
-      )
-  const nested = transformSpec.input ? normalizeTransform(transformSpec.input, depth + 1) : null
-  return { name, outputs, options: isPlainObject(options) ? options : {}, nested }
+function escapeInlineScript (source) {
+  return String(source || '').replace(/<\/script/gi, '<\\/script')
 }
 
-function applyTransform (Plot, transform, markOptions) {
-  const innerOptions = transform.nested
-    ? applyTransform(Plot, transform.nested, markOptions)
-    : markOptions
-  const merged = { ...innerOptions, ...transform.options }
-  const fn = Plot[transform.name]
-  if (typeof fn !== 'function') {
-    throw new Error(`Transform "${transform.name}" is unavailable in Observable Plot.`)
-  }
-  if (TWO_ARG_TRANSFORMS.has(transform.name)) {
-    return fn(transform.outputs || {}, merged)
-  }
-  return fn(merged)
-}
-
-function buildMark (Plot, markDef) {
-  const fn = Plot[markDef.mark]
-  if (typeof fn !== 'function') {
-    throw new Error(`Mark "${markDef.mark}" is unavailable in Observable Plot.`)
-  }
-  const options = markDef.transform
-    ? applyTransform(Plot, markDef.transform, markDef.options)
-    : markDef.options
-
-  if (DATA_FREE_MARKS.has(markDef.mark) && markDef.data === undefined) {
-    return fn(options)
-  }
-  return fn(markDef.data ?? [], options)
+function escapeCssValue (value, fallback) {
+  const text = String(value ?? '').trim()
+  if (!text || /[;<>{}\n\r]/.test(text)) return fallback
+  return text
 }
 
 /**
- * Render a validated Observable Plot spec into a DOM node (SVG or <figure>).
- * Applies responsive width and Denkzeug theme styling defaults.
+ * Build the self-contained HTML document loaded into `<iframe sandbox="allow-scripts">`.
+ * `d3Source` and `plotSource` are the bundled UMD builds of `d3` and `@observablehq/plot`.
  */
-export function buildObservablePlot (Plot, spec, { width } = {}) {
-  const marks = spec.marks.map(markDef => buildMark(Plot, markDef))
-  const resolvedWidth = clampNumber(spec.width ?? width ?? 640, MIN_DIMENSION, MAX_DIMENSION)
-  const plotOptions = {
-    ...spec,
-    width: resolvedWidth,
-    style: {
-      background: 'transparent',
-      color: 'var(--text)',
-      fontFamily: 'var(--font)',
-      fontSize: '12px',
-      overflow: 'visible',
-      maxWidth: '100%'
-    },
-    marks
+export function buildObservableSandboxDocument ({ d3Source, plotSource, instanceId, theme = {} }) {
+  const bg = escapeCssValue(theme.background, 'transparent')
+  const text = escapeCssValue(theme.text, '#20232c')
+  const muted = escapeCssValue(theme.textMuted, '#606776')
+  const border = escapeCssValue(theme.border, '#20232c1f')
+  const accent = escapeCssValue(theme.accent, '#4b5fc0')
+  const font = escapeCssValue(theme.font, "system-ui, -apple-system, 'Segoe UI', sans-serif")
+  const scheme = theme.scheme === 'dark' ? 'dark' : 'light'
+
+  // Strict CSP: no network, no subframes, no workers, no form submission, no external images.
+  // Scripts are allowed only inline (plus 'unsafe-eval' for `new Function` to run the user's Plot/D3 snippet).
+  // Because the iframe has `sandbox="allow-scripts"` (no `allow-same-origin`), its origin is `null`
+  // and it cannot touch parent DOM, cookies, localStorage, or same-origin APIs.
+  const csp = [
+    "default-src 'none'",
+    "script-src 'unsafe-inline' 'unsafe-eval'",
+    "style-src 'unsafe-inline'",
+    "img-src data: blob:",
+    "font-src data:",
+    "connect-src 'none'",
+    "frame-src 'none'",
+    "child-src 'none'",
+    "worker-src 'none'",
+    "object-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'"
+  ].join('; ')
+
+  const runner = `
+(function () {
+  const INSTANCE_ID = ${JSON.stringify(String(instanceId || ''))};
+  const root = document.getElementById('root');
+  let currentTheme = ${JSON.stringify({ bg, text, muted, border, accent, font, scheme })};
+  let lastCode = '';
+  let lastWidth = 640;
+
+  // Disable WebRTC / Beacon / EventSource / WebSocket APIs defensively.
+  for (const key of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebSocket', 'EventSource']) {
+    try { Object.defineProperty(globalThis, key, { value: undefined, writable: false, configurable: false }); } catch {}
   }
-  return Plot.plot(plotOptions)
+
+  function post (type, payload) {
+    try {
+      window.parent.postMessage({ __denkzeugPlot: true, id: INSTANCE_ID, type, ...payload }, '*');
+    } catch {}
+  }
+
+  function applyTheme (t) {
+    if (!t || typeof t !== 'object') return;
+    currentTheme = { ...currentTheme, ...t };
+    const s = document.documentElement.style;
+    s.setProperty('--plot-bg', currentTheme.bg || 'transparent');
+    s.setProperty('--plot-text', currentTheme.text || '#20232c');
+    s.setProperty('--plot-muted', currentTheme.muted || '#606776');
+    s.setProperty('--plot-border', currentTheme.border || '#20232c1f');
+    s.setProperty('--plot-accent', currentTheme.accent || '#4b5fc0');
+    s.setProperty('--plot-font', currentTheme.font || 'system-ui, sans-serif');
+    document.documentElement.style.colorScheme = currentTheme.scheme === 'dark' ? 'dark' : 'light';
+  }
+
+  function reportHeight () {
+    const h = Math.max(root.scrollHeight, root.getBoundingClientRect().height);
+    if (h > 0) post('resize', { height: Math.ceil(h) });
+  }
+
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(reportHeight) : null;
+  if (ro) ro.observe(root);
+
+  function coerceDates (rows, dateFields) {
+    if (!Array.isArray(rows)) return rows;
+    const explicit = Array.isArray(dateFields) ? new Set(dateFields.filter(f => typeof f === 'string')) : null;
+    const isoRe = /^\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:?\\d{2})?)?$/;
+    return rows.map((row) => {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+      let copy = null;
+      for (const [k, v] of Object.entries(row)) {
+        if (typeof v === 'string' && (explicit ? explicit.has(k) : isoRe.test(v))) {
+          const t = Date.parse(v);
+          if (!Number.isNaN(t)) {
+            copy ||= { ...row };
+            copy[k] = new Date(t);
+          }
+        }
+      }
+      return copy || row;
+    });
+  }
+
+  const TWO_ARG_TRANSFORMS = new Set([
+    'bin', 'binX', 'binY', 'group', 'groupX', 'groupY', 'groupZ',
+    'hexbin', 'map', 'mapX', 'mapY', 'window', 'windowX', 'windowY'
+  ]);
+  const DATA_FREE_MARKS = new Set([
+    'axisFx', 'axisFy', 'axisX', 'axisY', 'frame', 'graticule',
+    'gridFx', 'gridFy', 'gridX', 'gridY', 'hexgrid', 'sphere'
+  ]);
+
+  function applyTransform (spec, markOptions) {
+    const name = spec.type || spec.transform;
+    const fn = Plot[name];
+    if (typeof fn !== 'function') throw new Error('Unknown Plot transform: ' + name);
+    const inner = spec.input ? applyTransform(spec.input, markOptions) : markOptions;
+    const rest = spec.options || Object.fromEntries(
+      Object.entries(spec).filter(([k]) => !['type', 'transform', 'outputs', 'options', 'input'].includes(k))
+    );
+    const merged = { ...inner, ...rest };
+    return TWO_ARG_TRANSFORMS.has(name) ? fn(spec.outputs || {}, merged) : fn(merged);
+  }
+
+  function renderJsonSpec (spec, width) {
+    const rootData = spec.data !== undefined ? coerceDates(spec.data, spec.dateFields) : undefined;
+    const marks = (spec.marks || []).map((m) => {
+      const name = m.mark || m.type;
+      const fn = Plot[name];
+      if (typeof fn !== 'function') {
+        throw new Error('Unknown Observable Plot mark: ' + String(name || '(missing)') + '. For custom shapes like pie/donut charts, write JavaScript using Plot + d3 (e.g. d3.pie() and d3.arc()).');
+      }
+      const data = m.data !== undefined ? coerceDates(m.data, m.dateFields) : rootData;
+      const rawOpts = m.options !== undefined ? m.options : Object.fromEntries(
+        Object.entries(m).filter(([k]) => !['mark', 'type', 'data', 'options', 'transform', 'dateFields'].includes(k))
+      );
+      const opts = m.transform ? applyTransform(m.transform, rawOpts) : rawOpts;
+      if (DATA_FREE_MARKS.has(name) && data === undefined) return fn(opts);
+      return fn(data ?? [], opts);
+    });
+    const plotOpts = { ...spec };
+    delete plotOpts.data;
+    delete plotOpts.dateFields;
+    return Plot.plot({
+      width,
+      ...plotOpts,
+      style: {
+        background: 'transparent',
+        color: 'var(--plot-text)',
+        fontFamily: 'var(--plot-font)',
+        fontSize: '12px',
+        overflow: 'visible',
+        maxWidth: '100%',
+        ...(typeof plotOpts.style === 'object' && plotOpts.style ? plotOpts.style : {})
+      },
+      marks
+    });
+  }
+
+  function wrapPlot (basePlot, defaultWidth) {
+    return new Proxy(basePlot, {
+      get (target, prop, receiver) {
+        if (prop === 'plot') {
+          return function (options = {}) {
+            const opts = {
+              width: defaultWidth,
+              ...options,
+              style: {
+                background: 'transparent',
+                color: 'var(--plot-text)',
+                fontFamily: 'var(--plot-font)',
+                fontSize: '12px',
+                overflow: 'visible',
+                maxWidth: '100%',
+                ...(typeof options?.style === 'object' && options.style ? options.style : {})
+              }
+            };
+            return target.plot(opts);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      }
+    });
+  }
+
+  function sanitizeNode (node) {
+    if (!(node instanceof Node)) return;
+    if (node instanceof Element) {
+      for (const a of node.querySelectorAll('a')) {
+        const href = a.getAttribute('href') || a.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || '';
+        if (href && !/^https?:/i.test(href)) {
+          a.removeAttribute('href');
+          a.removeAttributeNS('http://www.w3.org/1999/xlink', 'href');
+        } else if (href) {
+          a.setAttribute('target', '_blank');
+          a.setAttribute('rel', 'noopener noreferrer');
+        }
+      }
+    }
+  }
+
+  function mountOutput (output) {
+    if (output == null) return false;
+    if (output instanceof Node) {
+      sanitizeNode(output);
+      root.replaceChildren(output);
+      return true;
+    }
+    if (typeof output === 'object' && typeof output.node === 'function') {
+      const n = output.node();
+      if (n instanceof Node) {
+        sanitizeNode(n);
+        root.replaceChildren(n);
+        return true;
+      }
+    }
+    if (Array.isArray(output) && output.every(item => item instanceof Node)) {
+      const frag = document.createDocumentFragment();
+      for (const item of output) {
+        sanitizeNode(item);
+        frag.append(item);
+      }
+      root.replaceChildren(frag);
+      return true;
+    }
+    return false;
+  }
+
+  function executeJs (code, width) {
+    let explicitOutput = null;
+    const render = (node) => { explicitOutput = node; return node; };
+    const themedPlot = wrapPlot(Plot, width);
+    const theme = { ...currentTheme };
+
+    // 1) Try evaluating as a single JS expression first (e.g. Plot.plot({...}) or d3.create('svg')...).
+    let fn = null;
+    let exprError = null;
+    try {
+      fn = new Function('Plot', 'd3', 'width', 'theme', 'render', 'container', '"use strict"; return (\\n' + code + '\\n);');
+    } catch (e) {
+      exprError = e;
+    }
+
+    // 2) Otherwise treat as a multi-statement function body.
+    if (!fn) {
+      try {
+        fn = new Function('Plot', 'd3', 'width', 'theme', 'render', 'container', '"use strict";\\n' + code);
+      } catch (bodyError) {
+        throw bodyError || exprError;
+      }
+    }
+
+    const returned = fn(themedPlot, d3, width, theme, render, root);
+    const resolved = explicitOutput ?? returned;
+    if (mountOutput(resolved)) return;
+    // Allow code that appends directly into \`container\`.
+    if (root.childNodes.length > 0) {
+      sanitizeNode(root);
+      return;
+    }
+    throw new Error('Plot script did not return an SVG/HTML element (return Plot.plot(...), a d3 node, or append to container).');
+  }
+
+  function run (code, width) {
+    lastCode = code;
+    lastWidth = Math.max(240, Math.min(Number(width) || 640, 1400));
+    root.replaceChildren();
+    try {
+      const trimmed = (code || '').trim();
+      if (!trimmed) throw new Error('Plot block is empty.');
+      let jsonSpec = null;
+      if (trimmed.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Array.isArray(parsed.marks)) {
+            jsonSpec = parsed;
+          }
+        } catch {}
+      }
+      if (jsonSpec) {
+        const el = renderJsonSpec(jsonSpec, lastWidth);
+        mountOutput(el);
+      } else {
+        executeJs(trimmed, lastWidth);
+      }
+      requestAnimationFrame(() => {
+        reportHeight();
+        post('rendered', { height: Math.ceil(Math.max(root.scrollHeight, root.getBoundingClientRect().height)) });
+      });
+    } catch (err) {
+      root.replaceChildren();
+      post('error', { message: err && err.message ? String(err.message) : String(err) });
+    }
+  }
+
+  window.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object' || !msg.__denkzeugPlot || msg.id !== INSTANCE_ID) return;
+    if (msg.type === 'theme') {
+      applyTheme(msg.theme);
+      if (lastCode) run(lastCode, lastWidth);
+    } else if (msg.type === 'render') {
+      if (msg.theme) applyTheme(msg.theme);
+      run(msg.code, msg.width);
+    }
+  });
+
+  applyTheme(currentTheme);
+  post('ready', {});
+})();
+`
+
+  return [
+    '<!doctype html>',
+    `<html lang="en" style="color-scheme:${scheme}">`,
+    '<head>',
+    '<meta charset="utf-8">',
+    `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<style>',
+    `:root { --plot-bg: ${bg}; --plot-text: ${text}; --plot-muted: ${muted}; --plot-border: ${border}; --plot-accent: ${accent}; --plot-font: ${font}; }`,
+    '* { box-sizing: border-box; }',
+    'html, body { margin: 0; padding: 0; background: transparent; color: var(--plot-text); font-family: var(--plot-font); font-size: 13px; overflow: hidden; }',
+    '#root { width: 100%; padding: 12px 14px; overflow-x: auto; }',
+    '#root figure { margin: 0; max-width: 100%; background: transparent; color: var(--plot-text); }',
+    '#root figure h2 { margin: 0 0 2px; font-size: 15px; font-weight: 600; color: var(--plot-text); }',
+    '#root figure h3 { margin: 0 0 8px; font-size: 13px; font-weight: 400; color: var(--plot-muted); }',
+    '#root figcaption { margin-top: 6px; font-size: 12px; color: var(--plot-muted); }',
+    '#root svg { display: block; max-width: 100%; height: auto; background: transparent; }',
+    '</style>',
+    '</head>',
+    '<body>',
+    '<div id="root"></div>',
+    `<script>${escapeInlineScript(d3Source)}</script>`,
+    `<script>${escapeInlineScript(plotSource)}</script>`,
+    `<script>${escapeInlineScript(runner)}</script>`,
+    '</body>',
+    '</html>'
+  ].join('')
 }
