@@ -648,7 +648,6 @@ fn native_pi_fixture(with_steering: bool) -> (Fixtures, axum::Router, String, Pa
             ("AGENTGATEWAY_URL".into(), "http://127.0.0.1:9".into()),
             ("PI_OFFLINE".into(), "1".into()),
             ("PI_SKIP_VERSION_CHECK".into(), "1".into()),
-            ("PI_TELEMETRY".into(), "0".into()),
             ("OTEL_SDK_DISABLED".into(), "true".into()),
         ]
         .into(),
@@ -672,7 +671,7 @@ fn native_pi_fixture(with_steering: bool) -> (Fixtures, axum::Router, String, Pa
 }
 
 #[tokio::test]
-#[ignore = "requires Docker 26+, local volume storage access, and the offline pinned Pi 1.5.2 base"]
+#[ignore = "requires Docker 26+, local volume storage access, and the offline pinned Pi 1.7.0 base"]
 async fn docker_real_pi_native_session_replay() {
     let (_fixtures, app, _, sessions_root) = native_pi_fixture(false);
     let secret = sessions_root.join("other-chat");
@@ -713,7 +712,7 @@ async fn docker_real_pi_native_session_replay() {
 }
 
 #[tokio::test]
-#[ignore = "requires Docker 26+, local volume storage access, pinned Pi 1.5.2 and the original steering fixture"]
+#[ignore = "requires Docker 26+, local volume storage access, pinned Pi 1.7.0 and the original steering fixture"]
 async fn docker_real_pi_original_tool_steering_and_stop() {
     use futures_util::StreamExt;
     let (fixtures, app, scope, _) = native_pi_fixture(true);

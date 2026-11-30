@@ -470,7 +470,7 @@ echo 'test docker_scratch_runtime_is_static_shell_free_and_fails_closed ... ok'
             boot += f"docker import --change '{change}' /work/{kind}.tar {kind}:fixture\n"
         boot += "export BROKER_FIXTURE_IMAGE=busybox:fixture BROKER_NODE_FIXTURE_IMAGE=node:fixture\n/work/docker_inventory --ignored --nocapture --test-threads=1 --skip docker_real_pi --skip docker_real_artcraft\n"
     elif args.mode == "pi":
-        assert subprocess.check_output(["pi", "--version"], text=True).strip() == "1.5.2"
+        assert subprocess.check_output(["pi", "--version"], text=True).strip() == "1.7.0"
         put(image_root(work, qemu, "pi"), guest / "work/pi.tar")
         boot += """docker import --change 'WORKDIR /workspace' --change 'ENTRYPOINT ["node", "/usr/local/lib/nautionette/agent-run.mjs"]' /work/pi.tar pi:native
 printf '%s\n' 'FROM pi:native' 'ENTRYPOINT ["node", "/fixture/steer.cjs"]' | DOCKER_BUILDKIT=0 docker build --network=none -t pi:steer -

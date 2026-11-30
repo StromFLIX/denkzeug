@@ -59,7 +59,7 @@ python services/docker-broker-rust/tests/prepare_gridcraft_fixture.py \
   /absolute/path/to/empty/gridcraft-fixture
 ```
 
-Use the pinned production Pi base (Pi CLI 1.5.2) for
+Use the pinned production Pi base (Pi CLI 1.7.0) for
 `BROKER_PI_FIXTURE_IMAGE`, `BROKER_PACKAGE_FIXTURE_IMAGE` and
 `BROKER_ARTCRAFT_VERIFY_IMAGE`; use the steering image for
 `BROKER_PI_STEER_FIXTURE_IMAGE`. Other inputs are described in the conformance

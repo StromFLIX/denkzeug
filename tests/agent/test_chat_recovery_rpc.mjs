@@ -151,3 +151,114 @@ for (const outcome of ['recovered', 'exhausted', 'permanent', 'compaction', 'SIG
     }
   })
 }
+
+const piVersion = spawnSync('pi', ['--version'], { encoding: 'utf8' }).stdout?.trim() || '0.0.0'
+const piSupportsOpaqueAndStreamErrorRetry = piAvailable && piVersion.localeCompare('1.7.0', undefined, { numeric: true }) >= 0
+
+test('real RPC Copilot stream error + tier fallback: replays reasoning_opaque, retries HTTP 200 finish_reason:error natively, and falls back across tier models', { skip: !piSupportsOpaqueAndStreamErrorRetry, timeout: 30000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pi-copilot-stream-error-'))
+  const operation = join(dir, 'operation.txt')
+  const requests = [], output = []
+  let child, stderr = ''
+  const server = createServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const request = JSON.parse(raw)
+    requests.push(request)
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    const chunk = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({
+      id: `response-${requests.length}`, object: 'chat.completion.chunk', model: request.model,
+      choices: [{ index: 0, delta, finish_reason }]
+    })}\n\n`)
+    if (requests.length === 1) {
+      chunk({ role: 'assistant', reasoning_text: 'Checking state first.', reasoning_opaque: 'opaque-sig-1' })
+      chunk({ tool_calls: [{ index: 0, id: 'write-once', type: 'function', function: {
+        name: 'bash', arguments: JSON.stringify({ command: `printf 'once\\n' >> '${operation}'; printf 'operation-complete'` })
+      } }] })
+      chunk({}, 'tool_calls')
+    } else if (request.model === 'copilot/gemini-4-carbon') {
+      // Simulate Copilot dropping the SSE stream mid-turn with HTTP 200 + finish_reason:"error"
+      // across both the initial attempt and Pi's native retry.
+      chunk({ role: 'assistant', content: null })
+      chunk({ role: 'assistant', content: null }, 'error')
+    } else {
+      chunk({ role: 'assistant', content: 'Completed on tier fallback model without repeating the tool.' })
+      chunk({}, 'stop')
+    }
+    res.end('data: [DONE]\n\n')
+  })
+  try {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const config = join(dir, 'agent')
+    await mkdir(config)
+    await writeFile(join(config, 'settings.json'), JSON.stringify({
+      retry: { enabled: true, maxRetries: 1, baseDelayMs: 50, provider: { maxRetries: 0 } }
+    }))
+    const provider = join(dir, 'provider.ts')
+    await writeFile(provider, `export default function (pi) {
+      pi.registerProvider('nautionette', {
+        baseUrl: 'http://127.0.0.1:${server.address().port}/v1', apiKey: 'test', api: 'openai-completions',
+        models: [
+          { id: 'copilot/gemini-4-carbon', name: 'Gemini 4 Carbon', reasoning: true, input: ['text'],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 },
+          { id: 'copilot/gpt-6.2-sol', name: 'GPT-6.2 Sol', reasoning: true, input: ['text'],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }
+        ]
+      })
+    }`)
+    await runInNewContext(source, {
+      Buffer, console, appEventFields, createChatControl, createChatRecovery, prepareFiles, fileReferences,
+      createTelemetry () { return { start () {}, end () {}, finish () {}, async flush () {} } },
+      mkdirSync () {}, existsSync () { return false }, writeFileSync () {},
+      preparePackages () { return {} }, projectEnvironment () { return {} }, contextUsage () { return null },
+      listenForChatControl () { return { close () {} } },
+      process: { env: { AGENT_JOB: Buffer.from(JSON.stringify({
+        chat_id: 'copilot-recovery-test',
+        prompt: 'Perform the operation once, then report it.',
+        model: 'copilot/gemini-4-carbon',
+        model_fallbacks: [{ id: 'copilot/gpt-6.2-sol', name: 'GPT-6.2 Sol', api: 'openai-completions' }]
+      })).toString('base64') },
+      stdout: { write (line) { output.push(JSON.parse(line)) } } },
+      spawn (command, args, options) {
+        args = args.map(arg => arg.endsWith('/chat-compaction-extension.mjs')
+          ? fileURLToPath(new URL('../../images/pi-base/chat-compaction-extension.mjs', import.meta.url)) : arg)
+        child = spawnChild(command, [...args, '--no-extensions', '-e', provider,
+          '--no-context-files', '--no-skills', '--no-prompt-templates'], {
+          ...options, cwd: dir,
+          env: { ...options.env, PATH: process.env.PATH, HOME: dir, PI_CODING_AGENT_DIR: config, PI_OFFLINE: '1' }
+        })
+        child.stderr.on('data', chunk => { stderr += chunk })
+        return child
+      }
+    })
+    const result = output.at(-1)
+    assert.equal(result.type, 'result', stderr)
+    assert.equal(result.ok, true, JSON.stringify(result) + stderr)
+    assert.equal(result.text, 'Completed on tier fallback model without repeating the tool.')
+    assert.equal(await readFile(operation, 'utf8'), 'once\n')
+    // Request 1: tool call on primary; Request 2: post-tool on primary (replays reasoning_opaque);
+    // Request 3: Pi native auto-retry on primary; Request 4: Denkzeug tier fallback to copilot/gpt-6.2-sol.
+    assert.deepEqual(requests.map(r => r.model), [
+      'copilot/gemini-4-carbon',
+      'copilot/gemini-4-carbon',
+      'copilot/gemini-4-carbon',
+      'copilot/gpt-6.2-sol'
+    ])
+    const replayedAssistant = requests[1].messages.find(m => m.role === 'assistant')
+    assert.equal(replayedAssistant.reasoning_text, 'Checking state first.')
+    assert.equal(replayedAssistant.reasoning_opaque, 'opaque-sig-1')
+    // Cross-model fallback must not leak Gemini's opaque signature to GPT.
+    const fallbackAssistant = requests[3].messages.find(m => m.role === 'assistant')
+    assert.equal(fallbackAssistant.reasoning_opaque, undefined)
+    assert.equal(output.filter(e => e.type === 'status' && e.state === 'retrying').length, 1)
+    assert.equal(output.filter(e => e.type === 'recovery' && e.fallback_model === 'copilot/gpt-6.2-sol').length, 1)
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const closed = once(child, 'close'); child.kill(); await closed
+    }
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+    await rm(dir, { recursive: true, force: true })
+  }
+})

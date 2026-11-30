@@ -69,8 +69,18 @@ function harness (interactive = true) {
 
 for (const error of [
   '429 too many requests', 'rate limit exceeded', '503 service unavailable', '529 overloaded',
-  'Internal server error', 'temporary model failure', 'fetch failed', 'socket hang up',
-  'ECONNRESET', 'UND_ERR_SOCKET', 'stream disconnected', 'connection terminated',
+  'Internal server error', 'temporary model failure', 'Provider finish_reason: error',
+  'Provider finish_reason: error (native_finish_reason: MALFORMED_FUNCTION_CALL)',
+  'Provider stopped with: error', 'Provider finish_reason: network_error',
+  'Provider returned an empty response',
+  'OpenRouter returned an empty response (native_finish_reason: MALFORMED_RESPONSE)',
+  'Upstream error from Relace: The model stopped before completing the response.',
+  'The provider ended the response before it was complete.',
+  'The provider reported a failure while generating the response.',
+  'Stream ended without finish_reason', "Claude Code's stream from Anthropic was cut short after the reply had begun",
+  '{"type":"error","error":{"type":"api_error","message":"Unable to complete this request right now."}}',
+  'fetch failed', 'socket hang up',
+  'ECONNRESET', 'ECONNABORTED', 'read ECONNABORTED', 'pending stream has been canceled', 'UND_ERR_SOCKET', 'stream disconnected', 'connection terminated',
   'request timed out', 'Unexpected end of JSON input', 'terminated', 'An unknown error occurred.',
   'Unknown model error'
 ]) test(`allows a bounded in-session recovery for ${error}`, () => assert.ok(recoveryReason(error)))
@@ -80,6 +90,9 @@ for (const error of [
   '429 insufficient_quota', 'quota exceeded: temporary service error', 'API key is invalid: 503',
   'Credits exhausted: 429', 'Permission denied: request timed out', '400 invalid request: stream closed',
   'context window exceeded: 503', 'prompt is too long', 'content_filter: 503 service unavailable',
+  'Provider finish_reason: content_filter',
+  '{"type":"error","error":{"type":"invalid_request_error","message":"messages: at least one message is required"}}',
+  '{"type":"error","error":{"type":"api_error","message":"Monthly quota exceeded"}}',
   'safety policy violation: server error', '501 not implemented', 'model not found',
   'Retry cancelled', 'Aborted', 'extension crashed', 'unrecognized permanent error'
 ]) test(`does not blindly retry ${error}`, () => assert.equal(recoveryReason(error), null))

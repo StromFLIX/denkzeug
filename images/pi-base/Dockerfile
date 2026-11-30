@@ -35,7 +35,7 @@ RUN npm install -g --ignore-scripts playwright@${PLAYWRIGHT_VERSION} \
 COPY artcraft/ /usr/local/lib/nautionette/artcraft/
 
 # Pi updates must not invalidate the much larger Chromium/OS dependency layer.
-RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.5.2 \
+RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.7.0 \
   && npm cache clean --force
 # Verify Pi's public SDK and host dependencies without installing duplicate peers.
 # Third-party packages must support Pi 1.0's exports (see docs/pi-packages.md).
@@ -46,7 +46,6 @@ RUN node /usr/local/lib/nautionette/verify-pi-runtime.mjs
 # provider key ever enters this container.
 ENV PI_OFFLINE=1 \
     PI_SKIP_VERSION_CHECK=1 \
-    PI_TELEMETRY=0 \
     PI_CODING_AGENT_DIR=/root/.pi/agent
 
 # The whole contract of a run: AGENT_JOB in, NDJSON out, then the container exits.

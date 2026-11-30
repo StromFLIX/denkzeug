@@ -14,13 +14,13 @@ export function recoveryReason(error, { allowModelFallback = false } = {}) {
     return "model image limit";
   }
   // Permanent account/policy/request failures outrank transient-looking words/statuses in their details.
-  if (/\b(?:400|401|402|403|405|413|422|501)\b|auth(?:entication|orization)?|unauthori[sz]ed|forbidden|permission|access.denied|api.key|credentials?|billing|credits?|quota|payment|spend.limit|budget|context.{0,30}(?:length|window|limit|overflow)|too.many.tokens|prompt.{0,20}too.long|invalid.(?:request|argument|parameter)|unsupported|content.filter|safety|policy|cancelled|canceled|aborted/i.test(text)) return null;
+  if (/\b(?:400|401|402|403|405|413|422|501)\b|auth(?:entication|orization)?|unauthori[sz]ed|forbidden|permission|access.denied|api.key|credentials?|billing|credits?|quota|payment|spend.limit|budget|context.{0,30}(?:length|window|limit|overflow)|too.many.tokens|prompt.{0,20}too.long|invalid.(?:request|argument|parameter)|unsupported|content.filter|safety|policy|(?<!pending\s+stream\s+has\s+been\s+)\bcancell?ed\b|\baborted\b/i.test(text)) return null;
   if (/\b404\b|invalid.model|not.found/i.test(text)) {
     return allowModelFallback ? "model unavailable" : null;
   }
   if (/\b429\b|rate.limit|too.many.requests/i.test(text)) return "model rate limit";
-  if (/\b(?:500|502|503|504|52[0-9])\b|overload|temporar(?:y|ily)|server.error|internal.error|service.unavailable/i.test(text)) return "temporary model service failure";
-  if (/ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR_|fetch failed|network.error|connection.{0,30}(?:closed|reset|lost|failed|terminated)|stream.{0,30}(?:closed|disconnected|interrupted|terminated)|socket.hang.up|timed?.out|timeout|unexpected.(?:end|eof)|^terminated$/i.test(text)) return "interrupted model connection";
+  if (/\b(?:500|502|503|504|52[0-9])\b|overload|temporar(?:y|ily)|server.error|internal.error|service.unavailable|provider\s+(?:finish_reason|stopped\s+with):\s*error\b|(?:provider|openrouter)\s+returned\s+an\s+empty\s+response\b|stopped\s+before\s+completing\s+the\s+response|reported\s+a\s+failure\s+while\s+generating\s+the\s+response|repeat\s+the\s+request\s+later|admission\s+ceiling|"type"\s*:\s*"api_error"/i.test(text)) return "temporary model service failure";
+  if (/ECONNRESET|ECONNABORTED|ECONNREFUSED|EPIPE|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR_|fetch failed|network.error|provider\s+finish_reason:\s*network_error\b|connection.{0,30}(?:closed|reset|lost|failed|terminated)|stream.{0,30}(?:closed|disconnected|interrupted|terminated)|pending\s+stream\s+has\s+been\s+cancell?ed|ended\s+the\s+response\s+before\s+it\s+was\s+complete|ended\s+without\s+finish_reason|cut\s+short\s+after\s+the\s+reply\s+had\s+begun|socket.hang.up|timed?.out|timeout|unexpected.(?:end|eof)|^terminated$/i.test(text)) return "interrupted model connection";
   if (/^(?:error:\s*)?(?:an?\s+)?unknown (?:model )?(?:error|failure)(?: occurred)?[.!]?$/i.test(text.trim())) return "unknown model error";
   return null;
 }

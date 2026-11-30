@@ -469,7 +469,7 @@ jobs:
         run: |
           docker build --target busybox-fixture -f services/docker-broker-rust/tests/Dockerfile.fixture -t nautionette/broker-busybox-fixture:ci .
           # Install the same Pi CLI as the image for the offline reference JS tests.
-          npm install --prefix "$RUNNER_TEMP/broker-pi-cli" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.5.2
+          npm install --prefix "$RUNNER_TEMP/broker-pi-cli" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.7.0
           export PATH="$RUNNER_TEMP/broker-pi-cli/node_modules/.bin:$PATH"
           export RUSTUP_TOOLCHAIN=1.100.0
           export BROKER_DOCKER_SOCKET=/var/run/docker.sock

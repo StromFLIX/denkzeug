@@ -62,7 +62,6 @@ fn local_runtime(config: Config, token: &str) -> Result<Config, Box<dyn std::err
         ("BACKEND_URL", backend.clone()),
         ("PI_OFFLINE", "1".into()),
         ("PI_SKIP_VERSION_CHECK", "1".into()),
-        ("PI_TELEMETRY", "0".into()),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))

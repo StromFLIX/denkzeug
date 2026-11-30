@@ -54,7 +54,7 @@ The verification covers:
   loopback TCP, verified TLS/client certificates and selected Docker contexts.
 
 Real Docker fixtures include the original Pi blocked-tool provider/model with
-Pi 1.5.2, persistent native sessions, the shipped Git credential helper, a pinned
+Pi 1.7.0, persistent native sessions, the shipped Git credential helper, a pinned
 public npm package, an authenticated loopback TLS registry, and the pinned
 GridCraft CLI's production offline MCP verifier. Temporal verification concerns
 Docker worker control and deployment receipts; a new Temporal SDK/worker engine
