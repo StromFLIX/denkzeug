@@ -78,7 +78,7 @@ jobs:
         run: uv run pytest tests/lib/test_telemetry.py tests/lib/test_telemetry_http.py
 
       - name: Model capability, images and durable chat output guards
-        run: uv run pytest tests/backend/test_catalog.py tests/backend/test_model_limits.py tests/backend/test_model_capabilities.py tests/backend/test_chat_images.py tests/backend/test_chat_drafts.py tests/backend/test_chat_outputs.py tests/backend/test_output_storage.py
+        run: uv run pytest tests/backend/test_catalog.py tests/backend/test_model_tiers.py tests/backend/test_model_levels.py tests/backend/test_model_limits.py tests/backend/test_model_capabilities.py tests/backend/test_chat_images.py tests/backend/test_chat_drafts.py tests/backend/test_chat_outputs.py tests/backend/test_output_storage.py
 
       - name: Private MCP Apps registry, workflow snapshots and isolated sandbox
         run: uv run pytest tests/backend/test_local_apps.py tests/backend/test_mcp_app_results.py tests/lib/test_mcp_apps.py tests/test_mcp_apps_deployment.py

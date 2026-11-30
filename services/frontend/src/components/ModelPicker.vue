@@ -12,24 +12,15 @@
     </div>
 
     <div class="picker__scroll scroll-y">
-      <template v-if="filteredTiers.length">
-        <div class="picker__label section-label">
-          <span class="material-icons" style="font-size: 0.8125rem">scatter_plot</span>
-          Smartness tiers (auto-fallback)
+      <section v-for="provider in tierGroups" :key="provider.integration" class="picker__tiers" :aria-label="`${provider.label} smartness levels`">
+        <div class="picker__label section-label">{{ provider.label }}</div>
+        <div class="picker__tier-choices">
+          <button v-for="tier in provider.options" :key="tier.id" type="button"
+            class="picker__tier" :class="{ 'picker__tier--on': tier.id === modelValue }"
+            :aria-pressed="tier.id === modelValue" :title="`Primary: ${tier.primary_name} · Same-provider fallback`"
+            @click="choose(tier.id)">{{ tier.tier_label }}</button>
         </div>
-        <button
-          v-for="tier in filteredTiers" :key="tier.id" class="picker__row"
-          :class="{ 'picker__row--on': tier.id === modelValue }"
-          :title="`Primary: ${tier.primary_name}${tier.fallback_models?.length ? ` · ${tier.fallback_models.length} fallback(s)` : ''}`"
-          @click="choose(tier.id)"
-        >
-          <span class="material-icons picker__tick">
-            {{ tier.id === modelValue ? 'radio_button_checked' : 'radio_button_unchecked' }}
-          </span>
-          <span class="grow truncate">{{ tier.name }}</span>
-          <span class="picker__meta">{{ tier.count }} model{{ tier.count === 1 ? '' : 's' }}</span>
-        </button>
-      </template>
+      </section>
 
       <template v-if="!query && quick.length">
         <div class="picker__label section-label">Quick select</div>
@@ -77,7 +68,7 @@
         </template>
       </template>
 
-      <p v-if="!groups.length" class="picker__note caption">
+      <p v-if="!groups.length && !tierGroups.length" class="picker__note caption">
         {{ query ? 'No model matches that.' : 'The gateway offered no models.' }}
       </p>
     </div>
@@ -87,6 +78,7 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
 import { store } from '../store'
+import { groupTierOptions } from '../model-tiers'
 
 const RECENT_KEY = 'nautionette.recentModels'
 const QUICK_COUNT = 5
@@ -102,12 +94,7 @@ const recent = ref(JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'))
 const models = computed(() => store.catalog.models || [])
 const modelTiers = computed(() => store.catalog.model_tiers || [])
 
-const filteredTiers = computed(() => {
-  const needle = query.value.trim().toLowerCase()
-  if (!needle) return modelTiers.value
-  return modelTiers.value.filter((tier) =>
-    `${tier.id} ${tier.name} ${tier.tier} ${tier.gateway} ${tier.primary_model}`.toLowerCase().includes(needle))
-})
+const tierGroups = computed(() => groupTierOptions(modelTiers.value, query.value))
 
 const filtered = computed(() => {
   const needle = query.value.trim().toLowerCase()
@@ -199,7 +186,7 @@ function choose (id) {
 }
 
 function chooseFirst () {
-  if (filteredTiers.value.length) { choose(filteredTiers.value[0].id); return }
+  if (tierGroups.value.length) { choose(tierGroups.value[0].options[0].id); return }
   const first = groups.value[0]?.providers[0]?.models[0]
   if (first) choose(first.id)
 }
@@ -213,6 +200,11 @@ function onShow () {
 </script>
 
 <style scoped>
+.picker__tiers { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.picker__tier-choices { display: flex; gap: 6px; padding: 0 12px; flex-wrap: wrap; }
+.picker__tier { flex: 1; min-height: 44px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-input); color: var(--text); font: inherit; font-size: 0.8125rem; cursor: pointer; }
+.picker__tier:hover, .picker__tier:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.picker__tier--on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .picker__search {
   display: flex;
   align-items: center;

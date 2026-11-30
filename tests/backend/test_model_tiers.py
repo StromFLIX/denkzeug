@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from nautionette_backend import model_tiers
+from nautionette_backend import model_levels, model_tiers
 
 
 def _sample_openrouter_payload() -> dict[str, Any]:
@@ -139,19 +139,15 @@ def test_pareto_order_peels_frontiers_correctly():
         {"id": "d", "intelligence_index": 50.0, "composite_usd_per_million": 1.5},  # dominated by b
     ]
     ordered = model_tiers.pareto_order(models)
-    assert [m["id"] for m in ordered] == ["a", "b", "c", "d"]
-    assert ordered[0]["pareto_frontier"] is True
-    assert ordered[1]["pareto_frontier"] is True
-    assert ordered[2]["pareto_frontier"] is False
-    assert ordered[2]["pareto_layer"] == 2
-    assert ordered[3]["pareto_frontier"] is False
+    assert [m["id"] for m in ordered] == ["b", "d", "a", "c"]
+    assert [m["pareto_frontier"] for m in ordered] == [True, False, True, False]
 
 
 def test_per_provider_mapping_does_not_recluster_cheap_provider():
     extracted = model_tiers.extract_openrouter_models(
         _sample_openrouter_payload(), model_tiers.DEFAULT_WEIGHTS
     )
-    tagged, clusters, _ = model_tiers.cluster_models(extracted["models"])
+    tagged, clusters, _ = model_levels.classify(extracted["models"])
     assert [c["tier"] for c in clusters] == ["cheap", "general", "smart", "genius"]
 
     # A provider that only offers two cheap models must NOT invent smart/genius tiers.
@@ -165,8 +161,8 @@ def test_per_provider_mapping_does_not_recluster_cheap_provider():
     assert groq["available_tiers"] == ["cheap"]
     assert groq["tiers"]["genius"]["available"] is False
     assert groq["tiers"]["smart"]["available"] is False
-    assert groq["tiers"]["cheap"]["primary"]["id"] == "groq/gemma-4-26b-a4b-it"
-    assert [m["id"] for m in groq["tiers"]["cheap"]["fallbacks"]] == ["groq/gpt-oss-120b"]
+    assert groq["tiers"]["cheap"]["primary"]["id"] == "groq/gpt-oss-120b"
+    assert [m["id"] for m in groq["tiers"]["cheap"]["fallbacks"]] == ["groq/gemma-4-26b-a4b-it"]
 
 
 @pytest.mark.asyncio
@@ -231,14 +227,19 @@ async def test_refresh_and_resolve_same_provider_fallback_chain(client):
     assert resolved["is_tier"] is True
     assert resolved["integration"] == "copilot"
     assert resolved["tier"] == "smart"
-    # Primary is highest intelligence on the Pareto frontier in Smart tier (Gemini 4 Carbon = 60.1)
-    assert resolved["primary_model"] == "copilot/gemini-4-carbon"
+    # Cheapest model meeting the Smart minimum leads; higher scores also qualify.
+    assert resolved["primary_model"] == "copilot/gpt-6.1-terra"
     # All fallbacks come from the same provider (copilot)
     fallback_ids = [fb["id"] for fb in resolved["fallbacks"]]
     assert all(fid.startswith("copilot/") for fid in fallback_ids)
-    # GPT-6.1 Terra is on the Pareto frontier (cheaper than Carbon), so it comes before dominated Sol/Sonnet
-    assert fallback_ids[0] == "copilot/gpt-6.1-terra"
-    assert set(fallback_ids) == {"copilot/gpt-6.1-terra", "copilot/gpt-6.2-sol", "copilot/claude-sonnet-5.5"}
+    # At the same price, the higher intelligence wins. Fable also meets the floor.
+    assert fallback_ids[0] == "copilot/gemini-4-carbon"
+    assert set(fallback_ids) == {
+        "copilot/gemini-4-carbon",
+        "copilot/gpt-6.2-sol",
+        "copilot/claude-sonnet-5.5",
+        "copilot/claude-fable-5.2",
+    }
 
     # Snapshot staleness check respects 24h interval
     snap = model_tiers.stored_snapshot()

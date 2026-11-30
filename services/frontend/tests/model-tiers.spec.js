@@ -1,0 +1,85 @@
+import { test, expect } from './account-fixture.js'
+import { mockDesign } from './design-fixture.js'
+
+async function setup(context) {
+  const state = await mockDesign(context)
+  const keys = ['cheap', 'general', 'smart', 'genius']
+  const levels = keys.map((key, i) => ({ key, name: ['Basic', 'General', 'Smart', 'Genius'][i], min_score: [0, 20, 40, 90][i] }))
+  const models = levels.flatMap((level, i) => Array.from({ length: 4 }, (_, j) => ({
+    id: `copilot/model-${i}-${j}`, name: ['Compact', 'Everyday', 'Reasoner', 'Research'][i] + ` ${j + 1}`,
+    tier: keys[Math.min(i, 2)], intelligence_index: 8 + i * 15 + j * 2,
+    composite_usd_per_million: (i + 1) ** 2 * 0.12 + j * 0.03,
+    input_usd_per_million: 0.1, output_usd_per_million: 0.5, pareto_frontier: j === 3
+  })))
+  const tiers = Object.fromEntries(levels.map(level => {
+    const items = models.filter(m => m.intelligence_index >= level.min_score)
+    return [level.key, { tier: level.key, label: level.name, min_score: level.min_score,
+      available: !!items.length, disabled_reason: items.length ? null : 'unmapped', dominated_by: [],
+      count: items.length, models: items, primary: items[0] }]
+  }))
+  const providers = { copilot: { integration: 'copilot', label: 'GitHub Copilot', available_tiers: keys.slice(0, 3), tiers } }
+  state.catalog.model_tiers = levels.slice(0, 3).map(level => ({
+    id: `tier:copilot:${level.key}`, integration: 'copilot', gateway: 'GitHub Copilot', tier: level.key,
+    tier_label: level.name, name: `${level.name} (GitHub Copilot)`, primary_name: tiers[level.key].primary.name
+  }))
+  const data = { ready: true, models, providers, levels, tier_labels: Object.fromEntries(levels.map(l => [l.key, l.name])),
+    fetched_at: Date.now() / 1000, next_refresh_at: Date.now() / 1000 + 86400,
+    usage: { source: 'usage', tokens: { total: 1000000 }, days: 30, weights: { input: 0.9, output: 0.1 } },
+    stats: { excluded_batch: 37, excluded_unscored: 364 },
+    clusters: levels.map(level => ({ tier: level.key, label: level.name, min_score: level.min_score, count: tiers[level.key].count })) }
+  await context.route('**/api/model-tiers', route => route.fulfill({ json: data }))
+  await context.route('**/api/model-tiers/settings', async route => {
+    const { levels: submitted } = route.request().postDataJSON()
+    data.levels = submitted
+    data.tier_labels = Object.fromEntries(submitted.map(l => [l.key, l.name]))
+    data.clusters.forEach((cl, i) => { cl.label = submitted[i].name; cl.min_score = submitted[i].min_score })
+    await route.fulfill({ json: data })
+  })
+  return state
+}
+
+for (const width of [1440, 390]) {
+  test(`calm level layout and collapsed provider details at ${width}px`, async ({ page, context }, testInfo) => {
+    await setup(context)
+    await page.setViewportSize({ width, height: 1000 })
+    await page.goto('/settings/model-tiers')
+    await expect(page.getByRole('heading', { name: 'Model tiers', exact: true })).toBeVisible()
+    await expect(page.getByText('No matched models')).toBeVisible()
+    const provider = page.locator('.tiers__provider')
+    await expect(provider.locator('.tiers__chain')).toHaveCount(3)
+    await expect(provider.locator('.tiers__chain').first()).not.toBeVisible()
+    await provider.locator('summary').first().click()
+    await expect(provider.locator('.tiers__chain').first()).toBeVisible()
+    await provider.locator('summary').first().click()
+    expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath(`model-levels-provider-${width}.png`) })
+    await page.locator('.settings__body').evaluate(el => { el.scrollTop = 0 })
+    await page.screenshot({ path: testInfo.outputPath(`model-levels-${width}.png`) })
+    // Theme colors must resolve, rather than falling back to black SVG dots.
+    const fill = await page.locator('.tiers__point circle').last().evaluate(el => getComputedStyle(el).fill)
+    expect(fill).not.toBe('rgb(0, 0, 0)')
+  })
+}
+
+test('picker groups eligible levels under provider and omits unavailable minimum', async ({ page, context }) => {
+  await setup(context)
+  await page.goto('/settings/general')
+  await page.locator('#default-input-model').click()
+  const levels = page.getByRole('region', { name: 'GitHub Copilot smartness levels' })
+  await expect(levels).toBeVisible()
+  await expect(levels.getByRole('button', { name: 'Genius', exact: true })).toHaveCount(0)
+  await expect(levels.getByRole('button')).toHaveCount(3)
+  await expect(levels.getByRole('button', { name: 'Basic', exact: true })).toBeVisible()
+})
+
+test('names and intelligence minimums are editable without another catalog fetch', async ({ page, context }) => {
+  await setup(context)
+  await page.goto('/settings/model-tiers')
+  await page.getByText('Edit intelligence levels', { exact: true }).click()
+  await page.locator('#level-name-2').fill('Deep')
+  await page.locator('#level-score-2').fill('45')
+  await page.getByRole('button', { name: 'Save levels', exact: true }).click()
+  await expect(page.getByText('Levels saved', { exact: true })).toBeVisible()
+  await expect(page.locator('.tiers__breakpoint').filter({ hasText: 'Deep ≥ 45' })).toHaveCount(1)
+  await expect(page.locator('#level-score-2')).toHaveValue('45')
+})

@@ -157,6 +157,7 @@ export const api = {
   deleteAgent: (id) => request(`/api/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   modelIntegrations: () => request('/api/model-integrations'),
   modelTiers: () => request('/api/model-tiers'),
+  saveModelLevels: levels => request('/api/model-tiers/settings', { method: 'PUT', ...json({ levels }) }),
   refreshModelTiers: () => request('/api/model-tiers/refresh', { method: 'POST' }),
   addModelIntegration: (id, config = {}) =>
     request(`/api/model-integrations/${encodeURIComponent(id)}`, { method: 'PUT', ...json(config) }),

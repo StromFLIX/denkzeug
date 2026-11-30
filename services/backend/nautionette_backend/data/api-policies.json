@@ -886,6 +886,11 @@
     "authentication": "account",
     "resource": null
   },
+  "PUT /api/model-tiers/settings": {
+    "scope": "integrations:manage",
+    "authentication": "account",
+    "resource": null
+  },
   "POST /api/pi-packages/installations": {
     "scope": "packages:manage",
     "authentication": "account",

@@ -3,10 +3,10 @@
 export const TIER_ORDER = ['cheap', 'general', 'smart', 'genius']
 
 export const TIER_META = {
-  cheap: { label: 'Cheap', color: 'var(--text-muted, #637d8c)', hex: '#637d8c' },
-  general: { label: 'General', color: 'var(--success, #238c73)', hex: '#238c73' },
-  smart: { label: 'Smart', color: 'var(--accent, #3176c6)', hex: '#3176c6' },
-  genius: { label: 'Genius', color: 'var(--lilac, #a35bc0)', hex: '#a35bc0' }
+  cheap: { label: 'Basic', color: 'var(--text-muted)' },
+  general: { label: 'General', color: 'var(--success)' },
+  smart: { label: 'Smart', color: 'var(--accent)' },
+  genius: { label: 'Genius', color: 'var(--session-color)' }
 }
 
 export function formatUsdPerMillion (value) {
@@ -36,6 +36,22 @@ export function tierLabelForId (id, tiers = []) {
   const [integration, tier] = parts
   const label = TIER_META[tier]?.label || tier
   return `${label} (${integration})`
+}
+
+/** Provider is the serving integration, not the model's upstream vendor. */
+export function groupTierOptions (options = [], query = '') {
+  const needle = query.trim().toLowerCase()
+  const groups = new Map()
+  for (const option of options) {
+    if (option.available === false || option.disabled_reason) continue
+    if (needle && !`${option.id} ${option.name} ${option.gateway} ${option.primary_name}`.toLowerCase().includes(needle)) continue
+    const key = option.integration
+    if (!groups.has(key)) groups.set(key, { integration: key, label: option.gateway || key, options: [] })
+    groups.get(key).options.push(option)
+  }
+  return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label)).map(group => ({
+    ...group, options: group.options.sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier))
+  }))
 }
 
 /** Monotone chain convex hull for observed cluster envelopes on screen coordinates. */

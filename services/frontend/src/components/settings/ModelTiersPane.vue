@@ -4,8 +4,7 @@
       <div>
         <h2 class="settings__title">Model tiers</h2>
         <p class="tiers__intro">
-          Daily OpenRouter intelligence benchmarks clustered into four tiers using your usage-weighted composite price.
-          Each provider maps onto these global tiers and routes along the Pareto frontier with automatic same-provider fallback.
+          Choose a level. Keep the provider. Let the model adapt.
         </p>
       </div>
       <div class="tiers__actions">
@@ -35,37 +34,33 @@
     </div>
 
     <template v-else-if="data">
-      <!-- Top strip: composite price formula, token mix & daily schedule -->
-      <div class="tiers__summary">
-        <div class="tiers__card">
-          <span class="tiers__eyebrow">Composite price formula</span>
-          <strong class="tiers__formula">
-            {{ formatPercent(weights.input) }} in
-            + {{ formatPercent(weights.output) }} out
-            <template v-if="data.usage?.uses_cache_pricing">
-              + {{ formatPercent(weights.cache_read) }} cache read
-              + {{ formatPercent(weights.cache_write) }} cache write
-            </template>
-          </strong>
-          <p class="caption dim">
-            <template v-if="data.usage?.source === 'usage'">
-              Adapted from {{ compact(data.usage.tokens.total) }} reported tokens across {{ data.usage.responses.toLocaleString() }} model responses (last {{ data.usage.days }} days).
-            </template>
-            <template v-else>
-              Using default 90% input / 10% output mix until token usage is recorded.
-            </template>
+      <details id="model-level-settings" class="settings-disclosure tiers__method">
+        <summary><span class="grow">Edit intelligence levels</span><span class="caption dim">Names &amp; minimum scores</span></summary>
+        <form class="tiers__level-form" @submit.prevent="saveLevels">
+          <p class="caption dim">A minimum, not a ceiling. Higher-scoring models also qualify for lower levels.</p>
+          <div v-for="(level, i) in levelDraft" :key="level.key" class="tiers__level-inputs">
+            <label :for="`level-name-${i}`">Name<input :id="`level-name-${i}`" v-model="level.name" class="field" required maxlength="32" :disabled="savingLevels" /></label>
+            <label :for="`level-score-${i}`">Minimum intelligence<input :id="`level-score-${i}`" v-model.number="level.min_score" class="field" type="number" min="0" max="100" step="0.1" required :disabled="savingLevels" /></label>
+          </div>
+          <div class="tiers__form-actions"><button type="submit" class="btn btn--primary btn--sm" :disabled="savingLevels">{{ savingLevels ? 'Saving…' : 'Save levels' }}</button>
+            <button type="button" class="btn btn--outline btn--sm" :disabled="savingLevels" @click="resetLevels">Reset draft</button>
+            <span v-if="levelsSaved" class="caption dim" role="status">Levels saved</span>
+          </div>
+        </form>
+      </details>
+      <details class="settings-disclosure tiers__method">
+        <summary><span class="grow">How selection works</span><span class="caption dim">Updated {{ refreshedLabel }}</span></summary>
+        <div class="tiers__method-body">
+          <p>Each level sets a minimum intelligence score. Start with the cheapest qualifying model; fallback moves to the next price on the same provider. Dot colors show the highest minimum each model meets.</p>
+          <p>Price mix: {{ formatPercent(weights.input) }} input + {{ formatPercent(weights.output) }} output
+            <template v-if="data.usage?.uses_cache_pricing"> + {{ formatPercent(weights.cache_read) }} cache read + {{ formatPercent(weights.cache_write) }} cache write</template>.
+            <template v-if="data.usage?.source === 'usage'">From {{ compact(data.usage.tokens.total) }} reported tokens over {{ data.usage.days }} days.</template>
+            <template v-else>Default mix until usage is reported.</template>
           </p>
+          <p>OpenRouter reference rates, not provider bills. Missing cache rates use input price. {{ data.stats?.excluded_batch }} batch and {{ data.stats?.excluded_unscored }} unscored entries omitted. Next daily check {{ nextRefreshLabel }}.</p>
+          <p>Fallback stays in the same provider and level. Authentication, billing and safety errors stop the request; completed tools are not replayed.</p>
         </div>
-        <div class="tiers__card">
-          <span class="tiers__eyebrow">Daily benchmark refresh</span>
-          <strong>{{ refreshedLabel }}</strong>
-          <p class="caption dim">
-            {{ data.stats?.scored_models }} scored non-batch models
-            · {{ data.stats?.excluded_batch }} batch &amp; {{ data.stats?.excluded_unscored }} unscored omitted.
-            Next check {{ nextRefreshLabel }}.
-          </p>
-        </div>
-      </div>
+      </details>
 
       <!-- Scatter plot section -->
       <section id="model-tiers-chart" class="tiers__section" aria-label="Intelligence vs composite price scatter plot">
@@ -73,7 +68,7 @@
           <div>
             <h3>Intelligence vs. composite price</h3>
             <p class="caption dim">
-              Upper-left is smarter and cheaper. Diamonds mark k-means centroids; ringed dots lie on the Pareto frontier.
+              Smarter and cheaper toward the upper-left.
             </p>
           </div>
           <label class="tiers__scope">
@@ -110,17 +105,11 @@
               />
             </g>
 
-            <!-- Cluster envelopes (observed global hulls) -->
-            <g v-for="hull in envelopes" :key="`hull-${hull.tier}`">
-              <polygon
-                v-if="hull.points.length >= 3"
-                :points="hull.points.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')"
-                :fill="hull.color"
-                fill-opacity="0.07"
-                :stroke="hull.color"
-                stroke-opacity="0.28"
-                stroke-width="1"
-              />
+            <g v-for="level in data.levels || []" :key="level.key">
+              <line :x1="layout.pad.left" :x2="layout.plotRight" :y1="layout.py(level.min_score)" :y2="layout.py(level.min_score)"
+                :stroke="TIER_META[level.key].color" stroke-opacity="0.4" stroke-dasharray="5 5" />
+              <text :x="layout.plotRight - 4" :y="layout.py(level.min_score) - 5" text-anchor="end" class="tiers__breakpoint"
+                :fill="TIER_META[level.key].color">{{ level.name }} ≥ {{ level.min_score }}</text>
             </g>
 
             <!-- Background OpenRouter dots dimmed when viewing a single provider -->
@@ -130,7 +119,7 @@
                 :cx="layout.px(m.composite_usd_per_million)"
                 :cy="layout.py(m.intelligence_index)"
                 r="3.2"
-                :fill="TIER_META[m.tier]?.hex || '#888'"
+                :fill="TIER_META[m.tier]?.color || 'var(--text-dim)'"
                 fill-opacity="0.18"
               />
             </g>
@@ -142,6 +131,9 @@
                 class="tiers__point"
                 tabindex="0"
                 role="button"
+                :opacity="m.tier_disabled ? 0.3 : 1"
+                @keydown.enter.prevent="pinned = pinned?.id === m.id ? null : m"
+                @keydown.space.prevent="pinned = pinned?.id === m.id ? null : m"
                 :aria-label="`${m.name}, ${TIER_META[m.tier]?.label} tier, intelligence ${formatScore(m.intelligence_index)}, composite ${formatUsdPerMillion(m.composite_usd_per_million)} per million`"
                 @mouseenter="hovered = m"
                 @mouseleave="hovered = null"
@@ -155,7 +147,7 @@
                   :cy="layout.py(m.intelligence_index)"
                   r="8.2"
                   fill="none"
-                  :stroke="TIER_META[m.tier]?.hex"
+                  :stroke="TIER_META[m.tier]?.color"
                   stroke-width="1.6"
                   stroke-opacity="0.7"
                 />
@@ -163,23 +155,14 @@
                   :cx="layout.px(m.composite_usd_per_million)"
                   :cy="layout.py(m.intelligence_index)"
                   :r="hovered?.id === m.id || pinned?.id === m.id ? 6.5 : 4.8"
-                  :fill="TIER_META[m.tier]?.hex"
+                  :fill="TIER_META[m.tier]?.color"
                   stroke="var(--surface, #fff)"
                   stroke-width="1.3"
                 />
               </g>
             </g>
 
-            <!-- Global k-means centroids -->
-            <g class="tiers__centroids">
-              <path
-                v-for="cl in data.clusters" :key="`c-${cl.tier}`"
-                :d="diamondPath(layout.px(cl.centroid_composite_usd_per_million), layout.py(cl.centroid_intelligence), 7)"
-                fill="var(--surface, #fff)"
-                :stroke="TIER_META[cl.tier]?.hex"
-                stroke-width="2.2"
-              />
-            </g>
+
 
             <!-- Axis labels -->
             <g class="tiers__axes">
@@ -202,43 +185,34 @@
           <!-- Inspector bar below plot -->
           <div class="tiers__inspector" role="status" aria-live="polite">
             <template v-if="inspected">
-              <span class="tiers__badge" :style="{ '--tier-color': TIER_META[inspected.tier]?.hex }">
+              <span class="tiers__badge" :style="{ '--tier-color': TIER_META[inspected.tier]?.color }">
                 {{ TIER_META[inspected.tier]?.label }}
               </span>
               <strong>{{ inspected.name }}</strong>
-              <span class="mono caption dim">{{ inspected.id }}</span>
+              <span v-if="inspected.tier_disabled" class="caption dim">Level disabled for this provider</span>
               <span class="tiers__stat">Intelligence <strong>{{ formatScore(inspected.intelligence_index) }}</strong></span>
               <span class="tiers__stat">Composite <strong>{{ formatUsdPerMillion(inspected.composite_usd_per_million) }}</strong>/1M</span>
-              <span class="tiers__stat caption dim">
-                In {{ formatUsdPerMillion(inspected.input_usd_per_million) }} · Out {{ formatUsdPerMillion(inspected.output_usd_per_million) }}
-                <template v-if="inspected.cache_read_usd_per_million != null">
-                  · Cache read {{ formatUsdPerMillion(inspected.cache_read_usd_per_million) }}
-                </template>
-              </span>
+
               <span v-if="inspected.pareto_frontier" class="chip chip--success">Pareto frontier</span>
               <span v-else-if="inspected.pareto_rank" class="caption dim">Pareto rank #{{ inspected.pareto_rank }}</span>
             </template>
             <span v-else class="caption dim">
-              Hover or click any model dot to inspect its intelligence index, composite price, and Pareto rank.
+              Select a dot to inspect a model. Horizontal lines mark intelligence minimums.
             </span>
           </div>
         </div>
 
         <!-- Four cluster cards -->
         <div class="tiers__clusters">
-          <div v-for="cl in data.clusters" :key="cl.tier" class="tiers__cluster" :style="{ '--tier-color': TIER_META[cl.tier]?.hex }">
+          <div v-for="cl in data.clusters" :key="cl.tier" class="tiers__cluster" :style="{ '--tier-color': TIER_META[cl.tier]?.color }">
             <div class="tiers__cluster-head">
               <strong>{{ cl.label }}</strong>
-              <span class="caption dim">{{ cl.count }} models</span>
+              <span class="caption dim">{{ cl.count }} qualify</span>
             </div>
             <div class="tiers__cluster-metrics">
-              <div><span class="caption dim">Centroid score</span><strong>{{ formatScore(cl.centroid_intelligence) }}</strong></div>
-              <div><span class="caption dim">Mean composite</span><strong>{{ formatUsdPerMillion(cl.mean_composite_usd_per_million) }}</strong></div>
+              <div><span class="caption dim">Minimum intelligence</span><strong>≥ {{ formatScore(cl.min_score) }}</strong></div>
             </div>
-            <p class="caption dim">
-              Score {{ formatScore(cl.score_range[0]) }}–{{ formatScore(cl.score_range[1]) }}
-              · {{ cl.frontier_count }} on frontier
-            </p>
+
           </div>
         </div>
       </section>
@@ -247,11 +221,8 @@
       <section id="model-tiers-providers" class="tiers__section" aria-label="Per-provider tier mapping and fallback order">
         <div class="tiers__section-head">
           <div>
-            <h3>Per-provider Pareto routing &amp; fallback order</h3>
-            <p class="caption dim">
-              Providers inherit the global tiers above without re-clustering. Selecting a tier for an agent starts with rank #1
-              and automatically retries the next same-provider model on transient or unavailability errors.
-            </p>
+            <h3>Provider levels</h3>
+            <p class="caption dim">Cheapest qualifying model first. Expand a level for alternatives.</p>
           </div>
         </div>
 
@@ -264,8 +235,7 @@
             <div>
               <h4>{{ prov.label }}</h4>
               <span class="caption dim">
-                {{ prov.matched_models }} of {{ prov.total_models }} models mapped to OpenRouter benchmarks
-                · {{ prov.available_tiers.length }}/4 tiers available
+                {{ prov.available_tiers.length }} available levels
               </span>
             </div>
             <button
@@ -273,45 +243,33 @@
               type="button"
               @click="selectedProvider = selectedProvider === prov.integration ? '__all__' : prov.integration"
             >
-              {{ selectedProvider === prov.integration ? 'Show all on chart' : 'Highlight on chart' }}
+              {{ selectedProvider === prov.integration ? 'Show all' : 'Show on chart' }}
             </button>
           </header>
 
           <div class="tiers__provider-grid">
-            <div
-              v-for="tierKey in TIER_ORDER"
-              :key="`${prov.integration}-${tierKey}`"
-              class="tiers__tier-box"
-              :class="{ 'tiers__tier-box--empty': !prov.tiers[tierKey]?.available }"
-              :style="{ '--tier-color': TIER_META[tierKey]?.hex }"
-            >
-              <div class="tiers__tier-box-head">
-                <strong>{{ TIER_META[tierKey].label }}</strong>
-                <span v-if="prov.tiers[tierKey]?.available" class="caption dim">
-                  {{ prov.tiers[tierKey].count }} model{{ prov.tiers[tierKey].count === 1 ? '' : 's' }}
-                </span>
-                <span v-else class="caption dim">Unavailable</span>
-              </div>
-
-              <template v-if="prov.tiers[tierKey]?.available">
-                <ol class="tiers__chain">
+            <div v-for="tierKey in TIER_ORDER" :key="`${prov.integration}-${tierKey}`" class="tiers__level"
+              :class="{ 'tiers__level--disabled': !prov.tiers[tierKey]?.available }">
+              <details v-if="prov.tiers[tierKey]?.available">
+                <summary class="tiers__level-summary">
+                  <span class="tiers__level-heading"><i :style="{ background: TIER_META[tierKey].color }" aria-hidden="true" />{{ TIER_META[tierKey].label }}</span>
+                  <span class="tiers__level-model">{{ prov.tiers[tierKey].primary.name }}</span>
+                  <span class="caption dim">{{ Math.max(0, prov.tiers[tierKey].count - 1) }} fallbacks</span>
+                </summary>
+                <ol class="tiers__chain" :aria-label="`${prov.label} ${TIER_META[tierKey].label} fallback order`">
                   <li v-for="(m, idx) in prov.tiers[tierKey].models" :key="m.id" class="tiers__chain-item">
-                    <span class="tiers__rank" :class="{ 'tiers__rank--primary': idx === 0 }">
-                      {{ idx === 0 ? 'Primary' : `Retry ${idx}` }}
-                    </span>
-                    <div class="tiers__chain-body">
-                      <span class="truncate" :title="m.id">{{ m.name }}</span>
-                      <span class="caption dim mono">
-                        score {{ formatScore(m.intelligence_index) }} · {{ formatUsdPerMillion(m.composite_usd_per_million) }}/1M
-                        <template v-if="m.pareto_frontier"> · frontier</template>
-                      </span>
+                    <span class="tiers__rank">{{ idx === 0 ? 'Primary' : `Retry ${idx}` }}</span>
+                    <div class="tiers__chain-body"><span :title="m.id">{{ m.name }}</span>
+                      <span class="caption dim">Index {{ formatScore(m.intelligence_index) }} · {{ formatUsdPerMillion(m.composite_usd_per_million) }}/1M</span>
                     </div>
                   </li>
                 </ol>
-              </template>
-              <p v-else class="caption dim tiers__tier-empty-note">
-                No {{ TIER_META[tierKey].label.toLowerCase() }}-tier models mapped for {{ prov.label }}.
-              </p>
+              </details>
+              <div v-else class="tiers__level-summary" aria-disabled="true">
+                <span class="tiers__level-heading">{{ TIER_META[tierKey].label }}</span>
+                <span v-if="prov.tiers[tierKey]?.disabled_reason === 'dominated'" class="caption dim">Better value in {{ prov.tiers[tierKey].dominated_by.map(t => TIER_META[t].label).join(', ') }}</span>
+                <span v-else class="caption dim">No matched models</span>
+              </div>
             </div>
           </div>
         </div>
@@ -321,14 +279,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
-import { actions } from '../../store'
+import { actions, onLiveEvent } from '../../store'
 import { compactTokens } from '../../usage'
 import {
-  TIER_META,
+  TIER_META as DEFAULT_TIER_META,
   TIER_ORDER,
-  convexHull,
   formatPercent,
   formatScore,
   formatUsdPerMillion,
@@ -342,30 +299,34 @@ const error = ref('')
 const selectedProvider = ref('__all__')
 const hovered = ref(null)
 const pinned = ref(null)
+const levelDraft = ref([])
+const savingLevels = ref(false)
+const levelsSaved = ref(false)
+const levelsDirty = computed(() => JSON.stringify(levelDraft.value) !== JSON.stringify(data.value?.levels || []))
+const TIER_META = computed(() => Object.fromEntries(TIER_ORDER.map(key => [key, {
+  ...DEFAULT_TIER_META[key], label: data.value?.tier_labels?.[key] || DEFAULT_TIER_META[key].label
+}])))
 
 const compact = value => compactTokens(value)
 const weights = computed(() => data.value?.usage?.weights || { input: 0.9, output: 0.1, cache_read: 0, cache_write: 0 })
 const providerList = computed(() => Object.values(data.value?.providers || {}))
 const inspected = computed(() => hovered.value || pinned.value)
 
-const layout = computed(() => scatterLayout(data.value?.models || []))
-
-const envelopes = computed(() => {
-  const models = data.value?.models || []
-  return TIER_ORDER.map(tier => {
-    const pts = models
-      .filter(m => m.tier === tier)
-      .map(m => [layout.value.px(m.composite_usd_per_million), layout.value.py(m.intelligence_index)])
-    return { tier, color: TIER_META[tier].hex, points: convexHull(pts) }
-  })
-})
+const layout = computed(() => scatterLayout([
+  ...(data.value?.models || []),
+  ...(data.value?.levels || []).map(level => ({ intelligence_index: level.min_score, composite_usd_per_million: 0 }))
+]))
 
 const activePlotModels = computed(() => {
   if (!data.value?.ready) return []
   if (selectedProvider.value === '__all__') return data.value.models || []
   const prov = data.value.providers?.[selectedProvider.value]
   if (!prov) return []
-  return TIER_ORDER.flatMap(tier => prov.tiers[tier]?.models || [])
+  const unique = new Map()
+  for (const tier of TIER_ORDER) for (const model of prov.tiers[tier]?.models || []) {
+    unique.set(model.id, { ...model, tier, tier_disabled: !prov.tiers[tier].available })
+  }
+  return [...unique.values()]
 })
 
 const formatRelative = (epoch) => {
@@ -375,15 +336,25 @@ const formatRelative = (epoch) => {
 const refreshedLabel = computed(() => formatRelative(data.value?.fetched_at))
 const nextRefreshLabel = computed(() => formatRelative(data.value?.next_refresh_at))
 
-function diamondPath (x, y, r) {
-  return `M ${x} ${y - r} L ${x + r} ${y} L ${x} ${y + r} L ${x - r} ${y} Z`
+function resetLevels () { levelDraft.value = (data.value?.levels || []).map(level => ({ ...level })); levelsSaved.value = false }
+async function saveLevels () {
+  savingLevels.value = true; error.value = ''; levelsSaved.value = false
+  try {
+    data.value = await api.saveModelLevels(levelDraft.value)
+    resetLevels(); levelsSaved.value = true
+    hovered.value = pinned.value = null
+    await actions.loadCatalog(true)
+  } catch (failure) { error.value = failure.message || 'Could not save levels.' }
+  finally { savingLevels.value = false }
 }
 
 async function load () {
   loading.value = true
   error.value = ''
+  const keepDraft = levelsDirty.value
   try {
     data.value = await api.modelTiers()
+    if (!keepDraft) resetLevels()
   } catch (err) {
     error.value = err.message || 'Could not load model tiers.'
   } finally {
@@ -396,6 +367,7 @@ async function refreshNow () {
   error.value = ''
   try {
     data.value = await api.refreshModelTiers()
+    resetLevels()
     await actions.loadCatalog(true)
   } catch (err) {
     error.value = err.message || 'Could not refresh OpenRouter benchmarks.'
@@ -405,6 +377,8 @@ async function refreshNow () {
 }
 
 onMounted(load)
+const unsubscribe = onLiveEvent(event => { if (event.kind === 'model_tiers.changed' && !savingLevels.value && !refreshing.value) load() })
+onUnmounted(unsubscribe)
 </script>
 
 <style scoped>
@@ -416,20 +390,24 @@ onMounted(load)
 .tiers__error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--danger, #c43e3e); background: color-mix(in srgb, var(--danger, #c43e3e) 10%, transparent); font-size: 0.875rem; }
 .tiers__notice { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt, var(--surface)); font-size: 0.8125rem; color: var(--text-dim); }
 .tiers__empty { padding: 28px; border: 1px dashed var(--border); border-radius: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
-.tiers__summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.tiers__card { padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); display: flex; flex-direction: column; gap: 4px; }
-.tiers__card p { margin: 2px 0 0; }
-.tiers__eyebrow { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-dim); }
-.tiers__formula { font-variant-numeric: tabular-nums; font-size: 0.9375rem; }
+.tiers__method { margin: 0; }
+.tiers__method-body { padding: 0 16px 12px; color: var(--text-dim); font-size: 0.8125rem; line-height: 1.6; max-width: 80ch; }
+.tiers__method summary { flex-wrap: wrap; gap: 8px; }
+.tiers__level-form { padding: 0 16px 16px; }
+.tiers__level-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.tiers__level-inputs label { min-width: 0; display: grid; gap: 5px; font-size: 0.8125rem; color: var(--text-dim); }
+.tiers__form-actions { display: flex; align-items: center; gap: 12px; }
+.tiers__breakpoint { font-size: 11px; font-weight: 600; }
 
 .tiers__section { display: flex; flex-direction: column; gap: 14px; padding-top: 8px; border-top: 1px solid var(--border); }
 .tiers__section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .tiers__section-head h3 { margin: 0; font-size: 1rem; font-weight: 600; }
 .tiers__section-head p { margin: 4px 0 0; }
 .tiers__scope { display: flex; align-items: center; gap: 8px; font-size: 0.8125rem; color: var(--text-dim); }
-.tiers__scope .field { min-width: 220px; }
+.tiers__scope .field { min-width: 0; max-width: 100%; }
+.tiers__scope { max-width: 100%; }
 
-.tiers__plot-wrap { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.tiers__plot-wrap { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-panel); overflow: hidden; }
 .tiers__svg { display: block; width: 100%; height: auto; max-height: 440px; }
 .tiers__grid line { stroke: var(--border); stroke-width: 1; opacity: 0.6; }
 .tiers__divider { stroke: var(--text-dim); opacity: 0.45; }
@@ -438,37 +416,50 @@ onMounted(load)
 .tiers__point { cursor: pointer; outline: none; }
 .tiers__point:focus-visible circle { stroke: var(--accent); stroke-width: 2.4; }
 .tiers__inspector { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--bg); font-size: 0.8125rem; min-height: 42px; }
-.tiers__badge { padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: #fff; background: var(--tier-color); }
+.tiers__badge { font-size: 0.75rem; font-weight: 600; color: var(--text); }
+.tiers__badge::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--tier-color); }
 .tiers__stat { font-variant-numeric: tabular-nums; }
 
 .tiers__clusters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.tiers__cluster { padding: 12px 14px; border: 1px solid var(--border); border-left: 3px solid var(--tier-color); border-radius: 8px; background: var(--surface); display: flex; flex-direction: column; gap: 6px; }
+.tiers__cluster { padding: 12px 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tiers__cluster-head strong::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--tier-color); margin-right: 7px; }
 .tiers__cluster p { margin: 0; }
 .tiers__cluster-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.tiers__cluster-head strong { color: var(--tier-color); font-size: 0.9375rem; }
+.tiers__cluster-head strong { color: var(--text); font-size: 0.875rem; }
 .tiers__cluster-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-variant-numeric: tabular-nums; }
 .tiers__cluster-metrics div { display: flex; flex-direction: column; gap: 2px; }
 
-.tiers__provider { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.tiers__provider { padding: 16px 0; display: flex; flex-direction: column; gap: 12px; }
+.tiers__provider + .tiers__provider { border-top: 1px solid var(--border); }
 .tiers__provider-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .tiers__provider-head h4 { margin: 0 0 2px; font-size: 0.9375rem; font-weight: 600; }
-.tiers__provider-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.tiers__tier-box { border: 1px solid var(--border); border-top: 2px solid var(--tier-color); border-radius: 8px; padding: 12px; background: var(--bg); display: flex; flex-direction: column; gap: 10px; }
-.tiers__tier-box--empty { opacity: 0.65; }
-.tiers__tier-box-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.tiers__tier-box-head strong { color: var(--tier-color); font-size: 0.875rem; }
-.tiers__tier-empty-note { margin: 0; }
-.tiers__chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tiers__provider-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.tiers__level { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-input); min-width: 0; align-self: start; }
+.tiers__level--disabled { background: transparent; color: var(--text-dim); }
+.tiers__level--disabled .tiers__level-summary { opacity: 0.6; }
+.tiers__level-summary { min-height: 110px; padding: 12px; display: flex; flex-direction: column; gap: 7px; list-style: none; font-size: 0.8125rem; }
+.tiers__level-summary::-webkit-details-marker { display: none; }
+summary.tiers__level-summary { cursor: pointer; }
+summary.tiers__level-summary:hover { background: var(--accent-soft); }
+summary.tiers__level-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-md); }
+.tiers__level-heading { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.tiers__level-heading i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.tiers__level-model { overflow-wrap: anywhere; line-height: 1.4; }
+.tiers__chain { list-style: none; margin: 0; padding: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
 .tiers__chain-item { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.tiers__rank { flex: none; font-size: 0.6875rem; font-weight: 600; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--text-dim); margin-top: 1px; }
-.tiers__rank--primary { background: var(--tier-color); border-color: var(--tier-color); color: #fff; }
+.tiers__rank { flex: none; font-size: 0.6875rem; color: var(--text-dim); margin-top: 1px; }
 .tiers__chain-body { display: flex; flex-direction: column; min-width: 0; font-size: 0.8125rem; }
 
 @media (max-width: 900px) {
-  .tiers__summary, .tiers__provider-grid { grid-template-columns: minmax(0, 1fr); }
-  .tiers__clusters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tiers__provider-grid, .tiers__clusters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
-  .tiers__clusters { grid-template-columns: minmax(0, 1fr); }
+  .tiers__scope { width: 100%; }
+  .tiers__scope .field { width: 100%; }
+  .tiers__chain-item { flex-direction: column; }
+  .tiers__method summary .caption { width: 100%; }
+  .tiers__plot-wrap { overflow-x: auto; }
+  .tiers__svg { min-width: 560px; }
+  .tiers__inspector { position: sticky; left: 0; }
 }
 </style>

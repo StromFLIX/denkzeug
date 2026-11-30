@@ -1,16 +1,9 @@
-"""Daily OpenRouter benchmark analysis, usage-weighted pricing, k-means tiers & Pareto routing.
+"""Daily OpenRouter reference data and price-first intelligence-level routing.
 
-The global k-means (k=4: cheap, general, smart, genius) is computed once from the
-non-batch scored OpenRouter catalog using the instance's actual reported token
-mix (input, output, cache read, cache write). Individual provider integrations
-are then mapped onto that global clustering without re-clustering per provider,
-so a provider with only cheap models never invents a "genius" tier.
-
-Within each (integration, tier) group, models are ordered by Pareto efficiency
-(non-dominated frontier first, ordered by intelligence descending then composite
-price ascending, followed by subsequent Pareto layers). Selecting a tier token
-such as `tier:<integration>:<tier>` resolves to the primary model plus its
-ordered same-provider fallback chain for automatic in-session recovery.
+Levels are editable minimum intelligence scores, independent of price and
+provider. Eligible models meet or exceed the chosen minimum; fallback moves
+right in price within the same integration. Stable selection IDs preserve
+saved agents when users rename their four levels. No statistical clustering.
 """
 
 from __future__ import annotations
@@ -18,9 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import random
 import re
-import statistics
 import time
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -28,6 +19,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from . import model_levels
 from .clients import model_catalog
 from .db import db
 from .events import bus
@@ -38,12 +30,6 @@ log = logging.getLogger("nautionette.model_tiers")
 
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 TIERS = ("cheap", "general", "smart", "genius")
-TIER_LABELS = {
-    "cheap": "Cheap",
-    "general": "General",
-    "smart": "Smart",
-    "genius": "Genius",
-}
 TIER_PREFIX = "tier:"
 TIER_PATTERN = re.compile(r"^tier:([a-z0-9][a-z0-9-]{0,39}):(cheap|general|smart|genius)$")
 
@@ -237,120 +223,6 @@ def extract_openrouter_models(payload: dict[str, Any], weights: dict[str, float]
     }
 
 
-def _sq_dist(a: tuple[float, float], b: tuple[float, float]) -> float:
-    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2
-
-
-def cluster_models(
-    models: list[dict[str, Any]],
-    *,
-    k: int = 4,
-    restarts: int = 120,
-    max_iterations: int = 200,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
-    """Deterministic k-means++ on standardized (ln(1 + composite_price), intelligence_index)."""
-    if len(models) < k:
-        raise ValueError(f"Need at least {k} scored models to build {k} tiers; got {len(models)}")
-
-    raw_features = [(math.log1p(m["composite_usd_per_million"]), m["intelligence_index"]) for m in models]
-    means = [statistics.mean(f[j] for f in raw_features) for j in range(2)]
-    stds = [statistics.pstdev(f[j] for f in raw_features) or 1.0 for j in range(2)]
-    scaled = [((f[0] - means[0]) / stds[0], (f[1] - means[1]) / stds[1]) for f in raw_features]
-
-    best: tuple[float, list[tuple[float, float]], list[int]] | None = None
-    for run in range(restarts):
-        rng = random.Random(42 + run)  # noqa: S311 - deterministic clustering seed
-        centers = [scaled[rng.randrange(len(scaled))]]
-        while len(centers) < k:
-            distances = [min(_sq_dist(pt, c) for c in centers) for pt in scaled]
-            total_d = sum(distances)
-            if total_d <= 0:
-                centers.append(scaled[rng.randrange(len(scaled))])
-            else:
-                centers.append(rng.choices(scaled, weights=distances, k=1)[0])
-
-        labels = [0] * len(scaled)
-        for _ in range(max_iterations):
-            labels = [min(range(k), key=lambda idx: _sq_dist(pt, centers[idx])) for pt in scaled]
-            next_centers: list[tuple[float, float]] = []
-            for idx in range(k):
-                members = [pt for pt, lbl in zip(scaled, labels, strict=True) if lbl == idx]
-                if members:
-                    next_centers.append(
-                        (
-                            statistics.mean(pt[0] for pt in members),
-                            statistics.mean(pt[1] for pt in members),
-                        )
-                    )
-                else:
-                    farthest = max(scaled, key=lambda pt: min(_sq_dist(pt, c) for c in centers))
-                    next_centers.append(farthest)
-            shift = sum(_sq_dist(a, b) for a, b in zip(centers, next_centers, strict=True))
-            centers = next_centers
-            if shift < 1e-12:
-                break
-
-        labels = [min(range(k), key=lambda idx: _sq_dist(pt, centers[idx])) for pt in scaled]
-        inertia = sum(_sq_dist(pt, centers[lbl]) for pt, lbl in zip(scaled, labels, strict=True))
-        if best is None or inertia < best[0]:
-            best = (inertia, centers, labels)
-
-    assert best is not None
-    inertia, centers, labels = best
-    # Order clusters by ascending centroid intelligence (tie-break by price ascending).
-    order = sorted(range(k), key=lambda idx: (centers[idx][1], centers[idx][0]))
-    tier_by_cluster = {cluster_idx: TIERS[pos] for pos, cluster_idx in enumerate(order)}
-
-    tagged: list[dict[str, Any]] = []
-    for model, lbl in zip(models, labels, strict=True):
-        tagged.append({**model, "tier": tier_by_cluster[lbl]})
-
-    # Compute Pareto rank globally within each tier so the scatter plot can highlight them too.
-    by_tier: dict[str, list[dict[str, Any]]] = {tier: [] for tier in TIERS}
-    for model in tagged:
-        by_tier[model["tier"]].append(model)
-    for _tier, group in by_tier.items():
-        ranked = pareto_order(group)
-        rank_map = {item["id"]: (item["pareto_rank"], item["pareto_frontier"]) for item in ranked}
-        for model in group:
-            p_rank, p_front = rank_map[model["id"]]
-            model["pareto_rank"] = p_rank
-            model["pareto_frontier"] = p_front
-
-    clusters: list[dict[str, Any]] = []
-    for pos, cluster_idx in enumerate(order):
-        tier = TIERS[pos]
-        members = by_tier[tier]
-        scores = [m["intelligence_index"] for m in members]
-        prices = [m["composite_usd_per_million"] for m in members]
-        clusters.append(
-            {
-                "tier": tier,
-                "label": TIER_LABELS[tier],
-                "count": len(members),
-                "centroid_intelligence": round(centers[cluster_idx][1] * stds[1] + means[1], 2),
-                "centroid_composite_usd_per_million": round(
-                    max(0.0, math.expm1(centers[cluster_idx][0] * stds[0] + means[0])), 4
-                ),
-                "mean_composite_usd_per_million": round(statistics.mean(prices), 4) if prices else 0.0,
-                "score_range": [min(scores), max(scores)] if scores else [0.0, 0.0],
-                "price_range": [min(prices), max(prices)] if prices else [0.0, 0.0],
-                "frontier_count": sum(1 for m in members if m.get("pareto_frontier")),
-            }
-        )
-
-    method = {
-        "k": k,
-        "initialization": "k-means++",
-        "restarts": restarts,
-        "max_iterations": max_iterations,
-        "features": ["ln(1 + composite_usd_per_million)", "intelligence_index"],
-        "scaling": "z-score (population std, equal weights)",
-        "inertia": round(inertia, 4),
-    }
-    return tagged, clusters, method
-
-
 def _dominates(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """True when model `a` is strictly Pareto-better than `b` (higher intelligence, lower/equal price)."""
     a_score, b_score = a["intelligence_index"], b["intelligence_index"]
@@ -359,11 +231,11 @@ def _dominates(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 def pareto_order(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Peel Pareto frontiers layer by layer.
+    """Order eligible models by price, retaining Pareto-layer diagnostics.
 
-    Layer 1 is the non-dominated Pareto frontier; Layer 2 is the frontier after
-    removing Layer 1, and so on. Within each layer, models are ordered by highest
-    intelligence first, then lowest composite price, then stable ID.
+    After a failed cheapest model is removed, the next cheapest qualifying
+    model belongs to the remaining Pareto frontier. Intelligence breaks price
+    ties; the stable ID makes selection deterministic.
     """
     remaining = list(models)
     ordered: list[dict[str, Any]] = []
@@ -394,7 +266,11 @@ def pareto_order(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 }
             )
         remaining = rest
-    return ordered
+    # Cheapest eligible model first, then move right in price on fallback.
+    # Pareto labels remain useful diagnostics; recomputing the frontier after
+    # removing each failed cheapest model produces this same price-first order.
+    ordered.sort(key=lambda m: (m["composite_usd_per_million"], -m["intelligence_index"], m["id"]))
+    return [{**model, "pareto_rank": rank} for rank, model in enumerate(ordered, 1)]
 
 
 # ------------------------------------------------------- provider model mapping
@@ -557,6 +433,8 @@ def map_providers(
     providers: dict[str, dict[str, Any]] = {}
     for integration, models in sorted(grouped.items()):
         by_tier: dict[str, list[dict[str, Any]]] = {tier: [] for tier in TIERS}
+        levels = model_levels.current()
+        labels = {level["key"]: level["name"] for level in levels}
         unmatched: list[dict[str, Any]] = []
         matched_count = 0
 
@@ -566,41 +444,47 @@ def map_providers(
                 unmatched.append({"id": model["id"], "name": model.get("name") or model["id"]})
                 continue
             matched_count += 1
-            by_tier[or_entry["tier"]].append(
-                {
-                    "id": model["id"],
-                    "name": model.get("name") or model["id"],
-                    "provider": model.get("provider") or or_entry["provider"],
-                    "integration": integration,
-                    "openrouter_id": or_entry["id"],
-                    "match_reason": reason,
-                    "tier": or_entry["tier"],
-                    "intelligence_index": or_entry["intelligence_index"],
-                    "input_usd_per_million": or_entry["input_usd_per_million"],
-                    "output_usd_per_million": or_entry["output_usd_per_million"],
-                    "cache_read_usd_per_million": or_entry["cache_read_usd_per_million"],
-                    "cache_write_usd_per_million": or_entry["cache_write_usd_per_million"],
-                    "composite_usd_per_million": or_entry["composite_usd_per_million"],
-                    "is_free": or_entry["is_free"],
-                    "api": model.get("api"),
-                    "supports_images": model.get("supports_images"),
-                    "context_length": model.get("context_length"),
-                    "max_input_tokens": model.get("max_input_tokens"),
-                    "max_output_tokens": model.get("max_output_tokens"),
-                    "supports_reasoning": model.get("supports_reasoning"),
-                    "reasoning_efforts": model.get("reasoning_efforts", []),
-                    "reasoning_format": model.get("reasoning_format", "openai"),
-                }
-            )
+            eligible = [level for level in levels if or_entry["intelligence_index"] >= level["min_score"]]
+            for level in eligible:
+                by_tier[level["key"]].append(
+                    {
+                        "id": model["id"],
+                        "name": model.get("name") or model["id"],
+                        "provider": model.get("provider") or or_entry["provider"],
+                        "integration": integration,
+                        "openrouter_id": or_entry["id"],
+                        "match_reason": reason,
+                        "tier": level["key"],
+                        "intelligence_index": or_entry["intelligence_index"],
+                        "input_usd_per_million": or_entry["input_usd_per_million"],
+                        "output_usd_per_million": or_entry["output_usd_per_million"],
+                        "cache_read_usd_per_million": or_entry["cache_read_usd_per_million"],
+                        "cache_write_usd_per_million": or_entry["cache_write_usd_per_million"],
+                        "composite_usd_per_million": or_entry["composite_usd_per_million"],
+                        "is_free": or_entry["is_free"],
+                        "api": model.get("api"),
+                        "supports_images": model.get("supports_images"),
+                        "context_length": model.get("context_length"),
+                        "max_input_tokens": model.get("max_input_tokens"),
+                        "max_output_tokens": model.get("max_output_tokens"),
+                        "supports_reasoning": model.get("supports_reasoning"),
+                        "reasoning_efforts": model.get("reasoning_efforts", []),
+                        "reasoning_format": model.get("reasoning_format", "openai"),
+                    }
+                )
 
+        # Minimums overlap: stronger models also satisfy weaker levels. No
+        # statistical reassignment or cross-level suppression is needed.
         tiers_summary: dict[str, dict[str, Any]] = {}
         for tier in TIERS:
             ordered = pareto_order(by_tier[tier])
             tiers_summary[tier] = {
                 "tier": tier,
-                "label": TIER_LABELS[tier],
+                "label": labels[tier],
+                "min_score": next(level["min_score"] for level in levels if level["key"] == tier),
                 "selection_id": tier_selection_id(integration, tier),
                 "available": bool(ordered),
+                "disabled_reason": None if ordered else "unmapped",
                 "count": len(ordered),
                 "primary": ordered[0] if ordered else None,
                 "fallbacks": ordered[1:],
@@ -644,7 +528,7 @@ async def refresh(
     openrouter_payload: dict[str, Any] | None = None,
     force: bool = True,
 ) -> dict[str, Any]:
-    """Fetch OpenRouter models, compute usage-weighted k-means tiers, and persist."""
+    """Fetch scored OpenRouter models, compute usage-weighted prices, and persist."""
     async with _refresh_lock:
         existing = stored_snapshot()
         if not force and not snapshot_is_stale(existing):
@@ -660,7 +544,9 @@ async def refresh(
                 else await model_catalog.payload(OPENROUTER_MODELS_URL)
             )
             extracted = extract_openrouter_models(payload, usage_info["weights"])
-            tagged, clusters, method = cluster_models(extracted["models"])
+            if not extracted["models"]:
+                raise ValueError("The catalog returned no scored, priced models")
+            tagged, clusters, method = model_levels.classify(pareto_order(extracted["models"]))
         except Exception as exc:
             log.warning("Model tier refresh failed: %s", exc)
             if existing is not None:
@@ -731,13 +617,15 @@ async def view(
             "method": None,
             "stats": None,
             "tiers": list(TIERS),
-            "tier_labels": dict(TIER_LABELS),
+            "tier_labels": model_levels.names(),
+            "levels": model_levels.current(),
             "clusters": [],
             "models": [],
             "providers": {},
         }
 
-    providers = map_providers(models, snap["models"])
+    tagged, clusters, method = model_levels.classify(pareto_order(snap["models"]))
+    providers = map_providers(models, tagged)
     return {
         "ready": True,
         "stale": snapshot_is_stale(snap),
@@ -749,12 +637,13 @@ async def view(
         "last_error": snap.get("last_error"),
         "source_url": snap.get("source_url", OPENROUTER_MODELS_URL),
         "usage": snap.get("usage"),
-        "method": snap.get("method"),
+        "method": method,
         "stats": snap.get("stats"),
         "tiers": list(TIERS),
-        "tier_labels": dict(TIER_LABELS),
-        "clusters": snap.get("clusters", []),
-        "models": snap.get("models", []),
+        "tier_labels": model_levels.names(),
+        "levels": model_levels.current(),
+        "clusters": clusters,
+        "models": tagged,
         "providers": providers,
     }
 
@@ -779,8 +668,9 @@ async def tier_options(catalog_models: list[dict[str, Any]] | None = None) -> li
                     "integration": integration,
                     "gateway": provider["label"],
                     "tier": tier,
-                    "tier_label": TIER_LABELS[tier],
-                    "name": f"{TIER_LABELS[tier]} ({provider['label']})",
+                    "tier_label": entry["label"],
+                    "min_score": entry["min_score"],
+                    "name": f"{entry['label']} ({provider['label']})",
                     "primary_model": primary["id"],
                     "primary_name": primary["name"],
                     "fallback_models": [m["id"] for m in entry["fallbacks"]],
@@ -853,13 +743,13 @@ async def resolve_selection(
     if not provider:
         raise HTTPException(
             422,
-            f"Provider '{integration}' has no discovered models for tier '{TIER_LABELS[tier]}'.",
+            f"Provider '{integration}' has no discovered models for level '{model_levels.names()[tier]}'.",
         )
     tier_group = provider["tiers"][tier]
     if not tier_group["available"] or not tier_group["primary"]:
         raise HTTPException(
             422,
-            f"Provider '{provider['label']}' has no models in the {TIER_LABELS[tier]} tier.",
+            f"No {provider['label']} models reach the {tier_group['label']} minimum.",
         )
 
     by_id = {m["id"]: m for m in models}
@@ -892,7 +782,7 @@ async def resolve_selection(
         "integration": integration,
         "integration_label": provider["label"],
         "tier": tier,
-        "tier_label": TIER_LABELS[tier],
+        "tier_label": tier_group["label"],
         "primary_model": primary_id,
         "model_info": primary_info,
         "fallbacks": fallbacks,

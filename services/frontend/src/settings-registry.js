@@ -73,11 +73,12 @@ export const SETTINGS_SECTIONS = [
   },
   {
     key: 'model-tiers', label: 'Model tiers', icon: 'scatter_plot', group: 'Build & connect', scope: 'Instance',
-    scopeNote: 'Global OpenRouter benchmark clusters mapped onto each provider for Pareto-ordered fallback routing.',
+    scopeNote: 'Shared intelligence minimums. Prices follow workspace usage; fallback stays on the selected provider.',
     load: () => import('./components/settings/ModelTiersPane.vue'),
     entries: [
-      entry('model-tiers-overview', 'Smartness tiers & Pareto routing', 'Daily k-means clustering of intelligence vs. your usage-weighted composite price.', 'cheap general smart genius pareto frontier fallback openrouter intelligence kmeans'),
-      entry('model-tiers-chart', 'Intelligence vs. composite price scatter plot', 'Interactive cluster plot showing global tiers and per-provider mapped models.', 'scatter chart graph clusters centroids'),
+      entry('model-tiers-overview', 'Intelligence levels', 'Cheapest qualifying model, with same-provider fallback.', 'basic general smart genius pareto frontier fallback openrouter intelligence'),
+      entry('model-level-settings', 'Intelligence minimums and names', 'Rename the four levels and choose their minimum intelligence scores.', 'breakpoints thresholds minimum configure'),
+      entry('model-tiers-chart', 'Intelligence vs. composite price scatter plot', 'Intelligence minimums and qualifying models for each provider.', 'scatter chart graph price'),
       entry('model-tiers-providers', 'Per-provider tier mapping & fallback order', 'Inspect how each provider maps to tiers and the exact Pareto fallback sequence.', 'provider fallback retry order chain')
     ]
   },
