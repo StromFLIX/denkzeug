@@ -8,6 +8,11 @@ export const RECOVERY_DELAYS_MS = Object.freeze([2000, 5000]);
 
 export function recoveryReason(error, { allowModelFallback = false } = {}) {
   const text = String(error || "");
+  // An unrecovered per-model image cap (e.g. a brand-new multi-image prompt on a
+  // stricter tier primary) can switch to a same-tier fallback, never retry in-place.
+  if (allowModelFallback && /\btoo\s+many\s+images\b/i.test(text)) {
+    return "model image limit";
+  }
   // Permanent account/policy/request failures outrank transient-looking words/statuses in their details.
   if (/\b(?:400|401|402|403|405|413|422|501)\b|auth(?:entication|orization)?|unauthori[sz]ed|forbidden|permission|access.denied|api.key|credentials?|billing|credits?|quota|payment|spend.limit|budget|context.{0,30}(?:length|window|limit|overflow)|too.many.tokens|prompt.{0,20}too.long|invalid.(?:request|argument|parameter)|unsupported|content.filter|safety|policy|cancelled|canceled|aborted/i.test(text)) return null;
   if (/\b404\b|invalid.model|not.found/i.test(text)) {

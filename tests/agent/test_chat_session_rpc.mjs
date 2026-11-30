@@ -147,3 +147,111 @@ test('native RPC budgets and continuity across failed/successful compaction, mod
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('resumed native sessions project 15 tool screenshots cleanly onto Copilot Gemini and recover reactively on stricter caps', { timeout: 30000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'native-image-cap-rpc-'))
+  const workspace = join(dir, 'workspace'), config = join(dir, 'agent'), state = join(dir, 'state')
+  mkdirSync(workspace); mkdirSync(config)
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
+  for (let i = 1; i <= 15; i++) writeFileSync(join(workspace, `shot-${i}.png`), png)
+  let child, calls = 0
+  const requests = []
+  const countRequestImages = (request) =>
+    (request.messages || []).flatMap(m => Array.isArray(m.content) ? m.content : []).filter(p => p?.type === 'image_url').length
+
+  const server = createServer(async (req, res) => {
+    let raw = ''; for await (const chunk of req) raw += chunk
+    const request = JSON.parse(raw); calls++
+    const imageCount = countRequestImages(request)
+    requests.push({ model: request.model, imageCount })
+
+    if (request.model === 'copilot/gemini-4-carbon' && imageCount > 10) {
+      res.writeHead(400, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: `too many images: maximum allowed for model gemini-4-carbon is 10, got ${imageCount}`, code: 'invalid_request_body' } }))
+      return
+    }
+    if (request.model === 'strict/four-images' && imageCount > 4) {
+      res.writeHead(400, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: `too many images: maximum allowed for model strict/four-images is 4, got ${imageCount}`, code: 'invalid_request_body' } }))
+      return
+    }
+
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    const chunk = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({
+      id: `response-${calls}`, object: 'chat.completion.chunk', model: request.model,
+      choices: [{ index: 0, delta, finish_reason }]
+    })}\n\n`)
+    chunk({ role: 'assistant', content: '' })
+    if (request.model === 'copilot/gpt-6.1-sol' && imageCount === 0) {
+      chunk({ tool_calls: Array.from({ length: 15 }, (_, index) => ({
+        index, id: `shot-${index + 1}`, type: 'function',
+        function: { name: 'read', arguments: JSON.stringify({ path: join(workspace, `shot-${index + 1}.png`) }) }
+      })) })
+      chunk({}, 'tool_calls')
+    } else {
+      chunk({ content: `Answered on ${request.model} with ${imageCount} images.` })
+      chunk({}, 'stop')
+    }
+    res.end('data: [DONE]\n\n')
+  })
+
+  try {
+    server.listen(0, '127.0.0.1'); await once(server, 'listening')
+    writeFileSync(join(config, 'settings.json'), JSON.stringify({ retry: { enabled: false } }))
+    const provider = join(dir, 'provider.mjs')
+    writeFileSync(provider, `export default pi => { pi.registerProvider('nautionette', {
+      baseUrl: 'http://127.0.0.1:${server.address().port}/v1', apiKey: 'offline-test', api: 'openai-completions',
+      models: ['copilot/gpt-6.1-sol', 'copilot/gemini-4-carbon', 'strict/four-images'].map(id => ({
+        id, name: id, reasoning: false, input: ['text', 'image'],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000000, maxTokens: 16384
+      }))
+    }); }`)
+
+    async function run(job, ok = true) {
+      const output = []
+      await runInNewContext(runner.replace('const workspace = "/workspace";', `const workspace = ${JSON.stringify(workspace)};`), {
+        Buffer, console, appEventFields, createChatControl, createChatRecovery, fileReferences,
+        prepareSession: (job, ws) => prepareSession(job, ws, state),
+        prepareFiles: (job, ws) => prepareFiles(job, ws, join(state, 'attachments')),
+        createTelemetry () { return { start () {}, end () {}, finish () {}, async flush () {} } },
+        mkdirSync, existsSync: path => path === '/workspace-defaults' || path === '/root/.pi/agent' ? false : existsSync(path), writeFileSync,
+        readFileSync, preparePackages () { return {} }, projectEnvironment () { return {} }, contextUsage () { return null },
+        listenForChatControl () { return { close () {} } },
+        process: { env: { AGENT_JOB: Buffer.from(JSON.stringify({ chat_id: 'image-cap-chat', supports_images: true, ...job })).toString('base64') },
+          stdout: { write (line) { output.push(JSON.parse(line)) } } },
+        spawn (command, args, options) {
+          args = args.map(arg => arg.endsWith('/chat-session-extension.mjs') ? extension
+            : arg.endsWith('/chat-compaction-extension.mjs')
+              ? fileURLToPath(new URL('../../images/pi-base/chat-compaction-extension.mjs', import.meta.url)) : arg)
+          child = spawnChild(command, [...args, '--no-extensions', '-e', provider, '--no-context-files', '--no-skills', '--no-prompt-templates'], {
+            ...options, env: { ...options.env, PATH: process.env.PATH, HOME: dir, PI_CODING_AGENT_DIR: config, PI_OFFLINE: '1', PI_TELEMETRY: '0' }
+          }); return child
+        }
+      })
+      assert.equal(output.at(-1).ok, ok, JSON.stringify(output))
+      return output
+    }
+
+    // Turn 1: GPT-6.1 Sol reads all 15 PNGs and keeps all 15 in context without eviction
+    const turn1 = await run({ turn_id: 't1', model: 'copilot/gpt-6.1-sol', prompt: 'Audit all 15 screenshots.' })
+    assert.equal(turn1.at(-1).text, 'Answered on copilot/gpt-6.1-sol with 15 images.')
+
+    // Turn 2: Tier routes to copilot/gemini-4-carbon (max 10 images) -> succeeds on first request with batch-evicted 5 images!
+    const geminiStart = requests.length
+    const turn2 = await run({ turn_id: 't2', model: 'copilot/gemini-4-carbon', prompt: 'Build mockups from the audit.' })
+    assert.equal(requests.length - geminiStart, 1, 'proactive Gemini cap must avoid a 400 round-trip')
+    assert.equal(turn2.at(-1).text, 'Answered on copilot/gemini-4-carbon with 5 images.')
+
+    // Turn 3: Unknown strict model (max 4 images) hits 400 once, learns cap=4 at agent_before_settle, and recovers automatically!
+    const strictStart = requests.length
+    const turn3 = await run({ turn_id: 't3', model: 'strict/four-images', prompt: 'Summarize the findings.' })
+    assert.equal(requests.length - strictStart, 2, 'reactive ratchet retries once in-place after 400 too many images')
+    assert.equal(requests[strictStart].imageCount, 15, 'raw session still preserved all 15 original images before strict cap learned')
+    assert.equal(requests[strictStart + 1].imageCount, 2)
+    assert.equal(turn3.at(-1).text, 'Answered on strict/four-images with 2 images.')
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) { const closed = once(child, 'close'); child.kill(); await closed }
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve))
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
