@@ -35,22 +35,13 @@ export default function (pi) {
     // raw results for chat_history, including errors and tool-call relationships.
     return { entries: toolContextEdits(event.context.contextEntries) };
   });
+  pi.on('agent_before_settle', (_event, ctx) => { checkpoint(ctx); });
   pi.on('session_shutdown', (_event, ctx) => { checkpoint(ctx); });
   // A chat owns one exact session. Session-replacing package commands must not
   // silently move continuation into an ephemeral file.
   pi.on('session_before_switch', () => ({ cancel: true }));
   pi.on('session_before_fork', () => ({ cancel: true }));
-  // Model switches change the request projection, never the original bytes or
-  // native history. Text-only routes must not receive old vision blocks.
-  pi.on('context', (event, ctx) => {
-    checkpoint(ctx);
-    if (process.env.NAUTIONETTE_MODEL_IMAGES !== 'false') return;
-    return { messages: event.messages.map(message => {
-      if (!Array.isArray(message.content) || !message.content.some(part => part.type === 'image')) return message;
-      return { ...message, content: [...message.content.filter(part => part.type !== 'image'),
-        { type: 'text', text: '[Historical image input omitted for this text-only route; original attachment files remain available.]' }] };
-    }) };
-  });
+  pi.on('context', (_event, ctx) => { checkpoint(ctx); });
   pi.registerTool({
     name: 'chat_history',
     description: 'Read older native session evidence, including pre-compaction tool commands/results. Read-only, bounded; never executes old commands. Use before repeating uncertain actions. Returns entries before a cursor (exclusive), newest matches first.',

@@ -470,3 +470,9 @@ test('same-provider tier fallback switches model on transient or 404 errors and 
   assert.equal(finishes, 1)
   assert.equal(recovery.error, '')
 })
+
+test('too many images only recovers when a tier fallback model is available', () => {
+  const err = '400: {"message":"too many images: maximum allowed for model strict/one-image is 1, got 3","code":"invalid_request_body"}'
+  assert.equal(recoveryReason(err), null)
+  assert.equal(recoveryReason(err, { allowModelFallback: true }), 'model image limit')
+})

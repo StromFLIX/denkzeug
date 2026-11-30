@@ -96,7 +96,10 @@ test('durability extension imports stay independent of the heavy SDK/session pro
     }
   }
   visit(new URL('../../images/pi-base/chat-session-extension.mjs', import.meta.url))
+  visit(new URL('../../images/pi-base/chat-compaction-extension.mjs', import.meta.url))
   assert.ok([...visited].some(path => path.endsWith('/session-sync.mjs')))
+  assert.ok([...visited].some(path => path.endsWith('/image-context.mjs')))
   const dockerfile = readFileSync(new URL('../../images/pi-base/Dockerfile', import.meta.url), 'utf8')
   assert.match(dockerfile, /COPY session-sync\.mjs \/usr\/local\/lib\/nautionette\/session-sync\.mjs/)
+  assert.match(dockerfile, /COPY image-context\.mjs \/usr\/local\/lib\/nautionette\/image-context\.mjs/)
 })
