@@ -107,6 +107,10 @@ def request(
     except urllib.error.HTTPError as exc:
         # Coolify bodies can contain logs/configuration. Never echo them.
         raise RuntimeError(f"Deployment API returned HTTP {exc.code}") from None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        # Coolify/PHP fatal errors (e.g. memory_limit exhaustion) append plain-text
+        # diagnostics whose JSONDecodeError.doc carries raw response bytes; redact it.
+        raise RuntimeError("Deployment API returned invalid JSON") from None
     except urllib.error.URLError:
         raise RuntimeError("Deployment API unreachable; inspect before retrying a deployment") from None
 
@@ -152,11 +156,36 @@ class Coolify:
     def call(self, path: str, method: str = "GET", payload: dict | None = None):
         return request(self.url + path, self.token, method, payload)
 
-    def history(self, app: str) -> list[dict]:
-        result = self.call(f"/deployments/applications/{app}?take=100")
-        rows = result["deployments"]
-        # PR previews must never qualify as the staging/main deployment.
-        return [row for row in rows if not row.get("pull_request_id")]
+    def history(self, app: str, *, page_size: int = 10) -> list[dict]:
+        # Tokens with read:sensitive cause Coolify to serialize full build logs into
+        # /deployments/applications/{uuid}, which can exceed PHP's 128 MiB memory_limit
+        # on large pages (e.g. take=100). Page conservatively and stop once we have
+        # non-preview history.
+        skip = 0
+        while True:
+            result = self.call(f"/deployments/applications/{app}?skip={skip}&take={page_size}")
+            batch = result["deployments"]
+            # PR previews must never qualify as the staging/main deployment.
+            rows = [row for row in batch if not row.get("pull_request_id")]
+            if rows or len(batch) < page_size:
+                return rows
+            skip += len(batch)
+
+    def has_active_deployment(self, app: str) -> bool:
+        # /deployments returns every queued/in_progress deployment with sensitive data
+        # stripped; check it directly instead of scanning all historical build logs.
+        active = self.call("/deployments")
+        if not isinstance(active, list):
+            raise RuntimeError("Unexpected active deployments response from Coolify")
+        return any(
+            isinstance(row, dict)
+            and (
+                row.get("application_uuid") == app
+                or str(row.get("deployment_url") or "").find(f"/application/{app}/") != -1
+            )
+            and row.get("status") in {"queued", "in_progress"}
+            for row in active
+        )
 
     def deployed(self, app: str, commit: str) -> bool:
         details = self.call(f"/applications/{app}")
@@ -463,7 +492,9 @@ def deploy(target: str, commit: str, release_tag: str = "") -> str | None:
                 "Production promotion requires successful staging health "
                 "and creative-app checks for this exact commit"
             )
-    if any(row.get("status") in {"queued", "in_progress"} for row in api.history(app)):
+    if api.has_active_deployment(app) or any(
+        row.get("status") in {"queued", "in_progress"} for row in api.history(app)
+    ):
         raise RuntimeError("Another deployment is active; refusing to change its commit")
     details = api.call(f"/applications/{app}")
     if details.get("git_branch") != "main" or details.get("build_pack") != "dockercompose":

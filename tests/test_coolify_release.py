@@ -277,6 +277,9 @@ def api(monkeypatch):
         def history(self, app):
             return self.history_rows
 
+        def has_active_deployment(self, app):
+            return any(row.get("status") in {"queued", "in_progress"} for row in self.history_rows)
+
         def call(self, path, method="GET", payload=None):
             self.calls.append((path, method, payload))
             if path == "/deploy":
@@ -900,3 +903,54 @@ def test_invalid_deployment_release_intent_is_rejected_before_io(api, target, ta
     with pytest.raises(ValueError, match="production stable"):
         release.deploy(target, COMMIT, tag)
     assert api.calls == []
+
+
+def test_coolify_history_paginates_in_small_batches_past_pr_previews(monkeypatch):
+    monkeypatch.setenv("COOLIFY_URL", "https://coolify.example.test")
+    monkeypatch.setenv("COOLIFY_TOKEN", "test-token")
+    calls = []
+
+    def fake_request(url, token, method="GET", payload=None, *, internal=False):
+        calls.append(url)
+        if "skip=0&take=10" in url:
+            return {"deployments": [{"pull_request_id": i + 1, "status": "finished"} for i in range(10)]}
+        assert "skip=10&take=10" in url
+        return {"deployments": [{"pull_request_id": 0, "status": "finished", "commit": COMMIT}]}
+
+    monkeypatch.setattr(release, "request", fake_request)
+    client = release.Coolify()
+    rows = client.history("app123")
+    assert rows == [{"pull_request_id": 0, "status": "finished", "commit": COMMIT}]
+    assert calls == [
+        "https://coolify.example.test/api/v1/deployments/applications/app123?skip=0&take=10",
+        "https://coolify.example.test/api/v1/deployments/applications/app123?skip=10&take=10",
+    ]
+
+
+def test_coolify_has_active_deployment_checks_lightweight_queue_endpoint(monkeypatch):
+    monkeypatch.setenv("COOLIFY_URL", "https://coolify.example.test")
+    monkeypatch.setenv("COOLIFY_TOKEN", "test-token")
+    rows = []
+    monkeypatch.setattr(release, "request", lambda *a, **kw: rows)
+    client = release.Coolify()
+    rows[:] = [{"application_uuid": "other", "status": "in_progress"}]
+    assert client.has_active_deployment("app123") is False
+    rows[:] = [
+        {"deployment_url": "/project/p/environment/e/application/app123/deployment/d", "status": "queued"}
+    ]
+    assert client.has_active_deployment("app123") is True
+
+
+def test_request_redacts_corrupt_json_response_bodies(monkeypatch):
+    import io
+
+    class CorruptOpener:
+        def open(self, req, timeout=30):
+            return io.BytesIO(
+                b'{"secret":"credential-do-not-log"}<br /><b>Fatal error</b>: Allowed memory size exhausted'
+            )
+
+    monkeypatch.setattr(release.urllib.request, "build_opener", lambda *a: CorruptOpener())
+    with pytest.raises(RuntimeError, match="Deployment API returned invalid JSON") as caught:
+        release.request("https://coolify.example.test/api/v1/deployments", "token")
+    assert "credential-do-not-log" not in str(caught.value)
