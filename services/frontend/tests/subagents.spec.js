@@ -1,5 +1,6 @@
 import { test, expect } from './account-fixture.js'
 import { mockAgents } from './agent-fixture.js'
+import { openAgentSection } from './settings-helpers.js'
 
 for (const width of [1440, 320]) {
   test(`Agents group, allowlist and global limits at ${width}px`, async ({ page, context }) => {
@@ -13,7 +14,7 @@ for (const width of [1440, 320]) {
     await page.getByLabel('Maximum depth', { exact: true }).fill('2')
     await page.getByLabel('Maximum children per turn', { exact: true }).fill('7')
     await page.getByLabel('Maximum parallel calls per tree', { exact: true }).fill('3')
-    await page.locator('.settings__save').getByRole('button', { name: 'Save', exact: true }).click()
+    await page.locator('.settings__save').getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect.poll(() => state.settings.subagent_max_depth).toBe(2)
     expect(state.settings.subagent_max_width).toBe(7)
     expect(state.settings.subagent_max_parallel).toBe(3)
@@ -23,16 +24,17 @@ for (const width of [1440, 320]) {
     await group.click()
     await expect(group).toHaveAttribute('aria-checked', 'false')
     await page.keyboard.press('Escape')
-    await page.locator('.settings__save').getByRole('button', { name: 'Save', exact: true }).click()
+    await page.locator('.settings__save').getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect.poll(() => state.settings.default_tools).not.toBeNull()
     expect(names.some(name => state.settings.default_tools.includes(name))).toBe(false)
     await page.getByLabel('Default tools', { exact: true }).click()
     await page.getByRole('checkbox', { name: 'Agents tool group', exact: true }).click()
     await page.keyboard.press('Escape')
-    await page.locator('.settings__save').getByRole('button', { name: 'Save', exact: true }).click()
+    await page.locator('.settings__save').getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect.poll(() => names.every(name => state.settings.default_tools.includes(name))).toBe(true)
     await page.goto(`/settings/agents?edit=${lead.id}#agent-profiles`)
     await expect(page.getByRole('form', { name: 'Agent configuration' })).toBeVisible()
+    await openAgentSection(page, 'delegation')
     const allowed = page.getByRole('group', { name: 'Allowed subagents', exact: true })
     await expect(allowed.getByRole('checkbox', { name: 'Researcher', exact: true })).not.toBeChecked()
     await allowed.getByRole('checkbox', { name: 'Researcher', exact: true }).check()
@@ -42,6 +44,7 @@ for (const width of [1440, 320]) {
     await expect(page).not.toHaveURL(/edit=/)
     await page.reload()
     await page.getByRole('button', { name: 'Edit Lead', exact: true }).click()
+    await openAgentSection(page, 'delegation')
     await expect(page.getByRole('group', { name: 'Allowed subagents' }).getByRole('checkbox', { name: 'Researcher', exact: true })).toBeChecked()
     expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   })

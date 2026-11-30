@@ -1,14 +1,15 @@
 <template>
   <div class="config-fields">
-    <section v-for="field in CONFIG_FIELDS" :id="`${prefix}-${field.id}`" :key="field.key" class="setting config-field">
+    <section v-for="field in visibleFields" :id="`${prefix}-${field.id}`" :key="field.key" class="setting config-field">
       <div class="config-field__head">
         <label :for="`${prefix}-input-${field.id}`" class="setting__label grow">{{ label(field) }}</label>
         <template v-if="inheritable">
+          <span v-if="Object.hasOwn(modelValue, field.key)" class="caption config-field__source config-field__source--override">Agent override</span>
           <button v-if="Object.hasOwn(modelValue, field.key)" class="config-field__inherit" type="button" :disabled="disabled"
             :aria-label="`Use global ${field.label.toLowerCase()}`" @click="inherit(field.key)">
             <span class="material-icons" aria-hidden="true">restart_alt</span>Use global
           </button>
-          <span v-else class="caption dim config-field__source">Inherited</span>
+          <span v-else class="caption dim config-field__source">{{ field.key === 'reasoning_effort' && effective.model !== defaults.model ? 'Provider default' : 'Global default' }}</span>
         </template>
       </div>
       <button v-if="field.key === 'model'" :id="`${prefix}-input-model`" class="field field--button" type="button" :disabled="disabled">
@@ -38,7 +39,8 @@
         <span class="material-icons" aria-hidden="true">expand_more</span>
         <ProjectPicker :model-value="effective.project_ids" @update:model-value="update('project_ids', $event)" />
       </button>
-      <p v-if="field.key === 'tools'" class="caption dim">MCP tools and the separate Agents delegation group. Built-in file and shell tools remain available.</p>
+      <p v-if="inheritable && Object.hasOwn(modelValue, field.key)" class="caption dim">Global default: {{ defaultLabel(field.key) }}.</p>
+      <p v-if="field.key === 'tools'" class="caption dim">External tools and the separate Agents delegation group. Built-in tools follow account permissions. {{ effective.tools === null ? 'All tools includes tools connected later.' : 'Selected tools stay pinned.' }}</p>
       <p v-if="field.key === 'project_ids'" class="caption dim">Selected projects are writable.</p>
       <p v-if="field.key === 'reasoning_effort' && inheritable && !Object.hasOwn(modelValue, field.key) && effective.model !== defaults.model" class="caption dim">
         Provider default for this model.
@@ -60,9 +62,11 @@ import { tierLabelForId } from '../../model-tiers'
 const props = defineProps({
   modelValue: { type: Object, required: true }, defaults: { type: Object, required: true },
   inheritable: { type: Boolean, default: false }, disabled: { type: Boolean, default: false },
-  prefix: { type: String, default: 'agent-config' }, global: { type: Boolean, default: false }
+  prefix: { type: String, default: 'agent-config' }, global: { type: Boolean, default: false },
+  fieldKeys: { type: Array, default: () => CONFIG_FIELDS.map(field => field.key) }
 })
 const emit = defineEmits(['update:modelValue'])
+const visibleFields = computed(() => CONFIG_FIELDS.filter(field => props.fieldKeys.includes(field.key)))
 const effective = computed(() => resolveAgentConfig(props.modelValue, props.defaults))
 const selectedTier = computed(() => (store.catalog.model_tiers || []).find(tier => tier.id === effective.value.model) || null)
 const selectedModel = computed(() => selectedTier.value || store.catalog.models?.find(model => model.id === effective.value.model) || null)
@@ -76,6 +80,14 @@ const environments = computed(() => {
   const sets = store.catalog.agent_sets || []
   return sets.some(set => set.name === effective.value.agent_set) ? sets : [{ name: effective.value.agent_set }, ...sets]
 })
+function defaultLabel (key) {
+  const value = props.defaults[key]
+  if (key === 'model') return tierLabelForId(value, store.catalog.model_tiers) || store.catalog.models?.find(model => model.id === value)?.name || value || 'No model'
+  if (key === 'tools') return toolLabel(value ?? null)
+  if (key === 'project_ids') return projectLabel(value || [])
+  if (key === 'reasoning_effort') return value || 'Provider default'
+  return value || 'Not configured'
+}
 function label (field) {
   return props.global ? `Default ${field.key === 'agent_set' ? 'agent set' : field.label.toLowerCase()}` : field.label
 }
@@ -95,14 +107,16 @@ function inherit (key) {
 <style scoped>
 .config-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 24px; margin: 24px 0; }
 .config-fields .setting { margin: 0; padding: 0; border: 0; min-width: 0; }
-.config-field__head { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-bottom: 8px; }
+.config-field__head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-height: 26px; margin-bottom: 8px; }
 .config-field__head .setting__label { margin: 0; }
 .config-field .field { width: 100%; min-height: 42px; }
 .config-field .material-icons { font-size: 1.125rem; }
 .config-field > p { margin: 8px 0 0; }
 .config-field__inherit { display: inline-flex; align-items: center; gap: 2px; flex: none; border: none; background: none; color: var(--accent); font: inherit; font-size: 0.6875rem; padding: 4px 2px; cursor: pointer; }
 .config-field__inherit .material-icons { font-size: 0.9375rem; }
-.config-field__source { font-size: 0.625rem; }
+.config-field__source { font-size: .6875rem; }
+.config-field__source--override { padding: 3px 6px; border-radius: var(--radius-xs); background: var(--accent-soft); color: var(--accent); }
+@media (pointer: coarse) { .config-field__inherit { min-height: 44px; padding-inline: 8px; } }
 .config-field__reasoning :deep(.truncate) { flex: 1; text-align: left; }
 @media (max-width: 640px) { .config-fields { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
 </style>

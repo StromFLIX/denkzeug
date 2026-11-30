@@ -102,6 +102,7 @@ async function save () {
     emit('busy', false)
   }
 }
+defineExpose({ isDirty: dirty })
 onUnmounted(() => emit('busy', false))
 </script>
 

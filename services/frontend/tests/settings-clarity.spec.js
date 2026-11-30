@@ -1,0 +1,128 @@
+import { test, expect } from './account-fixture.js'
+import { mockAgents } from './agent-fixture.js'
+import { openChatConfiguration } from './helpers.js'
+import { openAgentSection } from './settings-helpers.js'
+import { LAST_CHAT_SETTINGS_KEY } from '../src/new-chat-settings.js'
+
+for (const width of [1440, 390]) {
+  test(`focused agent editor preserves drafts and reviews inheritance changes at ${width}px`, async ({ page, context }, testInfo) => {
+    const state = await mockAgents(context), agent = state.addAgent('Code reviewer')
+    await page.setViewportSize({ width, height: 1000 })
+    await page.goto(`/settings/agents?edit=${agent.id}`)
+    await expect(page.getByLabel('Agent name', { exact: true })).toHaveValue('Code reviewer')
+    await expect(page.getByRole('button', { name: 'Save agent', exact: true })).toBeDisabled()
+    await page.getByLabel('Agent name', { exact: true }).fill('Code reviewer updated')
+    await openAgentSection(page, 'model')
+    await expect(page.getByLabel('Agent name', { exact: true })).toBeHidden()
+    await expect(page.locator('#agent-editor-panel-model')).toContainText('Global default')
+    await expect(page.locator('#model-integrations')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Review changes', exact: true }).click()
+    await expect(page.getByRole('dialog')).toContainText('Code reviewer updated')
+    await page.getByRole('button', { name: 'Back to editor', exact: true }).click()
+    await openAgentSection(page, 'identity')
+    await expect(page.getByLabel('Agent name', { exact: true })).toHaveValue('Code reviewer updated')
+    page.once('dialog', dialog => dialog.dismiss())
+    await page.getByRole('link', { name: 'Chats', exact: true }).click()
+    await expect(page).toHaveURL(/\/settings\/agents/)
+    await expect(page.getByLabel('Agent name', { exact: true })).toHaveValue('Code reviewer updated')
+    const save = page.getByRole('button', { name: 'Save agent', exact: true })
+    await expect(save).toBeInViewport()
+    await page.screenshot({ path: testInfo.outputPath(`agent-editor-${width}.png`) })
+    await save.click()
+    await expect(page.locator('.profile-editor')).toHaveCount(0)
+    await expect(page.getByRole('status').filter({ hasText: 'Agent saved' }).first()).toBeVisible()
+    expect(state.agents[0].name).toBe('Code reviewer updated')
+    expect(state.agentWrites).toHaveLength(1)
+  })
+}
+
+test('agent search and links reveal hidden model/access sections without provider form mixing', async ({ page, context }) => {
+  const state = await mockAgents(context), agent = state.addAgent('Reviewer', { tools: [] })
+  state.addAgent('Researcher')
+  await page.goto('/settings/agents')
+  await page.getByRole('searchbox', { name: 'Find an agent' }).fill('Reviewer')
+  await expect(page.getByRole('button', { name: 'Edit Researcher', exact: true })).toHaveCount(0)
+  await page.goto(`/settings/agents?edit=${agent.id}#agent-config-tools`)
+  await expect(page.getByLabel('Tools', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Tools', { exact: true })).toContainText('No tools')
+  await expect(page.locator('#agent-config-tools')).toHaveClass(/settings__target/)
+  await expect(page.locator('#model-integrations')).toHaveCount(0)
+})
+
+test('starting configuration preference is device-local and actually changes new-chat precedence', async ({ page, context }) => {
+  const state = await mockAgents(context)
+  await page.goto('/chats/alpha')
+  await openChatConfiguration(page)
+  await page.getByRole('button', { name: 'Select model', exact: true }).click()
+  await page.getByPlaceholder('Search models').fill('Plain')
+  await page.getByRole('button', { name: /Plain Images unverified/ }).click()
+  await page.keyboard.press('Escape')
+  await expect.poll(() => state.data.chat.model).toBe('test/plain')
+  // The API fixture updates before its response is processed. Wait for the
+  // durable device snapshot, not merely the simulated server-side write.
+  await expect.poll(() => page.evaluate(prefix => Object.keys(localStorage).some(key => key.startsWith(`${prefix}:`) && JSON.parse(localStorage.getItem(key))?.model === 'test/plain'), LAST_CHAT_SETTINGS_KEY)).toBe(true)
+  await page.goto('/settings/general')
+  await expect(page.getByText('This device reuses the last chat settings', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Starting configuration preview' })).toContainText('Plain')
+  await page.getByLabel('Default tools', { exact: true }).click()
+  await page.locator('.q-menu').getByRole('button', { name: 'None', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect.poll(() => state.settings.default_tools).toEqual([])
+  await page.getByRole('link', { name: 'Chats', exact: true }).click()
+  await page.getByRole('button', { name: 'New chat', exact: true }).click()
+  await expect(page).toHaveURL(/created-1$/)
+  expect(state.created[0].model).toBe('test/plain')
+  await page.goto('/settings/general')
+  const writes = state.writes.length
+  await page.getByRole('button', { name: 'Use configured defaults', exact: true }).click()
+  await expect(page.getByText('This device uses configured defaults', { exact: true })).toBeVisible()
+  expect(state.writes.length).toBe(writes)
+  await page.getByRole('link', { name: 'Chats', exact: true }).click()
+  await page.getByRole('button', { name: 'New chat', exact: true }).click()
+  await expect(page).toHaveURL(/created-2$/)
+  expect(state.created[1]).toEqual({})
+  expect(state.chats['created-2'].chat.model).toBe('test/model')
+  expect(state.chats['created-2'].chat.tools).toEqual([])
+})
+
+test('defaults loading and partial failures do not display guessed values as saved', async ({ page, context }) => {
+  await mockAgents(context)
+  let release
+  const waiting = new Promise(resolve => { release = resolve })
+  await context.route('**/api/settings', async route => { await waiting; await route.fulfill({ status: 503, json: { detail: 'Defaults unavailable' } }) })
+  await page.goto('/settings/general')
+  await expect(page.getByRole('status').filter({ hasText: 'Loading chat defaults' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled()
+  release()
+  await expect(page.getByRole('alert')).toContainText('Defaults unavailable')
+  await expect(page.getByRole('button', { name: 'Retry defaults' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled()
+})
+
+test('automation pending and failed loads are not an empty-workspace claim', async ({ page, context }) => {
+  await mockAgents(context)
+  let release
+  const waiting = new Promise(resolve => { release = resolve })
+  await context.route('**/api/workflows', async route => { await waiting; await route.fulfill({ status: 503, json: { detail: 'Workflow list unavailable' } }) })
+  await page.goto('/settings/automation')
+  await expect(page.getByRole('status').filter({ hasText: 'Loading workflows' })).toBeVisible()
+  await expect(page.getByText('No workflows yet. Start a chat to create one.', { exact: true })).toHaveCount(0)
+  release()
+  await expect(page.getByRole('alert')).toContainText('Workflow list unavailable')
+  await expect(page.getByRole('button', { name: 'Retry workflows' })).toBeEnabled()
+  await expect(page.getByText('No workflows yet. Start a chat to create one.', { exact: true })).toHaveCount(0)
+})
+
+test('startup discovery is deduplicated and switching views preserves an existing agent list', async ({ page, context }) => {
+  const state = await mockAgents(context)
+  state.addAgent('Reviewer')
+  await page.goto('/settings/agents')
+  await expect(page.getByRole('button', { name: 'Edit Reviewer', exact: true })).toBeVisible()
+  expect(state.catalogReads).toBe(1)
+  await page.getByRole('tab', { name: 'Runtime', exact: true }).click()
+  await expect(page.locator('#agent-sets')).toBeVisible()
+  await page.getByRole('tab', { name: 'Agents', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Edit Reviewer', exact: true })).toBeVisible()
+  expect(state.catalogReads).toBe(1)
+})

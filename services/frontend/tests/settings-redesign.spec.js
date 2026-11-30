@@ -23,9 +23,9 @@ for (const width of [1440, 320]) {
     await mockDesign(context)
     await page.setViewportSize({ width, height: width === 320 ? 700 : 1000 })
     await page.goto('/settings/general')
-    await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Chat defaults', exact: true })).toBeVisible()
     const scope = page.locator('.settings__scope-line')
-    await expect(scope).toContainText('Instance')
+    await expect(scope).toContainText('Workspace-wide')
     await expect(scope).toContainText('Chat defaults are shared across this instance')
     if (width > 760) {
       const nav = page.getByRole('navigation', { name: 'Settings categories' })
@@ -37,7 +37,7 @@ for (const width of [1440, 320]) {
       }
       await nav.getByRole('link', { name: 'Workspace', exact: true }).click()
     } else {
-      await page.getByRole('button', { name: 'Settings category: General', exact: true }).click()
+      await page.getByRole('button', { name: 'Settings category: Chat defaults', exact: true }).click()
       const nav = page.getByRole('navigation', { name: 'Settings categories' })
       for (const [label] of groups) await expect(nav.getByRole('heading', { name: label, exact: true })).toBeVisible()
       await nav.getByRole('link', { name: 'Workspace', exact: true }).click()
@@ -53,7 +53,7 @@ for (const width of [1440, 320]) {
   test(`search preserves drafts and reveals connection and technical details at ${width}px`, async ({ page, context }) => {
     const state = await mockDesign(context)
     await page.setViewportSize({ width, height: 900 })
-    await page.goto('/settings/general')
+    await page.goto('/settings/general#subagent-limits')
     const depth = page.getByLabel('Maximum depth', { exact: true })
     await expect(depth).toBeEnabled()
     await depth.fill('7')
@@ -93,7 +93,7 @@ for (const mode of ['light', 'dark']) {
       return result
     }, colors.expected)
     expect(colors.actual).toBe(expected)
-    await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Chat defaults', exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`settings-general-${mode}.png`) })
   })
 }

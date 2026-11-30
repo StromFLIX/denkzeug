@@ -10,7 +10,7 @@
     </header>
 
     <div class="settings__searchbar">
-      <WorkspaceSearchButton label="Search settings" scope="settings" shortcut="/" />
+      <WorkspaceSearchButton class="settings__search-trigger" label="Search settings" aria-label="Search settings" title="Search settings" scope="settings" shortcut="/" />
       <button ref="categoryToggle" type="button" class="settings__mobile-nav field field--button"
         :aria-label="categoriesOpen ? 'Settings categories' : `Settings category: ${section.label}`"
         aria-controls="settings-categories" :aria-expanded="categoriesOpen" @click="toggleCategories">
@@ -47,7 +47,8 @@
       <div ref="body" class="settings__body scroll-y" tabindex="-1">
         <div class="settings__inner">
           <div class="settings__pane">
-            <div class="settings__scope-line"><span class="settings__scope">{{ section.scope }}</span><p>{{ scopeNote }}</p></div>
+            <div class="settings__scope-line"><span class="settings__scope">{{ section.scope }}</span><details class="settings__scope-details"><summary>Scope &amp; effect</summary><p>{{ scopeNote }}</p></details></div>
+            <p v-if="store.refreshError" class="settings-state settings-state--warning" role="status">{{ store.refreshError }} <button class="btn btn--sm" type="button" @click="actions.refreshAll()">Retry workspace data</button></p>
             <component :is="panes[tab]" ref="pane" :key="tab" />
           </div>
         </div>
@@ -59,13 +60,14 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { health, store } from '../store'
+import { actions, health, store } from '../store'
 import { SETTINGS_SECTIONS } from '../settings-registry'
 import { account } from '../auth-session.js'
 import { memberSettingKeys } from '../account.js'
 import WorkspaceSearchButton from '../components/WorkspaceSearchButton.vue'
 import { useWorkspaceSearch } from '../workspace-search.js'
 import BuildVersionPill from '../components/BuildVersionPill.vue'
+import SettingsPaneFallback from '../components/settings/SettingsPaneFallback.vue'
 
 const clientBuildInfo = __CLIENT_BUILD_INFO__
 const route = useRoute()
@@ -79,7 +81,9 @@ const tree = ref(null)
 const groups = ref(null)
 const moreAbove = ref(false)
 const moreBelow = ref(false)
-const panes = Object.fromEntries(SETTINGS_SECTIONS.map(item => [item.key, defineAsyncComponent(item.load)]))
+const panes = Object.fromEntries(SETTINGS_SECTIONS.map(item => [item.key, defineAsyncComponent({
+  loader: item.load, loadingComponent: SettingsPaneFallback, errorComponent: SettingsPaneFallback, delay: 120, timeout: 20000
+})]))
 const visibleSections = computed(() => SETTINGS_SECTIONS.filter(item => account.user?.role === 'admin' || memberSettingKeys.has(item.key)))
 const SETTINGS_GROUPS = computed(() => [...new Set(visibleSections.value.map(item => item.group))])
 const section = computed(() => visibleSections.value.find(item => item.key === route.params.tab) || visibleSections.value[0])
@@ -128,12 +132,13 @@ function revealTarget () {
   if (!route.hash || revealed === `${tab.value}${route.hash}`) return
   let id
   try { id = decodeURIComponent(route.hash.slice(1)) } catch { return }
+  pane.value?.revealSetting?.(id)
   const target = document.getElementById(id)
-  if (!target) { pane.value?.revealSetting?.(id); return }
-  if (!body.value?.contains(target)) return
+  if (!target || !body.value?.contains(target)) return
   for (let parent = target; parent && parent !== body.value; parent = parent.parentElement) {
     if (parent.tagName === 'DETAILS') parent.open = true
   }
+  if (!target.getClientRects().length) return
   body.value.querySelector('.settings__target')?.classList.remove('settings__target')
   target.classList.add('settings__target')
   if (!target.matches('input, select, textarea, button, a, summary')) target.setAttribute('tabindex', '-1')
@@ -156,7 +161,7 @@ watch(() => route.query.q, openLinkedSearch)
 onMounted(() => {
   // Lazy-loaded panes (and asynchronous forms) can mount after navigation.
   observer = new MutationObserver(revealTarget)
-  observer.observe(body.value, { childList: true, subtree: true })
+  observer.observe(body.value, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'hidden', 'open'] })
   treeObserver = new ResizeObserver(() => {
     const visible = tree.value.clientHeight > 0
     // Opening the mobile picker already focuses and scrolls to the active link.
@@ -206,10 +211,14 @@ onUnmounted(() => {
   .settings__category:hover { background: var(--surface-hover); color: var(--text); }
 }
 .settings__category--active { color: var(--accent); background: var(--accent-soft); }
-.settings__body { min-width: 0; min-height: 0; padding: 32px 40px 48px; scroll-padding: 28px; overscroll-behavior-y: contain; }
-.settings__inner { width: 100%; max-width: 880px; margin: 0 auto; }
-.settings__scope-line { display: flex; align-items: flex-start; gap: 10px; color: var(--text-muted); margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--border); }
-.settings__scope-line p { margin: 3px 0 0; max-width: 66ch; font-size: 0.75rem; line-height: 1.6; }
+.settings__body { --settings-body-bottom: 48px; min-width: 0; min-height: 0; padding: 28px 36px var(--settings-body-bottom); scroll-padding: 28px; overscroll-behavior-y: contain; }
+.settings__inner { width: 100%; max-width: 1040px; margin: 0 auto; }
+.settings__scope-line { display: flex; align-items: flex-start; gap: 12px; color: var(--text-muted); margin-bottom: 18px; }
+.settings__scope-line p { margin: 8px 0 0; max-width: 66ch; font-size: 0.75rem; line-height: 1.6; }
+.settings__scope-details { min-width: 0; font-size: .6875rem; }
+.settings__scope-details summary { min-height: 26px; padding-top: 4px; cursor: pointer; }
+.settings__scope-details[open] { flex: 1; }
+.settings__scope-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .settings__scope { display: inline-flex; align-items: center; flex: none; min-height: 26px; padding: 3px 8px; color: var(--text-muted); background: var(--surface-panel); border-radius: var(--radius-xs); font-size: 0.6875rem; font-weight: 500; white-space: nowrap; }
 .settings__mobile-nav { display: none; }
 @media (pointer: coarse) {
@@ -217,7 +226,7 @@ onUnmounted(() => {
 }
 @media (max-width: 1100px) {
   .settings__workspace { grid-template-columns: 208px minmax(0, 1fr); }
-  .settings__body { padding: 24px; }
+  .settings__body { --settings-body-bottom: 32px; padding: 24px 24px var(--settings-body-bottom); }
 }
 @media (max-width: 760px) {
   .settings__workspace { grid-template-columns: minmax(0, 1fr); }
@@ -228,12 +237,16 @@ onUnmounted(() => {
   .settings__groups { padding: 16px max(16px, env(safe-area-inset-right)) 16px max(16px, env(safe-area-inset-left)); }
   .settings__more { padding-bottom: env(safe-area-inset-bottom); }
   .settings__category { min-height: 44px; }
-  .settings__searchbar { padding: 12px max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left)); }
-  .settings__mobile-nav { display: flex; width: 100%; margin-top: 10px; font-size: 0.8125rem; }
+  .settings__searchbar { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left)); }
+  .settings__search-trigger { grid-column: 2; grid-row: 1; justify-content: center; padding: 8px; }
+  .settings__search-trigger :deep(.grow), .settings__search-trigger :deep(kbd) { display: none; }
+  .settings__mobile-nav { grid-column: 1; grid-row: 1; display: flex; width: 100%; margin-top: 0; font-size: 0.8125rem; }
   .settings__mobile-nav .material-icons { font-size: 1.125rem; }
-  .settings__body { padding: 20px max(16px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  .settings__body { --settings-body-bottom: max(32px, env(safe-area-inset-bottom)); padding: 16px max(16px, env(safe-area-inset-right)) var(--settings-body-bottom) max(16px, env(safe-area-inset-left)); }
   .settings__head { gap: 8px; }
-  .settings__scope-line { flex-direction: column; gap: 6px; margin-bottom: 20px; padding-bottom: 16px; }
-  .settings__scope-line p { margin-top: 0; }
+  .settings__scope-line { flex-direction: row; gap: 10px; margin-bottom: 14px; }
+  .settings__scope-line p { margin-top: 8px; }
+  .settings__scope-details summary { min-height: 44px; padding-top: 5px; }
+  .settings__scope-line:has(details[open]) { flex-wrap: wrap; }
 }
 </style>

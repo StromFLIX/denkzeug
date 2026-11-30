@@ -107,8 +107,8 @@ export const api = {
     return connectSpeechStream(url.href, ticket, { signal, onEvent })
   },
   system: (refresh = false) => request(refresh ? '/api/system?refresh=true' : '/api/system'),
-  catalog: (refresh = false) => request(`/api/catalog${refresh ? '?refresh=true' : ''}`),
-  events: () => request('/api/events/recent'),
+  catalog: (refresh = false) => request(`/api/catalog${refresh ? '?refresh=true' : ''}`, { signal: AbortSignal.timeout(refresh ? 90000 : 30000) }),
+  events: () => request('/api/events/recent', { signal: AbortSignal.timeout(20000) }),
   tokenCatalog: () => request('/api/tokens/catalog'),
   tokens: () => request('/api/tokens'),
   createToken: payload => request('/api/tokens', { method: 'POST', ...json(payload) }),
@@ -118,13 +118,13 @@ export const api = {
   tokenUsage: id => request(`/api/tokens/${encodeURIComponent(id)}/usage`),
   // Omitted days keep the short-lived default; explicit null means never expires.
   workflowWebhookToken: (name, days = 7) => request(`/api/workflows/${encodeURIComponent(name)}/webhook-token`, { method: 'POST', ...json({ days }) }),
-  settings: () => request('/api/settings'),
+  settings: () => request('/api/settings', { signal: AbortSignal.timeout(20000) }),
   saveSettings: (payload) => request('/api/settings', { method: 'PUT', ...json(payload) }),
   usage: (params = {}, signal) => request(`/api/settings/usage?${new URLSearchParams(params)}`, { signal }),
   exportUsage: (params = {}, signal) => request(`/api/settings/usage/export?${new URLSearchParams(params)}`, { responseType: 'blob', signal }),
-  worktreeRetention: () => request('/api/settings/worktrees'),
+  worktreeRetention: () => request('/api/settings/worktrees', { signal: AbortSignal.timeout(30000) }),
   previewWorktreeCleanup: () => request('/api/settings/worktrees/cleanup', { method: 'POST', ...json({ dry_run: true }) }),
-  outputStorage: (signal) => request('/api/settings/storage', { signal }),
+  outputStorage: (signal) => request('/api/settings/storage', { signal: signal || AbortSignal.timeout(30000) }),
   saveOutputStorage: (payload) => request('/api/settings/storage', { method: 'PUT', ...json(payload) }),
   storedOutputs: (params = {}, signal) => request(`/api/settings/storage/outputs?${new URLSearchParams(params)}`, { signal }),
   previewOutputCleanup: (payload) => request('/api/settings/storage/cleanup/preview', { method: 'POST', ...json(payload) }),
@@ -155,7 +155,7 @@ export const api = {
   createAgent: (payload) => request('/api/agents', { method: 'POST', ...json(payload) }),
   updateAgent: (id, payload) => request(`/api/agents/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(payload) }),
   deleteAgent: (id) => request(`/api/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  modelIntegrations: () => request('/api/model-integrations'),
+  modelIntegrations: () => request('/api/model-integrations', { signal: AbortSignal.timeout(30000) }),
   modelTiers: () => request('/api/model-tiers'),
   saveModelLevels: levels => request('/api/model-tiers/settings', { method: 'PUT', ...json({ levels }) }),
   refreshModelTiers: () => request('/api/model-tiers/refresh', { method: 'POST' }),
@@ -176,14 +176,14 @@ export const api = {
   dismissMcpOAuth: requests => request('/api/mcp-oauth/dismiss', { method: 'POST', ...json({ requests }) }),
   prepareMcpOAuth: (name, config = {}) => request(`/api/mcp-oauth/prepare/${encodeURIComponent(name)}`, { method: 'POST', ...json(config) }),
   connectMcpServer: (name, config) => request(`/api/mcp-oauth/connect/${encodeURIComponent(name)}`, { method: 'POST', ...json(config) }),
-  mcpOAuthCapabilities: () => request('/api/mcp-oauth/capabilities'),
+  mcpOAuthCapabilities: () => request('/api/mcp-oauth/capabilities', { signal: AbortSignal.timeout(30000) }),
   discoverMcpOAuth: config => request('/api/mcp-oauth/discover', { method: 'POST', ...json(config) }),
   startMcpOAuth: (name, config) => request(`/api/mcp-oauth/start/${encodeURIComponent(name)}`, { method: 'POST', ...json(config) }),
   pollMcpOAuth: id => request(`/api/mcp-oauth/login/${encodeURIComponent(id)}`),
   forwardMcpOAuth: (id, callback) => request(`/api/mcp-oauth/callback/${encodeURIComponent(id)}`, { method: 'POST', ...json(callback) }),
   cancelMcpOAuth: id => request(`/api/mcp-oauth/login/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  mcpServers: () => request('/api/mcp-servers'),
+  mcpServers: () => request('/api/mcp-servers', { signal: AbortSignal.timeout(30000) }),
   saveMcpServer: (name, config = {}) =>
     request(`/api/mcp-servers/${encodeURIComponent(name)}`, { method: 'PUT', ...json(config) }),
   removeMcpServer: (name) =>
@@ -191,7 +191,7 @@ export const api = {
   testMcpServer: (name) =>
     request(`/api/mcp-servers/${encodeURIComponent(name)}/test`, { method: 'POST' }),
 
-  projects: () => request('/api/projects'),
+  projects: () => request('/api/projects', { signal: AbortSignal.timeout(30000) }),
   projectApp: () => request('/api/projects/github-app'),
   configureMentions: (id, payload) => request(`/api/projects/github-app/${encodeURIComponent(id)}/mentions`, { method: 'PUT', ...json(payload) }),
   connectProjectApp: (payload) => request('/api/projects/github-app/connect', { method: 'POST', ...json(payload) }),
@@ -230,7 +230,7 @@ export const api = {
   branchChat: (id) => request(`/api/chats/${id}/branch`, { method: 'POST' }),
   deleteChat: (id) => request(`/api/chats/${id}`, { method: 'DELETE' }),
 
-  workflows: () => request('/api/workflows'),
+  workflows: () => request('/api/workflows', { signal: AbortSignal.timeout(30000) }),
   workflow: (name) => request(`/api/workflows/${name}`),
   workflowInputOptions: (name, field, params = {}, signal) => request(
     `/api/workflows/${encodeURIComponent(name)}/input-options?${new URLSearchParams({ field, ...params })}`, { signal }),

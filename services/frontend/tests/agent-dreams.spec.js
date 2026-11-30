@@ -1,5 +1,6 @@
 import { test, expect } from './account-fixture.js'
 import { mockAgents } from './agent-fixture.js'
+import { openAgentSection } from './settings-helpers.js'
 
 for (const width of [1440, 320]) {
   test(`nightly dreaming can be enabled, reviewed, edited and disabled at ${width}px`, async ({ page, context }) => {
@@ -18,6 +19,7 @@ for (const width of [1440, 320]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/settings/agents')
     await page.getByRole('button', { name: 'Edit Research', exact: true }).click()
+    await openAgentSection(page, 'delegation')
     await page.getByText('Dreaming', { exact: true }).click()
     const toggle = page.getByRole('checkbox', { name: 'Reflect each night' })
     const save = page.getByRole('button', { name: 'Save dreaming', exact: true })

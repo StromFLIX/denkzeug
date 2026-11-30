@@ -21,7 +21,9 @@ const emptyCatalog = () => ({ agent_sets: [], agents: [], models: [], tools: [],
 const state = reactive({
   ready: false,
   catalogLoaded: false,
+  catalogLoading: false,
   catalogError: '',
+  refreshError: '',
   liveStatus: 'connecting',
   system: { components: [], agent_sets: [] },
   catalog: emptyCatalog(),
@@ -30,7 +32,14 @@ const state = reactive({
   chatActivity: null,
   agentUsage7d: null,
   projects: [],
+  projectsLoaded: false,
+  projectsLoading: false,
+  projectsError: '',
   workflows: [],
+  workflowsLoaded: false,
+  workflowsLoading: false,
+  workflowsError: '',
+  draftsError: '',
   workflowInputDraft: null,
   drafts: [],
   runs: [],
@@ -56,6 +65,8 @@ let catalogRequest = 0
 let chatsRequest = 0
 let workflowsRequest = 0
 let runsRequest = 0
+let projectsRequest = 0
+let refreshInFlight = null
 
 function emit (event) {
   listeners.forEach((fn) => fn(event))
@@ -88,18 +99,22 @@ export const actions = {
   async loadCatalog (refresh = false) {
     const scope = chatCacheScope()
     const request = ++catalogRequest
+    state.catalogLoading = true
+    state.catalogError = ''
     try {
       const data = await guard(() => api.catalog(refresh))
       if (scope !== chatCacheScope() || request !== catalogRequest) return false
       if (data) { state.catalog = data; state.catalogLoaded = true; state.catalogError = ''; return true }
       state.catalogError = 'Could not load chat defaults.'
     } catch (error) { if (scope === chatCacheScope() && request === catalogRequest) state.catalogError = error.message }
+    finally { if (scope === chatCacheScope() && request === catalogRequest) state.catalogLoading = false }
     return false
   },
 
   // Successful writes are authoritative even if subsequent discovery is offline.
   syncAgentCatalog (patch) {
     catalogRequest++ // An older discovery response must not undo this saved edit.
+    state.catalogLoading = false
     const catalog = { ...state.catalog, ...patch }
     const defaults = globalChatConfig(catalog)
     catalog.agents = (catalog.agents || []).map(agent => ({ ...agent, resolved: resolveAgentConfig(agent.config || {}, defaults) }))
@@ -138,19 +153,32 @@ export const actions = {
   },
 
   async loadProjects () {
-    const data = await guard(() => api.projects())
-    if (data) state.projects = data.projects
+    const scope = chatCacheScope(), request = ++projectsRequest
+    state.projectsLoading = true; state.projectsError = ''
+    try {
+      const data = await guard(() => api.projects())
+      if (scope !== chatCacheScope() || request !== projectsRequest) return false
+      if (!data) { state.projectsError = 'Could not load projects.'; return false }
+      state.projects = data.projects; state.projectsLoaded = true
+      return true
+    } catch (error) { if (scope === chatCacheScope() && request === projectsRequest) state.projectsError = error.message; return false }
+    finally { if (scope === chatCacheScope() && request === projectsRequest) state.projectsLoading = false }
   },
 
   async loadWorkflows () {
     const scope = chatCacheScope(), request = ++workflowsRequest
-    const [workflows, drafts] = await Promise.all([
+    state.workflowsLoading = true; state.workflowsError = ''; state.draftsError = ''
+    const [workflows, drafts] = await Promise.allSettled([
       guard(() => api.workflows()),
       account.user?.role === 'admin' ? guard(() => api.drafts()) : Promise.resolve({ drafts: [] })
     ])
-    if (scope !== chatCacheScope() || request !== workflowsRequest) return
-    if (workflows) state.workflows = workflows.workflows
-    if (drafts) state.drafts = drafts.drafts
+    if (scope !== chatCacheScope() || request !== workflowsRequest) return false
+    state.workflowsLoading = false
+    if (workflows.status === 'fulfilled' && workflows.value) { state.workflows = workflows.value.workflows; state.workflowsLoaded = true }
+    else state.workflowsError = workflows.reason?.message || 'Could not load workflows.'
+    if (drafts.status === 'fulfilled' && drafts.value) state.drafts = drafts.value.drafts
+    else state.draftsError = drafts.reason?.message || 'Could not load workflow drafts.'
+    return !state.workflowsError
   },
 
   async loadRuns () {
@@ -179,20 +207,19 @@ export const actions = {
 
   async refreshAll () {
     if (!account.user) return
-    const common = [actions.loadCatalog(), actions.loadChats()]
-    if (account.user.role !== 'admin') { await Promise.all([...common, actions.loadAgents(), actions.loadProjects(), actions.loadWorkflows(), actions.loadRuns()]); state.ready = true; return }
-    await Promise.all([
-      ...common,
-      actions.loadSystem(),
-      actions.loadAgents(),
-      actions.loadCatalog(),
-      actions.loadChats(),
-      actions.loadProjects(),
-      actions.loadMcpAuth(),
-      actions.loadWorkflows(),
-      actions.loadRuns()
-    ])
-    state.ready = true
+    const scope = chatCacheScope()
+    if (refreshInFlight?.scope === scope) return refreshInFlight.promise
+    const pending = { scope, promise: null }
+    refreshInFlight = pending
+    pending.promise = (async () => {
+      const loaders = [actions.loadCatalog(), actions.loadChats(), actions.loadAgents(), actions.loadProjects(), actions.loadWorkflows(), actions.loadRuns()]
+      if (account.user?.role === 'admin') loaders.push(actions.loadSystem(), actions.loadMcpAuth())
+      const results = await Promise.allSettled(loaders)
+      if (scope !== chatCacheScope()) return
+      state.ready = true
+      state.refreshError = results.some(result => result.status === 'rejected') ? 'Some workspace data could not be refreshed. Loaded sections remain available.' : ''
+    })().finally(() => { if (refreshInFlight === pending) refreshInFlight = null })
+    return pending.promise
   },
 
   openSettings (tab = 'account') {
@@ -205,8 +232,11 @@ export const actions = {
     chatsRequest++
     workflowsRequest++
     runsRequest++
-    state.ready = state.catalogLoaded = false
-    state.catalogError = ''
+    projectsRequest++
+    refreshInFlight = null
+    state.ready = state.catalogLoaded = state.catalogLoading = false
+    state.projectsLoaded = state.projectsLoading = state.workflowsLoaded = state.workflowsLoading = false
+    state.catalogError = state.projectsError = state.workflowsError = state.draftsError = state.refreshError = ''
     state.catalog = emptyCatalog()
     state.system = { components: [], agent_sets: [] }
     state.chats = []; state.chatActivity = null; state.agentUsage7d = null; state.projects = []

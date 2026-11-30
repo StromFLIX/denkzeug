@@ -73,7 +73,7 @@ for (const width of [320, 900]) {
       await expect(categories).toBeVisible()
       const box = await categories.boundingBox()
       expect(box.y + box.height).toBeLessThan(dock.y)
-      await categories.getByRole('link', { name: 'General', exact: true }).click()
+      await categories.getByRole('link', { name: 'Chat defaults', exact: true }).click()
       await expect(nav).toBeInViewport({ ratio: 1 })
     }
     await page.reload()

@@ -1,5 +1,5 @@
 <template>
-  <h2 class="settings__title">MCP servers</h2>
+  <h2 class="settings__title">Tool connections</h2>
   <p class="settings__intro">Connect external tools and services. Agents and chats choose which connected tools they can use.</p>
   <section id="mcp-servers" class="setting connection-pane" aria-label="MCP connections">
     <div class="row integration-head">
@@ -16,7 +16,7 @@
     <div v-if="loadError" class="connection-error" role="alert">
       <p>{{ loadError }}</p>
       <p v-if="loadedAt" class="caption dim">Showing cached connections. Last check: {{ checkedAt(loadedAt) }}.</p>
-      <button class="btn btn--outline" :disabled="loading" @click="load">Retry loading connections</button>
+      <button class="btn btn--outline" :disabled="loading || Boolean(busy)" @click="load">Retry loading connections</button>
     </div>
     <p v-if="loadedAt && !loadError" class="caption dim">Last connection check: {{ checkedAt(loadedAt) }}</p>
     <p v-if="loadedAt && !state.writable" class="caption dim">Connections are managed by gateway configuration and cannot be changed here.</p>
@@ -329,7 +329,7 @@
       </p>
       <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }}</p>
       <div class="row integration-actions">
-        <button class="btn btn--sm" @click="requestCancel">Cancel</button
+        <button class="btn btn--sm" :disabled="pendingWrite" @click="requestCancel">Cancel</button
         ><button class="btn btn--sm btn--primary" :disabled="Boolean(busy) || !valid" @click="connect">
           {{ busy && busy === draft.name ? (editing ? 'Saving…' : 'Connecting…') : error ? 'Try again' : editing ? 'Save connection' : 'Connect' }}
         </button>
@@ -471,7 +471,9 @@ const adding = ref(false),
   busy = ref('')
 const loadedAt = ref(0), loadError = ref(''), capabilityError = ref(''), checkFailedAt = ref(0)
 const catalogLoading = ref(!store.catalogLoaded), catalogAt = ref(0)
-const operation = ref(''), rowErrors = reactive({}), oauthOverrides = ref(false)
+const operation = ref(''), rowErrors = reactive({}), oauthOverrides = ref(false), oauthActive = ref(false)
+const changedConnections = reactive(new Set())
+const pendingWrite = computed(() => Boolean(busy.value) && (operation.value === 'remove' || operation.value === 'connect' && !oauthActive.value))
 const error = ref(''),
   stage = ref(''),
   browserUrl = ref(''),
@@ -497,7 +499,7 @@ let nextVariable = 0,
   controller = null,
   attempt = 0
 const context = () => `${instance.url}|${account.user?.id}|${account.sessionId}`
-const { capture } = useConnectionRequests(context)
+const { capture, invalidate } = useConnectionRequests(context)
 const basicFields = computed(() =>
   transport.value === 'stdio' ? state.stdio_fields : state.fields.filter((field) => field.key !== 'token'),
 )
@@ -572,11 +574,11 @@ const toolGroups = computed(() => {
 })
 const { markClean, discard } = useConnectionDraft(
   () => JSON.stringify([draft, transport.value, authentication.value, httpConfig, authorizationParamsText.value, argsText.value, environment.value, loginArgsText.value, setupArgsText.value, oauthProvider.value, acceptEula.value]),
-  () => adding.value, options => $q.dialog(options), () => operation.value === 'connect' && Boolean(busy.value),
+  () => adding.value, options => $q.dialog(options), () => oauthActive.value, () => pendingWrite.value,
 )
 const connectionStatus = server => (loadError.value || store.catalogError) && !(tests[server.name]?.ok && tests[server.name].checkedAt > checkFailedAt.value)
   ? { label: 'Check failed — cached state', tone: 'warning' }
-  : mcpConnectionState(server, tests[server.name], store.catalog.tool_servers?.find(item => item.name === server.name))
+  : mcpConnectionState(server, tests[server.name], changedConnections.has(server.name) ? null : store.catalog.tool_servers?.find(item => item.name === server.name))
 function addVariable() {
   environment.value.push({ id: nextVariable++, key: '', value: '', stored: false })
 }
@@ -605,7 +607,7 @@ async function load() {
 async function loadCatalog() {
   catalogLoading.value = true
   try {
-    if (await actions.loadCatalog(true)) catalogAt.value = Date.now()
+    if (await actions.loadCatalog(true)) { catalogAt.value = Date.now(); changedConnections.clear() }
     else if (store.catalogError) checkFailedAt.value = Date.now()
   }
   finally { catalogLoading.value = false }
@@ -655,7 +657,8 @@ function clearOAuthSecrets() {
   httpConfig.client_secret = httpConfig.private_key = httpConfig.registration_access_token = ''
 }
 async function requestCancel() {
-  if (busy.value || await discard()) cancel()
+  if (pendingWrite.value) return
+  if (oauthActive.value || await discard()) cancel()
 }
 function cancel() {
   clearOAuthSecrets()
@@ -667,6 +670,7 @@ function cancel() {
   attempt++
   controller?.cancel()
   controller = null
+  oauthActive.value = false
   adding.value = false
   busy.value = ''
   error.value = stage.value = browserUrl.value = ''
@@ -675,6 +679,7 @@ function cancel() {
 async function connect() {
   if (busy.value || !valid.value) return
   operation.value = 'connect'
+  oauthActive.value = false
   const name = draft.name,
     id = ++attempt,
     initial = context()
@@ -719,6 +724,7 @@ async function connect() {
     }
     if (id !== attempt || initial !== context()) return
     if (config) {
+      oauthActive.value = true
       controller = oauthConnection({ backend: api, context, onBrowser: url => {
         if (id === attempt && initial === context()) browserUrl.value = url
       } })
@@ -727,16 +733,19 @@ async function connect() {
       })
     }
     if (id !== attempt || initial !== context()) return
+    invalidate('load'); loading.value = false
+    delete tests[name]
+    changedConnections.add(name)
     stage.value = 'Connection saved. Refreshing available tools…'
-    await refresh()
-    if (id !== attempt || initial !== context()) return
     clearOAuthSecrets()
     resetDraft(draft, [])
     environment.value = []
     markClean()
     adding.value = false
     controller = null
+    oauthActive.value = false
     $q.notify({ type: 'positive', message: `${name} connected` })
+    refresh()
   } catch (failure) {
     if (id === attempt && initial === context()) {
       error.value = failure.message
@@ -749,6 +758,7 @@ async function connect() {
   } finally {
     if (id === attempt) {
       busy.value = ''
+      oauthActive.value = false
       actions.finishMcpLogin(name)
     }
   }
@@ -768,8 +778,11 @@ function remove(server) {
     try {
       const data = await api.removeMcpServer(server.name)
       if (!current()) return
+      invalidate('load'); loading.value = false
+      delete tests[server.name]
+      changedConnections.delete(server.name)
       Object.assign(state, data)
-      await refresh()
+      refresh()
     } catch (failure) {
       if (current()) rowErrors[server.name] = failure.message
     } finally {

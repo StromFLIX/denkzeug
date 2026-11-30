@@ -236,6 +236,10 @@ onUnmounted(() => { window.removeEventListener('beforeunload', beforeUnload); wi
   .account-device-actions .btn { flex: 1 1 100%; white-space: normal; }
   .account-form .field { font-size: 16px; min-height: 44px; }
 }
+@media (max-width: 360px) {
+  .account-subviews { flex-wrap: wrap; gap: 2px; }
+  .account-subviews a { padding-inline: 0; min-inline-size: max-content; }
+}
 .account-section { border-top: 1px solid var(--border); padding-top: 1.5rem; }
 .account-section h3 { font-size: 1rem; margin: 0 0 .75rem; font-weight: 600; }
 .account-session-actions { flex-wrap: wrap; margin-top: .75rem; }

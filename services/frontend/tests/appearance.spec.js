@@ -56,8 +56,8 @@ for (const width of [1440, 901, 320]) {
     await page.goto('/settings/general')
     const categories = [
       ['Appearance', 'Appearance'], ['Workspace', 'Workspace'], ['Agents & models', 'Agents & models'],
-      ['Extension library', 'Extension library'], ['MCP servers', 'MCP servers'], ['Projects', 'Projects'], ['Git authorship', 'Git authorship'],
-      ['Automation', 'Automation'], ['System', 'System health'], ['Activity', 'Activity'], ['General', 'General']
+      ['Extension library', 'Extension library'], ['Tool connections', 'Tool connections'], ['Projects', 'Projects'], ['Git authorship', 'Git authorship'],
+      ['Automation', 'Automation'], ['System', 'System health'], ['Activity', 'Activity'], ['Chat defaults', 'Chat defaults']
     ]
     for (const [name, heading] of categories) {
       if (width <= 760) {
@@ -97,6 +97,12 @@ for (const width of [1440, 320]) {
     await page.keyboard.press('/')
     await expect(search).toBeFocused()
     await search.fill('code font')
+    page.once('dialog', dialog => dialog.dismiss())
+    await workspaceSearch(page).getByRole('option', { name: 'Code font', exact: true }).click()
+    await expect(page).toHaveURL('/settings/general')
+    await expect(agentSet).toContainText('research')
+    await searchWorkspace(page, 'settings', 'code font')
+    page.once('dialog', dialog => dialog.accept())
     await workspaceSearch(page).getByRole('option', { name: 'Code font', exact: true }).click()
     await expect(workspaceSearch(page)).toHaveCount(0)
     await expect(page.getByRole('textbox', { name: 'Code font', exact: true })).toBeVisible()

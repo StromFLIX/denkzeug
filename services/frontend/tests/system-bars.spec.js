@@ -44,17 +44,18 @@ for (const theme of THEMES) {
     const tokens = resolveTheme(theme.id)
     const darkIcons = theme.mode === 'light'
     await page.goto('/chats')
-    await expect.poll(() => lastCall(page)).toEqual(appearance(tokens['surface-panel'], tokens['surface-rail'], darkIcons))
+    // The full-width list reaches both edges; the dock floats above it.
+    await expect.poll(() => lastCall(page)).toEqual(appearance(tokens['surface-panel'], tokens['surface-panel'], darkIcons))
     await page.getByText('Design review', { exact: true }).click()
     await expect(page).toHaveURL(/\/chats\/alpha$/)
     await expect.poll(() => lastCall(page)).toEqual(appearance(tokens['surface-app'], tokens['surface-app'], darkIcons))
     await page.getByRole('button', { name: 'Back to chats', exact: true }).click()
     await expect(page).toHaveURL(/\/chats$/)
-    await expect.poll(() => lastCall(page)).toEqual(appearance(tokens['surface-panel'], tokens['surface-rail'], darkIcons))
+    await expect.poll(() => lastCall(page)).toEqual(appearance(tokens['surface-panel'], tokens['surface-panel'], darkIcons))
     await page.setViewportSize({ width: 1100, height: 900 })
     await expect.poll(() => lastCall(page)).toEqual(appearance(tokens['surface-app'], tokens['surface-app'], darkIcons))
     await page.setViewportSize({ width: 412, height: 900 })
-    await expect.poll(() => lastCall(page)).toEqual(appearance(tokens['surface-panel'], tokens['surface-rail'], darkIcons))
+    await expect.poll(() => lastCall(page)).toEqual(appearance(tokens['surface-panel'], tokens['surface-panel'], darkIcons))
     expect(errors).toEqual([])
   })
 }

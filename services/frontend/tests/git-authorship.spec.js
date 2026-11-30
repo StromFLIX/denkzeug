@@ -75,9 +75,11 @@ test('failed save keeps inputs for correction and General never resaves Git sett
   const agentSet = page.getByLabel('Default agent set', { exact: true })
   await expect(agentSet).toBeEnabled()
   await expect(agentSet).toContainText('default')
-  await page.locator('.settings__save').getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.locator('.settings__save').getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled()
+  await page.getByLabel('Default tools', { exact: true }).click()
+  await page.locator('.q-menu').getByRole('button', { name: 'None', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.locator('.settings__save').getByRole('button', { name: 'Save changes', exact: true }).click()
   await expect.poll(() => state.writes.length).toBe(2)
-  expect(state.writes[1]).toEqual({ default_model: '', default_agent_set: 'default',
-    default_agent_id: null, default_reasoning_effort: null, default_tools: null, default_project_ids: [],
-    subagent_max_depth: 3, subagent_max_width: 5, subagent_max_parallel: 4 })
+  expect(state.writes[1]).toEqual({ default_tools: [] })
 })

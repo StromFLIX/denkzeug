@@ -2,6 +2,7 @@ import { test, expect } from './account-fixture.js'
 import { searchWorkspace, workspaceSearch } from './helpers.js'
 import { mockAgents } from './agent-fixture.js'
 import { closeChatConfiguration } from './helpers.js'
+import { openAgentSection } from './settings-helpers.js'
 
 async function mockPackages (context) {
   const state = await mockAgents(context)
@@ -85,20 +86,26 @@ for (const width of [1440, 320]) {
     await page.getByRole('button', { name: 'New agent', exact: true }).click()
     await page.getByLabel('Agent name').fill('Reviewer')
     await expect(page.getByRole('button', { name: 'Install', exact: true })).toHaveCount(0)
+    await openAgentSection(page, 'advanced')
     await page.getByRole('button', { name: 'Select agent extensions' }).click()
     await page.getByRole('checkbox', { name: /npm:pi-test-prompts/ }).check()
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Save agent', exact: true }).click()
     await expect.poll(() => state.agents[0]?.config.packages).toEqual([pinned])
     await page.getByRole('button', { name: 'Edit Reviewer', exact: true }).click()
+    await openAgentSection(page, 'advanced')
     await page.getByRole('button', { name: 'Select agent extensions' }).click()
     await page.getByRole('checkbox', { name: /npm:pi-test-prompts/ }).uncheck()
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Save agent', exact: true }).click()
     await expect.poll(() => state.agents[0].config.packages).toEqual([])
     expect(installations).toHaveLength(1)
-    const gap = await page.evaluate(() => document.getElementById('agent-sets').getBoundingClientRect().top - document.getElementById('agent-profiles').getBoundingClientRect().bottom)
-    expect(gap).toBeGreaterThanOrEqual(20)
+    await expect(page.locator('.profile-editor')).toHaveCount(0)
+    const runtimeSelect = page.getByRole('combobox', { name: 'Agents & models view', exact: true })
+    if (await runtimeSelect.isVisible()) await runtimeSelect.selectOption('runtime')
+    else await page.getByRole('tab', { name: 'Runtime', exact: true }).click()
+    await expect(page.locator('#agent-sets')).toBeVisible()
+    await expect(page.locator('#agent-profiles')).toBeHidden()
   })
 
   test(`chat extension picker selects and deselects without changing an agent at ${width}px`, async ({ page, context }) => {

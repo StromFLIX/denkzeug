@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 
 // Memory-only snapshots. Never persist connection drafts or secrets in storage.
-export function useConnectionDraft (snapshot, active, dialog, cancelImmediately) {
+export function useConnectionDraft (snapshot, active, dialog, cancelImmediately, pendingWrite = () => false) {
   const baseline = ref('')
   const dirty = computed(() => active() && snapshot() !== baseline.value)
   function markClean () { baseline.value = snapshot() }
@@ -15,11 +15,12 @@ export function useConnectionDraft (snapshot, active, dialog, cancelImmediately)
   }
   async function leave (to, from) {
     if (to.path === from.path) return true // Keep existing search/hash anchors.
-    if (cancelImmediately()) return true // Cancellation must not trap an OAuth flow.
+    if (pendingWrite()) return false // A configuration request can still commit.
+    if (cancelImmediately()) return true // Only a genuinely cancellable OAuth flow.
     return discard()
   }
   function beforeUnload (event) {
-    if (dirty.value) { event.preventDefault(); event.returnValue = '' }
+    if (dirty.value || pendingWrite()) { event.preventDefault(); event.returnValue = '' }
   }
   onBeforeRouteLeave(leave)
   onBeforeRouteUpdate(leave)

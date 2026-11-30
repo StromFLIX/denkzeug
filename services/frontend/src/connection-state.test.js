@@ -1,6 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mcpConnectionState, modelConnectionState, checkedAt } from './connection-state.js'
+import { createConnectionRequests } from './components/settings/connection-requests.js'
+
+test('authoritative writes invalidate older reads without cancelling unrelated writes', () => {
+  let scope = 'account-a'
+  const requests = createConnectionRequests(() => scope)
+  const read = requests.capture('load'), write = requests.capture('mutation')
+  requests.invalidate('load')
+  assert.equal(read(), false)
+  assert.equal(write(), true)
+  const newer = requests.capture('load')
+  assert.equal(newer(), true)
+  scope = 'account-b'
+  assert.equal(newer(), false)
+  assert.equal(write(), false)
+  const current = requests.capture('load')
+  requests.dispose()
+  assert.equal(current(), false)
+})
 
 test('MCP counts and CLI configuration alone do not prove readiness', () => {
   assert.match(mcpConnectionState({ tool_count: 5 }).label, /Unknown/)

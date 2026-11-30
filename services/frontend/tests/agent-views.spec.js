@@ -121,7 +121,7 @@ for (const width of [1440, 390, 320]) {
     const overlay = page.locator('.profile-editor__image-overlay')
     await expect(overlay).toHaveCSS('clip-path', 'none')
     await expect(overlay).toHaveCSS('border-radius', await avatar.evaluate(el => getComputedStyle(el).borderRadius))
-    await expect(page.getByText('Previewed as a rounded rectangle', { exact: false })).toBeVisible()
+    await expect(page.getByText('Stored with this agent.', { exact: false })).toBeVisible()
     await page.getByRole('button', { name: 'Save agent', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Edit Grace', exact: true })).toBeVisible()
     expect(state.agents.find(agent => agent.id === writer.id).image).toContain('data:image/png;base64,')

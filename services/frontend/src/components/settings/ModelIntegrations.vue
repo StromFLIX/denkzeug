@@ -19,7 +19,7 @@
     <div v-if="loadError" class="connection-error" role="alert">
       <p>{{ loadError }}</p>
       <p v-if="loadedAt" class="caption dim">Showing cached integrations. Last check: {{ checkedAt(loadedAt) }}.</p>
-      <button class="btn btn--outline" :disabled="loading" @click="load">Retry loading integrations</button>
+      <button class="btn btn--outline" :disabled="loading || Boolean(busy) || loginBusy" @click="load">Retry loading integrations</button>
     </div>
     <p v-if="loadedAt && !loadError" class="caption dim">Last discovery check: {{ checkedAt(loadedAt) }}</p>
     <p v-if="loadedAt && !state.writable" class="caption dim">Integrations are managed by gateway configuration and cannot be changed here.</p>
@@ -168,7 +168,7 @@ import { actions, store } from '../../store'
 import { api, server } from '../../api'
 
 const $q = useQuasar()
-const { capture } = useConnectionRequests(() => `${server.url}|${account.user?.id}|${account.sessionId}`)
+const { capture, invalidate } = useConnectionRequests(() => `${server.url}|${account.user?.id}|${account.sessionId}`)
 const state = reactive({ integrations: [], available: [], storage_mode: 'unknown', writable: false })
 const tests = reactive({})
 const draft = reactive({})
@@ -184,7 +184,7 @@ const copilotLogin = ref(null)
 const loginBusy = ref(false)
 
 const draftValid = computed(() => !loading.value && state.writable && draftIsValid(selected.value?.fields, draft))
-const { markClean, discard } = useConnectionDraft(() => JSON.stringify(draft), () => adding.value && Boolean(selected.value), options => $q.dialog(options), () => loginBusy.value)
+const { markClean, discard } = useConnectionDraft(() => JSON.stringify(draft), () => adding.value && Boolean(selected.value), options => $q.dialog(options), () => loginBusy.value, () => Boolean(busy.value) && action.value !== 'test')
 const providerStatus = item => modelConnectionState(item, tests[item.instance])
 
 const modelGroups = computed(() => {
@@ -302,13 +302,14 @@ async function save () {
   try {
     const data = await api.addModelIntegration(busy.value, { ...draft })
     if (!current()) return
+    invalidate('load'); loading.value = false
     apply(data)
     delete tests[busy.value]
     delete rowErrors[busy.value]
     loadedAt.value = Date.now()
     loadError.value = ''
     cancelAdd()
-    await loadCatalog()
+    loadCatalog()
     if (!current()) return
     const verb = integration.configured ? 'updated' : 'added'
     $q.notify({ type: 'positive', message: `${integration.name} ${verb}` })
@@ -323,7 +324,7 @@ async function save () {
 function remove (integration) {
   $q.dialog({
     title: `Remove ${integration.name}`,
-    message: 'Its models will disappear from the pickers. Existing chats keep their selected model.',
+    message: 'Its models will disappear from the pickers. Existing chats keep their selection, but chats relying on this provider may need another model or a restored connection.',
     cancel: true
   }).onOk(async () => {
     if (loading.value || busy.value || !state.writable) return
@@ -334,9 +335,11 @@ function remove (integration) {
     try {
       const data = await api.removeModelIntegration(integration.instance)
       if (!current()) return
+      invalidate('load'); loading.value = false
       apply(data)
       delete tests[integration.instance]
-      await loadCatalog()
+      if (selected.value?.instance === integration.instance) cancelAdd()
+      loadCatalog()
       if (!current()) return
       $q.notify({ type: 'positive', message: `${integration.name} removed` })
     } catch (error) {
@@ -357,7 +360,7 @@ async function test (integration) {
     const result = await api.testModelIntegration(integration.instance)
     if (!current()) return
     tests[integration.instance] = { ...result, checkedAt: Date.now() }
-    if (result.ok) await refresh()
+    if (result.ok) refresh()
   } catch (error) {
     if (current()) tests[integration.instance] = { ok: false, message: error.message, checkedAt: Date.now() }
   } finally {

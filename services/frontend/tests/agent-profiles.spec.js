@@ -1,5 +1,6 @@
 import { test, expect } from './account-fixture.js'
 import { mockAgents, projectId } from './agent-fixture.js'
+import { openAgentSection } from './settings-helpers.js'
 import { openChatConfiguration, closeChatConfiguration, searchWorkspace, workspaceSearch } from './helpers.js'
 
 async function dismiss (page) {
@@ -15,11 +16,12 @@ async function chooseAgent (page, name) {
   await page.getByRole('menuitemradio', { name, exact: true }).click()
 }
 async function selectNoTools (page, label = 'Tools') {
+  if (label === 'Tools' && await page.locator('.profile-editor').isVisible()) await openAgentSection(page, 'access')
   await page.getByLabel(label, { exact: true }).click()
   await page.locator('.q-menu').getByRole('button', { name: 'None', exact: true }).click()
   await dismiss(page)
 }
-const saveDefaults = page => page.locator('.settings__save').getByRole('button', { name: 'Save', exact: true }).click()
+const saveDefaults = page => page.locator('.settings__save').getByRole('button', { name: 'Save changes', exact: true }).click()
 
 for (const width of [1440, 320]) {
   test(`global model, reasoning, tools and projects save and apply to sidebar chats at ${width}px`, async ({ page, context }) => {
@@ -65,13 +67,14 @@ for (const width of [1440, 320]) {
     await page.goto('/settings/agents#agent-profiles')
     await page.getByRole('button', { name: 'New agent', exact: true }).click()
     await page.getByLabel('Agent name', { exact: true }).fill('Writer')
-    await expect(page.locator('.profile-editor').getByText('Inherited', { exact: true })).toHaveCount(5)
+    await expect(page.locator('.profile-editor').getByText('Global default', { exact: true })).toHaveCount(5)
+    await openAgentSection(page, 'model')
     await expect(page.getByLabel('Reasoning', { exact: true })).toContainText('High')
     await selectNoTools(page)
     await page.getByLabel('Projects', { exact: true }).click()
     await page.getByRole('button', { name: 'Clear project selection' }).click()
     await dismiss(page)
-    await expect(page.locator('.profile-editor').getByText('Inherited', { exact: true })).toHaveCount(3)
+    await expect(page.locator('.profile-editor').getByText('Global default', { exact: true })).toHaveCount(3)
     await page.getByRole('button', { name: 'Save agent', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Edit Writer', exact: true })).toBeVisible()
     expect(state.agents[0].config).toEqual({ tools: [], project_ids: [] })
@@ -81,6 +84,7 @@ for (const width of [1440, 320]) {
     await expect(page.getByRole('button', { name: 'Make Writer the default agent', exact: true })).toBeDisabled()
     await page.getByRole('button', { name: 'Duplicate Writer', exact: true }).click()
     await expect(page.getByLabel('Agent name', { exact: true })).toHaveValue('Writer copy')
+    await openAgentSection(page, 'access')
     await page.getByRole('button', { name: 'Use global tools', exact: true }).click()
     await expect(page.getByLabel('Tools', { exact: true })).toContainText('All tools')
     await page.getByRole('button', { name: 'Save agent', exact: true }).click()
@@ -229,6 +233,7 @@ test('restoring model inheritance keeps an explicit effort when the model itself
   state.addAgent('Writer', { model: 'test/model', reasoning_effort: 'high' })
   await page.goto('/settings/agents')
   await page.getByRole('button', { name: 'Edit Writer', exact: true }).click()
+  await openAgentSection(page, 'model')
   await page.getByRole('button', { name: 'Use global model', exact: true }).click()
   await expect(page.getByLabel('Reasoning', { exact: true })).toContainText('High')
   await page.getByRole('button', { name: 'Save agent', exact: true }).click()
@@ -360,7 +365,8 @@ test('failed agent and default edits retain input, and resetting defaults leaves
   await expect(page.getByText('Defaults could not be saved', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Default agent', { exact: true })).toContainText('My agent')
   state.settingsFailure = false
-  await page.locator('.settings__save').getByRole('button', { name: 'Reset', exact: true }).click()
+  page.once('dialog', dialog => dialog.accept())
+  await page.locator('.settings__save').getByRole('button', { name: 'Restore defaults', exact: true }).click()
   await expect(page.getByLabel('Default agent', { exact: true })).toContainText('Global defaults')
   expect(state.settings.default_agent_id).toBe(null)
   expect(state.agents[0].config.tools).toEqual([])
@@ -423,6 +429,7 @@ for (const [theme, width] of [['orbit', 1440], ['nebula', 320], ['daylight', 144
     await expect(page.getByRole('button', { name: 'Save agent', exact: true })).toBeVisible()
     expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.screenshot({ path: `/tmp/nautionette-agents-${theme}.png`, fullPage: true })
+    await openAgentSection(page, 'access')
     await page.getByLabel('Tools', { exact: true }).click()
     const box = await page.locator('.q-menu').boundingBox()
     expect(box.x).toBeGreaterThanOrEqual(0)

@@ -117,6 +117,21 @@ select.field {
 .settings__target:not(:focus):not(:focus-within) { outline-color: var(--accent-soft); }
 .settings__footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--border); }
 
+/* Persistent editing actions stay above the mobile dock reserved by the shell. */
+.settings-savebar { position: sticky; bottom: calc(-1 * var(--settings-body-bottom, 32px)); z-index: 2; background: var(--surface-app); border-top: 1px solid var(--border); padding: 16px 0; margin-top: 28px; }
+.settings-savebar > .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.settings-savebar .btn { min-height: 44px; }
+.settings-savebar .grow { min-width: 120px; }
+.settings-savebar p { margin: 0 0 10px; }
+.settings-state { padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-panel); margin: 18px 0; font-size: .8125rem; line-height: 1.65; }
+.settings-state--error { border-color: var(--danger); color: var(--danger); }
+.settings-state--warning { background: var(--warning-soft); color: var(--text); }
+@media (max-width: 760px) {
+  .settings-savebar .grow { flex-basis: 100%; }
+  .settings-savebar .btn { flex: 1 1 auto; }
+  .settings-savebar .btn--primary { flex-grow: 2; }
+}
+
 /* ----------------------------------------------------- integrations and MCP */
 
 .integration-add {

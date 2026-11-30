@@ -1,8 +1,5 @@
 import { test, expect } from './account-fixture.js'
 import { mockAgents } from './agent-fixture.js'
-import { mountModelIntegrations } from './connection-fixture.js'
-
-test.beforeEach(async ({ context }) => { await mountModelIntegrations(context) })
 
 async function mockCopilot (context, configured = false) {
   await mockAgents(context)
@@ -57,7 +54,7 @@ async function mockCopilot (context, configured = false) {
 }
 
 async function add (page) {
-  await page.goto('/settings/agents')
+  await page.goto('/settings/agents#model-integrations')
   await page.getByRole('button', { name: 'Add integration', exact: true }).click()
   await page.getByRole('button', { name: /GitHub Copilot.*Sign in with GitHub/ }).click()
   await page.getByRole('button', { name: 'Sign in with GitHub', exact: true }).click()
@@ -90,7 +87,7 @@ for (const width of [1440, 390]) {
 
 test('reconnect an existing Copilot integration directly from its card', async ({ page, context }) => {
   const state = await mockCopilot(context, true)
-  await page.goto('/settings/agents')
+  await page.goto('/settings/agents#model-integrations')
   await page.locator('.integration-card').getByRole('button', { name: 'Sign in with GitHub' }).click()
   await expect(page.getByText('ABCD-1234')).toBeVisible()
   expect(state.starts).toEqual([{ integration_id: 'my-cli' }])
@@ -149,7 +146,7 @@ test('leaving the form while starting cancels the late device session', async ({
   const state = await mockCopilot(context)
   let release
   state.startGate = new Promise(resolve => { release = resolve })
-  await page.goto('/settings/agents')
+  await page.goto('/settings/agents#model-integrations')
   await page.getByRole('button', { name: 'Add integration', exact: true }).click()
   await page.getByRole('button', { name: /GitHub Copilot.*Sign in with GitHub/ }).click()
   await page.getByRole('button', { name: 'Sign in with GitHub', exact: true }).click()

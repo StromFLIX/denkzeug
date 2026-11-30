@@ -65,7 +65,7 @@ jobs:
 
       - name: Accounts, private ownership, scoped delegation and session lifecycle
         run: >-
-          uv run pytest tests/backend/test_accounts.py tests/backend/test_email_optional_accounts.py tests/backend/test_account_identities.py
+          uv run pytest tests/backend/test_accounts.py tests/backend/test_account_devices.py tests/backend/test_email_optional_accounts.py tests/backend/test_account_identities.py
           tests/backend/test_account_privacy_integration.py tests/backend/test_scoped_authoring.py tests/backend/test_private_access.py
           tests/backend/test_api_keys.py tests/backend/test_permanent_tokens.py
           tests/backend/test_operational.py tests/backend/test_system.py tests/backend/test_account_session.py tests/backend/test_smoke_auth.py
@@ -199,11 +199,15 @@ jobs:
           tests/projects.spec.js tests/settings-navigation.spec.js tests/usage.spec.js tests/command-palette.spec.js tests/hybrid-search.spec.js tests/mobile-design.spec.js tests/website.spec.js
           tests/branding.spec.js tests/settings-redesign.spec.js tests/process-redesign.spec.js tests/skins.spec.js tests/sidebar.spec.js
           tests/workspace-polish.spec.js tests/build-version.spec.js tests/mcp-apps.spec.js tests/apps.spec.js
-          tests/git-authorship.spec.js tests/system.spec.js tests/agent-profiles.spec.js tests/composer-agent.spec.js tests/agent-views.spec.js tests/subagents.spec.js
+          tests/git-authorship.spec.js tests/system.spec.js tests/agent-profiles.spec.js tests/agent-dreams.spec.js tests/composer-agent.spec.js tests/agent-views.spec.js tests/subagents.spec.js
+          tests/settings-clarity.spec.js tests/account-devices.spec.js tests/connection-management.spec.js tests/management-activity.spec.js
           tests/packages.spec.js tests/new-chat-settings.spec.js tests/new-chat.spec.js
           tests/copilot-login.spec.js tests/mcp-oauth.spec.js tests/mcp-http-oauth.spec.js tests/mcp-stdio.spec.js tests/tool-calls.spec.js tests/activity-timing.spec.js tests/clipboard.spec.js
           tests/workflow-inputs.spec.js tests/workflow-workspace.spec.js tests/schedule.spec.js tests/flow.spec.js tests/run-retention.spec.js tests/run-statistics.spec.js tests/outputs.spec.js tests/creative-apps.spec.js tests/storage.spec.js tests/navigation.spec.js tests/back-navigation.spec.js
           --workers=1 --reporter=dot,github
+
+      - name: Settings drafts, device labels and focused navigation (WebKit)
+        run: npx playwright test tests/settings-clarity.spec.js tests/account-devices.spec.js tests/management-activity.spec.js --browser=webkit --workers=1 --reporter=dot,github
 
       - name: Chat list tiles, tree controls and stable action slots (WebKit)
         run: npx playwright test tests/chat-row.spec.js tests/chat-tree.spec.js --browser=webkit --workers=1 --reporter=dot,github

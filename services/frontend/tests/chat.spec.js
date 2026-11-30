@@ -819,6 +819,9 @@ test.describe('mobile composer activation', () => {
     await page.goto('/chats/alpha')
     await page.getByRole('button', { name: 'Chat options', exact: true }).click()
     await page.getByRole('menuitemcheckbox', { name: 'Disable agent timeout' }).click()
+    // Isolate message preparation from Quasar's delayed menu refocus.
+    await expect(page.locator('.q-menu')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Chat options', exact: true })).toBeFocused()
     const input = page.getByRole('textbox', { name: 'Message', exact: true })
     await input.fill('Send these notes')
     await input.evaluate(el => {

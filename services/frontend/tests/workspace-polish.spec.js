@@ -4,6 +4,7 @@ import { THEMES, contrastRatio, resolveTheme } from '../src/themes.js'
 import { PREFERENCES_KEY } from '../src/preferences-schema.js'
 import { mockAgents } from './agent-fixture.js'
 import { mockDesign } from './design-fixture.js'
+import { openAgentSection } from './settings-helpers.js'
 
 const rgb = hex => `rgb(${[1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16)).join(', ')})`
 
@@ -39,6 +40,7 @@ for (const width of [1440, 320]) {
     state.addAgent('Coding')
     await page.setViewportSize({ width, height: 900 })
     await page.goto(`/settings/agents?edit=${lead.id}#agent-profiles`)
+    await openAgentSection(page, 'delegation')
     const group = page.getByRole('group', { name: 'Allowed subagents', exact: true })
     await expect(group).toBeVisible()
     await expect(group).toHaveCSS('border-top-width', '0px')

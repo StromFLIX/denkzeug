@@ -27,11 +27,12 @@ export const SETTINGS_SECTIONS = [
     ['access', 'Access policies', 'admin_panel_settings', 'account-policy', 'Pause registrations or allow invited people to join.']
   ].map(([key, label, icon, id, description]) => ({ key, label, icon, group: 'Account & workspace', scope: 'Workspace administrators', load: () => import('./components/settings/AccountPane.vue'), entries: [entry(id, label, description, 'account security access admin copy paste code optional email'), ...(key === 'access' ? [entry('account-sharing', 'Shared resources', 'Share saved agents, projects, tools and workflows explicitly.', 'grants permissions members resources')] : [])] })),
   {
-    key: 'general', label: 'General', icon: 'tune', group: 'Your experience', scope: 'Instance',
+    key: 'general', label: 'Chat defaults', aliases: ['General'], icon: 'tune', group: 'Your experience', scope: 'Workspace-wide',
     scopeNote: 'Chat defaults are shared across this instance.',
     load: () => import('./components/settings/GeneralPane.vue'),
     entries: [
-      entry('default-chat-agent', 'Default agent', 'Start new chats with global defaults or a saved agent.', 'profile configuration preset'),
+      entry('default-chat-agent', 'Default agent', 'Start new chats with global defaults or a saved agent.', 'general profile configuration preset'),
+      entry('new-chat-default-preference', 'Starting configuration on this device', 'Choose configured defaults or the last chat settings.', 'general remembered last reuse defaults device'),
       entry('default-model', 'Default model', 'Model inherited by agents and new chats.', 'provider AI LLM'),
       entry('default-agent', 'Default agent set', 'Container environment inherited by agents and new chats.', 'container image'),
       entry('default-reasoning', 'Default reasoning', 'Reasoning effort for the default model.', 'thinking high medium low provider'),
@@ -60,7 +61,7 @@ export const SETTINGS_SECTIONS = [
     entries: WORKSPACE_SETTINGS.map(field => entry(field.key, field.label, field.description || field.group, field.group))
   },
   {
-    key: 'agents', label: 'Agents & models', icon: 'memory', group: 'Build & connect', scope: 'Instance',
+    key: 'agents', label: 'Agents & models', icon: 'memory', group: 'Build & connect', scope: 'Workspace-wide',
     load: () => import('./components/settings/AgentsPane.vue'),
     entries: [
       entry('agent-profiles', 'Saved agents', 'Reusable configurations with their own image, system prompt, model, tools and projects.', 'profile preset defaults inherit override duplicate avatar portrait persona instructions grouping'),
@@ -106,7 +107,7 @@ export const SETTINGS_SECTIONS = [
     ]
   },
   {
-    key: 'mcp', label: 'MCP servers', icon: 'extension', group: 'Build & connect', scope: 'Instance',
+    key: 'mcp', label: 'Tool connections', aliases: ['MCP servers'], icon: 'extension', group: 'Build & connect', scope: 'Workspace-wide',
     load: () => import('./components/settings/McpPane.vue'),
     entries: [
       entry('mcp-servers', 'MCP servers', 'Connect hosted HTTPS OAuth servers or run trusted stdio tools with CLI OAuth in agentgateway.', 'URL endpoint credentials authentication tools stdio command arguments environment npx uvx brave oauth workiq loopback desktop callback login'),
@@ -186,7 +187,7 @@ export function searchSettings (query, sections = SETTINGS_SECTIONS) {
   if (!words.length) return []
   return sections.flatMap(section => section.entries.map(item => ({ ...item, section, scope: item.scope || section.scope })))
     .filter(item => {
-      const text = normalize(`${item.section.label} ${item.section.group} ${item.label} ${item.description} ${item.keywords} ${item.id}`)
+      const text = normalize(`${item.section.label} ${item.section.aliases || ''} ${item.section.group} ${item.label} ${item.description} ${item.keywords} ${item.id}`)
       return words.every(word => text.includes(word))
     })
     .sort((a, b) => Number(normalize(b.label).includes(normalize(query))) - Number(normalize(a.label).includes(normalize(query))))
