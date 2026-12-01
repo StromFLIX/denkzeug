@@ -8,9 +8,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from nautionette_backend import access, background, conversations, dream_workflow, dreams, main
+from nautionette_backend import access, background, conversations, dream_workflow, dreams, main, model_tiers
 from nautionette_backend.auth_store import digest
 from nautionette_backend.config import settings
 from nautionette_backend.routers.chats import submit_message
@@ -294,6 +296,65 @@ async def test_no_activity_bad_output_and_conflicting_edits(client, db, monkeypa
     assert await dreams.reflect(agent, 1, next_night) == "superseded"
     assert client.get(path).json()["dream"] == "Human wins"
     assert await dreams.reflect(agent, 1, next_night) == "skipped"
+
+
+async def test_reflection_resolves_model_tier_and_falls_back_on_error(client, db, monkeypatch):
+    response = client.post(
+        "/api/agents",
+        json={"name": "Tiered", "config": {"model": "tier:copilot:genius", "system_prompt": "Be concise"}},
+    )
+    assert response.status_code == 201, response.text
+    agent = response.json()["id"]
+    path = f"/api/agents/{agent}/dream"
+    assert client.put(path, json={"revision": 0, "schedule": NIGHT, "dream": "Prior note"}).status_code == 200
+    db.execute("UPDATE agent_dreams SET enabled_at=? WHERE agent_id=?", (time.time() - 86400, agent))
+    turn(db, agent, "Remember to resolve tiers", finish=False)
+    nominal = datetime.now(UTC)
+
+    async def fake_resolve(selection, **_kwargs):
+        assert selection == "tier:copilot:genius"
+        return {
+            "requested": selection,
+            "is_tier": True,
+            "integration": "copilot",
+            "tier": "genius",
+            "primary_model": "copilot/gpt-6.1-sol",
+            "model_info": {"id": "copilot/gpt-6.1-sol", "api": "openai-responses"},
+            "fallbacks": [{"id": "copilot/gemini-4-neon", "api": "openai-completions"}],
+        }
+
+    monkeypatch.setattr(model_tiers, "resolve_selection", fake_resolve)
+
+    # 1. Primary fails with HTTP 503 -> automatically falls back to second candidate with its API.
+    attempts = []
+
+    async def completion_with_fallback(model, instructions, text, **options):
+        attempts.append((model, options.get("api")))
+        if model == "copilot/gpt-6.1-sol":
+            req = httpx.Request("POST", "http://gateway/v1/responses")
+            raise httpx.HTTPStatusError("err", request=req, response=httpx.Response(503, request=req))
+        return json.dumps({"dream": "Resolved tier via fallback."})
+
+    monkeypatch.setattr(dreams.gateway, "text_completion", completion_with_fallback)
+    assert await dreams.reflect(agent, 1, nominal, manual=True) == "updated"
+    assert attempts == [
+        ("copilot/gpt-6.1-sol", "openai-responses"),
+        ("copilot/gemini-4-neon", "openai-completions"),
+    ]
+    assert client.get(path).json()["dream"] == "Resolved tier via fallback."
+
+    # 2. Tier resolution failure surfaces as a privacy-safe DreamError.
+    async def broken_resolve(selection, **_kwargs):
+        raise HTTPException(503, "Model tier analysis is not available yet.")
+
+    monkeypatch.setattr(model_tiers, "resolve_selection", broken_resolve)
+    turn(db, agent, "Another private turn", ago=10, finish=False)
+    with pytest.raises(dreams.DreamError) as exc_info:
+        await dreams.reflect(agent, 1, nominal + timedelta(minutes=5), manual=True)
+    assert exc_info.value.code == "tier_resolution_failed"
+    assert exc_info.value.retryable is True
+    assert "tier:copilot:genius" in exc_info.value.summary
+    assert client.get(path).json()["dream"] == "Resolved tier via fallback."
 
 
 def test_account_suspension_disables_dreams_without_erasing_notes(client, db, monkeypatch):

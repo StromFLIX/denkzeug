@@ -8,6 +8,7 @@ import logging
 import re
 import time
 
+from . import model_tiers
 from .clients import gateway
 from .db import db
 from .events import bus
@@ -85,7 +86,28 @@ async def rewrite_chat_title(
     succeeded = False
     try:
         async with asyncio.timeout(30):
-            generated = await gateway.chat_title(model, TITLE_PROMPT, text)
+            if model_tiers.is_tier_selection(model):
+                resolved = await model_tiers.resolve_selection(model)
+                candidates: list[tuple[str, str | None]] = [
+                    (resolved["primary_model"], resolved["model_info"].get("api")),
+                    *((fb["id"], fb.get("api")) for fb in resolved["fallbacks"]),
+                ]
+                generated = ""
+                for index, (candidate_model, candidate_api) in enumerate(candidates):
+                    try:
+                        if candidate_api:
+                            generated = await gateway.chat_title(
+                                candidate_model, TITLE_PROMPT, text, api=candidate_api
+                            )
+                        else:
+                            generated = await gateway.chat_title(candidate_model, TITLE_PROMPT, text)
+                        break
+                    except Exception:  # noqa: BLE001 - try remaining tier fallbacks
+                        if index + 1 < len(candidates):
+                            continue
+                        raise
+            else:
+                generated = await gateway.chat_title(model, TITLE_PROMPT, text)
         title = clean_title(generated)
         if not title:
             raise ValueError("The model returned an empty title")

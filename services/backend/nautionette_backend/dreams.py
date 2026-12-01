@@ -16,7 +16,7 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
-from . import access, agent_profiles
+from . import access, agent_profiles, model_tiers
 from .clients import gateway
 from .config import settings
 from .db import db
@@ -127,6 +127,16 @@ def _classify_error(exc: Exception, model: str | None) -> DreamError:
             "gateway_unreachable",
             f"Could not reach the model gateway ({type(exc).__name__}){label}.",
             retryable=True,
+        )
+    if isinstance(exc, HTTPException):
+        retryable = exc.status_code in (408, 429) or exc.status_code >= 500
+        detail = (
+            exc.detail if isinstance(exc.detail, str) and exc.detail.strip() else f"HTTP {exc.status_code}"
+        )
+        return DreamError(
+            "tier_resolution_failed",
+            f"Could not resolve model tier{label}: {detail}",
+            retryable=retryable,
         )
     if isinstance(exc, json.JSONDecodeError):
         return DreamError("invalid_json_response", f"Model returned non-JSON output{label}.", retryable=True)
@@ -477,39 +487,74 @@ async def reflect(
         model = profile["model"] or None
         if not model:
             raise DreamError("no_model_configured", "No model is configured for this agent.", retryable=False)
+        resolved = await model_tiers.resolve_selection(model)
+        candidates: list[tuple[str, str | None]] = [
+            (resolved["primary_model"], resolved["model_info"].get("api")),
+            *((fb["id"], fb.get("api")) for fb in resolved["fallbacks"]),
+        ]
         source = {
             "agent_system_prompt": _scrub(profile["system_prompt"]),
             "prior_dream": _scrub(row["dream"]),
             "evidence_sampled": truncated,
             "turns": evidence,
         }
-        async with asyncio.timeout(90):
-            result = await gateway.text_completion(
-                model,
-                DREAM_PROMPT,
-                json.dumps(source, ensure_ascii=False),
-                max_tokens=4096,
-                timeout=85,
-            )
-        raw = result.strip()
-        # Some providers wrap JSON in a Markdown fence despite the format request.
-        if fenced := re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*)\r?\n```", raw, re.DOTALL | re.IGNORECASE):
-            raw = fenced[1]
-        parsed = json.loads(raw)
-        if not isinstance(parsed, dict) or parsed.keys() != {"dream"} or not isinstance(parsed["dream"], str):
-            raise DreamError(
-                "invalid_dream_format",
-                f'Model returned an invalid dream payload (expected {{"dream": string}}, {model}).',
-                retryable=True,
-            )
-        if len(parsed["dream"]) > MAX_DREAM_CHARS:
-            raise DreamError(
-                "dream_too_long",
-                f"Model returned a dream exceeding {MAX_DREAM_CHARS} characters "
-                f"({len(parsed['dream'])}, {model}).",
-                retryable=True,
-            )
-        text = _scrub(parsed["dream"]).strip()
+        payload_json = json.dumps(source, ensure_ascii=False)
+        deadline = time.monotonic() + 90
+        text: str | None = None
+        for index, (candidate_model, candidate_api) in enumerate(candidates):
+            model = candidate_model
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Dream generation exceeded its 90-second budget")
+            call_timeout = min(85.0, remaining)
+            try:
+                async with asyncio.timeout(call_timeout + 5.0):
+                    options: dict[str, object] = {"max_tokens": 4096, "timeout": call_timeout}
+                    if candidate_api:
+                        options["api"] = candidate_api
+                    result = await gateway.text_completion(
+                        candidate_model,
+                        DREAM_PROMPT,
+                        payload_json,
+                        **options,
+                    )
+                raw = result.strip()
+                # Some providers wrap JSON in a Markdown fence despite the format request.
+                if fenced := re.fullmatch(
+                    r"```(?:json)?[ \t]*\r?\n(.*)\r?\n```", raw, re.DOTALL | re.IGNORECASE
+                ):
+                    raw = fenced[1]
+                parsed = json.loads(raw)
+                if (
+                    not isinstance(parsed, dict)
+                    or parsed.keys() != {"dream"}
+                    or not isinstance(parsed["dream"], str)
+                ):
+                    raise DreamError(
+                        "invalid_dream_format",
+                        f'Model returned an invalid dream payload (expected {{"dream": string}}, {model}).',
+                        retryable=True,
+                    )
+                if len(parsed["dream"]) > MAX_DREAM_CHARS:
+                    raise DreamError(
+                        "dream_too_long",
+                        f"Model returned a dream exceeding {MAX_DREAM_CHARS} characters "
+                        f"({len(parsed['dream'])}, {model}).",
+                        retryable=True,
+                    )
+                text = _scrub(parsed["dream"]).strip()
+                break
+            except Exception as exc:  # noqa: BLE001 - fall back across tier candidates before failing
+                if index + 1 < len(candidates):
+                    err = _classify_error(exc, candidate_model)
+                    log.warning(
+                        "Dream generation failed on %s (%s); trying fallback %s",
+                        candidate_model,
+                        err.code,
+                        candidates[index + 1][0],
+                    )
+                    continue
+                raise
     except Exception as exc:  # noqa: BLE001 - keep transcript/provider errors out of logs and Temporal
         err = _classify_error(exc, model)
         status = _record(row, window, "failed", None, chats, error=err.summary, run_id=run_id)

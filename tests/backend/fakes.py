@@ -108,7 +108,7 @@ class FakeGateway:
     async def test_model(self, model: str, name: str, credential: str) -> dict[str, Any]:
         return {**self.test_result, "model": model}
 
-    async def chat_title(self, model: str, instructions: str, text: str) -> str:
+    async def chat_title(self, model: str, instructions: str, text: str, *, api: str | None = None) -> str:
         self.title_requests.append((model, instructions, text))
         return self.generated_title
 

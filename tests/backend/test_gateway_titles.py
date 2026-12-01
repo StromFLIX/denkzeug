@@ -49,3 +49,36 @@ async def test_title_provider_errors_are_not_treated_as_a_title(http):
     http["http://gateway.test/v1/chat/completions"] = lambda request: httpx.Response(503)
     with pytest.raises(httpx.HTTPStatusError):
         await GatewayClient("http://gateway.test").chat_title("openai/gpt-4o-mini", "Title", "Ask")
+
+
+@pytest.mark.parametrize(
+    ("model", "api", "endpoint"),
+    [
+        ("copilot/gemini-4-neon", "openai-completions", "chat/completions"),
+        ("copilot/gpt-5.4", "openai-responses", "responses"),
+    ],
+)
+async def test_text_completion_honors_explicit_api_for_copilot_models(http, model, api, endpoint):
+    def respond(request):
+        body = json.loads(request.content)
+        assert body["model"] == model
+        if endpoint == "responses":
+            assert body["instructions"] == "System"
+            assert body["input"] == "User"
+            return httpx.Response(
+                200,
+                json={"output": [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}]},
+            )
+        assert body["messages"] == [
+            {"role": "system", "content": "System"},
+            {"role": "user", "content": "User"},
+        ]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    http[f"http://gateway.test/v1/{endpoint}"] = respond
+    assert (
+        await GatewayClient("http://gateway.test").text_completion(
+            model, "System", "User", max_tokens=64, timeout=10, api=api
+        )
+        == "OK"
+    )

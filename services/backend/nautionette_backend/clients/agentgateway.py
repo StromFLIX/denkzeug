@@ -343,14 +343,21 @@ class GatewayClient:
             "message": upstream_problem(name, credential, response.status_code, response.text),
         }
 
-    async def chat_title(self, model: str, instructions: str, text: str) -> str:
-        return await self.text_completion(model, instructions, text, max_tokens=1024, timeout=30)
+    async def chat_title(self, model: str, instructions: str, text: str, *, api: str | None = None) -> str:
+        return await self.text_completion(model, instructions, text, max_tokens=1024, timeout=30, api=api)
 
     async def text_completion(
-        self, model: str, instructions: str, text: str, *, max_tokens: int, timeout: float
+        self,
+        model: str,
+        instructions: str,
+        text: str,
+        *,
+        max_tokens: int,
+        timeout: float,
+        api: str | None = None,
     ) -> str:
         """One tool-free generation, without starting a coding-agent container."""
-        use_responses = model.startswith("copilot/")
+        use_responses = api == "openai-responses" if api is not None else model.startswith("copilot/")
         endpoint = "responses" if use_responses else "chat/completions"
         request = {
             "model": model,

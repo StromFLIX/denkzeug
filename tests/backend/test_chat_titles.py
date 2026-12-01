@@ -6,7 +6,7 @@ import asyncio
 
 import httpx
 import pytest
-from nautionette_backend import chat_titles, main
+from nautionette_backend import chat_titles, main, model_tiers
 from nautionette_backend.events import bus
 from nautionette_backend.routers import chats
 
@@ -130,3 +130,39 @@ async def test_slow_title_generation_does_not_block_the_answer(backend, live, mo
             await asyncio.wait_for(finished.wait(), timeout=2)
     assert backend.db.get_chat(chat["id"])["title"] == "Fix login redirect"
     assert len(requests) == 1
+
+
+async def test_rewrite_chat_title_resolves_model_tier_and_falls_back(backend, live, monkeypatch):
+    chat = backend.db.create_chat("New chat", "default", "tier:copilot:genius")
+
+    async def fake_resolve(selection, **_kwargs):
+        assert selection == "tier:copilot:genius"
+        return {
+            "requested": selection,
+            "is_tier": True,
+            "integration": "copilot",
+            "tier": "genius",
+            "primary_model": "copilot/gpt-6.1-sol",
+            "model_info": {"id": "copilot/gpt-6.1-sol", "api": "openai-responses"},
+            "fallbacks": [{"id": "copilot/gemini-4-neon", "api": "openai-completions"}],
+        }
+
+    calls = []
+
+    async def generate(model, instructions, text, *, api=None):
+        calls.append((model, api))
+        if model == "copilot/gpt-6.1-sol":
+            raise RuntimeError("primary unavailable")
+        return "Fix dreaming tier resolution"
+
+    monkeypatch.setattr(model_tiers, "resolve_selection", fake_resolve)
+    monkeypatch.setattr(live.gateway, "chat_title", generate)
+    changed = await chat_titles.rewrite_chat_title(
+        chat["id"], "Why did dreaming fail?", "tier:copilot:genius", chat["title"], explicit=True
+    )
+    assert changed is True
+    assert calls == [
+        ("copilot/gpt-6.1-sol", "openai-responses"),
+        ("copilot/gemini-4-neon", "openai-completions"),
+    ]
+    assert backend.db.get_chat(chat["id"])["title"] == "Fix dreaming tier resolution"
