@@ -1171,6 +1171,10 @@ test('cached chats survive offline navigation and reload while replies queue beh
   await expect(page.locator('.thread__body')).toContainText('Last known progress')
   await page.goto('/chats/beta')
   await expect(page.locator('.thread__body')).toContainText('Saved beta answer')
+  await expect.poll(() => page.evaluate(async () => {
+    const { chatCache } = await import('/src/chat-cache.js')
+    return Boolean(await chatCache.get('alpha')) && Boolean(await chatCache.get('beta'))
+  })).toBe(true)
   state.disconnected = true
   await page.reload()
   await expect(page.locator('.thread__body')).toContainText('Saved beta answer')
