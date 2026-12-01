@@ -45,8 +45,11 @@ export function foldEvent (steps, event) {
     aborted: event.aborted, error: event.error
   })
   else if (event.type === 'recovery') steps.push({
-    kind: 'recovery', attempt: event.attempt, max_attempts: event.max_attempts,
-    message: String(event.message || 'Automatic recovery').slice(0, 500)
+    kind: 'recovery',
+    attempt: event.attempt,
+    max_attempts: event.max_attempts,
+    message: String(event.message || 'Automatic recovery').slice(0, 500),
+    ...(typeof event.detail === 'string' && event.detail.trim() ? { detail: event.detail.slice(0, 500) } : {})
   })
 }
 

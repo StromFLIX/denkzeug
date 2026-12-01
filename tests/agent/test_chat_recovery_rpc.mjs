@@ -116,7 +116,7 @@ for (const outcome of ['recovered', 'exhausted', 'permanent', 'compaction', 'SIG
       assert.equal(output.filter(event => event.type === 'recovery').length, { recovered: 1, exhausted: 2, permanent: 0, compaction: 0, SIGTERM: 0, SIGKILL: 0 }[outcome])
       for (const request of requests.slice(2)) {
         assert.ok(request.messages.some(message => message.role === 'tool' && message.tool_call_id === 'write-once' && message.content.includes('operation-complete')))
-        assert.ok(request.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes('automatic recovery notice')))
+        assert.ok(request.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes('automatic continuation')))
       }
       if (outcome === 'recovered') {
         assert.equal(result.text, 'Resumed from the completed tool without repeating it.')

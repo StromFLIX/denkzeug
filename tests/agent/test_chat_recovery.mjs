@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { createChatControl } from '../../images/pi-base/chat-control.mjs'
 import { prepareFiles, fileReferences } from '../../images/pi-base/chat-files.mjs'
-import { createChatRecovery, recoveryReason, RECOVERY_DELAYS_MS } from '../../images/pi-base/chat-recovery.mjs'
+import { createChatRecovery, recoveryReason, sanitizeRecoveryDetail, RECOVERY_DELAYS_MS } from '../../images/pi-base/chat-recovery.mjs'
 import compactionGuard from '../../images/pi-base/chat-compaction-extension.mjs'
 
 const failed = (error = '503 service unavailable') => ({ type: 'message_end', message: {
@@ -470,18 +470,32 @@ test('same-provider tier fallback switches model on transient or 404 errors and 
   receive(settled)
   assert.equal(finishes, 0)
   assert.equal(events.filter(e => e.type === 'recovery').length, 1)
-  assert.equal(events.find(e => e.type === 'recovery').fallback_model, 'copilot/gpt-6.1-terra')
+  const recoveryEvent = events.find(e => e.type === 'recovery')
+  assert.equal(recoveryEvent.fallback_model, 'copilot/gpt-6.1-terra')
+  assert.equal(recoveryEvent.detail, '404 model not found')
   timers[0].fn()
   assert.equal(switched.length, 1)
   assert.equal(switched[0].modelId, 'copilot/gpt-6.1-terra')
   receive({ type: 'response', id: switched[0].id, command: 'set_model', success: true, data: { id: 'copilot/gpt-6.1-terra' } })
   assert.equal(sent.length, 1)
-  assert.match(sent[0].message, /copilot\/gpt-6\.1-terra/)
+  assert.doesNotMatch(sent[0].message, /copilot\/gpt-6\.1-terra|fallback|Briefly report/i)
+  assert.match(sent[0].message, /without mentioning the interruption or recovery/i)
   receive({ type: 'agent_start' })
   receive(answered('Recovered on fallback'))
   receive(settled)
   assert.equal(finishes, 1)
   assert.equal(recovery.error, '')
+})
+
+test('sanitizeRecoveryDetail redacts credentials, collapses whitespace, and truncates long errors', () => {
+  assert.equal(
+    sanitizeRecoveryDetail('  503\n  upstream error Bearer secret_token_12345 api_key=abc123456789 sk_test_abcdefgh1234  '),
+    '503 upstream error Bearer [redacted] api_key=[redacted] [redacted]'
+  )
+  const longDetail = sanitizeRecoveryDetail('x'.repeat(600))
+  assert.equal(longDetail.length, 500)
+  assert.ok(longDetail.endsWith('…'))
+  assert.equal(sanitizeRecoveryDetail('   '), '')
 })
 
 test('too many images only recovers when a tier fallback model is available', () => {

@@ -627,6 +627,7 @@ def test_sticky_failover_resumes_from_working_model_until_window_expires(client,
                 "attempt": 1,
                 "max_attempts": 3,
                 "reason": "temporary model service failure",
+                "detail": "503 Service Unavailable",
                 "fallback_model": second,
                 "message": f"Automatic fallback 1/3 to {second}",
             }
@@ -648,6 +649,9 @@ def test_sticky_failover_resumes_from_working_model_until_window_expires(client,
     assert r1.status_code == 200
     assert captured_jobs[0]["model"] == primary
     assert [fb["id"] for fb in captured_jobs[0]["model_fallbacks"]] == chain[1:]
+    saved = client.get(f"/api/chats/{chat_id}").json()["messages"][-1]
+    recovery_steps = [s for s in saved["meta"]["steps"] if s.get("kind") == "recovery"]
+    assert recovery_steps[0]["detail"] == "503 Service Unavailable"
 
     # Turn 2 (immediately after): starts from working model `third` with rotated fallbacks.
     r2 = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Turn 2"})

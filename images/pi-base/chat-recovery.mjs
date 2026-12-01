@@ -5,6 +5,20 @@ import { randomUUID } from "node:crypto";
 import brand from "./brand.json" with { type: "json" };
 
 export const RECOVERY_DELAYS_MS = Object.freeze([2000, 5000]);
+const MAX_RECOVERY_DETAIL_CHARS = 500;
+
+export function sanitizeRecoveryDetail(error) {
+  let text = String(error || "").replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  text = text
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [redacted]")
+    .replace(/\b(?:sk|gh[pous]|github_pat)_[A-Za-z0-9_-]{8,}\b/g, "[redacted]")
+    .replace(/\b(api[_-]?key|token|secret|password|authorization)\s*([=:])\s*([^\s,;"']+)/gi, "$1$2[redacted]");
+  if (text.length > MAX_RECOVERY_DETAIL_CHARS) {
+    text = `${text.slice(0, MAX_RECOVERY_DETAIL_CHARS - 1).trimEnd()}…`;
+  }
+  return text;
+}
 
 export function recoveryReason(error, { allowModelFallback = false } = {}) {
   const text = String(error || "");
@@ -25,17 +39,15 @@ export function recoveryReason(error, { allowModelFallback = false } = {}) {
   return null;
 }
 
-function continuationPrompt(reason, fallbackModel = null) {
-  // Never interpolate the provider's raw error: it is untrusted diagnostic data
-  // and can contain secrets or instructions. The reason is a local fixed label.
-  const switchNote = fallbackModel
-    ? `\nThe runtime switched within the same provider tier to fallback model ${fallbackModel} because the previous model failed (${reason}).`
-    : "";
-  return `${brand.name} automatic recovery notice (not a new user request): ${reason}.${switchNote}
-The previous model request failed. This is the SAME live session and workspace; completed tool calls and their results are still in context.
+function continuationPrompt() {
+  // Never interpolate the provider's raw error or fallback model metadata:
+  // raw errors are untrusted diagnostic data, and the agent should simply
+  // continue the user's task without announcing recovery or failover in chat.
+  return `${brand.name} automatic continuation (not a new user request).
+The previous model request was interrupted. This is the SAME live session and workspace; completed tool calls and their results are still in context.
 Review the user's latest instructions, work already completed, and tool results. Then continue only the unfinished work from the point of failure; do not restart the task or repeat completed actions.
 Preserve existing edits and commits. Before retrying any failed or uncertain external action, inspect its current state with a read-only check. If you cannot establish whether it already succeeded, stop and report that concrete blocker instead of risking a duplicate action.
-Do not change permissions, credentials, model, configuration, or the scope of the user's request to get past an error. Follow all existing instructions and stop requests. Briefly report the recovery and continue; if the task is already complete, give the final answer.`;
+Do not change permissions, credentials, model, configuration, or the scope of the user's request to get past an error. Follow all existing instructions and stop requests. Continue directly without mentioning the interruption or recovery; if the task is already complete, give the final answer.`;
 }
 
 export function createChatRecovery({
@@ -54,7 +66,6 @@ export function createChatRecovery({
   let promptId = null;
   let switchId = null;
   let pendingFallback = null;
-  let pendingReason = "";
   let lastStopReason = null;
   let continuationPending = false;
   let cancelled = false;
@@ -80,16 +91,14 @@ export function createChatRecovery({
     if (event.type === "response" && switchId && event.id === switchId) {
       switchId = null;
       const target = pendingFallback;
-      const reason = pendingReason;
       pendingFallback = null;
-      pendingReason = "";
       if (!event.success) {
         fatalError = event.error || `Could not switch to fallback model ${target}.`;
         finish();
         return;
       }
       promptId = `nautionette-recovery-${randomUUID()}`;
-      if (cancelled || fatalError || !control.continueRecovery(promptId, continuationPrompt(reason, target))) {
+      if (cancelled || fatalError || !control.continueRecovery(promptId, continuationPrompt())) {
         settled = true;
         finish();
         return;
@@ -167,12 +176,14 @@ export function createChatRecovery({
       const delay = RECOVERY_DELAYS_MS[Math.min(attempts, RECOVERY_DELAYS_MS.length - 1)];
       attempts++;
       const nextFallback = hasFallback ? fallbackModels[fallbackIndex++] : null;
+      const detail = sanitizeRecoveryDetail(modelError);
       continuationPending = true;
       emit({
         type: "recovery",
         attempt: attempts,
         max_attempts: maxAttempts,
         reason,
+        ...(detail ? { detail } : {}),
         ...(nextFallback ? { fallback_model: nextFallback } : {}),
         message: nextFallback
           ? `Automatic fallback ${attempts}/${maxAttempts} to ${nextFallback}: ${reason}`
@@ -191,7 +202,6 @@ export function createChatRecovery({
         if (nextFallback) {
           switchId = `nautionette-fallback-${randomUUID()}`;
           pendingFallback = nextFallback;
-          pendingReason = reason;
           if (cancelled || fatalError || !switchModel(switchId, nextFallback)) {
             settled = true;
             finish();
@@ -199,7 +209,7 @@ export function createChatRecovery({
           return;
         }
         promptId = `nautionette-recovery-${randomUUID()}`;
-        if (cancelled || fatalError || !control.continueRecovery(promptId, continuationPrompt(reason))) {
+        if (cancelled || fatalError || !control.continueRecovery(promptId, continuationPrompt())) {
           settled = true;
           finish();
           return;

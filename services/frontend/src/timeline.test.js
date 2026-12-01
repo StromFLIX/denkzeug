@@ -111,6 +111,18 @@ test('recovery notices survive replay, separate tool groups, and never count as 
   assert.equal(steps.filter(part => part.kind === 'text').map(part => part.text).join(''), 'Resumed')
 })
 
+test('recovery notices preserve sanitized detail when provided', () => {
+  const steps = []
+  foldEvent(steps, { type: 'recovery', attempt: 1, max_attempts: 3, message: 'Automatic fallback 1/3', detail: '503 Service Unavailable from upstream' })
+  assert.deepEqual(steps, [{
+    kind: 'recovery',
+    attempt: 1,
+    max_attempts: 3,
+    message: 'Automatic fallback 1/3',
+    detail: '503 Service Unavailable from upstream'
+  }])
+})
+
 test('native compaction markers survive reload and are not prose or tool calls', () => {
   const steps = []
   foldEvent(steps, { type: 'tool', id: 'one', name: 'read' })

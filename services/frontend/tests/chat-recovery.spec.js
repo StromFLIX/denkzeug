@@ -1,7 +1,8 @@
 import { test, expect } from './account-fixture.js'
 
 const notice = { kind: 'recovery', attempt: 1, max_attempts: 2,
-  message: 'Automatic recovery 1/2: interrupted model connection' }
+  message: 'Automatic recovery 1/2: interrupted model connection',
+  detail: 'HTTP 503 Service Unavailable: upstream overloaded' }
 const initialSteps = () => [
   { kind: 'text', text: 'The edit was saved.' },
   { kind: 'tool', id: 'edit', name: 'write', args: { path: 'kept.txt' }, ok: true, result: 'Saved' },
@@ -49,6 +50,10 @@ for (const width of [1440, 320]) test(`recovery is visible live and after reload
   await page.setViewportSize({ width, height: 900 })
   await page.goto('/chats/recover')
   await expect(page.getByRole('status').filter({ hasText: notice.message })).toBeVisible()
+  await expect(page.locator('.bubble__recovery-detail')).not.toBeVisible()
+  await page.locator('.bubble__recovery-summary').click()
+  await expect(page.locator('.bubble__recovery-detail')).toBeVisible()
+  await expect(page.locator('.bubble__recovery-detail')).toHaveText(notice.detail)
   await expect(page.locator('.bubble__status')).toContainText('Recovering automatically')
   await expect(page.getByRole('button', { name: 'Stop response', exact: true })).toBeVisible()
   await expect(page.locator('.msg--user')).toHaveCount(1)

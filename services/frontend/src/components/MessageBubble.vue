@@ -19,6 +19,14 @@
           </ToolCallGroup>
           <McpAppView v-for="step in part.steps.filter(step => step.app)" :key="step.app.id" :instance="step.app" :chat-id="chatId" />
         </template>
+        <details v-else-if="part.kind === 'recovery' && part.detail" class="bubble__recovery bubble__recovery--details caption" role="status">
+          <summary class="bubble__recovery-summary">
+            <span class="material-icons" aria-hidden="true">history</span>
+            <span class="bubble__recovery-text">{{ part.message }}</span>
+            <span class="material-icons bubble__recovery-chevron" aria-hidden="true">chevron_right</span>
+          </summary>
+          <pre class="bubble__recovery-detail">{{ part.detail }}</pre>
+        </details>
         <div v-else-if="part.kind === 'recovery'" class="bubble__recovery caption" role="status">
           <span class="material-icons" aria-hidden="true">history</span>{{ part.message }}
         </div>
@@ -249,7 +257,60 @@ const time = computed(() => shortTime(props.createdAt))
 .bubble__recovery { margin: 8px 0; }
 .bubble__recovery .material-icons { font-size: 0.875rem; }
 
-.bubble__recovery,
+.bubble__recovery--details {
+  display: block;
+  color: var(--text-muted);
+}
+
+.bubble__recovery-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  list-style: none;
+  cursor: pointer;
+}
+
+.bubble__recovery-summary::-webkit-details-marker {
+  display: none;
+}
+
+.bubble__recovery-summary:hover {
+  color: var(--text);
+}
+
+.bubble__recovery-summary .material-icons {
+  flex: none;
+  margin-top: 2px;
+}
+
+.bubble__recovery-text {
+  min-width: 0;
+}
+
+.bubble__recovery-chevron {
+  transition: transform 0.15s ease;
+}
+
+.bubble__recovery--details[open] > .bubble__recovery-summary .bubble__recovery-chevron {
+  transform: rotate(90deg);
+}
+
+.bubble__recovery-detail {
+  margin: 6px 0 2px 20px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle, var(--surface-2, rgba(127, 127, 127, 0.08)));
+  color: var(--text-muted);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bubble__recovery:not(.bubble__recovery--details),
 .bubble__status {
   display: flex;
   align-items: center;

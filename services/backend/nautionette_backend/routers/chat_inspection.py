@@ -420,6 +420,8 @@ def inspect_chat_session_events(
             summary["error"] = _bounded(summary["error"], max_chars)
         if payload.get("message") and isinstance(payload["message"], str):
             summary["message"] = _bounded(payload["message"], max_chars)
+        if payload.get("detail") and isinstance(payload["detail"], str):
+            summary["detail"] = _bounded(payload["detail"], max_chars)
         events.append(
             {
                 "seq": row["seq"],

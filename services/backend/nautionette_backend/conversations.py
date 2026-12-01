@@ -455,12 +455,18 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                 fallback_model = event.get("fallback_model")
                 if isinstance(fallback_model, str) and fallback_model:
                     active_model = fallback_model
+                detail = event.get("detail")
                 timeline.steps.append(
                     {
                         "kind": "recovery",
                         "attempt": event.get("attempt"),
                         "max_attempts": event.get("max_attempts"),
                         "message": str(event.get("message") or "Automatic recovery")[:500],
+                        **(
+                            {"detail": detail[:500]}
+                            if isinstance(detail, str) and detail.strip()
+                            else {}
+                        ),
                         **(
                             {"fallback_model": fallback_model}
                             if isinstance(fallback_model, str) and fallback_model
