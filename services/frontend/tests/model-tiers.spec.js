@@ -33,8 +33,7 @@ async function setup(context, { unqualified = false } = {}) {
     usage: { source: 'usage', requests: 200, tokens: { total: 1000000 }, days: 30,
       weights: { input: 0.9, output: 0.1, cache_read: 0, cache_write: 0 },
       cost_basis: 'workspace_and_openrouter_tokens',
-      prompt_per_100_requests: { input: 800000, cache_read: 4200000, cache_write: 100000, total: 5100000 },
-      output_scale: 1.0 },
+      prompt_per_100_requests: { input: 800000, cache_read: 4200000, cache_write: 100000, total: 5100000 } },
     stats: { excluded_batch: 37, excluded_unscored: 364, with_request_tokens: 16, with_openrouter_request_cost: 16 },
     clusters: levels.map(level => ({ tier: level.key, label: level.name, min_score: level.min_score, count: tiers[level.key].count })) }
   await context.route('**/api/model-tiers', route => route.fulfill({ json: data }))

@@ -56,7 +56,7 @@
             100-request estimate: {{ compact(Math.round(promptPer100.total)) }} workspace prompt tokens/100 requests
             ({{ formatPercent(weights.input) }} input<template v-if="data.usage?.uses_cache_pricing"> · {{ formatPercent(weights.cache_read) }} cache read · {{ formatPercent(weights.cache_write) }} cache write</template>
             from {{ compact(data.usage.tokens.total) }} reported tokens across {{ compact(data.usage.requests || data.usage.responses) }} requests over {{ data.usage.days }} days)
-            plus each model’s OpenRouter output &amp; reasoning volume<template v-if="outputScaleLabel"> ({{ outputScaleLabel }} workspace output scale)</template>.
+            plus each model’s OpenRouter output &amp; reasoning tokens/100 requests.
           </p>
           <p v-else-if="costBasis === 'openrouter_tokens'">
             100-request estimate: OpenRouter median prompt &amp; cache volume ({{ compact(Math.round(promptPer100.total)) }} tokens/100 requests) plus each model’s observed output &amp; reasoning tokens/100 requests until workspace usage is reported.
@@ -334,10 +334,6 @@ const compact = value => compactTokens(value)
 const weights = computed(() => data.value?.usage?.weights || { input: 0.9, output: 0.1, cache_read: 0, cache_write: 0 })
 const costBasis = computed(() => data.value?.usage?.cost_basis || '')
 const promptPer100 = computed(() => data.value?.usage?.prompt_per_100_requests || { total: 0 })
-const outputScaleLabel = computed(() => {
-  const s = data.value?.usage?.output_scale
-  return s != null && Number.isFinite(s) && Math.abs(s - 1) >= 0.02 ? `${s.toFixed(2)}×` : ''
-})
 const providerList = computed(() => Object.values(data.value?.providers || {}))
 const inspected = computed(() => hovered.value || pinned.value)
 

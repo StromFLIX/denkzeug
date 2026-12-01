@@ -41,7 +41,7 @@ TIER_PREFIX = "tier:"
 TIER_PATTERN = re.compile(r"^tier:([a-z0-9][a-z0-9-]{0,39}):(cheap|general|smart|genius)$")
 
 SNAPSHOT_KEY = "model_tiers_snapshot_v1"
-SNAPSHOT_VERSION = 2
+SNAPSHOT_VERSION = 3
 REFRESH_INTERVAL_SECONDS = 86_400.0  # 24 hours
 USAGE_LOOKBACK_DAYS = 30
 # Fallback token mix when the instance has no reported usage yet (90% input, 10% output; 10k tokens/request).
@@ -58,8 +58,6 @@ DEFAULT_TOKENS_PER_100_REQUESTS = {
     "cache_write": 0.0,
     "total": 1_000_000.0,
 }
-OUTPUT_SCALE_MIN = 0.25
-OUTPUT_SCALE_MAX = 4.0
 
 _refresh_lock = asyncio.Lock()
 
@@ -116,7 +114,6 @@ def usage_weights(
     *,
     days: int = USAGE_LOOKBACK_DAYS,
     now: float | None = None,
-    include_models: bool = False,
 ) -> dict[str, Any]:
     """Compute token mix weights and per-100-request volumes from saved usage over the last N days."""
     end_ts = time.time() if now is None else float(now)
@@ -132,7 +129,7 @@ def usage_weights(
     tokens = metrics.get("tokens") or {}
     total = int(tokens.get("total") or 0)
     if total <= 0:
-        result: dict[str, Any] = {
+        return {
             "source": "default",
             "days": days,
             "window_start": datetime.fromtimestamp(start_ts, tz=UTC).isoformat(),
@@ -145,24 +142,13 @@ def usage_weights(
             "weights": dict(DEFAULT_WEIGHTS),
             "uses_cache_pricing": False,
         }
-        if include_models:
-            result["_by_model"] = []
-        return result
 
     reported_requests = 0
-    by_model_map: dict[str, dict[str, Any]] = {}
     for fact in facts:
         tok = fact.get("tokens")
         if not isinstance(tok, dict) or sum(int(v or 0) for v in tok.values()) <= 0:
             continue
-        req_count = max(1, int(fact.get("reports") or 0))
-        reported_requests += req_count
-        if include_models:
-            mid = str(fact.get("model") or "").strip()
-            if mid and not mid.startswith(TIER_PREFIX):
-                entry = by_model_map.setdefault(mid, {"model": mid, "requests": 0, "output_tokens": 0})
-                entry["requests"] += req_count
-                entry["output_tokens"] += int(tok.get("output") or 0)
+        reported_requests += max(1, int(fact.get("reports") or 0))
 
     reported_requests = max(
         1,
@@ -182,7 +168,7 @@ def usage_weights(
         "cache_read": cache_read_t / total,
         "cache_write": cache_write_t / total,
     }
-    result = {
+    return {
         "source": "usage",
         "days": days,
         "window_start": datetime.fromtimestamp(start_ts, tz=UTC).isoformat(),
@@ -207,9 +193,6 @@ def usage_weights(
         "weights": weights,
         "uses_cache_pricing": (cache_read_t + cache_write_t) > 0,
     }
-    if include_models:
-        result["_by_model"] = list(by_model_map.values())
-    return result
 
 
 def composite_price(
@@ -483,26 +466,18 @@ def _apply_per_100_request_pricing(
             base_in = float(ws_per_100.get("input") or 0.0)
             base_cr = float(ws_per_100.get("cache_read") or 0.0)
             base_cw = float(ws_per_100.get("cache_write") or 0.0)
-            ws_out = float(ws_per_100.get("output") or 0.0)
-            ref_or_out = _workspace_reference_output_per_100(scored, (usage or {}).get("_by_model") or [])
-            if ref_or_out is None or ref_or_out <= 0:
-                ref_or_out = med_or_out
-            output_scale = (
-                max(OUTPUT_SCALE_MIN, min(OUTPUT_SCALE_MAX, ws_out / ref_or_out)) if ref_or_out > 0 else 1.0
-            )
             cost_basis = "workspace_and_openrouter_tokens"
         else:
             base_in = med_or_in
             base_cr = med_or_cr
             base_cw = 0.0
-            output_scale = 1.0
             cost_basis = "openrouter_tokens"
 
         for model in scored:
             or_tok = model["openrouter_tokens_per_100_requests"]
             if or_tok is not None:
-                eff_out = output_scale * float(or_tok["output"])
-                eff_reas = min(eff_out, output_scale * float(or_tok["reasoning"]))
+                eff_out = float(or_tok["output"])
+                eff_reas = min(eff_out, float(or_tok["reasoning"]))
                 source = cost_basis
             elif not usage_has_data and model["openrouter_usd_per_100_requests"] is not None:
                 model["tokens_per_100_requests"] = None
@@ -510,8 +485,8 @@ def _apply_per_100_request_pricing(
                 model["cost_source"] = "openrouter_requests"
                 continue
             else:
-                eff_out = output_scale * med_or_out
-                eff_reas = min(eff_out, output_scale * med_or_reas)
+                eff_out = med_or_out
+                eff_reas = min(eff_out, med_or_reas)
                 source = f"{cost_basis}_median_fallback"
 
             bundle = {
@@ -546,7 +521,6 @@ def _apply_per_100_request_pricing(
                 "cache_write": round(base_cw, 2),
                 "total": round(base_in + base_cr + base_cw, 2),
             },
-            "output_scale": round(output_scale, 4),
         }
 
     if has_or_cpr:
@@ -589,7 +563,6 @@ def _apply_per_100_request_pricing(
         return {
             "cost_basis": "openrouter_requests" if cpr_values or scored else "default_tokens",
             "prompt_per_100_requests": None,
-            "output_scale": 1.0,
         }
 
     # Pure `/api/v1/models` fallback when neither optional telemetry feed is available.
@@ -637,32 +610,7 @@ def _apply_per_100_request_pricing(
             "cache_write": round(base_cw, 2),
             "total": round(base_in + base_cr + base_cw, 2),
         },
-        "output_scale": 1.0,
     }
-
-
-def _workspace_reference_output_per_100(
-    scored: list[dict[str, Any]],
-    by_model: list[dict[str, Any]],
-) -> float | None:
-    """Request-weighted OpenRouter output/100-req of the models actually run in this workspace."""
-    if not by_model or not scored:
-        return None
-    index = _build_openrouter_index(scored)
-    weighted_sum = 0.0
-    matched_requests = 0
-    for row in by_model:
-        mid = str(row.get("model") or "").strip()
-        reqs = int(row.get("requests") or 0)
-        if not mid or reqs <= 0:
-            continue
-        prefix, sep, _ = mid.partition("/")
-        matched, _ = match_catalog_model({"id": mid, "integration": prefix if sep else ""}, index)
-        or_tok = matched.get("openrouter_tokens_per_100_requests") if matched else None
-        if isinstance(or_tok, dict) and or_tok.get("output", 0) > 0:
-            weighted_sum += reqs * float(or_tok["output"])
-            matched_requests += reqs
-    return (weighted_sum / matched_requests) if matched_requests > 0 else None
 
 
 def _dominates(a: dict[str, Any], b: dict[str, Any]) -> bool:
@@ -998,7 +946,7 @@ async def refresh(
             return await view(catalog_models=catalog_models, snapshot=existing)
 
         now = time.time()
-        usage_raw = usage_weights(now=now, include_models=True)
+        usage_info = usage_weights(now=now)
         try:
             if openrouter_payload is not None:
                 payload = openrouter_payload
@@ -1016,10 +964,10 @@ async def refresh(
                 )
             extracted = extract_openrouter_models(
                 payload,
-                usage_raw["weights"],
+                usage_info["weights"],
                 find_payload=resolved_find,
                 benchmarks_payload=resolved_benchmarks,
-                usage=usage_raw,
+                usage=usage_info,
             )
             if not extracted["models"]:
                 raise ValueError("The catalog returned no scored, priced models")
@@ -1036,8 +984,7 @@ async def refresh(
                 return await view(catalog_models=catalog_models, snapshot=updated)
             raise HTTPException(503, f"Could not fetch OpenRouter benchmark catalog: {exc}") from exc
 
-        usage_info = {k: v for k, v in usage_raw.items() if not k.startswith("_")}
-        usage_info.update(extracted["pricing"])
+        usage_info = {**usage_info, **extracted["pricing"]}
 
         snapshot = {
             "version": SNAPSHOT_VERSION,

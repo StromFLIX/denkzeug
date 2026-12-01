@@ -46,15 +46,15 @@ pinned model and fallback chain.
 OpenRouter scores, list rates and request-level token telemetry refresh every
 24 hours. Estimated cost per 100 requests combines reported workspace prompt and
 cache-token volumes over the last 30 days with each model's observed OpenRouter
-output and reasoning tokens per 100 requests (debiased by the models run in the
-workspace). Verbose reasoning models therefore pay for their actual output
-volume instead of appearing artificially cheap on per-token rates alone. When
-workspace usage is empty, OpenRouter's median prompt/cache profile is paired
-with each model's observed output tokens per 100 requests; if per-model token
-telemetry is unavailable, OpenRouter's published cost per 100 requests (or the
-90% input / 10% output list-rate mix) is used. Missing cache prices use the
-input rate. These are OpenRouter reference costs, not bills from another
-provider or subscription.
+output and reasoning tokens per 100 requests directly, with no scaling or
+clamping. Verbose reasoning models therefore pay for their full output volume
+instead of appearing artificially cheap on per-token rates alone. When workspace
+usage is empty, OpenRouter's median prompt/cache profile is paired with each
+model's observed output tokens per 100 requests; if per-model token telemetry is
+unavailable, OpenRouter's published cost per 100 requests (or the 90% input /
+10% output list-rate mix) is used. Missing cache prices use the input rate.
+These are OpenRouter reference costs, not bills from another provider or
+subscription.
 
 Fallback is bounded, remains on the same provider, and does not replay tools or
 restart the task. Authentication, billing, safety and invalid-request failures

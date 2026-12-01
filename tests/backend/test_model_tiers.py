@@ -320,8 +320,8 @@ def test_model_tiers_api_endpoints(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_per_100_requests_penalizes_verbose_model_and_debiases_workspace_scale(client):
-    """A model emitting 5x more output/reasoning tokens must not win just because its cache rate is lower."""
+async def test_per_100_requests_penalizes_verbose_model_directly_from_openrouter_tokens(client):
+    """A model emitting 5x more output/reasoning tokens must not win even when workspace output was tiny."""
     or_payload = {
         "data": [
             {
@@ -373,21 +373,20 @@ async def test_per_100_requests_penalizes_verbose_model_and_debiases_workspace_s
     }
     usage = {
         "source": "usage",
-        "requests": 200,
+        "requests": 2,
         "per_100_requests": {
             "input": 1_000_000.0,
             "cache_read": 5_000_000.0,
             "cache_write": 200_000.0,
-            "output": 220_000.0,  # Workspace ran gemini-4-carbon at its exact 2,200 out/req!
-            "total": 6_420_000.0,
+            "output": 500.0,  # Even with tiny workspace output, OpenRouter's full output volume applies!
+            "total": 6_200_500.0,
         },
         "weights": {
-            "input": 1_000_000 / 6_420_000,
-            "cache_read": 5_000_000 / 6_420_000,
-            "cache_write": 200_000 / 6_420_000,
-            "output": 220_000 / 6_420_000,
+            "input": 1_000_000 / 6_200_500,
+            "cache_read": 5_000_000 / 6_200_500,
+            "cache_write": 200_000 / 6_200_500,
+            "output": 500 / 6_200_500,
         },
-        "_by_model": [{"model": "copilot/gemini-4-carbon", "requests": 200, "output_tokens": 440_000}],
     }
     extracted = model_tiers.extract_openrouter_models(
         or_payload,
@@ -395,13 +394,15 @@ async def test_per_100_requests_penalizes_verbose_model_and_debiases_workspace_s
         find_payload=find_payload,
         usage=usage,
     )
-    # Because workspace ran gemini-4-carbon (220k/100 req), debiased output_scale is 1.0 (no double-counting).
     assert extracted["pricing"]["cost_basis"] == "workspace_and_openrouter_tokens"
-    assert abs(extracted["pricing"]["output_scale"] - 1.0) < 1e-6
+    assert "output_scale" not in extracted["pricing"]
 
     by_id = {m["id"]: m for m in extracted["models"]}
     sol = by_id["openai/gpt-6.2-sol"]
     carbon = by_id["google/gemini-4-carbon"]
+    # Exact untouched OpenRouter output tokens per 100 requests are preserved on each model.
+    assert sol["tokens_per_100_requests"]["output"] == 44_000.0
+    assert carbon["tokens_per_100_requests"]["output"] == 220_000.0
     # Per-million rate alone favored verbose carbon, but 100-request cost rightly favors concise sol!
     assert carbon["composite_usd_per_million"] < sol["composite_usd_per_million"]
     assert sol["usd_per_100_requests"] < carbon["usd_per_100_requests"]
