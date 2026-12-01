@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appHeight, appHostOrigin, appSurface, sandboxAddress, externalAppLink, AppFrameTransport } from './mcp-apps.js'
+import { appHeight, appHostOrigin, appMessageIntent, appSurface, sandboxAddress, externalAppLink, AppFrameTransport } from './mcp-apps.js'
 
 test('sandbox requires an isolated, credential-free secure origin', () => {
   const url = sandboxAddress('https://sandbox.example', 'https://app.example', { resourceDomains: ['https://cdn.example'] })
@@ -42,12 +42,36 @@ test('frame surfaces use bounded theme colors, never arbitrary CSS', () => {
   }
 })
 
-test('layout and external links are bounded', () => {
+test('layout, external links and user chat handoff intents are bounded', () => {
   assert.equal(appHeight(50000), 1400)
   assert.equal(appHeight(-1), 100)
   assert.equal(appHeight(NaN), 320)
   assert.equal(externalAppLink('https://github.com/org/repo'), 'https://github.com/org/repo')
   for (const bad of ['javascript:alert(1)', 'data:text/html,test', 'file:///etc/passwd', 'https://user:pass@example.com', 'http://example.com']) assert.throws(() => externalAppLink(bad))
+  assert.deepEqual(
+    appMessageIntent({
+      role: 'user',
+      content: [{ type: 'text', text: '  Fix this bug  ', _meta: { denkzeug: { agentId: 'd75b7c63a380', title: '  Fix subagent quota  ' } } }]
+    }),
+    { text: 'Fix this bug', agentId: 'd75b7c63a380', title: 'Fix subagent quota' }
+  )
+  assert.deepEqual(
+    appMessageIntent({
+      role: 'user',
+      content: [{ type: 'text', text: 'Part 1', _meta: { denkzeug: { agentId: '../bad id', title: 'x'.repeat(200) } } }, { type: 'text', text: 'Part 2' }]
+    }),
+    { text: 'Part 1\n\nPart 2', agentId: null, title: 'x'.repeat(120) }
+  )
+  for (const bad of [
+    null,
+    { role: 'assistant', content: [{ type: 'text', text: 'hi' }] },
+    { role: 'user', content: [] },
+    { role: 'user', content: [{ type: 'text', text: '   ' }] },
+    { role: 'user', content: [{ type: 'image', data: 'abc', mimeType: 'image/png' }] },
+    { role: 'user', content: [{ type: 'text', text: 'a'.repeat(32001) }] }
+  ]) {
+    assert.throws(() => appMessageIntent(bad))
+  }
 })
 
 test('transport binds messages to the exact proxy window and origin', async () => {

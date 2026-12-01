@@ -14,6 +14,25 @@ for (const api of ["openai-completions", "openai-responses"]) {
   });
 }
 
+test("model defaults omit the off override even when disabling is supported", () => {
+  for (const metadata of [{}, { supported: true }, { efforts: ["low", "medium", "high"] }, { efforts: ["none", "low", "high"] }]) {
+    const config = reasoningConfig({ NAUTIONETTE_MODEL_REASONING: JSON.stringify(metadata) });
+    assert.equal(config.thinkingLevelMap.off, null);
+  }
+});
+
+for (const api of ["openai-completions", "openai-responses"]) {
+  test(`${api}: explicit supported disabling is preserved in the model and wire payload`, () => {
+    const config = reasoningConfig({
+      NAUTIONETTE_MODEL_REASONING: JSON.stringify({ efforts: ["none", "low", "high"] }),
+      NAUTIONETTE_REASONING_EFFORT: "none",
+    });
+    assert.equal(config.thinkingLevelMap.off, "none");
+    const payload = reasoningPayload({ model: "reasoner", reasoning: { enabled: true } }, api, config);
+    assert.equal(api === "openai-responses" ? payload.reasoning.effort : payload.reasoning_effort, "none");
+  });
+}
+
 test("unadvertised choices fail instead of silently falling back", () => {
   for (const effort of ["max", "typo", "none"]) {
     assert.throws(() => reasoningConfig({
@@ -32,6 +51,6 @@ test("the Pi level map is model-specific and preserves max", () => {
   assert.equal(config.reasoning, true);
   assert.equal(config.level, "max");
   assert.deepEqual(config.thinkingLevelMap, {
-    off: "none", minimal: null, low: "low", medium: null, high: "high", xhigh: null, max: "max",
+    off: null, minimal: null, low: "low", medium: null, high: "high", xhigh: null, max: "max",
   });
 });

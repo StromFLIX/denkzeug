@@ -56,6 +56,7 @@ for (const [model, api, images] of [
       assert.equal(registration.models[0].id, model);
       assert.equal(registration.models[0].contextWindow, 922000);
       assert.equal(registration.models[0].maxTokens, 128000);
+      assert.equal(registration.models[0].thinkingLevelMap.off, null, 'provider default must also be safe for native summaries');
       assert.deepEqual(registration.models[0].input, images === "false" ? ["text"] : ["text", "image"]);
       assert.equal(registration.baseUrl.endsWith("/v1"), true);
       assert.equal(registration.apiKey, "gateway");

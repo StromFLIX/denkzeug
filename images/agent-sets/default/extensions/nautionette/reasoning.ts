@@ -21,8 +21,12 @@ export function reasoningConfig(env: NodeJS.ProcessEnv = process.env): Reasoning
     throw new Error("Selected reasoning effort is not supported by the pinned model capabilities");
   }
   const format = metadata.format === "openrouter" ? "openrouter" : "openai";
+  // Pi's native compaction/branch summaries do not run the agent's
+  // before_provider_request hook. Encode default-vs-disabled semantics in the
+  // model itself too: null omits the override; "none" is only an explicit,
+  // validated user selection, never an inferred capability or default.
   const thinkingLevelMap = Object.fromEntries(LEVELS.map((level) => [
-    level, level === "off" ? "none" : efforts.includes(level) ? level : null,
+    level, level === "off" ? (effort === "none" ? "none" : null) : efforts.includes(level) ? level : null,
   ]));
   return {
     effort,

@@ -226,10 +226,11 @@ into the user's app library. No business tool is rerun to reopen a saved interfa
 
 ## Supported capabilities and security
 
-This first host supports initialization, tool input/result delivery, inline sizing,
-theme context, bounded teardown, and HTTPS open-link requests. It uses the official
-`@modelcontextprotocol/ext-apps` AppBridge. Local workflow apps and remote MCP Apps
-use exactly the same component/bridge and standard protocol.
+This host supports initialization, tool input/result delivery, inline sizing,
+theme context, bounded teardown, HTTPS open-link requests, and starting a new
+chat from owner-published workflow apps via standard `ui/message`. It uses the
+official `@modelcontextprotocol/ext-apps` AppBridge. Local workflow apps and
+remote MCP Apps use the same component/bridge and standard protocol.
 
 A browser iframe is **not an OS-level network sandbox**. CSP governs ordinary
 fetch/WebSocket/resource loads, not every browser networking feature. The host
@@ -249,8 +250,19 @@ Messages are bound to exact frames/origins, size/rate bounded, and sandbox-contr
 notifications cannot be forged by the inner view.
 
 The host does **not** advertise or forward server tool calls, resource browsing,
-chat messages, model-context updates, sampling, or backend mutations from views.
-Apps requiring those capabilities may render partially or report unsupported
+model-context updates, sampling, or arbitrary backend mutations from views.
+Owner-published workflow app snapshots (`source: "workflow"`) advertise
+`hostCapabilities.message` (`{ text: {} }`) so a user-triggered action can call
+`app.sendMessage({ role: "user", content: [{ type: "text", text, _meta: { denkzeug: { agentId, title } } }] })`
+to prepare a new chat with the requested saved agent. The trusted host shows the
+agent name and editable prompt; only clicking **Start chat** sends it using that
+agent's saved tools/projects. Merely loading a result, receiving an iframe RPC,
+or reopening history never creates a chat or runs an agent. Missing agents are
+reported, never silently replaced. Chat creation is not automatically replayed
+if its response is uncertain; inspect Chats first. Sample previews in **Settings → Apps**
+acknowledge `ui/message` without creating chats, and remote third-party MCP tool
+views do not receive `hostCapabilities.message`.
+Apps requiring unsupported capabilities may render partially or report unsupported
 operations; this is not full compatibility with every third-party app.
 External link requests allow HTTPS without URL credentials. Where user activation
 or browser popup policy prevents opening, the host displays a normal clickable
