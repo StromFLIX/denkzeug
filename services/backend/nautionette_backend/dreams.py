@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
@@ -97,6 +98,41 @@ class DreamUpdate(BaseModel):
     dream: str | None = Field(default=None, max_length=MAX_DREAM_CHARS)
 
 
+class DreamError(RuntimeError):
+    """Privacy-safe diagnostic failure; never carries prompts, transcripts, or provider bodies."""
+
+    def __init__(self, code: str, summary: str, *, retryable: bool = True) -> None:
+        super().__init__(f"{summary} (previous dream was kept)")
+        self.code = code
+        self.summary = summary
+        self.retryable = retryable
+
+
+def _classify_error(exc: Exception, model: str | None) -> DreamError:
+    if isinstance(exc, DreamError):
+        return exc
+    label = f" ({model})" if model else ""
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return DreamError(
+            "model_timeout", f"Model timed out while generating the dream{label}.", retryable=True
+        )
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        retryable = code in (408, 429) or code >= 500
+        return DreamError(
+            "gateway_http_error", f"Model gateway returned HTTP {code}{label}.", retryable=retryable
+        )
+    if isinstance(exc, (httpx.RequestError, OSError)):
+        return DreamError(
+            "gateway_unreachable",
+            f"Could not reach the model gateway ({type(exc).__name__}){label}.",
+            retryable=True,
+        )
+    if isinstance(exc, json.JSONDecodeError):
+        return DreamError("invalid_json_response", f"Model returned non-JSON output{label}.", retryable=True)
+    return DreamError("unexpected_error", f"Dream generation failed ({type(exc).__name__}){label}.")
+
+
 def require_owner(agent_id: str) -> None:
     # Administration of a shared profile is not permission to read its owner's memory.
     if not db.one(
@@ -105,6 +141,35 @@ def require_owner(agent_id: str) -> None:
         (agent_id, access.human_id()),
     ):
         raise HTTPException(404, "Dreaming is only available to the agent’s owner")
+
+
+def owner_id(agent_id: str) -> str | None:
+    row = db.one(
+        "SELECT r.owner_user_id FROM agent_profiles a JOIN access_resources r ON r.resource_id=a.id "
+        "WHERE r.kind='agent' AND a.id=?",
+        (agent_id,),
+    )
+    return row["owner_user_id"] if row else None
+
+
+def require_enabled_for_owner(agent_id: str) -> dict:
+    require_owner(agent_id)
+    row = db.one(
+        f"SELECT d.*, a.name AS agent_name, r.owner_user_id {_SCOPE} "  # noqa: S608
+        f"WHERE {_ACTIVE} AND d.agent_id=? AND r.owner_user_id=?",
+        (settings.environment, agent_id, access.human_id()),
+    )
+    if not row:
+        raise HTTPException(409, "Enable dreaming for this agent before running it.")
+    return row
+
+
+def owned_schedules(owner_user_id: str) -> list[dict]:
+    return db.query(
+        f"SELECT d.agent_id, a.name AS agent_name, d.at, d.timezone, d.schedule_revision {_SCOPE} "  # noqa: S608
+        f"WHERE {_ACTIVE} AND r.owner_user_id=? ORDER BY a.name",
+        (settings.environment, owner_user_id),
+    )
 
 
 def view(agent_id: str) -> dict:
@@ -121,6 +186,8 @@ def view(agent_id: str) -> dict:
         "updated_at": row.get("updated_at"),
         "last_attempt_at": row.get("last_attempt_at"),
         "last_status": row.get("last_status"),
+        "last_error": row.get("last_error"),
+        "last_run_id": row.get("last_run_id"),
         "max_chars": MAX_DREAM_CHARS,
     }
 
@@ -220,13 +287,14 @@ class Window:
     end: float
 
 
-def _window(row: dict, nominal: datetime) -> Window | None:
+def _window(row: dict, nominal: datetime, *, manual: bool = False) -> Window | None:
     zone = ZoneInfo(row["timezone"])
     local = nominal.astimezone(zone)
     # Use Temporal's scheduled instant, never a delayed worker's wall clock.
     previous = row["last_window_end"]
     if previous is not None and (
-        previous >= nominal.timestamp() or datetime.fromtimestamp(previous, zone).date() == local.date()
+        previous >= nominal.timestamp()
+        or (not manual and datetime.fromtimestamp(previous, zone).date() == local.date())
     ):
         return None  # Replay, or a repeated wall-clock hour at the end of daylight saving.
     start = max(
@@ -328,7 +396,16 @@ def _evidence(agent_id: str, owner: str, window: Window) -> tuple[list[dict], se
     return list(reversed(entries)), chats, truncated
 
 
-def _record(row: dict, window: Window, status: str, text: str | None, chats: set[str]) -> str:
+def _record(
+    row: dict,
+    window: Window,
+    status: str,
+    text: str | None,
+    chats: set[str],
+    *,
+    error: str | None = None,
+    run_id: str | None = None,
+) -> str:
     # An edit, revocation, deletion, schedule change, or another completed run
     # can supersede a model call while it's in flight. Never undo those changes.
     with db.transaction() as con:
@@ -341,7 +418,8 @@ def _record(row: dict, window: Window, status: str, text: str | None, chats: set
                 return "superseded"
         now = time.time()
         changed = con.execute(
-            "UPDATE agent_dreams SET last_attempt_at=?, last_status=?, "  # noqa: S608 - fixed clauses only
+            "UPDATE agent_dreams SET last_attempt_at=?, last_status=?, last_error=?, "  # noqa: S608 - fixed clauses only
+            "last_run_id=COALESCE(?,last_run_id), "
             "last_window_end=COALESCE(?,last_window_end), dream=COALESCE(?,dream), "
             "revision=revision+?, updated_at=COALESCE(?,updated_at) "
             "WHERE agent_id=? AND revision=? AND (last_window_end IS NULL OR last_window_end<?) "
@@ -350,6 +428,8 @@ def _record(row: dict, window: Window, status: str, text: str | None, chats: set
             (
                 now,
                 status,
+                error if status == "failed" else None,
+                run_id,
                 None if status == "failed" else window.end,
                 text,
                 int(text is not None),
@@ -365,15 +445,23 @@ def _record(row: dict, window: Window, status: str, text: str | None, chats: set
     return status if changed else "superseded"
 
 
-async def reflect(agent_id: str, schedule_revision: int, nominal: datetime) -> str:
+async def reflect(
+    agent_id: str,
+    schedule_revision: int,
+    nominal: datetime,
+    *,
+    manual: bool = False,
+    run_id: str | None = None,
+) -> str:
     row = _current(agent_id, schedule_revision)
-    if not row or (window := _window(row, nominal)) is None:
+    if not row or (window := _window(row, nominal, manual=manual)) is None:
         return "skipped"
     chats: set[str] = set()
+    model: str | None = None
     try:
         evidence, chats, truncated = _evidence(agent_id, row["owner_user_id"], window)
         if not evidence:
-            return _record(row, window, "no_activity", None, chats)
+            return _record(row, window, "no_activity", None, chats, run_id=run_id)
         # A worker queued during shutdown or behind other agents may have read a
         # stale preference. Re-check before sending private excerpts to the provider.
         current = _current(agent_id, schedule_revision)
@@ -386,8 +474,9 @@ async def reflect(agent_id: str, schedule_revision: int, nominal: datetime) -> s
         ):
             return "superseded"
         profile = agent_profiles.resolve(json.loads(row["config"]))
-        if not profile["model"]:
-            raise ValueError("No model configured")
+        model = profile["model"] or None
+        if not model:
+            raise DreamError("no_model_configured", "No model is configured for this agent.", retryable=False)
         source = {
             "agent_system_prompt": _scrub(profile["system_prompt"]),
             "prior_dream": _scrub(row["dream"]),
@@ -396,7 +485,7 @@ async def reflect(agent_id: str, schedule_revision: int, nominal: datetime) -> s
         }
         async with asyncio.timeout(90):
             result = await gateway.text_completion(
-                profile["model"],
+                model,
                 DREAM_PROMPT,
                 json.dumps(source, ensure_ascii=False),
                 max_tokens=4096,
@@ -407,18 +496,25 @@ async def reflect(agent_id: str, schedule_revision: int, nominal: datetime) -> s
         if fenced := re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*)\r?\n```", raw, re.DOTALL | re.IGNORECASE):
             raw = fenced[1]
         parsed = json.loads(raw)
-        if (
-            not isinstance(parsed, dict)
-            or parsed.keys() != {"dream"}
-            or not isinstance(parsed["dream"], str)
-            or len(parsed["dream"]) > MAX_DREAM_CHARS
-        ):
-            raise ValueError("Invalid dream response")
+        if not isinstance(parsed, dict) or parsed.keys() != {"dream"} or not isinstance(parsed["dream"], str):
+            raise DreamError(
+                "invalid_dream_format",
+                f'Model returned an invalid dream payload (expected {{"dream": string}}, {model}).',
+                retryable=True,
+            )
+        if len(parsed["dream"]) > MAX_DREAM_CHARS:
+            raise DreamError(
+                "dream_too_long",
+                f"Model returned a dream exceeding {MAX_DREAM_CHARS} characters "
+                f"({len(parsed['dream'])}, {model}).",
+                retryable=True,
+            )
         text = _scrub(parsed["dream"]).strip()
     except Exception as exc:  # noqa: BLE001 - keep transcript/provider errors out of logs and Temporal
-        status = _record(row, window, "failed", None, chats)
+        err = _classify_error(exc, model)
+        status = _record(row, window, "failed", None, chats, error=err.summary, run_id=run_id)
         if status == "superseded":
             return status
-        log.warning("Dream generation failed (%s)", type(exc).__name__)
-        raise RuntimeError("Dream generation failed; the previous dream was kept") from None
-    return _record(row, window, "updated", text, chats)
+        log.warning("Dream generation failed (%s: %s)", err.code, err.summary)
+        raise err from None
+    return _record(row, window, "updated", text, chats, run_id=run_id)

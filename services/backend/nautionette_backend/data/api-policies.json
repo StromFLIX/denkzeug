@@ -666,6 +666,11 @@
     "authentication": "account",
     "resource": null
   },
+  "POST /api/agents/{agent_id}/dream/run": {
+    "scope": "agents:write",
+    "authentication": "session",
+    "resource": "agent:agent_id"
+  },
   "POST /api/artcraft/updates/apply": {
     "scope": "artcraft:manage",
     "authentication": "account",

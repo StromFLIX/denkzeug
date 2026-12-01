@@ -21,7 +21,7 @@ from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
-from . import provenance, run_delivery
+from . import provenance, run_delivery, system_workflows
 from .background import run_blocking, spawn
 from .clients import authoring, broker, temporal
 from .db import db
@@ -140,6 +140,8 @@ async def restart_worker() -> dict[str, Any]:
 
 
 async def start(name: str, payload: dict[str, Any], trigger: str) -> dict[str, Any]:
+    if system_workflows.is_system(name):
+        return await system_workflows.start(name, payload, trigger)
     async with workflow_lock(name):
         return await _start(name, payload, trigger)
 
@@ -199,8 +201,10 @@ def failure_summary(error: WorkflowFailureError) -> str:
     return "\n\nCaused by: ".join(messages)
 
 
-def should_deliver(status: str, result: Any) -> bool:
+def should_deliver(status: str, result: Any, *, workflow: str | None = None) -> bool:
     """Silence is explicit, successful-only, and never removes the run history."""
+    if workflow and system_workflows.is_system(workflow):
+        return False
     if status != "completed":
         return True
     if result is None or result == "":
@@ -210,7 +214,7 @@ def should_deliver(status: str, result: Any) -> bool:
 
 async def deliver_to_chat(name: str, workflow_id: str, status: str, result: Any) -> None:
     # Check before creating a chat or touching its timestamp/context.
-    if not should_deliver(status, result):
+    if not should_deliver(status, result, workflow=name):
         return
     workflow_title = name
     # A deleted workflow still deserves to deliver its last result.
@@ -286,7 +290,13 @@ async def try_delivery(name: str, workflow_id: str, status: str, result: Any) ->
 
 async def complete_run(name: str, workflow_id: str, status: str, result: Any) -> None:
     await run_blocking(
-        partial(run_delivery.finish, workflow_id, status, result, notify=should_deliver(status, result))
+        partial(
+            run_delivery.finish,
+            workflow_id,
+            status,
+            result,
+            notify=should_deliver(status, result, workflow=name),
+        )
     )
     sealed = stored_run(workflow_id)
     # Concurrent completion/termination observers share the first sealed result.

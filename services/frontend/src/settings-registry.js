@@ -142,6 +142,7 @@ export const SETTINGS_SECTIONS = [
     scopeNote: 'Schedules, inputs and delivery are saved with each workflow, not on this device.',
     load: () => import('./components/settings/AutomationPane.vue'),
     entries: [
+      entry('system-workflow-settings', 'System workflows', 'Show built-in Temporal workflows such as agent dreaming in Workflows and All runs.', 'system dream temporal debug rerun hidden'),
       entry('workflow-settings', 'Schedules & triggers', 'Configure recurrence, timezone and inputs for each workflow.', 'hourly daily weekly monthly webhook API'),
       entry('workflow-settings', 'Workflow delivery', 'Choose one chat or a new chat for every run.', 'output results notifications disable pause enable')
     ]

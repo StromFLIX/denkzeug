@@ -9,7 +9,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
-from .. import access, local_apps, run_statistics, runs
+from .. import access, local_apps, run_statistics, runs, system_workflows
 from ..clients import temporal
 from ..db import db
 from ..events import bus
@@ -38,6 +38,7 @@ async def list_runs(
     trigger: Annotated[str, Query(max_length=32)] = "",
     q: Annotated[str, Query(max_length=120)] = "",
     compact: bool = False,
+    include_system: bool | None = None,
 ) -> dict[str, Any]:
     owner = access.human_id()
     if owner is None:
@@ -58,8 +59,17 @@ async def list_runs(
             before = (value[0], value[1])
         except (ValueError, TypeError) as exc:
             raise HTTPException(422, "Invalid run cursor") from exc
+    show_system = system_workflows.show_enabled() if include_system is None else include_system
+    exclude = () if workflow or show_system else system_workflows.names()
     local = db.list_runs(
-        workflow, limit + 1, owner_user_id=owner, before=before, status=status, trigger=trigger, search=q
+        workflow,
+        limit + 1,
+        owner_user_id=owner,
+        before=before,
+        status=status,
+        trigger=trigger,
+        search=q,
+        exclude_workflows=exclude,
     )
     more = len(local) > limit
     local = local[:limit]
@@ -75,7 +85,13 @@ async def list_runs(
         # status from Temporal after filtering, or fetch histories per table row.
         columns = {"workflow_id", "workflow", "trigger", "status", "created_at", "updated_at"}
         return {
-            "runs": [{key: value for key, value in row.items() if key in columns} for row in local],
+            "runs": [
+                {
+                    **{key: value for key, value in row.items() if key in columns},
+                    "system": system_workflows.is_system(row["workflow"]),
+                }
+                for row in local
+            ],
             "next_cursor": next_cursor,
             "temporal": [],
         }
@@ -87,6 +103,7 @@ async def list_runs(
     remote = [item for item in remote if item["workflow_id"] in owned]
     by_id = {item["workflow_id"]: item for item in remote}
     for run in local:
+        run["system"] = system_workflows.is_system(run["workflow"])
         live = by_id.get(run["workflow_id"])
         if live:
             run["status"] = live["status"].lower()
@@ -100,10 +117,12 @@ async def get_run(workflow_id: str) -> dict[str, Any]:
     row, info = await runs.describe_run(workflow_id)
     owner = access.human_id()
     view = local_apps.workflow_view(workflow_id, owner) if row and owner else {}
+    is_system = bool(row and system_workflows.is_system(row["workflow"]))
     if info is None:
         return {
             **view,
             "run": row,
+            "system": is_system,
             "temporal": None,
             "history_status": "expired",
             "note": runs.HISTORY_EXPIRED_NOTE,
@@ -125,6 +144,7 @@ async def get_run(workflow_id: str) -> dict[str, Any]:
     return {
         **view,
         "run": row,
+        "system": is_system,
         "temporal": info,
         "delivery": delivery,
         "statistics": run_statistics.statistics(workflow_id, row),
@@ -227,6 +247,8 @@ async def _get_trigger_input(name: str, request: Request) -> dict[str, Any]:
 @router.post("/api/triggers/{name}", dependencies=[Depends(require_user)])
 async def trigger(name: str, request: Request, token: str | None = Query(default=None)) -> dict[str, Any]:
     """Scoped integration triggers. GET requires an explicit API/workflow token, never just cookies."""
+    if system_workflows.is_system(name):
+        raise HTTPException(403, "System workflows cannot be triggered via webhooks.")
     access.require_execution()
     if request.method == "GET":
         payload = await _get_trigger_input(name, request)

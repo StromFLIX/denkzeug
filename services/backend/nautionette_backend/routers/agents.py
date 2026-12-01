@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 
-from .. import agent_images, agent_profiles, catalog, dreams
+from .. import agent_images, agent_profiles, catalog, dream_workflow, dreams
 from ..db import db
 from ..events import bus
 from ..reasoning import validate_effort
@@ -154,6 +154,12 @@ async def get_agent_dream(agent_id: str) -> dict[str, Any]:
 async def update_agent_dream(agent_id: str, change: dreams.DreamUpdate) -> dict[str, Any]:
     """Set the nightly schedule, edit the latest dream, or disable/clear either."""
     return dreams.save(agent_id, change)
+
+
+@router.post("/api/agents/{agent_id}/dream/run")
+async def run_agent_dream(agent_id: str) -> dict[str, Any]:
+    """Trigger an immediate dream reflection run for an agent owned by the current user."""
+    return await dream_workflow.start_manual(agent_id)
 
 
 @router.delete("/api/agents/{agent_id}")

@@ -24,11 +24,16 @@
           </label>
         </div>
         <label for="agent-dream-text" class="dream__label">Latest dream (Dreams.md)</label>
-        <p v-if="saved.last_status" id="dream-status" class="caption dim">{{ lastRun }}</p>
+        <div v-if="saved.last_status || saved.last_run_id" class="dream__meta">
+          <p v-if="saved.last_status" id="dream-status" class="caption dim">{{ lastRun }}</p>
+          <RouterLink v-if="saved.last_run_id" class="caption dream__run-link" :to="`/runs/${encodeURIComponent(saved.last_run_id)}`">Inspect last run</RouterLink>
+        </div>
+        <p v-if="saved.last_status === 'failed' && saved.last_error" class="caption field-hint--bad" role="status">{{ saved.last_error }}</p>
         <textarea id="agent-dream-text" v-model="text" class="field dream__text" rows="7" :maxlength="saved.max_chars" :aria-describedby="saved.last_status ? 'dream-status' : undefined" :disabled="busy || disabled" placeholder="No dream yet. You can add notes here, or wait for the first night with chat activity." @input="notice = ''" />
         <p class="caption dim">The next dream can revise these notes. Turning dreaming off stops using them but keeps the text. Empty this field to clear it.</p>
         <div class="dream__actions">
-          <button class="btn btn--sm btn--outline" type="submit" :disabled="busy || disabled || !canSave">{{ busy ? 'Saving…' : 'Save dreaming' }}</button>
+          <button class="btn btn--sm btn--outline" type="submit" :disabled="busy || running || disabled || !canSave">{{ busy ? 'Saving…' : 'Save dreaming' }}</button>
+          <button v-if="saved.schedule" class="btn btn--sm btn--outline" type="button" :disabled="busy || running || disabled || dirty || conflict" @click="runNow">{{ running ? 'Starting…' : 'Run now' }}</button>
           <span v-if="notice" class="caption dim" role="status">{{ notice }}</span>
         </div>
       </template>
@@ -44,7 +49,7 @@ import { api } from '../../api'
 
 const props = defineProps({ id: { type: String, required: true }, disabled: Boolean })
 const emit = defineEmits(['busy'])
-const saved = ref(null), loading = ref(false), busy = ref(false), unavailable = ref(false), conflict = ref(false)
+const saved = ref(null), loading = ref(false), busy = ref(false), running = ref(false), unavailable = ref(false), conflict = ref(false)
 const enabled = ref(false), at = ref(''), timezone = ref(''), text = ref(''), error = ref(''), notice = ref('')
 const validTime = /^([01]\d|2[0-3]):[0-5]\d$/
 const schedule = computed(() => enabled.value ? { at: at.value, timezone: timezone.value.trim() } : null)
@@ -102,6 +107,21 @@ async function save () {
     emit('busy', false)
   }
 }
+async function runNow () {
+  if (!saved.value?.schedule || busy.value || running.value || props.disabled || dirty.value || conflict.value) return
+  running.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const result = await api.runAgentDream(props.id)
+    if (result?.workflow_id && saved.value) saved.value = { ...saved.value, last_run_id: result.workflow_id }
+    notice.value = 'Dream run started.'
+  } catch (failure) {
+    error.value = failure.message
+  } finally {
+    running.value = false
+  }
+}
 defineExpose({ isDirty: dirty })
 onUnmounted(() => emit('busy', false))
 </script>
@@ -116,6 +136,9 @@ onUnmounted(() => emit('busy', false))
 .dream__schedule label, .dream__label { display: grid; gap: 6px; font-size: .75rem; }
 .dream__schedule .field, .dream__text { min-width: 0; width: 100%; }
 .dream__label { margin-top: 8px; }
+.dream__meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
+.dream__run-link { color: var(--accent); text-decoration: none; }
+.dream__run-link:hover { text-decoration: underline; }
 .dream__text { min-height: 8rem; height: clamp(8rem, 25vh, 12rem); resize: vertical; line-height: 1.6; }
 .dream__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .dream__body > .btn { justify-self: start; }

@@ -100,6 +100,9 @@ async def put_settings(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
             or not 1 <= values["model_failover_sticky_minutes"] <= 10080
         ):
             raise HTTPException(422, "model_failover_sticky_minutes must be an integer between 1 and 10080")
+    if "show_system_workflows" in values and values["show_system_workflows"] is not None:
+        if type(values["show_system_workflows"]) is not bool:
+            raise HTTPException(422, "show_system_workflows must be a boolean")
     if values.get("default_agent_id") is not None:
         agent_profiles.get_agent(values["default_agent_id"])
     # No setting is written until the entire edit is valid. Arrays stay arrays.

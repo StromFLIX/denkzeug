@@ -65,7 +65,7 @@
         </template>
 
         <RouterLink
-          v-for="workflow in workflowRows" :key="workflow.name" :to="`/workflows/${workflow.name}`"
+          v-for="workflow in userWorkflowRows" :key="workflow.name" :to="`/workflows/${workflow.name}`"
           class="row-item" :class="{ 'row-item--active': route.params.name === workflow.name }"
         >
           <div class="avatar avatar--square avatar--workflow">
@@ -87,6 +87,31 @@
             </div>
           </div>
         </RouterLink>
+        <template v-if="systemWorkflowRows.length">
+          <div class="side__group section-label">System</div>
+          <RouterLink
+            v-for="workflow in systemWorkflowRows" :key="workflow.name" :to="`/workflows/${workflow.name}`"
+            class="row-item" :class="{ 'row-item--active': route.params.name === workflow.name }"
+          >
+            <div class="avatar avatar--square avatar--workflow">
+              <span class="material-icons">settings_suggest</span>
+            </div>
+            <div class="grow">
+              <div class="row">
+                <span class="row-item__title grow truncate">{{ workflow.title || workflow.name }}</span>
+                <span v-if="workflow.scheduleCount" class="material-icons row-item__pin">schedule</span>
+              </div>
+              <div
+                class="row-item__sub truncate"
+                :title="workflow.nextSchedule ? `${workflow.nextSchedule.description} · ${workflow.nextSchedule.timezone}` : ''"
+              >
+                {{ workflow.nextSchedule
+                  ? `Next ${scheduleTime(workflow.nextSchedule.next_run, workflow.nextSchedule.timezone)}`
+                  : workflow.scheduleCount ? `${workflow.scheduleCount} ${workflow.scheduleCount === 1 ? 'schedule' : 'schedules'}` : workflow.description || workflow.name }}
+              </div>
+            </div>
+          </RouterLink>
+        </template>
         <p v-if="!store.workflows.length && !store.drafts.length" class="side__empty caption">No workflows yet.</p>
       </template>
 
@@ -188,6 +213,8 @@ const workflowRows = computed(() => store.workflows.map(workflow => {
   const schedules = workflowSchedules(workflow)
   return { ...workflow, nextSchedule: nextWorkflowSchedule(schedules), scheduleCount: schedules.length }
 }))
+const userWorkflowRows = computed(() => workflowRows.value.filter(workflow => !workflow.system))
+const systemWorkflowRows = computed(() => workflowRows.value.filter(workflow => workflow.system))
 
 async function startChat () {
   // Keep the list beneath the draft even if clicked during initial lazy routing.

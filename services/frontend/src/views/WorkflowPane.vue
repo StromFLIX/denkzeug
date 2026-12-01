@@ -74,12 +74,13 @@
         <span class="material-icons">arrow_back</span>
       </button>
       <div class="avatar-sq" aria-hidden="true">
-        <span class="material-icons">account_tree</span>
+        <span class="material-icons">{{ isSystem ? 'settings_suggest' : 'account_tree' }}</span>
       </div>
       <div class="grow workflow-head__identity">
         <div class="pane-head__title truncate">{{ workflow.title || workflow.name }}</div>
         <div class="caption dim truncate">{{ workflow.description || workflow.name }}</div>
       </div>
+      <span v-if="isSystem" class="chip workflow-head__status">System</span>
       <span v-if="disabled" class="chip chip--warning workflow-head__status">disabled</span>
       <span
         v-else-if="nextSchedule" class="chip chip--accent workflow-head__schedule"
@@ -91,7 +92,7 @@
       <button ref="runTrigger" class="btn btn--primary btn--sm run-action" aria-label="Run workflow" :disabled="disabled" @click="openRun">
         <span class="material-icons" aria-hidden="true">play_arrow</span><span class="run-action-label">Run workflow</span>
       </button>
-      <button v-if="account.user?.role === 'admin'" class="btn btn--icon" aria-label="Workflow actions">
+      <button v-if="account.user?.role === 'admin' && !isSystem" class="btn btn--icon" aria-label="Workflow actions">
         <span class="material-icons" aria-hidden="true">more_vert</span>
         <q-menu anchor="bottom right" self="top right" class="pick-menu">
           <button class="pick-menu__item" :disabled="togglingDisabled" @click="toggleDisabled">
@@ -112,7 +113,7 @@
     </section>
     <nav class="tabs" aria-label="Workflow views">
       <button
-        v-for="item in tabs" :key="item" class="tab"
+        v-for="item in visibleTabs" :key="item" class="tab"
         :class="{ 'tab--active': tab === item }" @click="tab = item"
       >{{ item }}</button>
     </nav>
@@ -173,14 +174,15 @@
 
         <section v-if="account.user?.role === 'admin'" class="block">
           <div class="schedule-heading">
-            <div><h2 class="section-label">Schedules</h2><p class="block__intro">Set when this workflow runs automatically. Each schedule has its own inputs.</p></div>
-            <button ref="addScheduleButton" class="btn btn--primary" :disabled="!canEditSchedules || scheduling" @click="openSchedule()">
+            <div><h2 class="section-label">Schedules</h2><p class="block__intro">{{ isSystem ? 'Schedules for this system workflow are managed from each agent’s Dreaming settings.' : 'Set when this workflow runs automatically. Each schedule has its own inputs.' }}</p></div>
+            <RouterLink v-if="isSystem" class="btn btn--outline" to="/settings/agents">Open agent settings</RouterLink>
+            <button v-else ref="addScheduleButton" class="btn btn--primary" :disabled="!canEditSchedules || scheduling" @click="openSchedule()">
               <span class="material-icons" aria-hidden="true">add</span> Add schedule
             </button>
           </div>
           <p v-if="workflow.schedule_status === 'unavailable'" class="notice" role="alert">Schedules couldn’t be loaded.<button class="btn btn--sm" @click="refreshSchedule()">Retry</button></p>
-          <p v-if="hasResourceInputs" class="notice">Workflows with resource fields can only run manually.</p>
-          <p v-if="workflow.schedule_status !== 'unavailable' && !schedules.length" class="schedule-empty dim">No schedules yet. {{ disabled ? 'Enable this workflow to add one.' : hasResourceInputs ? '' : 'Add one to run this workflow automatically.' }}</p>
+          <p v-if="hasResourceInputs && !isSystem" class="notice">Workflows with resource fields can only run manually.</p>
+          <p v-if="workflow.schedule_status !== 'unavailable' && !schedules.length" class="schedule-empty dim">{{ isSystem ? 'No active schedules yet. Enable dreaming on an agent to create one.' : `No schedules yet. ${disabled ? 'Enable this workflow to add one.' : hasResourceInputs ? '' : 'Add one to run this workflow automatically.'}` }}</p>
           <ul v-if="schedules.length" class="schedule-list" aria-label="Saved schedules">
             <li v-for="entry in schedules" :key="entry.id" class="schedule-current">
               <span class="material-icons schedule-current__icon" aria-hidden="true">event_repeat</span>
@@ -192,7 +194,7 @@
                 <span class="caption dim">Next run</span>
                 <strong>{{ entry.paused ? 'Paused' : entry.next_run ? scheduleTime(entry.next_run, entry.timezone) : 'No upcoming run' }}</strong>
               </div>
-              <div class="schedule-current__actions">
+              <div v-if="!isSystem" class="schedule-current__actions">
                 <button class="btn btn--sm btn--outline" :disabled="!canEditSchedules || scheduling" @click="openSchedule(entry)">{{ entry.frequency === 'custom' ? 'Replace schedule' : 'Edit' }}</button>
                 <button class="btn btn--sm btn--danger" :disabled="scheduling" @click="confirmRemoveSchedule(entry)">Remove</button>
               </div>
@@ -265,7 +267,7 @@
           </div>
         </q-dialog>
 
-        <section v-if="account.user?.role === 'admin'" class="block">
+        <section v-if="account.user?.role === 'admin' && !isSystem" class="block">
           <h2 class="section-label">Results go to</h2>
           <p class="block__intro">Keep results together, or start a separate conversation for each run.</p>
           <div class="row segmented" style="margin-top: 8px">
@@ -346,13 +348,15 @@ const route = useRoute()
 const router = useRouter()
 
 const tabs = ['Overview', 'Runs', 'Definition', 'Integrate', 'Settings']
+const isSystem = computed(() => Boolean(workflow.value?.system))
+const visibleTabs = computed(() => isSystem.value ? ['Overview', 'Runs', 'Definition', 'Settings'] : tabs)
 const chatModes = [
   { value: 'same', label: 'One chat' },
   { value: 'new', label: 'A chat per run' }
 ]
 const tab = computed({
   get: () => draft.value ? (route.query.tab === 'Code diff' ? 'Code diff' : 'Flow') :
-    ({ Flow: 'Definition', Code: 'Definition', History: 'Runs', Run: 'Settings' }[route.query.tab] || (tabs.includes(route.query.tab) ? route.query.tab : 'Overview')),
+    ({ Flow: 'Definition', Code: 'Definition', History: 'Runs', Run: 'Settings' }[route.query.tab] || (visibleTabs.value.includes(route.query.tab) ? route.query.tab : 'Overview')),
   set: value => router.replace({ query: { ...route.query, tab: value === 'Overview' ? undefined : value } })
 })
 const definitionTab = computed({

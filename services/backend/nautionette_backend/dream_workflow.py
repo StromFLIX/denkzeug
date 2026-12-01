@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time as clock
+import uuid
 from dataclasses import replace
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
+from typing import Any
 
 from temporalio import activity
 from temporalio.client import (
@@ -27,7 +30,9 @@ from temporalio.worker import Worker
 from . import dreams
 from .clients import temporal
 from .config import settings
-from .dream_temporal import ACTIVITY, SCHEDULE_PREFIX, WORKFLOW, NightlyDream
+from .db import db
+from .dream_temporal import ACTIVITY, MANUAL_PREFIX, SCHEDULE_PREFIX, WORKFLOW, NightlyDream
+from .events import bus
 
 log = logging.getLogger(__name__)
 
@@ -36,14 +41,86 @@ def task_queue() -> str:
     return f"{settings.temporal_task_queue}.system"
 
 
+def _track_activity_run(agent_id: str, manual: bool) -> str | None:
+    if not activity.in_activity():
+        return None
+    info = activity.info()
+    wf_id = info.workflow_id
+    owner = dreams.owner_id(agent_id)
+    if owner:
+        try:
+            row = db.record_run(
+                WORKFLOW,
+                wf_id,
+                info.workflow_run_id,
+                "manual" if manual else "schedule",
+                {"agent_id": agent_id},
+                owner_user_id=owner,
+            )
+            if row["status"] == "running":
+                from . import runs
+
+                runs.follow(WORKFLOW, wf_id)
+        except Exception:  # noqa: BLE001 - tracking must never block reflection
+            log.warning("Could not record dream system run %s", wf_id)
+    return wf_id
+
+
 @activity.defn(name=ACTIVITY)
-async def reflect_agent(agent_id: str, schedule_revision: int, scheduled_at: str) -> str:
+async def reflect_agent(
+    agent_id: str, schedule_revision: int, scheduled_at: str, manual: bool = False
+) -> str:
+    wf_id = _track_activity_run(agent_id, manual)
     try:
-        return await dreams.reflect(agent_id, schedule_revision, datetime.fromisoformat(scheduled_at))
+        return await dreams.reflect(
+            agent_id,
+            schedule_revision,
+            datetime.fromisoformat(scheduled_at),
+            manual=manual,
+            run_id=wf_id,
+        )
+    except dreams.DreamError as exc:
+        # DreamError carries only a privacy-safe diagnostic summary (never prompts,
+        # transcripts, provider payloads, or database parameters).
+        raise ApplicationError(exc.summary, type=exc.code, non_retryable=not exc.retryable) from None
     except Exception:
         # Temporal retains activity failures. Never serialize a provider response,
         # prompt, private source, or database error with parameters into history.
-        raise ApplicationError("Could not update the agent dream") from None
+        raise ApplicationError("Could not update the agent dream", type="unexpected_error") from None
+
+
+async def start_manual(agent_id: str) -> dict[str, Any]:
+    """Start an on-demand dreaming run for an agent owned by the current user."""
+    row = dreams.require_enabled_for_owner(agent_id)
+    now = datetime.now(UTC)
+    workflow_id = f"{MANUAL_PREFIX}{agent_id}-{int(clock.time())}-{uuid.uuid4().hex[:6]}"
+    client = await temporal.client()
+    handle = await client.start_workflow(
+        WORKFLOW,
+        args=[agent_id, row["schedule_revision"], now.isoformat()],
+        id=workflow_id,
+        task_queue=task_queue(),
+        execution_timeout=timedelta(minutes=15),
+    )
+    stored = db.record_run(
+        WORKFLOW,
+        handle.id,
+        handle.result_run_id,
+        "manual",
+        {"agent_id": agent_id},
+        owner_user_id=row["owner_user_id"],
+    )
+    bus.publish("run.started", {"workflow": WORKFLOW, "workflow_id": handle.id, "trigger": "manual"})
+    if stored["status"] == "running":
+        from . import runs
+
+        runs.follow(WORKFLOW, handle.id)
+    return {
+        "workflow": WORKFLOW,
+        "workflow_id": handle.id,
+        "run_id": handle.result_run_id,
+        "trigger": "manual",
+    }
 
 
 async def reconcile(client: Client) -> None:

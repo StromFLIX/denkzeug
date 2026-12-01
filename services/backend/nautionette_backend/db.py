@@ -309,7 +309,9 @@ CREATE TABLE IF NOT EXISTS agent_dreams (
     updated_at REAL,
     last_window_end REAL,
     last_attempt_at REAL,
-    last_status TEXT
+    last_status TEXT,
+    last_error TEXT,
+    last_run_id TEXT
 );
 CREATE TABLE IF NOT EXISTS pi_package_installations (
     id TEXT PRIMARY KEY,
@@ -575,6 +577,10 @@ class Database:
             from .mcp_app_results import install_schema as install_mcp_app_schema
 
             install_mcp_app_schema(self._conn)
+            dream_columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(agent_dreams)")}
+            for col in ("last_error", "last_run_id"):
+                if col not in dream_columns:
+                    self._conn.execute(f"ALTER TABLE agent_dreams ADD COLUMN {col} TEXT")  # noqa: S608
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS chat_turns_dream_window "
                 "ON chat_turns(json_extract(job,'$.agent_id'), coalesce(finished_at, 1e99)) "
@@ -1249,12 +1255,13 @@ class Database:
         payload: dict[str, Any],
         *,
         created_at: float | None = None,
+        owner_user_id: str | None = None,
     ) -> dict[str, Any]:
         now = time.time()
         row_id = uuid.uuid4().hex[:12]
         self.execute(
             "INSERT INTO runs (id, workflow, workflow_id, run_id, trigger, input, status, created_at,"
-            " updated_at, statistics_version) SELECT ?,?,?,?,?,?,?,?,?,1"
+            " updated_at, statistics_version, owner_user_id) SELECT ?,?,?,?,?,?,?,?,?,1,?"
             " WHERE NOT EXISTS (SELECT 1 FROM runs WHERE workflow_id = ?)",
             (
                 row_id,
@@ -1266,6 +1273,7 @@ class Database:
                 "running",
                 created_at if created_at is not None else now,
                 now,
+                owner_user_id,
                 workflow_id,
             ),
         )
@@ -1322,11 +1330,16 @@ class Database:
         status: str = "",
         trigger: str = "",
         search: str = "",
+        exclude_workflows: Iterable[str] = (),
     ) -> list[dict[str, Any]]:
         predicates, values = [], []
         if workflow:
             predicates.append("workflow = ?")
             values.append(workflow)
+        elif excluded := tuple(exclude_workflows):
+            placeholders = ",".join("?" for _ in excluded)
+            predicates.append(f"workflow NOT IN ({placeholders})")
+            values.extend(excluded)
         if owner_user_id is not None:
             predicates.append("owner_user_id = ?")
             values.append(owner_user_id)

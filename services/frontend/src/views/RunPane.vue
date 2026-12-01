@@ -11,8 +11,9 @@
         <div class="pane-head__title truncate">{{ workflowTitle || run?.workflow || temporal?.workflow_type || id }}</div>
         <div class="caption dim mono truncate">{{ id }}</div>
       </div>
+      <span v-if="isSystem" class="chip">System</span>
       <span class="chip" :class="`chip--${RUN_TONE[status] || ''}`">{{ status }}</span>
-      <RouterLink v-if="visibleWorkflow" class="btn btn--icon" :to="`/workflows/${run.workflow}`" title="Open workflow" aria-label="Open workflow">
+      <RouterLink v-if="canOpenWorkflow" class="btn btn--icon" :to="`/workflows/${run.workflow}`" title="Open workflow" aria-label="Open workflow">
         <span class="material-icons">account_tree</span>
       </RouterLink>
       <button v-if="isLive" class="btn btn--danger btn--sm" :disabled="cancelPending" @click="cancel">{{ cancelPending ? 'Cancellation requested' : 'Cancel' }}</button>
@@ -22,7 +23,7 @@
       <span class="material-icons" aria-hidden="true">history</span>
       <span>{{ detail.note }}</span>
     </div>
-    <div class="run-context"><RouterLink :to="backLocation">{{ run?.workflow || 'Workflows' }} / Runs</RouterLink><RouterLink v-if="visibleWorkflow && !visibleWorkflow.settings?.disabled" class="btn btn--outline btn--sm" :to="{ path: `/workflows/${encodeURIComponent(run.workflow)}`, query: { run: 'new' } }" @click="prepareRerun">Run again…</RouterLink></div>
+    <div class="run-context"><RouterLink :to="backLocation">{{ run?.workflow || 'Workflows' }} / Runs</RouterLink><RouterLink v-if="canRerun" class="btn btn--outline btn--sm" :to="{ path: `/workflows/${encodeURIComponent(run.workflow)}`, query: { run: 'new' } }" @click="prepareRerun">Run again…</RouterLink></div>
     <nav class="tabs" aria-label="Run views">
       <button v-for="item in ['Flow', 'Details', 'Statistics']" :key="item" class="tab" :class="{ 'tab--active': tab === item }" @click="tab = item">{{ item }}</button>
     </nav>
@@ -102,7 +103,10 @@ let refreshTimer
 
 const id = computed(() => route.params.id || '')
 const run = computed(() => detail.value?.run)
+const isSystem = computed(() => Boolean(detail.value?.system || visibleWorkflow.value?.system))
 const visibleWorkflow = computed(() => store.workflows.find(item => item.name === run.value?.workflow))
+const canOpenWorkflow = computed(() => Boolean(visibleWorkflow.value || (isSystem.value && run.value?.workflow && account.user?.role === 'admin')))
+const canRerun = computed(() => Boolean((visibleWorkflow.value && !visibleWorkflow.value.settings?.disabled) || (isSystem.value && run.value?.workflow && account.user?.role === 'admin')))
 const workflowTitle = computed(() => visibleWorkflow.value?.title)
 const backLocation = computed(() => {
   const all = route.query.view === 'runs' || !visibleWorkflow.value

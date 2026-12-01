@@ -54,6 +54,7 @@ def defaults() -> dict[str, Any]:
         "model_failover_sticky_minutes": 60,
         # 0 means "work it out from the model", which is what you want by default.
         "history_chars": 0,
+        "show_system_workflows": False,
         **GIT_AUTHORSHIP_DEFAULTS,
         **WORKTREE_DEFAULTS,
     }

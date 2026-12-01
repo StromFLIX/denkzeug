@@ -135,6 +135,7 @@ export const api = {
   agent: (id) => request(`/api/agents/${encodeURIComponent(id)}`),
   agentDream: (id) => request(`/api/agents/${encodeURIComponent(id)}/dream`),
   saveAgentDream: (id, payload) => request(`/api/agents/${encodeURIComponent(id)}/dream`, { method: 'PUT', ...json(payload) }),
+  runAgentDream: (id) => request(`/api/agents/${encodeURIComponent(id)}/dream/run`, { method: 'POST' }),
   searchPackages: (query, offset = 0, signal) => request(`/api/pi-packages/search?q=${encodeURIComponent(query)}&offset=${offset}`, { signal }),
   apps: () => request('/api/apps'),
   app: id => request(`/api/apps/${encodeURIComponent(id)}`),

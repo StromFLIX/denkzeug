@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from temporalio.service import RPCError, RPCStatusCode
 
-from .. import access, local_apps
+from .. import access, local_apps, system_workflows
 from ..clients import authoring, temporal
 from ..db import db
 from ..deployment import WorkflowSource, deploy
@@ -46,8 +46,13 @@ def _legacy_schedule(name: str, schedules: list[dict[str, Any]]) -> dict[str, An
     return next((item for item in schedules if item["id"] == f"schedule-{name}"), None)
 
 
+def _reject_system_mutation(name: str) -> None:
+    if system_workflows.is_system(name):
+        raise HTTPException(403, "System workflows are managed by Denkzeug.")
+
+
 @router.get("/api/workflows")
-async def list_workflows() -> dict[str, Any]:
+async def list_workflows(include_system: bool | None = None) -> dict[str, Any]:
     workflows = access.visible("workflow", await authoring.list_workflows(), "name")
     by_workflow = defaultdict(list)
     who = access.principal()
@@ -59,11 +64,16 @@ async def list_workflows() -> dict[str, Any]:
         workflow["schedules"] = by_workflow[name]
         workflow["schedule"] = _legacy_schedule(name, workflow["schedules"])
         workflow["settings"] = _private_settings(name)
+    show_system = system_workflows.show_enabled() if include_system is None else include_system
+    if show_system and who is not None and who.role == "admin":
+        workflows.extend(await system_workflows.list_workflows())
     return {"workflows": workflows}
 
 
 @router.get("/api/workflows/{name}")
 async def get_workflow(name: str) -> dict[str, Any]:
+    if system_workflows.is_system(name):
+        return await system_workflows.get_workflow(name)
     workflow = await authoring.get_workflow(name)
     workflow["graph"] = definition_graph(workflow.get("code", ""), name)
     owner = access.human_id()
@@ -102,6 +112,8 @@ async def workflow_input_options(
     offset: int = Query(default=0, ge=0, le=10000),
     limit: int = Query(default=20, ge=1, le=50),
 ) -> dict[str, Any]:
+    if system_workflows.is_system(name):
+        return system_workflows.input_options(name, field, q, selected, offset, limit)
     access.require_resource("workflow", name)
     workflow = await authoring.get_workflow(name)
     return input_options(
@@ -111,6 +123,7 @@ async def workflow_input_options(
 
 @router.patch("/api/workflows/{name}/settings")
 async def patch_workflow_settings(name: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    _reject_system_mutation(name)
     fields: dict[str, Any] = {}
     if "disabled" in payload:
         fields["disabled"] = bool(payload["disabled"])
@@ -144,11 +157,13 @@ async def patch_workflow_settings(name: str, payload: dict[str, Any] = Body(...)
 @router.post("/api/workflows/{name}/deploy")
 async def deploy_workflow(name: str, payload: WorkflowSource) -> dict[str, Any]:
     """Validate and deploy a complete Python workflow, then reload workers. No approval required."""
+    _reject_system_mutation(name)
     return await deploy(name, payload.code, payload.message)
 
 
 @router.delete("/api/workflows/{name}")
 async def delete_workflow(name: str) -> dict[str, Any]:
+    _reject_system_mutation(name)
     async with workflow_lock(name):
         return await _delete_workflow(name)
 
@@ -206,6 +221,7 @@ async def update_workflow_schedule(name: str, schedule_id: str, payload: Schedul
 async def _save_schedule(
     name: str, payload: ScheduleRequest, *, schedule_id: str | None = None, update_only: bool = False
 ) -> dict[str, Any]:
+    _reject_system_mutation(name)
     async with workflow_lock(name):
         workflow = await authoring.get_workflow(name)
         manifest = workflow.get("manifest") or {}
@@ -244,6 +260,7 @@ async def delete_workflow_schedule(name: str, schedule_id: str) -> dict[str, Any
 
 
 async def _remove_schedule(name: str, *, schedule_id: str | None = None) -> dict[str, Any]:
+    _reject_system_mutation(name)
     async with workflow_lock(name):
         await temporal.delete_schedule(name, schedule_id=schedule_id)
     bus.publish("workflow.unscheduled", {"workflow": name})

@@ -272,6 +272,7 @@ export const actions = {
       if (kind.startsWith('project.')) actions.loadProjects().catch(() => {})
       if (kind === 'agent.profile.changed') actions.loadAgents()
       if (['model.integration.changed', 'model_tiers.changed', 'mcp.server.changed', 'settings.changed', 'agent.profile.changed'].includes(kind)) actions.loadCatalog(true).catch(() => {})
+      if (kind === 'settings.changed') { actions.loadWorkflows().catch(() => {}); actions.loadRuns().catch(() => {}) }
       if (kind.startsWith('mcp.oauth.') || kind === 'mcp.server.changed') actions.loadMcpAuth().catch(() => {})
       emit(event)
     }, error => {
