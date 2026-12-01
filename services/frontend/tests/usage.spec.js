@@ -1,8 +1,9 @@
 import { test, expect } from './account-fixture.js'
 
 const tokens = { input: 3600000, output: 1200000, cacheRead: 18400000, cacheWrite: 1600000, total: 24800000 }
+const cost = { input: 10.8, output: 18.0, cacheRead: 5.52, cacheWrite: 6.0, total: 40.32 }
 const facets = { models: [{ id: 'copilot/gpt-6.1-sol', label: 'copilot/gpt-6.1-sol' }, { id: 'anthropic/sonnet', label: 'anthropic/sonnet' }], agents: [{ id: 'a1', label: 'Digest writer' }], workflows: [{ id: 'hn_daily_digest', label: 'hn_daily_digest' }], users: [{ id: 'test-admin', label: 'Alex' }] }
-const total = { tokens, responses: 6320, reports: 6040, executions: 746 }
+const total = { tokens, cost, responses: 6320, reports: 6040, executions: 746 }
 const chartOptions = {
   models: facets.models,
   agents: facets.agents,
@@ -13,18 +14,25 @@ const chartOptions = {
 function payload (params) {
   const group = params.get('group') || 'models'
   const chartGroup = params.get('chart_group') || 'models'
+  const chartMetric = params.get('chart_metric') || 'tokens'
+  const isCost = chartMetric === 'cost'
   const start = params.get('start') || '2026-11-01', end = params.get('end') || '2026-11-30'
   const first = Date.parse(start), count = (Date.parse(end) - first) / 86400000 + 1
-  const options = chartOptions[chartGroup]
+  const options = isCost && chartGroup === 'models' ? [...chartOptions[chartGroup]].reverse() : chartOptions[chartGroup]
   const daily = Array.from({ length: count }, (_, i) => {
     const date = new Date(first + i * 86400000).toISOString().slice(0, 10)
     const volume = i === 0 ? 1600000 : 800000
-    return { date, tokens: { total: volume }, executions: 25, series: options.length === 2 ? [volume * .75, volume * .25] : [volume] }
+    const dayCost = i === 0 ? 2.6 : 1.3
+    const metricVal = isCost ? dayCost : volume
+    return { date, tokens: { total: volume }, cost: { total: dayCost }, executions: 25, series: options.length === 2 ? [Number((metricVal * .75).toFixed(4)), Number((metricVal * .25).toFixed(4))] : [metricVal] }
   })
-  const series = options.map((item, i) => ({ ...item, total: daily.reduce((sum, day) => sum + day.series[i], 0) }))
-  const summary = { ...total, tokens: { ...tokens, total: series.reduce((sum, item) => sum + item.total, 0) } }
+  const series = options.map((item, i) => ({ ...item, total: Number(daily.reduce((sum, day) => sum + day.series[i], 0).toFixed(4)) }))
+  const totalCost = Number(daily.reduce((sum, day) => sum + day.cost.total, 0).toFixed(4))
+  const totalTokens = daily.reduce((sum, day) => sum + day.tokens.total, 0)
+  const summary = { ...total, tokens: { ...tokens, total: totalTokens }, cost: { ...cost, total: totalCost } }
   const rows = ['executions', 'runs'].includes(group) ? [{ id: 'chat:t1', label: 'Digest writer', agent_name: 'Digest writer', agent_set: 'default', model: 'copilot/gpt-6.1-sol', created_at: 1794744000, workflow: 'hn_daily_digest', trigger: 'schedule', state: 'completed', href: group === 'runs' ? '/runs/digest-run' : '/chats/task', workload: 'workflows', ...total }] : group === 'workflows' ? [{ id: 'hn_daily_digest', label: 'hn_daily_digest', ...total }] : group === 'agents' ? [{ id: 'a1', label: 'Digest writer', ...total }] : group === 'users' ? [{ id: 'test-admin', label: 'Alex', ...total }] : [{ id: 'copilot/gpt-6.1-sol', label: 'copilot/gpt-6.1-sol', ...total }]
-  return structuredClone({ start, end, timezone: 'UTC', admin: true, facets, summary, daily, chart: { group: chartGroup, series }, group, rows, count: rows.length, offset: 0, limit: 50 })
+  const pricing = { available: true, source: 'openrouter', fetched_at: 1794744000, priced_tokens: totalTokens, unpriced_tokens: 0, unpriced_models: [] }
+  return structuredClone({ start, end, timezone: 'UTC', admin: true, facets, summary, pricing, daily, chart: { group: chartGroup, metric: chartMetric, series }, group, rows, count: rows.length, offset: 0, limit: 50 })
 }
 async function mock (page, handler) {
   await page.route('**/api/**', route => {
@@ -182,4 +190,46 @@ test('member settings exposes Usage without workspace user controls', async ({ p
   await expect(grouping.locator('option[value=users]')).toHaveCount(0)
   await expect(page.getByRole('tab', { name: 'Users', exact: true })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Account owner', exact: true })).toHaveCount(0)
+})
+
+test('switching between tokens and dollars updates hero, chart, day detail and table', async ({ page }, testInfo) => {
+  await mock(page)
+  await page.goto(path)
+  const unitGroup = page.getByRole('group', { name: 'Usage unit' })
+  await expect(unitGroup.getByRole('button', { name: 'Tokens' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(unitGroup.getByRole('button', { name: 'Dollars' })).toHaveAttribute('aria-pressed', 'false')
+
+  await unitGroup.getByRole('button', { name: 'Dollars' }).click()
+  await expect(page).toHaveURL(/metric=cost/)
+  await expect(unitGroup.getByRole('button', { name: 'Dollars' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.usage__total')).toHaveText('$40.30')
+  await expect(page.locator('.usage__tokens')).toContainText('$18.00')
+  await expect(page.getByRole('heading', { name: 'Daily estimated cost' })).toBeVisible()
+  const costChart = page.getByRole('region', { name: 'Estimated cost over time' })
+  await costChart.getByRole('button', { name: /Nov 1, 2026:/ }).click()
+  await expect(costChart.getByRole('status')).toContainText('anthropic/sonnet $1.95')
+  await expect(costChart).toContainText('Estimated from OpenRouter reference rates')
+  await expect(page.locator('.usage__table th')).toContainText(['Estimated cost'])
+  await expect(page.getByRole('combobox', { name: 'Sort usage' })).toHaveValue('cost')
+  await page.screenshot({ path: testInfo.outputPath('usage-dollars-desktop.png'), fullPage: true })
+
+  await unitGroup.getByRole('button', { name: 'Tokens' }).click()
+  await expect(page).not.toHaveURL(/metric=cost/)
+  await expect(page.locator('.usage__total')).toHaveText('24.80M')
+  await expect(page.getByRole('combobox', { name: 'Sort usage' })).toHaveValue('tokens')
+})
+
+test('dollars mode explains when OpenRouter reference pricing snapshot is not fetched yet', async ({ page }) => {
+  await mock(page, (route, url) => {
+    const data = payload(url.searchParams)
+    data.summary.cost = null
+    data.pricing = { available: false, source: 'openrouter', fetched_at: null, priced_tokens: 0, unpriced_tokens: 24800000, unpriced_models: ['copilot/gpt-6.1-sol'] }
+    data.daily.forEach(d => { d.cost = null; if (url.searchParams.get('chart_metric') === 'cost') d.series = [] })
+    if (url.searchParams.get('chart_metric') === 'cost') data.chart.series = []
+    return route.fulfill({ json: data })
+  })
+  await page.goto(`${path}&metric=cost`)
+  await expect(page.locator('.usage__total')).toHaveText('—')
+  await expect(page.getByText(/No OpenRouter reference pricing snapshot yet/)).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Estimated cost over time' }).getByRole('link', { name: 'Model tiers' })).toHaveAttribute('href', '/settings/model-tiers')
 })

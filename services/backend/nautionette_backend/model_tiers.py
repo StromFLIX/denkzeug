@@ -911,6 +911,50 @@ def stored_snapshot() -> dict[str, Any] | None:
     return raw if isinstance(raw, dict) and isinstance(raw.get("models"), list) else None
 
 
+def pricing_index(snapshot: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Build an OpenRouter pricing lookup index from the stored model-tiers snapshot."""
+    snap = stored_snapshot() if snapshot is None else snapshot
+    if not isinstance(snap, dict) or not isinstance(snap.get("models"), list) or not snap["models"]:
+        return None
+    return {
+        "index": _build_openrouter_index(snap["models"]),
+        "fetched_at": snap.get("fetched_at"),
+    }
+
+
+def match_model_pricing(model_id: str | None, lookup: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Resolve OpenRouter per-million USD rates for a saved usage model ID."""
+    if not model_id or not lookup:
+        return None
+    text = str(model_id).strip()
+    if not text:
+        return None
+    integration, sep, _ = text.partition("/")
+    catalog_model = {"id": text, "integration": integration if sep else ""}
+    matched, _ = match_catalog_model(catalog_model, lookup["index"])
+    return matched
+
+
+def token_cost_usd(tokens: dict[str, Any] | None, rates: dict[str, Any] | None) -> dict[str, float] | None:
+    """Compute estimated USD cost per token category from OpenRouter per-million rates."""
+    if not isinstance(tokens, dict) or not isinstance(rates, dict):
+        return None
+    input_p = _finite_nonneg(rates.get("input_usd_per_million"))
+    output_p = _finite_nonneg(rates.get("output_usd_per_million"))
+    if input_p is None or output_p is None:
+        return None
+    cache_read_p = _finite_nonneg(rates.get("cache_read_usd_per_million"))
+    cache_write_p = _finite_nonneg(rates.get("cache_write_usd_per_million"))
+    eff_cache_read = input_p if cache_read_p is None else cache_read_p
+    eff_cache_write = input_p if cache_write_p is None else cache_write_p
+    return {
+        "input": max(0, int(tokens.get("input") or 0)) * input_p / 1_000_000.0,
+        "output": max(0, int(tokens.get("output") or 0)) * output_p / 1_000_000.0,
+        "cacheRead": max(0, int(tokens.get("cacheRead") or 0)) * eff_cache_read / 1_000_000.0,
+        "cacheWrite": max(0, int(tokens.get("cacheWrite") or 0)) * eff_cache_write / 1_000_000.0,
+    }
+
+
 def snapshot_is_stale(snapshot: dict[str, Any] | None, *, now: float | None = None) -> bool:
     if not snapshot or snapshot.get("version") != SNAPSHOT_VERSION:
         return True

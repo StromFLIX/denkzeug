@@ -51,9 +51,16 @@ def get_usage(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     chart_group: str | None = None,
+    chart_metric: str = "tokens",
 ) -> dict:
     response.headers["Cache-Control"] = "no-store"
-    return usage.report(**selected, offset=offset, limit=limit, chart_group=chart_group)
+    return usage.report(
+        **selected,
+        offset=offset,
+        limit=limit,
+        chart_group=chart_group,
+        chart_metric=chart_metric,
+    )
 
 
 @router.get("/export")

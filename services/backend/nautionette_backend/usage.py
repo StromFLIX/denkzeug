@@ -21,6 +21,7 @@ from .db import db
 from .run_statistics import TOKEN_FIELDS, token_counts
 
 GROUPS = {"models", "agents", "workflows", "users", "executions", "runs"}
+CHART_METRICS = {"tokens", "cost"}
 CHART_KEYS = {
     "models": "model",
     "agents": "agent",
@@ -215,12 +216,29 @@ def _sum(left: dict | None, right: dict | None) -> dict | None:
     return {key: (left or {}).get(key, 0) + right.get(key, 0) for key in TOKEN_FIELDS}
 
 
+def _sum_cost(left: dict | None, right: dict | None) -> dict | None:
+    if right is None:
+        return left
+    return {key: (left or {}).get(key, 0.0) + right.get(key, 0.0) for key in TOKEN_FIELDS}
+
+
+def _round_cost(cost: dict | None) -> dict | None:
+    if cost is None:
+        return None
+    rounded = {key: round(cost.get(key, 0.0), 6) for key in TOKEN_FIELDS}
+    rounded["total"] = round(sum(cost.get(key, 0.0) for key in TOKEN_FIELDS), 6)
+    return rounded
+
+
 def _metrics(facts: list[dict]) -> dict:
     tokens = None
+    cost = None
     for fact in facts:
         tokens = _sum(tokens, fact["tokens"])
+        cost = _sum_cost(cost, fact.get("cost"))
     return {
         "tokens": {**tokens, "total": sum(tokens.values())} if tokens is not None else None,
+        "cost": _round_cost(cost),
         "executions": len({f["id"] for f in facts}),
         "responses": sum(f["responses"] for f in facts),
         "reports": sum(f["reports"] for f in facts),
@@ -239,7 +257,7 @@ def _workload(fact: dict) -> str:
     return "workflows" if fact["workflow"] or fact["source"] == "workflow" else "chats"
 
 
-def _chart(group: str, days: list[dict], buckets: dict, facets: dict) -> dict:
+def _chart(group: str, days: list[dict], buckets: dict, facets: dict, metric: str = "tokens") -> dict:
     """Use one range-wide series order so the colors and totals reconcile every day."""
     key = CHART_KEYS[group]
     if group == "workload":
@@ -250,24 +268,31 @@ def _chart(group: str, days: list[dict], buckets: dict, facets: dict) -> dict:
         labels = {item["id"]: item["label"] for item in facets[group]}
         labels.setdefault(missing, fallback)
 
-    range_totals: dict[str, int] = defaultdict(int)
+    is_cost = metric == "cost"
+    range_totals: dict[str, Any] = defaultdict(float if is_cost else int)
     day_totals = []
     for day in days:
-        totals: dict[str, int] = defaultdict(int)
+        totals: dict[str, Any] = defaultdict(float if is_cost else int)
         for fact in buckets[day["date"]]:
-            if not fact["tokens"]:
-                continue
+            if is_cost:
+                if fact.get("cost") is None:
+                    continue
+                amount = sum(fact["cost"].values())
+            else:
+                if not fact["tokens"]:
+                    continue
+                amount = sum(fact["tokens"].values())
             identity = _workload(fact) if group == "workload" else fact.get(key) or missing
-            count = sum(fact["tokens"].values())
-            totals[identity] += count
-            range_totals[identity] += count
+            totals[identity] += amount
+            range_totals[identity] += amount
         day_totals.append(totals)
 
     ordered = sorted(range_totals, key=lambda identity: (-range_totals[identity], identity))
     named = ordered[:CHART_NAMED_SERIES]
     rest = ordered[CHART_NAMED_SERIES:]
+    fmt = (lambda v: round(v, 6)) if is_cost else (lambda v: v)
     series = [
-        {"id": identity, "label": labels.get(identity, identity), "total": range_totals[identity]}
+        {"id": identity, "label": labels.get(identity, identity), "total": fmt(range_totals[identity])}
         for identity in named
     ]
     if rest:
@@ -275,16 +300,19 @@ def _chart(group: str, days: list[dict], buckets: dict, facets: dict) -> dict:
             {
                 "id": None,
                 "label": "Other",
-                "total": sum(range_totals[identity] for identity in rest),
+                "total": fmt(sum(range_totals[identity] for identity in rest)),
                 "count": len(rest),
             }
         )
     for day, totals in zip(days, day_totals, strict=True):
-        day["series"] = [totals.get(identity, 0) for identity in named]
+        day["series"] = [fmt(totals.get(identity, 0.0 if is_cost else 0)) for identity in named]
         if rest:
-            # The remainder is already represented by this day's overall total.
-            day["series"].append((day["tokens"] or {}).get("total", 0) - sum(day["series"]))
-    return {"group": group, "series": series}
+            if is_cost:
+                day["series"].append(round(sum(totals.get(identity, 0.0) for identity in rest), 6))
+            else:
+                # The remainder is already represented by this day's overall total.
+                day["series"].append((day["tokens"] or {}).get("total", 0) - sum(day["series"]))
+    return {"group": group, "metric": metric, "series": series}
 
 
 def _row(fact: dict, who) -> dict:
@@ -325,16 +353,19 @@ def report(
     limit: int = 50,
     sort: str = "tokens",
     chart_group: str | None = None,
+    chart_metric: str = "tokens",
 ) -> dict:
     first, last, zone, lower, upper = window(start, end, timezone)
     if (
         group not in GROUPS
         or workload not in {"", "chats", "workflows"}
-        or sort not in {"tokens", "newest", "name"}
+        or sort not in {"tokens", "cost", "newest", "name"}
     ):
         raise HTTPException(422, "Choose a supported breakdown, workload and sort order")
     if chart_group is not None and chart_group not in CHART_KEYS:
         raise HTTPException(422, "Choose a supported chart grouping")
+    if chart_metric not in CHART_METRICS:
+        raise HTTPException(422, "Choose a supported chart metric")
     if "users" in (group, chart_group) and who.role != "admin":
         raise HTTPException(403, "Account breakdown requires an administrator")
     # Even administrator API keys and delegated agents must not gain workspace
@@ -378,6 +409,33 @@ def report(
         and (not workflow or f["workflow"] == workflow)
         and (not workload or _workload(f) == workload)
     ]
+    from . import model_tiers
+
+    lookup = model_tiers.pricing_index()
+    rate_cache: dict[str, dict | None] = {}
+    priced_tokens = 0
+    unpriced_tokens = 0
+    unpriced_models: set[str] = set()
+    for fact in selected:
+        model_id = fact.get("model") or ""
+        if model_id not in rate_cache:
+            rate_cache[model_id] = model_tiers.match_model_pricing(model_id, lookup)
+        fact["cost"] = model_tiers.token_cost_usd(fact["tokens"], rate_cache[model_id])
+        if fact["tokens"]:
+            tok_total = sum(fact["tokens"].values())
+            if fact["cost"] is not None:
+                priced_tokens += tok_total
+            else:
+                unpriced_tokens += tok_total
+                unpriced_models.add(model_id or "Unknown model")
+    pricing = {
+        "available": lookup is not None,
+        "source": "openrouter",
+        "fetched_at": lookup["fetched_at"] if lookup else None,
+        "priced_tokens": priced_tokens,
+        "unpriced_tokens": unpriced_tokens,
+        "unpriced_models": sorted(unpriced_models),
+    }
     buckets = defaultdict(list)
     for fact in selected:
         day = datetime.fromtimestamp(fact["created_at"], zone).date().isoformat()
@@ -445,6 +503,8 @@ def report(
         rows.sort(key=lambda row: (-row["created_at"], row["id"]))
     elif sort == "name":
         rows.sort(key=lambda row: (row["label"].lower(), row["id"]))
+    elif sort == "cost":
+        rows.sort(key=lambda row: (-((row.get("cost") or {}).get("total", -1.0)), row["id"]))
     else:
         rows.sort(key=lambda row: (-((row["tokens"] or {}).get("total", -1)), row["id"]))
     return {
@@ -453,8 +513,13 @@ def report(
         "timezone": timezone,
         "admin": who.role == "admin",
         "summary": _metrics(selected),
+        "pricing": pricing,
         "daily": days,
-        **({"chart": _chart(chart_group, days, buckets, facets)} if chart_group is not None else {}),
+        **(
+            {"chart": _chart(chart_group, days, buckets, facets, metric=chart_metric)}
+            if chart_group is not None
+            else {}
+        ),
         "facets": facets,
         "group": group,
         "rows": rows[offset : offset + limit],
@@ -479,17 +544,37 @@ def export_csv(data: dict) -> str:
         "user_name",
         "state",
     ]
+    cost_columns = [
+        "cost_input_usd",
+        "cost_output_usd",
+        "cost_cache_read_usd",
+        "cost_cache_write_usd",
+        "cost_total_usd",
+    ]
     writer.writerow(
-        ["start", "end", "timezone", *fields, *TOKEN_FIELDS, "total", "executions", "responses", "reports"]
+        [
+            "start",
+            "end",
+            "timezone",
+            *fields,
+            *TOKEN_FIELDS,
+            "total",
+            *cost_columns,
+            "executions",
+            "responses",
+            "reports",
+        ]
     )
     for row in data["rows"]:
         tokens = row.get("tokens") or {}
+        cost = row.get("cost") or {}
         values = [
             data["start"],
             data["end"],
             data["timezone"],
             *[row.get(key, "") for key in fields],
             *[tokens.get(key, "") for key in (*TOKEN_FIELDS, "total")],
+            *[cost.get(key, "") for key in (*TOKEN_FIELDS, "total")],
             row["executions"],
             row["responses"],
             row["reports"],

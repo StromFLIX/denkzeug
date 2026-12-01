@@ -1,39 +1,43 @@
 <template>
   <div class="usage-visuals" :aria-busy="loading">
-    <section class="range" aria-label="Selected range token breakdown">
+    <section class="range" :aria-label="isCost ? 'Selected range cost breakdown' : 'Selected range token breakdown'">
       <header class="range__head">
-        <div><h3>Selected range</h3><span v-if="stale" class="range__status" role="status">{{ loading ? 'Updating grouping…' : 'Showing previous grouping' }}</span></div>
+        <div><h3>Selected range</h3><span v-if="stale" class="range__status" role="status">{{ loading ? 'Updating chart…' : 'Showing previous view' }}</span></div>
         <label class="range__group">Group by <select :value="grouping" class="field" @change="$emit('group', $event.target.value)"><option v-for="[key, label] in groups" :key="key" :value="key">{{ label }}</option></select></label>
       </header>
-      <template v-if="series.length">
-        <div class="range__stack" aria-hidden="true"><span v-for="(item, i) in series" :key="item.id" :style="{ width: `${item.total / total * 100}%`, '--series': colors[i] }" /></div>
+      <template v-if="series.length && (!isCost || hasCost)">
+        <div class="range__stack" aria-hidden="true"><span v-for="(item, i) in series" :key="item.id" :style="{ width: `${total > 0 ? item.total / total * 100 : 0}%`, '--series': colors[i] }" /></div>
         <dl class="range__legend" :style="{ '--columns': series.length }">
           <div v-for="(item, i) in series" :key="item.id">
             <dt :title="item.label"><i :style="{ '--series': colors[i] }" /> <span>{{ item.label }}<template v-if="item.count"> ({{ item.count }})</template></span></dt>
-            <dd><strong :title="exact(item.total)">{{ compactTokens(item.total) }}</strong><span>{{ share(item.total, total) }}</span></dd>
+            <dd><strong :title="formatExact(item.total)">{{ formatCompact(item.total) }}</strong><span>{{ share(item.total, total) }}</span></dd>
           </div>
         </dl>
       </template>
     </section>
-    <section class="chart" aria-label="Token consumption over time">
+    <section class="chart" :aria-label="isCost ? 'Estimated cost over time' : 'Token consumption over time'">
       <header class="chart__head">
-        <h3>Daily reported tokens</h3>
-        <span v-if="series.length && !longRange" class="chart__note">Same groups and colors as the selected range</span>
-        <select v-if="series.length" ref="picker" class="field chart__picker" :class="{ 'chart__picker--long': longRange }" :value="selectedDate" aria-label="Select a day to inspect" @change="selectDate($event.target.value, true)">
+        <h3>{{ isCost ? 'Daily estimated cost' : 'Daily reported tokens' }}</h3>
+        <span v-if="series.length && !longRange && (!isCost || hasCost)" class="chart__note">Same groups and colors as the selected range</span>
+        <select v-if="series.length && (!isCost || hasCost)" ref="picker" class="field chart__picker" :class="{ 'chart__picker--long': longRange }" :value="selectedDate" aria-label="Select a day to inspect" @change="selectDate($event.target.value, true)">
           <option value="">Select day</option><option v-for="day in days" :key="day.date" :value="day.date">{{ dateLabel(day.date, longRange) }}</option>
         </select>
       </header>
       <p v-if="!summary.executions" class="chart__empty">No agent executions in this period. Try a wider date range.</p>
       <p v-else-if="!summary.tokens" class="chart__empty">These executions did not report token counts.</p>
+      <p v-else-if="isCost && pricing && !pricing.available" class="chart__empty">
+        No OpenRouter reference pricing snapshot yet. Open <RouterLink to="/settings/model-tiers" class="chart__link">Model tiers</RouterLink> to fetch reference rates.
+      </p>
+      <p v-else-if="isCost && !hasCost" class="chart__empty">None of the models in this period matched OpenRouter reference pricing.</p>
       <template v-else-if="series.length">
-        <div class="chart__plot">
-          <div class="chart__axis" aria-hidden="true"><span v-for="(tick, i) in ticks" :key="i" :style="{ top: `${i * 25}%` }">{{ compactTokens(tick) }}</span></div>
+        <div class="chart__plot" :class="{ 'chart__plot--cost': isCost }">
+          <div class="chart__axis" aria-hidden="true"><span v-for="(tick, i) in ticks" :key="i" :style="{ top: `${i * 25}%` }">{{ formatAxis(tick) }}</span></div>
           <div ref="plot" class="chart__scroll">
             <div class="chart__track" :style="{ '--min-track': longRange ? `${8 * days.length}px` : '0px' }">
-              <div class="chart__bars" :class="{ 'chart__bars--dense': days.length > 45 }" role="list" aria-label="Tokens by date">
+              <div class="chart__bars" :class="{ 'chart__bars--dense': days.length > 45 }" role="list" :aria-label="isCost ? 'Estimated cost by date' : 'Tokens by date'">
                 <div v-for="(day, i) in days" :key="day.date" class="chart__column" role="listitem">
                   <button type="button" class="chart__bar" :data-date="day.date" :aria-label="bucketLabel(day)" :aria-pressed="selectedDate === day.date" :tabindex="(focusedDate || selectedDate || days[0]?.date) === day.date ? 0 : -1" @click="selectDate(selectedDate === day.date ? '' : day.date)" @focus="focusedDate = day.date" @keydown="barKeys($event, i)">
-                    <span v-for="item in daySeries(day)" :key="item.id" aria-hidden="true" :style="{ height: `${item.tokens / ceiling * 100}%`, '--series': item.color }" />
+                    <span v-for="item in daySeries(day)" :key="item.id" aria-hidden="true" :style="{ height: `${item.value / ceiling * 100}%`, '--series': item.color }" />
                   </button>
                 </div>
               </div>
@@ -46,15 +50,22 @@
         <div class="chart__detail">
           <div class="chart__detail-content" role="status">
             <template v-if="selected">
-              <div class="chart__detail-heading"><strong>{{ dateLabel(selected.date, longRange) }}</strong> · {{ selected.tokens ? `${compactTokens(selected.tokens.total)} tokens` : (selected.executions ? 'No token counts reported' : 'No agent executions') }}</div>
-              <ul v-if="selected.tokens" class="chart__detail-values">
-                <li v-for="item in daySeries(selected)" :key="item.id"><i :style="{ '--series': item.color }" />{{ item.label }} <strong :title="exact(item.tokens)">{{ compactTokens(item.tokens) }}</strong></li>
+              <div class="chart__detail-heading">
+                <strong>{{ dateLabel(selected.date, longRange) }}</strong> ·
+                <template v-if="isCost">{{ selected.cost ? compactUsd(selected.cost.total) : (selected.tokens ? 'No reference pricing for models used' : (selected.executions ? 'No token counts reported' : 'No agent executions')) }}</template>
+                <template v-else>{{ selected.tokens ? `${compactTokens(selected.tokens.total)} tokens` : (selected.executions ? 'No token counts reported' : 'No agent executions') }}</template>
+              </div>
+              <ul v-if="(isCost ? selected.cost : selected.tokens)" class="chart__detail-values">
+                <li v-for="item in daySeries(selected)" :key="item.id"><i :style="{ '--series': item.color }" />{{ item.label }} <strong :title="formatExact(item.value)">{{ formatCompact(item.value) }}</strong></li>
               </ul>
             </template>
             <span v-else>{{ longRange ? 'Scroll to explore, or choose a day to see its breakdown.' : 'Select a day to see its breakdown.' }}</span>
           </div>
           <button v-if="selected" type="button" class="chart__clear" @click="clearDay">Clear day</button>
         </div>
+        <p v-if="isCost" class="chart__pricing-note">
+          Estimated from OpenRouter reference rates (not provider bills)<template v-if="pricing?.unpriced_models?.length"> · <span :title="pricing.unpriced_models.join(', ')">{{ pricing.unpriced_models.length }} unpriced {{ pricing.unpriced_models.length === 1 ? 'model' : 'models' }} excluded</span></template>.
+        </p>
       </template>
       <p v-else class="chart__empty">Grouped chart data is unavailable.</p>
     </section>
@@ -63,7 +74,7 @@
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
-import { compactTokens, dateLabel, share } from '../../usage'
+import { axisUsd, compactTokens, compactUsd, costCeiling, dateLabel, exactUsd, share } from '../../usage'
 
 const props = defineProps({
   chart: Object,
@@ -71,22 +82,27 @@ const props = defineProps({
   summary: { type: Object, required: true },
   groups: { type: Array, required: true },
   grouping: { type: String, required: true },
+  metric: { type: String, default: 'tokens' },
+  pricing: Object,
   loading: Boolean
 })
 defineEmits(['group'])
 const colors = Array.from({ length: 5 }, (_, i) => `var(--series-${i + 1})`)
 const picker = ref(null), plot = ref(null), selectedDate = ref(''), focusedDate = ref('')
+const isCost = computed(() => props.metric === 'cost')
+const hasCost = computed(() => props.summary.cost != null)
 const longRange = computed(() => props.days.length > 90)
 const series = computed(() => props.chart?.series || [])
-const stale = computed(() => props.chart && props.chart.group !== props.grouping)
-const total = computed(() => props.summary.tokens?.total || 0)
+const stale = computed(() => props.chart && (props.chart.group !== props.grouping || (props.chart.metric || 'tokens') !== props.metric))
+const total = computed(() => isCost.value ? (props.summary.cost?.total ?? 0) : (props.summary.tokens?.total || 0))
 const selected = computed(() => props.days.find(day => day.date === selectedDate.value))
 const ceiling = computed(() => {
+  if (isCost.value) return costCeiling(props.days.map(day => day.cost?.total || 0))
   const max = Math.max(4, ...props.days.map(day => day.tokens?.total || 0))
   const unit = 10 ** Math.floor(Math.log10(max))
   return Math.ceil(max / unit) * unit
 })
-const ticks = computed(() => [1, .75, .5, .25, 0].map(ratio => Math.round(ceiling.value * ratio)))
+const ticks = computed(() => [1, .75, .5, .25, 0].map(ratio => isCost.value ? ceiling.value * ratio : Math.round(ceiling.value * ratio)))
 const dateTicks = computed(() => {
   const days = props.days
   if (!days.length) return []
@@ -100,12 +116,19 @@ const dateTicks = computed(() => {
   }
   return indexes.map(i => ({ date: days[i].date, i }))
 })
-const exact = n => n.toLocaleString()
-const daySeries = day => series.value.map((item, i) => ({ ...item, tokens: day.series?.[i] || 0, color: colors[i] })).filter(item => item.tokens > 0)
+const formatCompact = value => isCost.value ? compactUsd(value) : compactTokens(value)
+const formatExact = value => isCost.value ? exactUsd(value) : value.toLocaleString()
+const formatAxis = value => isCost.value ? axisUsd(value, ceiling.value) : compactTokens(value)
+const daySeries = day => series.value.map((item, i) => ({ ...item, value: day.series?.[i] || 0, color: colors[i] })).filter(item => item.value > 0)
 function bucketLabel (day) {
   const date = dateLabel(day.date, true)
+  if (isCost.value) {
+    if (!day.cost) return `${date}: ${day.tokens ? 'No reference pricing for models used' : (day.executions ? 'No token counts reported' : 'No agent executions')}`
+    const parts = daySeries(day).map(item => `${item.label} ${exactUsd(item.value)}`).join(', ')
+    return parts ? `${date}: ${exactUsd(day.cost.total)}; ${parts}` : `${date}: ${exactUsd(day.cost.total)}`
+  }
   if (!day.tokens) return `${date}: ${day.executions ? 'No token counts reported' : 'No agent executions'}`
-  return `${date}: ${exact(day.tokens.total)} tokens; ${daySeries(day).map(item => `${item.label} ${exact(item.tokens)}`).join(', ')}`
+  return `${date}: ${day.tokens.total.toLocaleString()} tokens; ${daySeries(day).map(item => `${item.label} ${item.value.toLocaleString()}`).join(', ')}`
 }
 function dayBar (date) { return plot.value?.querySelector(`[data-date="${date}"]`) }
 function selectDate (date, reveal = false) {
@@ -168,6 +191,7 @@ watch(() => props.days, days => {
 .chart__picker { display: none; max-width: 48%; }
 .chart__picker--long { display: block; }
 .chart__plot { display: grid; grid-template-columns: 2.45rem minmax(0, 1fr); gap: .45rem; margin: .85rem 0 .45rem; }
+.chart__plot--cost { grid-template-columns: 2.95rem minmax(0, 1fr); }
 .chart__axis { position: relative; height: var(--plot-height); color: var(--text-muted); font-size: .55rem; text-align: end; }
 .chart__axis span { position: absolute; inset-inline-end: 0; transform: translateY(-50%); }
 .chart__scroll { overflow-x: auto; padding-top: 2px; margin-top: -2px; }
@@ -193,6 +217,9 @@ watch(() => props.days, days => {
 .chart__clear { border: 0; background: transparent; color: var(--text-muted); font: inherit; white-space: nowrap; padding: .3rem 0 .3rem .2rem; cursor: pointer; }
 .chart__clear:hover { color: var(--text); text-decoration: underline; }
 .chart__empty { padding: .7rem 0 1rem; font-size: .75rem; color: var(--text-muted); }
+.chart__link { color: var(--accent); text-decoration: none; }
+.chart__link:hover { text-decoration: underline; }
+.chart__pricing-note { margin: 0; padding: 0 0 .55rem; font-size: .57rem; color: var(--text-muted); }
 @media (max-width: 700px) {
   .range__legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .range__legend > div + div { border: 0; padding: 0; }
@@ -201,6 +228,7 @@ watch(() => props.days, days => {
   .range__group .field, .chart__picker.field, .chart__clear { min-height: 44px; }
   .chart__note { display: none; }
   .chart__plot { grid-template-columns: 1.85rem minmax(0, 1fr); gap: .3rem; }
+  .chart__plot--cost { grid-template-columns: 2.35rem minmax(0, 1fr); }
   .chart__bars:not(.chart__bars--dense) { gap: 2px; }
   .chart__detail { align-items: start; }
   .chart__detail-heading { flex-basis: 100%; }

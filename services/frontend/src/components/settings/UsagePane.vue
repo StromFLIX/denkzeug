@@ -3,6 +3,9 @@
     <header class="usage__head">
       <div><h2 class="settings__title">Usage</h2><p class="usage__intro">Understand token consumption across chats, agents, workflows and models.</p></div>
       <div class="usage__actions">
+        <div class="usage__unit" role="group" aria-label="Usage unit">
+          <button v-for="[key, label] in metrics" :key="key" type="button" :aria-pressed="metric === key" @click="chooseMetric(key)">{{ label }}</button>
+        </div>
         <select v-model="period" class="field" aria-label="Usage period" @change="navigate()"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="custom">Custom range</option></select>
         <button class="btn btn--outline btn--sm" :disabled="loading || exporting || !data" @click="exportRows">{{ exporting ? 'Exporting…' : 'Export CSV' }}</button>
         <button class="btn btn--icon" :disabled="loading" aria-label="Refresh usage" @click="load"><span class="material-icons" aria-hidden="true">refresh</span></button>
@@ -27,28 +30,31 @@
     <div v-if="data" :aria-busy="loading">
       <div class="usage__metrics">
         <div class="usage__hero">
-          <div class="usage__metric"><span>Reported tokens</span><strong class="usage__total" :title="exact(data.summary.tokens?.total)">{{ compactTokens(data.summary.tokens?.total) }}</strong></div>
-          <dl class="usage__tokens" aria-label="Reported tokens by type"><div v-for="item in categories" :key="item.key"><dt><i :style="{ background: item.color }" />{{ item.label }}</dt><dd :title="exact(data.summary.tokens?.[item.key])">{{ compactTokens(data.summary.tokens?.[item.key]) }}</dd></div></dl>
+          <div class="usage__metric">
+            <span>{{ isCost ? 'Estimated cost' : 'Reported tokens' }}</span>
+            <strong class="usage__total" :title="isCost ? exactUsd(data.summary.cost?.total) : exact(data.summary.tokens?.total)">{{ isCost ? compactUsd(data.summary.cost?.total) : compactTokens(data.summary.tokens?.total) }}</strong>
+          </div>
+          <dl class="usage__tokens" :aria-label="isCost ? 'Estimated cost by type' : 'Reported tokens by type'"><div v-for="item in categories" :key="item.key"><dt><i :style="{ background: item.color }" />{{ item.label }}</dt><dd :title="isCost ? exactUsd(data.summary.cost?.[item.key]) : exact(data.summary.tokens?.[item.key])">{{ isCost ? compactUsd(data.summary.cost?.[item.key]) : compactTokens(data.summary.tokens?.[item.key]) }}</dd></div></dl>
         </div>
         <div class="usage__metric"><span>Model responses</span><strong>{{ exact(data.summary.responses) }}</strong></div>
         <div class="usage__metric"><span>Agent executions</span><strong>{{ exact(data.summary.executions) }}</strong></div>
       </div>
-      <UsageTokenChart :chart="data.chart" :days="data.daily" :summary="data.summary" :groups="chartGroups" :grouping="chartGroup" :loading="loading" @group="chooseChartGroup" />
+      <UsageTokenChart :chart="data.chart" :days="data.daily" :summary="data.summary" :groups="chartGroups" :grouping="chartGroup" :metric="metric" :pricing="data.pricing" :loading="loading" @group="chooseChartGroup" />
       <section id="usage-breakdown" class="usage__breakdown" aria-label="Usage breakdown">
         <div class="usage__table-toolbar">
           <div class="usage__tabs" role="tablist" aria-label="Break down usage by"><button v-for="[key, label] in tabs" :id="`usage-tab-${key}`" :key="key" role="tab" :aria-selected="activeTab === key" aria-controls="usage-table" :tabindex="activeTab === key ? 0 : -1" @click="chooseGroup(key)" @keydown="tabKeys($event, key)">{{ label }}</button></div>
           <label class="usage__mobile-breakdown">Break down by<select v-model="group" class="field" aria-label="Usage breakdown" @change="navigate()"><option v-for="[key, label] in tabs" :key="key" :value="key">{{ label }}</option><option v-if="filters.workflow" value="runs">Workflow runs</option></select></label>
-          <select v-model="sort" class="field usage__sort" aria-label="Sort usage" @change="navigate()"><option value="tokens">Most tokens</option><option value="newest">Newest first</option><option value="name">Name</option></select>
+          <select v-model="sort" class="field usage__sort" aria-label="Sort usage" @change="navigate()"><option value="tokens">Most tokens</option><option value="cost">Highest cost</option><option value="newest">Newest first</option><option value="name">Name</option></select>
         </div>
         <p v-if="filters.workflow && executionView" class="usage__detail-title">{{ group === 'runs' ? 'Runs' : 'Executions' }} in {{ filters.workflow }}</p>
         <div id="usage-table" class="usage__table-scroll" role="tabpanel" :aria-labelledby="`usage-tab-${activeTab}`" tabindex="0">
           <table class="usage__table">
-            <thead><tr><th>{{ executionView ? 'Started' : tabs.find(([key]) => key === group)?.[1] }}</th><th v-if="executionView">Agent / model</th><th>Reported tokens</th><th v-if="!executionView">Executions</th><th>Responses</th><th v-if="!executionView">Share</th><th><span class="sr-only">Open breakdown</span></th></tr></thead>
+            <thead><tr><th>{{ executionView ? 'Started' : tabs.find(([key]) => key === group)?.[1] }}</th><th v-if="executionView">Agent / model</th><th>{{ isCost ? 'Estimated cost' : 'Reported tokens' }}</th><th v-if="!executionView">Executions</th><th>Responses</th><th v-if="!executionView">Share</th><th><span class="sr-only">Open breakdown</span></th></tr></thead>
             <tbody><tr v-for="row in data.rows" :key="row.id">
               <td><template v-if="executionView"><span>{{ started(row.created_at) }}</span><small>{{ row.trigger || row.workload }}<template v-if="row.state === 'running'"> · In progress</template></small></template><template v-else><button class="usage__row-link" @click="drill(row)">{{ row.label }}</button><small v-if="group === 'models' && row.label.includes('/')">{{ row.label.split('/')[0] }}</small></template></td>
               <td v-if="executionView"><span>{{ row.agent_name }}</span><small>{{ row.model }}</small></td>
-              <td class="usage__number" :title="exact(row.tokens?.total)">{{ compactTokens(row.tokens?.total) }}<div v-if="!executionView && row.tokens" class="usage__row-volume" aria-hidden="true"><span :style="{ width: `${row.tokens.total / (data.summary.tokens?.total || 1) * 100}%` }" /></div></td>
-              <td v-if="!executionView" class="usage__number">{{ exact(row.executions) }}</td><td class="usage__number">{{ exact(row.responses) }}</td><td v-if="!executionView" class="usage__number usage__muted">{{ share(row.tokens?.total, data.summary.tokens?.total) }}</td>
+              <td class="usage__number" :title="isCost ? exactUsd(row.cost?.total) : exact(row.tokens?.total)">{{ isCost ? compactUsd(row.cost?.total) : compactTokens(row.tokens?.total) }}<div v-if="!executionView && (isCost ? row.cost : row.tokens)" class="usage__row-volume" aria-hidden="true"><span :style="{ width: `${rowShare(row)}%` }" /></div></td>
+              <td v-if="!executionView" class="usage__number">{{ exact(row.executions) }}</td><td class="usage__number">{{ exact(row.responses) }}</td><td v-if="!executionView" class="usage__number usage__muted">{{ isCost ? share(row.cost?.total, data.summary.cost?.total) : share(row.tokens?.total, data.summary.tokens?.total) }}</td>
               <td class="usage__open"><RouterLink v-if="executionView && row.href" :to="row.href" :aria-label="`Open execution ${row.id}`"><span class="material-icons" aria-hidden="true">chevron_right</span></RouterLink><button v-else-if="!executionView" class="btn btn--icon" :aria-label="`Explore ${row.label}`" @click="drill(row)"><span class="material-icons" aria-hidden="true">chevron_right</span></button></td>
             </tr><tr v-if="!data.rows.length"><td :colspan="6" class="usage__empty">No {{ group }} match this selection.</td></tr></tbody>
           </table>
@@ -65,7 +71,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api'
 import { account } from '../../auth-session'
 import { saveDownload } from '../../file-download'
-import { BREAKDOWNS, CHART_GROUPS, TOKEN_CATEGORIES, compactTokens, dateLabel, dateRange, share } from '../../usage'
+import { BREAKDOWNS, CHART_GROUPS, CHART_METRICS, TOKEN_CATEGORIES, compactTokens, compactUsd, dateLabel, dateRange, exactUsd, share } from '../../usage'
 import UsageTokenChart from './UsageTokenChart.vue'
 
 const route = useRoute(), router = useRouter()
@@ -73,15 +79,23 @@ const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const admin = computed(() => account.user?.role === 'admin')
 const tabs = computed(() => BREAKDOWNS.filter(([key]) => admin.value || key !== 'users'))
 const chartGroups = computed(() => CHART_GROUPS.filter(([key]) => admin.value || key !== 'users'))
+const metrics = CHART_METRICS
 const categories = TOKEN_CATEGORIES
 const executionView = computed(() => ['executions', 'runs'].includes(group.value))
 const activeTab = computed(() => group.value === 'runs' ? 'workflows' : group.value)
 const filters = reactive({ user: '', model: '', agent: '', workload: '', workflow: '' })
 const period = ref('30'), start = ref(''), end = ref(''), group = ref('models'), sort = ref('tokens'), offset = ref(0)
 const chartGroup = computed(() => chartGroups.value.some(([key]) => key === route.query.chart_group) ? route.query.chart_group : 'models')
+const metric = computed(() => route.query.metric === 'cost' ? 'cost' : 'tokens')
+const isCost = computed(() => metric.value === 'cost')
 const data = ref(null), facets = ref({ models: [], agents: [], workflows: [], users: [] }), loading = ref(false), error = ref(''), exporting = ref(false), filtersOpen = ref(false)
 const filterCount = computed(() => Object.values(filters).filter(Boolean).length)
 const exact = value => value == null ? '—' : value.toLocaleString()
+const rowShare = row => {
+  const num = isCost.value ? row.cost?.total : row.tokens?.total
+  const den = isCost.value ? data.value?.summary.cost?.total : data.value?.summary.tokens?.total
+  return num && den ? Math.min(100, num / den * 100) : 0
+}
 const started = value => Number.isFinite(value) ? new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: timezone }).format(new Date(value * 1000)) : '—'
 function params () { return { start: start.value, end: end.value, timezone, group: group.value, sort: sort.value, ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)) } }
 let controller, exportController, generation = 0
@@ -90,7 +104,7 @@ async function load () {
   controller?.abort(); controller = new AbortController()
   loading.value = true; error.value = ''
   try {
-    const response = await api.usage({ ...params(), chart_group: chartGroup.value, offset: offset.value }, controller.signal)
+    const response = await api.usage({ ...params(), chart_group: chartGroup.value, chart_metric: metric.value, offset: offset.value }, controller.signal)
     if (current !== generation) return
     data.value = response; facets.value = response.facets
   } catch (failure) { if (current === generation && failure.name !== 'AbortError') error.value = failure.message || 'Could not load usage.' }
@@ -101,7 +115,7 @@ function navigate (resetPage = true) {
   data.value = null
   if (resetPage) offset.value = 0
   if (period.value !== 'custom') { const range = dateRange(Number(period.value), timezone); start.value = range.start; end.value = range.end }
-  const query = { ...params(), period: period.value, ...(chartGroup.value !== 'models' ? { chart_group: chartGroup.value } : {}), ...(offset.value ? { offset: String(offset.value) } : {}) }
+  const query = { ...params(), period: period.value, ...(chartGroup.value !== 'models' ? { chart_group: chartGroup.value } : {}), ...(metric.value !== 'tokens' ? { metric: metric.value } : {}), ...(offset.value ? { offset: String(offset.value) } : {}) }
   const same = Object.keys(query).length === Object.keys(route.query).length && Object.entries(query).every(([key, value]) => String(route.query[key]) === String(value))
   if (same) { data.value = null; load() } else router.replace({ path: route.path, query, hash: route.hash })
 }
@@ -109,7 +123,13 @@ function chooseChartGroup (key) {
   const query = { ...route.query, chart_group: key === 'models' ? undefined : key }
   router.replace({ path: route.path, query, hash: route.hash })
 }
-function chooseGroup (key) { group.value = key; sort.value = key === 'executions' ? 'newest' : 'tokens'; navigate() }
+function chooseMetric (key) {
+  if (key === metric.value) return
+  const nextSort = key === 'cost' && sort.value === 'tokens' ? 'cost' : key === 'tokens' && sort.value === 'cost' ? 'tokens' : sort.value
+  const query = { ...route.query, metric: key === 'tokens' ? undefined : key, sort: nextSort }
+  router.replace({ path: route.path, query, hash: route.hash })
+}
+function chooseGroup (key) { group.value = key; sort.value = key === 'executions' ? 'newest' : (isCost.value ? 'cost' : 'tokens'); navigate() }
 function resetFilters () { for (const key of Object.keys(filters)) filters[key] = ''; navigate() }
 function drill (row) {
   const key = { models: 'model', agents: 'agent', workflows: 'workflow', users: 'user' }[group.value]
@@ -133,8 +153,9 @@ async function exportRows () {
   finally { exporting.value = false }
 }
 watch(() => route.query, (query, previous) => {
-  if (previous && [...new Set([...Object.keys(query), ...Object.keys(previous)])].every(key => key === 'chart_group' || String(query[key]) === String(previous[key]))) {
-    // Keep the selected day, focus and table page when only the chart grouping changes.
+  if (previous && [...new Set([...Object.keys(query), ...Object.keys(previous)])].every(key => ['chart_group', 'metric', 'sort'].includes(key) || String(query[key]) === String(previous[key]))) {
+    // Keep the selected day, focus and table page when only chart grouping, unit or sort changes.
+    sort.value = ['tokens', 'cost', 'newest', 'name'].includes(query.sort) ? query.sort : (query.metric === 'cost' ? 'cost' : 'tokens')
     load()
     return
   }
@@ -142,7 +163,7 @@ watch(() => route.query, (query, previous) => {
   const range = dateRange(period.value === 'custom' ? 30 : Number(period.value), timezone)
   start.value = typeof query.start === 'string' ? query.start : range.start; end.value = typeof query.end === 'string' ? query.end : range.end
   group.value = query.group === 'runs' ? (query.workflow ? 'runs' : 'workflows') : tabs.value.some(([key]) => key === query.group) ? query.group : 'models'
-  sort.value = ['tokens', 'newest', 'name'].includes(query.sort) ? query.sort : 'tokens'
+  sort.value = ['tokens', 'cost', 'newest', 'name'].includes(query.sort) ? query.sort : (query.metric === 'cost' ? 'cost' : 'tokens')
   offset.value = /^\d+$/.test(query.offset || '') ? Number(query.offset) : 0
   for (const key of Object.keys(filters)) filters[key] = typeof query[key] === 'string' && (key !== 'user' || admin.value) ? query[key] : ''
   exportController?.abort(); data.value = null; load()
@@ -158,6 +179,11 @@ onUnmounted(() => { generation++; controller?.abort(); exportController?.abort()
 .usage__intro { color: var(--text-muted); font-size: .75rem; line-height: 1.6; margin: .4rem 0 0; max-width: 65ch; }
 .usage__actions .field { width: auto; font-size: .6875rem; min-height: 2rem; padding: .4rem .6rem; }
 .usage__actions .btn { white-space: nowrap; }
+.usage__unit { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-xs); background: var(--surface-panel); }
+.usage__unit button { border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: .6875rem; font-weight: 500; padding: .28rem .6rem; min-height: calc(2rem - 6px); border-radius: calc(var(--radius-xs) - 2px); cursor: pointer; white-space: nowrap; transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1), color 140ms cubic-bezier(0.23, 1, 0.32, 1), transform 100ms cubic-bezier(0.23, 1, 0.32, 1); }
+.usage__unit button:hover { color: var(--text); }
+.usage__unit button:active { transform: scale(0.97); }
+.usage__unit button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .usage__filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .5rem; margin-top: 1.25rem; }
 .usage__filters .field { width: 100%; min-width: 0; font-size: .6875rem; }
 .usage__actions .usage__filter-toggle, .usage__mobile-breakdown { display: none; }
@@ -189,6 +215,7 @@ onUnmounted(() => { generation++; controller?.abort(); exportController?.abort()
   .usage__head > div:first-child { min-width: 0; }
   .usage__actions { width: 100%; flex-wrap: wrap; gap: .3rem; }
   .usage__actions .field, .usage__actions .btn, .usage__filters .field { min-height: 44px; }
+  .usage__unit button { min-height: 38px; padding: .35rem .65rem; }
   .usage__actions .usage__filter-toggle { display: flex; margin-inline-start: auto; }
   .usage__filters { display: none; margin-top: .55rem; }
   .usage__filters--open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

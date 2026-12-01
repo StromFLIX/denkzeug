@@ -11,12 +11,50 @@ export const BREAKDOWNS = [
 export const CHART_GROUPS = [
   ['models', 'Model'], ['users', 'Owner'], ['workload', 'Workload'], ['agents', 'Agent'], ['workflows', 'Workflow']
 ]
+export const CHART_METRICS = [
+  ['tokens', 'Tokens'], ['cost', 'Dollars']
+]
 export function compactTokens (value) {
   if (value == null) return '—'
   if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`
   if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`
   if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`
   return value.toLocaleString()
+}
+export function compactUsd (value) {
+  if (value == null || !Number.isFinite(value)) return '—'
+  if (value === 0) return '$0.00'
+  if (value >= 1e6) return `$${(value / 1e6).toFixed(2)}M`
+  if (value >= 1e3) return `$${(value / 1e3).toFixed(2)}K`
+  if (value >= 1) return `$${value.toFixed(2)}`
+  if (value >= 0.01) return `$${value.toFixed(3)}`
+  return `$${value.toFixed(4)}`
+}
+export function exactUsd (value) {
+  if (value == null || !Number.isFinite(value)) return '—'
+  if (value === 0) return '$0.00'
+  if (value >= 1) return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  if (value >= 0.01) return `$${value.toFixed(4)}`
+  return `$${value.toFixed(6)}`
+}
+export function axisUsd (value, ceiling = value) {
+  if (value == null || !Number.isFinite(value)) return '—'
+  if (value === 0) return '$0'
+  if (value >= 1e6) return `$${(value / 1e6).toFixed(1)}M`
+  if (value >= 1e3) return `$${(value / 1e3).toFixed(1)}K`
+  if (ceiling >= 100) return `$${Math.round(value)}`
+  if (ceiling >= 10) return `$${Number(value.toFixed(1))}`
+  if (ceiling >= 0.1) return `$${value.toFixed(2)}`
+  if (ceiling >= 0.01) return `$${value.toFixed(3)}`
+  return `$${value.toFixed(4)}`
+}
+export function costCeiling (values = []) {
+  const rawMax = Math.max(0, ...values.filter(v => Number.isFinite(v) && v > 0))
+  if (rawMax <= 0) return 1
+  const mag = 10 ** Math.floor(Math.log10(rawMax))
+  const norm = rawMax / mag
+  const step = [1, 2, 4, 5, 8, 10].find(candidate => candidate >= norm) || 10
+  return step * mag
 }
 export function addDays (day, count) {
   const date = new Date(`${day}T12:00:00Z`)

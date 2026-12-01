@@ -78,6 +78,7 @@ def test_sums_response_loops_not_final_result_and_cache_is_disjoint(db):
     data = report()
     assert data["summary"] == {
         "tokens": {"input": 30, "output": 9, "cacheRead": 6, "cacheWrite": 3, "total": 48},
+        "cost": None,
         "executions": 1,
         "responses": 3,
         "reports": 3,
@@ -407,3 +408,142 @@ def test_export_is_not_paginated_and_cap_does_not_silently_truncate(client, monk
     response = client.get("/api/settings/usage/export", params=PARAMS)
     assert response.status_code == 422
     assert calls[0]["limit"] == 10001
+
+
+def test_dollar_cost_estimation_uses_model_tiers_snapshot_and_ranks_cost_chart(client, db):
+    from nautionette_backend import model_tiers
+
+    snapshot = {
+        "version": model_tiers.SNAPSHOT_VERSION,
+        "fetched_at": NOW,
+        "models": [
+            {
+                "id": "anthropic/claude-opus-4.6",
+                "canonical_slug": "anthropic/claude-opus-4.6",
+                "input_usd_per_million": 15.0,
+                "output_usd_per_million": 75.0,
+                "cache_read_usd_per_million": 1.5,
+                "cache_write_usd_per_million": 18.75,
+                "is_free": False,
+            },
+            {
+                "id": "openai/gpt-4.1-mini",
+                "canonical_slug": "openai/gpt-4.1-mini",
+                "input_usd_per_million": 0.4,
+                "output_usd_per_million": 1.6,
+                "cache_read_usd_per_million": None,  # falls back to input rate (0.4)
+                "cache_write_usd_per_million": None,  # falls back to input rate (0.4)
+                "is_free": False,
+            },
+            {
+                "id": "google/gemini-free",
+                "canonical_slug": "google/gemini-free",
+                "input_usd_per_million": 0.0,
+                "output_usd_per_million": 0.0,
+                "cache_read_usd_per_million": 0.0,
+                "cache_write_usd_per_million": 0.0,
+                "is_free": True,
+            },
+        ],
+    }
+    db.set_setting(model_tiers.SNAPSHOT_KEY, snapshot)
+
+    # High-token cheap model (10M input = $4.00, 1M cacheRead = $0.40 -> $4.40)
+    turn(
+        db,
+        id="cheap",
+        model="copilot/gpt-4.1-mini",
+        events=[
+            {
+                "type": "usage",
+                "usage": {"input": 10_000_000, "output": 0, "cacheRead": 1_000_000, "cacheWrite": 0},
+            }
+        ],
+    )
+    # Lower-token expensive model:
+    # 1M input ($15) + 1M output ($75) + 1M cacheRead ($1.50) + 1M cacheWrite ($18.75) = $110.25
+    turn(
+        db,
+        id="expensive",
+        model="openrouter/anthropic/claude-opus-4.6",
+        events=[
+            {
+                "type": "usage",
+                "usage": {
+                    "input": 1_000_000,
+                    "output": 1_000_000,
+                    "cacheRead": 1_000_000,
+                    "cacheWrite": 1_000_000,
+                },
+            }
+        ],
+    )
+    # Free matched model ($0.00, distinct from None)
+    turn(
+        db,
+        id="free",
+        model="google/gemini-free",
+        events=[
+            {"type": "usage", "usage": {"input": 500_000, "output": 500_000, "cacheRead": 0, "cacheWrite": 0}}
+        ],
+    )
+    # Unmatched local model (cost None, reported as unpriced)
+    turn(
+        db,
+        id="local",
+        model="ollama/local-llama",
+        events=[
+            {"type": "usage", "usage": {"input": 200_000, "output": 100_000, "cacheRead": 0, "cacheWrite": 0}}
+        ],
+    )
+
+    token_view = report(chart_group="models", chart_metric="tokens")
+    assert token_view["chart"]["metric"] == "tokens"
+    assert token_view["chart"]["series"][0]["id"] == "copilot/gpt-4.1-mini"
+
+    cost_view = report(chart_group="models", chart_metric="cost", sort="cost")
+    assert cost_view["chart"]["metric"] == "cost"
+    assert cost_view["pricing"]["available"] is True
+    assert cost_view["pricing"]["unpriced_models"] == ["ollama/local-llama"]
+    assert cost_view["pricing"]["unpriced_tokens"] == 300_000
+    assert cost_view["pricing"]["priced_tokens"] == 16_000_000
+
+    # Summary cost totals: $110.25 + $4.40 + $0.00 = $114.65
+    assert cost_view["summary"]["cost"] == {
+        "input": 19.0,
+        "output": 75.0,
+        "cacheRead": 1.9,
+        "cacheWrite": 18.75,
+        "total": 114.65,
+    }
+    # Cost chart puts expensive model first, unlike token chart
+    assert [s["id"] for s in cost_view["chart"]["series"]] == [
+        "openrouter/anthropic/claude-opus-4.6",
+        "copilot/gpt-4.1-mini",
+        "google/gemini-free",
+    ]
+    assert [s["total"] for s in cost_view["chart"]["series"]] == [110.25, 4.4, 0.0]
+    assert cost_view["daily"][14]["series"] == [110.25, 4.4, 0.0]
+
+    # Sort by cost places free ($0.00) ahead of unpriced (None)
+    assert [r["id"] for r in cost_view["rows"]] == [
+        "openrouter/anthropic/claude-opus-4.6",
+        "copilot/gpt-4.1-mini",
+        "google/gemini-free",
+        "ollama/local-llama",
+    ]
+    assert cost_view["rows"][2]["cost"]["total"] == 0.0
+    assert cost_view["rows"][3]["cost"] is None
+
+    # CSV export includes cost columns
+    csv_rows = list(csv.DictReader(io.StringIO(usage.export_csv(cost_view))))
+    opus_row = next(r for r in csv_rows if r["id"] == "openrouter/anthropic/claude-opus-4.6")
+    assert float(opus_row["cost_total_usd"]) == 110.25
+    local_row = next(r for r in csv_rows if r["id"] == "ollama/local-llama")
+    assert local_row["cost_total_usd"] == ""
+
+    # HTTP validation rejects invalid chart_metric
+    assert client.get("/api/settings/usage", params={**PARAMS, "chart_metric": "bad"}).status_code == 422
+    ok = client.get("/api/settings/usage", params={**PARAMS, "chart_group": "models", "chart_metric": "cost"})
+    assert ok.status_code == 200
+    assert ok.json()["chart"]["metric"] == "cost"
