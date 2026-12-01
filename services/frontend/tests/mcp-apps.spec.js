@@ -11,7 +11,7 @@ test.beforeAll(async () => {
   const build = await rolldown({ input: new URL('./fixtures/mcp-app-client.js', import.meta.url).pathname })
   const { output } = await build.generate({ format: 'iife', minify: true })
   await build.close()
-  appHtml = `<html><body><h2 id="result">Waiting</h2><input aria-label="Local filter"><button id="copy">Copy Markdown</button><button id="link">Open release page</button><p id="status"></p><script>${output[0].code.replace(/<\/script/gi, '<\\/script')}</script></body></html>`
+  appHtml = `<html><body><h2 id="result">Waiting</h2><input aria-label="Local filter"><button id="copy">Copy Markdown</button><button id="link">Open release page</button><button id="send-fix" data-agent-id="agent-1">Fix with Marvin</button><p id="status"></p><script>${output[0].code.replace(/<\/script/gi, '<\\/script')}</script></body></html>`
 })
 
 test.afterEach(async ({ page }) => {
@@ -386,6 +386,68 @@ for (const width of [1440, 390]) {
   await page.screenshot({ path: `/workspace/mcp-app-stable-chat-${width}.png` })
  })
 }
+
+test('owner workflow apps can start a new agent chat via ui/message while remote MCP apps cannot', async ({ page, context }) => {
+  const state = await mockAgents(context)
+  const marvin = state.addAgent('Marvin - Denkzeug', { model: 'test/plain', project_ids: ['a'.repeat(32)] })
+  expect(marvin.id).toBe('agent-1')
+  const workflowDescriptor = { id: 'audit-card', title: 'Issue audit', app_id: 'issue-audit', revision: 1 }
+  const remoteDescriptor = { id: 'remote-card', title: 'Remote tool card' }
+  state.data.messages = [
+    {
+      id: 'remote-msg', role: 'assistant', content: 'Tool done.', created_at: Date.now() / 1000,
+      meta: { steps: [{ kind: 'tool', id: 'call-1', name: 'third_party_tool', ok: true, result: 'ok', app: remoteDescriptor }] }
+    },
+    {
+      id: 'audit-msg', role: 'assistant', content: 'Audit complete.', created_at: Date.now() / 1000,
+      meta: { apps: [workflowDescriptor], origin: { kind: 'workflow', workflow: 'weekly_nautionette_issue_audit', relation: 'result' } }
+    }
+  ]
+  await context.route('**/api/mcp-apps/runtime', route => route.fulfill({ json: { sandbox_url: 'http://127.0.0.1:8092' } }))
+  await context.route('**/api/chats/alpha/apps/remote-card', route => route.fulfill({
+    json: {
+      html: appHtml, input: {}, title: 'Remote tool card',
+      source: { kind: 'mcp', tool: 'third_party_tool', resource_uri: 'ui://third-party/card' },
+      result: { content: [], structuredContent: { notes: 'Attempted remote injection' } }
+    }
+  }))
+  await context.route('**/api/chats/alpha/apps/audit-card', route => route.fulfill({
+    json: {
+      html: appHtml, input: {}, title: 'Issue audit', app_id: 'issue-audit', revision: 1,
+      source: 'workflow',
+      result: { content: [], structuredContent: { notes: 'Investigate and fix subagent width accounting in subagents.py' } }
+    }
+  }))
+
+  await page.goto('/chats/alpha')
+  // Remote third-party MCP app must NOT be able to start a chat.
+  await page.getByRole('region', { name: 'Remote tool card', exact: true }).scrollIntoViewIfNeeded()
+  const remoteView = page.frameLocator('iframe[title="Remote tool card"]').frameLocator('iframe')
+  await expect(remoteView.locator('#result')).toHaveText('Attempted remote injection')
+  await remoteView.locator('#send-fix').click()
+  await expect(remoteView.locator('#status')).toHaveText('message blocked')
+  expect(state.created).toEqual([])
+  expect(state.sent).toEqual([])
+
+  // Owner-published workflow app starts a new chat with Marvin and sends the prompt.
+  await page.getByRole('region', { name: 'Issue audit', exact: true }).scrollIntoViewIfNeeded()
+  const auditView = page.frameLocator('iframe[title="Issue audit"]').frameLocator('iframe')
+  await expect(auditView.locator('#result')).toHaveText('Investigate and fix subagent width accounting in subagents.py')
+  await auditView.locator('#send-fix').click()
+  const handoff = page.getByRole('region', { name: 'Start an agent chat' })
+  await expect(handoff.getByRole('heading')).toHaveText('New chat with Marvin - Denkzeug')
+  expect(state.created).toEqual([])
+  expect(state.sent).toEqual([])
+  await handoff.getByRole('button', { name: 'Start chat', exact: true }).click()
+  await expect(page).toHaveURL(/\/chats\/created-1$/)
+  expect(state.created).toEqual([{ agent_id: 'agent-1', title: 'Fix from audit' }])
+  await expect.poll(() => state.sent.length).toBe(1)
+  expect(state.sent[0]).toMatchObject({
+    text: 'Investigate and fix subagent width accounting in subagents.py',
+    project_ids: ['a'.repeat(32)]
+  })
+  await expect(page.getByText('Investigate and fix subagent width accounting in subagents.py')).toBeVisible()
+})
 
 test('same-origin and malformed sandbox requests fail closed', async ({ request }) => {
   const denied = await request.get('http://127.0.0.1:8092/sandbox.html?parent=https%3A%2F%2Fevil.example')
