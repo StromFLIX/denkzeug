@@ -138,6 +138,22 @@ message instead of waiting forever. Pi retries are allowed to settle before the
 wrapper exits. Model-free extension commands can complete without an agent run.
 Declarative Settings schemas/adapters and workflow profile integration are deferred.
 
+## Reasoning defaults and native summaries
+
+Gateway model registrations must encode provider-default reasoning as
+`thinkingLevelMap.off: null`, not `"none"`. Pi's native compaction and branch
+summarization bypass the agent's `before_provider_request` hook, so stripping
+invalid overrides only in that hook leaves long chats broken. Emit `"none"` only
+when the user explicitly selected it and the pinned model capabilities allow it.
+The same registration policy applies to tier fallback models. Keep Pi's native
+compaction, advertised token budgets, original history and incomplete-summary
+checks intact; this failure is not evidence that the context window is too small.
+
+`tests/agent/test_reasoning_rpc.mjs` exercises the production extension with real
+Pi against a loopback provider that rejects unsupported efforts. It covers manual,
+threshold and overflow compaction, provider-default and explicit-high reasoning,
+summary output budgets, checkpoint persistence and non-replay of completed tools.
+
 ## Deployment and tests
 
 Rebuild/recreate backend, frontend-web and docker-broker together, allowing the
