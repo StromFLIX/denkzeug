@@ -249,9 +249,48 @@ async def test_refresh_and_resolve_same_provider_fallback_chain(client):
 
 
 def test_model_tiers_api_endpoints(client, monkeypatch):
+    seen_urls: list[str] = []
+
     async def fake_payload(url: str) -> dict[str, Any]:
-        assert url == model_tiers.OPENROUTER_MODELS_URL
-        return _sample_openrouter_payload()
+        seen_urls.append(url)
+        if url == model_tiers.OPENROUTER_MODELS_URL:
+            return _sample_openrouter_payload()
+        if url == model_tiers.OPENROUTER_FIND_URL:
+            return {
+                "data": {
+                    "models": [
+                        {"slug": "openai/gpt-6.2-sol", "permaslug": "openai/gpt-6.2-sol-20261101"},
+                        {"slug": "google/gemini-4-carbon", "permaslug": "google/gemini-4-carbon-20261101"},
+                    ],
+                    "analytics": {
+                        "openai/gpt-6.2-sol-20261101": {
+                            "count": 1000,
+                            "total_prompt_tokens": 40_000_000,
+                            "total_native_tokens_cached": 35_000_000,
+                            "total_completion_tokens": 440_000,
+                            "total_native_tokens_reasoning": 170_000,
+                        },
+                        "google/gemini-4-carbon-20261101": {
+                            "count": 1000,
+                            "total_prompt_tokens": 40_000_000,
+                            "total_native_tokens_cached": 35_000_000,
+                            "total_completion_tokens": 2_000_000,
+                            "total_native_tokens_reasoning": 1_200_000,
+                        },
+                    },
+                }
+            }
+        if url == model_tiers.OPENROUTER_BENCHMARKS_URL:
+            return {
+                "data": {
+                    "aaData": {"indexes": {"intelligence_index": []}},
+                    "costPerRequest": {
+                        "openai/gpt-6.2-sol-20261101": 2.31,
+                        "google/gemini-4-carbon-20261101": 5.43,
+                    },
+                }
+            }
+        raise AssertionError(f"Unexpected URL {url}")
 
     monkeypatch.setattr(model_tiers.model_catalog, "payload", fake_payload)
 
@@ -263,7 +302,14 @@ def test_model_tiers_api_endpoints(client, monkeypatch):
     assert refreshed.status_code == 200
     body = refreshed.json()
     assert body["ready"] is True
+    assert set(seen_urls) == {
+        model_tiers.OPENROUTER_MODELS_URL,
+        model_tiers.OPENROUTER_FIND_URL,
+        model_tiers.OPENROUTER_BENCHMARKS_URL,
+    }
     assert body["stats"]["excluded_batch"] == 1
+    assert body["stats"]["with_request_tokens"] == 2
+    assert body["stats"]["with_openrouter_request_cost"] == 2
     assert len(body["clusters"]) == 4
 
     # Subsequent GET returns persisted snapshot
@@ -271,6 +317,185 @@ def test_model_tiers_api_endpoints(client, monkeypatch):
     assert again.status_code == 200
     assert again.json()["ready"] is True
     assert again.json()["fetched_at"] == body["fetched_at"]
+
+
+@pytest.mark.asyncio
+async def test_per_100_requests_penalizes_verbose_model_and_debiases_workspace_scale(client):
+    """A model emitting 5x more output/reasoning tokens must not win just because its cache rate is lower."""
+    or_payload = {
+        "data": [
+            {
+                "id": "openai/gpt-6.2-sol",
+                "canonical_slug": "openai/gpt-6.2-sol-20261101",
+                "name": "OpenAI: GPT-6.2 Sol",
+                "pricing": {
+                    "prompt": "0.000002",
+                    "completion": "0.000010",
+                    "input_cache_read": "0.0000002",
+                    "input_cache_write": "0.000002",
+                },
+                "benchmarks": {"artificial_analysis": {"intelligence_index": 57.3}},
+            },
+            {
+                "id": "google/gemini-4-carbon",
+                "canonical_slug": "google/gemini-4-carbon-20261101",
+                "name": "Google: Gemini 4 Carbon",
+                "pricing": {
+                    "prompt": "0.000002",
+                    "completion": "0.000010",
+                    "input_cache_read": "0.0000001",
+                    "input_cache_write": "0.0000001",
+                },
+                "benchmarks": {"artificial_analysis": {"intelligence_index": 60.1}},
+            },
+        ]
+    }
+    find_payload = {
+        "data": {
+            "models": [],
+            "analytics": {
+                "openai/gpt-6.2-sol-20261101": {
+                    "count": 10_000,
+                    "total_prompt_tokens": 500_000_000,
+                    "total_native_tokens_cached": 450_000_000,
+                    "total_completion_tokens": 4_400_000,  # 440 out/req -> 44,000 / 100 req
+                    "total_native_tokens_reasoning": 1_700_000,
+                },
+                "google/gemini-4-carbon-20261101": {
+                    "count": 10_000,
+                    "total_prompt_tokens": 500_000_000,
+                    "total_native_tokens_cached": 450_000_000,
+                    "total_completion_tokens": 22_000_000,  # 2,200 out/req -> 220,000 / 100 req
+                    "total_native_tokens_reasoning": 14_000_000,
+                },
+            },
+        }
+    }
+    usage = {
+        "source": "usage",
+        "requests": 200,
+        "per_100_requests": {
+            "input": 1_000_000.0,
+            "cache_read": 5_000_000.0,
+            "cache_write": 200_000.0,
+            "output": 220_000.0,  # Workspace ran gemini-4-carbon at its exact 2,200 out/req!
+            "total": 6_420_000.0,
+        },
+        "weights": {
+            "input": 1_000_000 / 6_420_000,
+            "cache_read": 5_000_000 / 6_420_000,
+            "cache_write": 200_000 / 6_420_000,
+            "output": 220_000 / 6_420_000,
+        },
+        "_by_model": [{"model": "copilot/gemini-4-carbon", "requests": 200, "output_tokens": 440_000}],
+    }
+    extracted = model_tiers.extract_openrouter_models(
+        or_payload,
+        usage["weights"],
+        find_payload=find_payload,
+        usage=usage,
+    )
+    # Because workspace ran gemini-4-carbon (220k/100 req), debiased output_scale is 1.0 (no double-counting).
+    assert extracted["pricing"]["cost_basis"] == "workspace_and_openrouter_tokens"
+    assert abs(extracted["pricing"]["output_scale"] - 1.0) < 1e-6
+
+    by_id = {m["id"]: m for m in extracted["models"]}
+    sol = by_id["openai/gpt-6.2-sol"]
+    carbon = by_id["google/gemini-4-carbon"]
+    # Per-million rate alone favored verbose carbon, but 100-request cost rightly favors concise sol!
+    assert carbon["composite_usd_per_million"] < sol["composite_usd_per_million"]
+    assert sol["usd_per_100_requests"] < carbon["usd_per_100_requests"]
+
+    catalog = [
+        {"id": "copilot/gpt-6.2-sol", "integration": "copilot"},
+        {"id": "copilot/gemini-4-carbon", "integration": "copilot"},
+    ]
+    mapped = model_tiers.map_providers(catalog, extracted["models"])["copilot"]["tiers"]["genius"]
+    assert mapped["primary"]["id"] == "copilot/gpt-6.2-sol"
+    assert mapped["fallbacks"][0]["id"] == "copilot/gemini-4-carbon"
+
+
+def test_falls_back_to_openrouter_cost_per_100_requests_and_keeps_free_models_zero():
+    or_payload = {
+        "data": [
+            {
+                "id": "openai/gpt-6.2-sol",
+                "canonical_slug": "openai/gpt-6.2-sol-20261101",
+                "name": "OpenAI: GPT-6.2 Sol",
+                "pricing": {"prompt": "0.000002", "completion": "0.000010"},
+                "benchmarks": {"artificial_analysis": {"intelligence_index": 57.3}},
+            },
+            {
+                "id": "google/gemini-4-carbon",
+                "canonical_slug": "google/gemini-4-carbon-20261101",
+                "name": "Google: Gemini 4 Carbon",
+                "pricing": {"prompt": "0.000002", "completion": "0.000010"},
+                "benchmarks": {"artificial_analysis": {"intelligence_index": 60.1}},
+            },
+            {
+                "id": "liquid/lfm-3-1.7b:free",
+                "canonical_slug": "liquid/lfm-3-1.7b-20261106",
+                "name": "Liquid: LFM 3 (free)",
+                "pricing": {"prompt": "0", "completion": "0"},
+                "benchmarks": {"artificial_analysis": {"intelligence_index": 12.0}},
+            },
+        ]
+    }
+    benchmarks_payload = {
+        "data": {
+            "aaData": {"indexes": {"intelligence_index": []}},
+            "costPerRequest": {
+                "openai/gpt-6.2-sol-20261101": 2.318,
+                "google/gemini-4-carbon-20261101": 5.426,
+                "liquid/lfm-3-1.7b-20261106": 0.0325,
+            },
+        }
+    }
+    extracted = model_tiers.extract_openrouter_models(
+        or_payload,
+        model_tiers.DEFAULT_WEIGHTS,
+        find_payload=None,
+        benchmarks_payload=benchmarks_payload,
+    )
+    assert extracted["pricing"]["cost_basis"] == "openrouter_requests"
+    by_id = {m["id"]: m for m in extracted["models"]}
+    assert by_id["openai/gpt-6.2-sol"]["usd_per_100_requests"] == 2.318
+    assert by_id["google/gemini-4-carbon"]["usd_per_100_requests"] == 5.426
+    assert by_id["liquid/lfm-3-1.7b:free"]["usd_per_100_requests"] == 0.0
+    assert by_id["liquid/lfm-3-1.7b:free"]["openrouter_usd_per_100_requests"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_legacy_v1_snapshot_is_stale_but_serves_cleanly(client):
+    now = 1_796_000_000.0
+    legacy = {
+        "version": 1,
+        "fetched_at": now,
+        "models": [
+            {
+                "id": "openai/gpt-6.2-sol",
+                "canonical_slug": "openai/gpt-6.2-sol",
+                "name": "GPT-6.2 Sol",
+                "provider": "openai",
+                "intelligence_index": 57.3,
+                "input_usd_per_million": 2.0,
+                "output_usd_per_million": 10.0,
+                "cache_read_usd_per_million": None,
+                "cache_write_usd_per_million": None,
+                "composite_usd_per_million": 2.8,
+                "is_free": False,
+            }
+        ],
+    }
+    assert model_tiers.snapshot_is_stale(legacy, now=now + 60) is True
+    rendered = await model_tiers.view(
+        catalog_models=[{"id": "copilot/gpt-6.2-sol", "integration": "copilot"}],
+        snapshot=legacy,
+    )
+    assert rendered["ready"] is True
+    assert rendered["stale"] is True
+    assert rendered["models"][0]["usd_per_100_requests"] == 2.8
+    assert rendered["providers"]["copilot"]["tiers"]["genius"]["primary"]["usd_per_100_requests"] == 2.8
 
 
 def test_agent_profile_accepts_tier_selection(client, monkeypatch):

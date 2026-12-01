@@ -68,7 +68,7 @@ def classify(models):
         {
             "kind": "intelligence_breakpoints",
             "eligibility": "score >= minimum",
-            "order": "price ascending, intelligence descending, stable model ID",
+            "order": "usd_per_100_requests ascending, intelligence descending, stable model ID",
             "levels": levels,
         },
     )

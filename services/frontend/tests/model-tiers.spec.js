@@ -8,6 +8,10 @@ async function setup(context, { unqualified = false } = {}) {
   const models = levels.flatMap((level, i) => Array.from({ length: 4 }, (_, j) => ({
     id: `copilot/model-${i}-${j}`, name: ['Compact', 'Everyday', 'Reasoner', 'Research'][i] + ` ${j + 1}`,
     tier: keys[Math.min(i, 2)], intelligence_index: 8 + i * 15 + j * 2,
+    usd_per_100_requests: (i + 1) ** 2 * 0.65 + j * 0.25,
+    openrouter_usd_per_100_requests: (i + 1) ** 2 * 0.72 + j * 0.28,
+    tokens_per_100_requests: { input: 800000, cache_read: 4200000, cache_write: 100000, output: 45000 + j * 60000, reasoning: j * 40000, total: 5145000 + j * 60000 },
+    cost_source: 'workspace_and_openrouter_tokens',
     composite_usd_per_million: (i + 1) ** 2 * 0.12 + j * 0.03,
     input_usd_per_million: 0.1, output_usd_per_million: 0.5, pareto_frontier: j === 3
   })))
@@ -21,12 +25,17 @@ async function setup(context, { unqualified = false } = {}) {
   const providers = { copilot: { integration: 'copilot', label: 'GitHub Copilot', available_tiers: keys.slice(0, 3), tiers } }
   state.catalog.model_tiers = levels.slice(0, 3).map(level => ({
     id: `tier:copilot:${level.key}`, integration: 'copilot', gateway: 'GitHub Copilot', tier: level.key,
-    tier_label: level.name, name: `${level.name} (GitHub Copilot)`, primary_name: tiers[level.key].primary.name
+    tier_label: level.name, name: `${level.name} (GitHub Copilot)`, primary_name: tiers[level.key].primary.name,
+    usd_per_100_requests: tiers[level.key].primary.usd_per_100_requests
   }))
   const data = { ready: true, models, providers, levels, tier_labels: Object.fromEntries(levels.map(l => [l.key, l.name])),
     fetched_at: Date.now() / 1000, next_refresh_at: Date.now() / 1000 + 86400,
-    usage: { source: 'usage', tokens: { total: 1000000 }, days: 30, weights: { input: 0.9, output: 0.1 } },
-    stats: { excluded_batch: 37, excluded_unscored: 364 },
+    usage: { source: 'usage', requests: 200, tokens: { total: 1000000 }, days: 30,
+      weights: { input: 0.9, output: 0.1, cache_read: 0, cache_write: 0 },
+      cost_basis: 'workspace_and_openrouter_tokens',
+      prompt_per_100_requests: { input: 800000, cache_read: 4200000, cache_write: 100000, total: 5100000 },
+      output_scale: 1.0 },
+    stats: { excluded_batch: 37, excluded_unscored: 364, with_request_tokens: 16, with_openrouter_request_cost: 16 },
     clusters: levels.map(level => ({ tier: level.key, label: level.name, min_score: level.min_score, count: tiers[level.key].count })) }
   await context.route('**/api/model-tiers', route => route.fulfill({ json: data }))
   await context.route('**/api/model-tiers/settings', async route => {
@@ -94,4 +103,23 @@ test('names and intelligence minimums are editable without another catalog fetch
   await expect(page.getByText('Levels saved', { exact: true })).toBeVisible()
   await expect(page.locator('.tiers__breakpoint').filter({ hasText: 'Deep ≥ 45' })).toHaveCount(1)
   await expect(page.locator('#level-score-2')).toHaveValue('45')
+})
+
+test('chart and fallback chain surface 100-request cost and output verbosity', async ({ page, context }) => {
+  await setup(context)
+  await page.goto('/settings/model-tiers')
+  await expect(page.getByRole('heading', { name: 'Intelligence vs. cost per 100 requests', exact: true })).toBeVisible()
+  await expect(page.getByText('Estimated cost (USD / 100 requests, log scale)')).toBeVisible()
+
+  const point = page.getByRole('button', { name: /Reasoner 4, Smart level/ })
+  await point.focus()
+  const inspector = page.locator('.tiers__inspector')
+  await expect(inspector).toContainText('100 req')
+  await expect(inspector).toContainText('Avg output')
+  await expect(inspector).toContainText('OpenRouter')
+
+  const provider = page.locator('.tiers__provider')
+  await provider.locator('summary').first().click()
+  await expect(provider.locator('.tiers__chain').first()).toContainText('/100 req')
+  await expect(provider.locator('.tiers__chain').first()).toContainText('out/req')
 })
