@@ -34,6 +34,8 @@ MCP_URL = os.environ.get("MCP_URL", "http://agentgateway:4000/mcp")
 ARTIFACTS_DIR = Path(os.environ.get("ARTIFACTS_DIR", "/artifacts"))
 AGENT_TIMEOUT_SECONDS = int(os.environ.get("AGENT_TIMEOUT_SECONDS", "900"))
 HTTP_MAX_BYTES = 512_000
+HTTP_DEFAULT_TIMEOUT = 30.0
+HTTP_MAX_TIMEOUT = 300.0
 MCP_SCOPE_HEADER = "x-nautionette-mcp-targets"
 MCP_FIRST_PARTY_INIT_SECONDS = 15
 MCP_INIT_SECONDS = 45
@@ -169,13 +171,25 @@ async def _profile_agent_call(params: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _http_timeout(value: Any) -> float:
+    if value is None:
+        return HTTP_DEFAULT_TIMEOUT
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("http_fetch timeout must be between 1 and 300 seconds")
+    timeout = float(value)
+    if not (1 <= timeout <= HTTP_MAX_TIMEOUT):
+        raise ValueError("http_fetch timeout must be between 1 and 300 seconds")
+    return timeout
+
+
 @activity.defn(name="http_fetch")
 async def http_fetch(params: dict[str, Any]) -> dict[str, Any]:
     url = params.get("url")
     if not url or not str(url).startswith(("http://", "https://")):
         raise ValueError("http_fetch needs an http(s) url")
     method = (params.get("method") or "GET").upper()
-    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+    timeout = _http_timeout(params.get("timeout"))
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         response = await client.request(
             method,
             url,
@@ -183,12 +197,14 @@ async def http_fetch(params: dict[str, Any]) -> dict[str, Any]:
             json=params.get("json"),
             params=params.get("params"),
         )
-    body = response.text[:HTTP_MAX_BYTES]
+    text = response.text
+    truncated = len(text) > HTTP_MAX_BYTES
+    body = text[:HTTP_MAX_BYTES]
     try:
         parsed = response.json()
     except ValueError:
         parsed = None
-    return {"status": response.status_code, "body": body, "json": parsed}
+    return {"status": response.status_code, "body": body, "json": parsed, "truncated": truncated}
 
 
 @activity.defn(name="emit_event")

@@ -96,8 +96,9 @@ Rules for the file you produce:
 - Exactly one class decorated with `@workflow.defn(name=<same name as MANIFEST>)` and one
   method decorated with `@workflow.run` taking `(self, params: dict) -> dict`.
 - Call activities by string name only. Available activities:
-  * "http_fetch" -> {"url": str, "method": str?, "headers": dict?, "json": dict?, "params": dict?}
-    returns {"status": int, "body": str, "json": any}
+  * "http_fetch" -> {"url": str, "method": str?, "headers": dict?, "json": dict?,
+    "params": dict?, "timeout": float?}
+    returns {"status": int, "body": str, "json": any, "truncated": bool}
   * "mcp_call" -> {"tool": str, "arguments": dict}
     returns {"ok": bool, "text": str, "json": any}
     Calls an MCP tool directly, with no model in the loop. This is the deterministic way

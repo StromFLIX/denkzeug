@@ -53,7 +53,30 @@ async def test_a_page_that_is_not_json_still_has_a_body(http):
 async def test_an_enormous_page_is_truncated(http, monkeypatch):
     monkeypatch.setattr(activities, "HTTP_MAX_BYTES", 10)
     http["https://example.com"] = text_body("x" * 500)
-    assert len((await activities.http_fetch({"url": "https://example.com"}))["body"]) == 10
+    result = await activities.http_fetch({"url": "https://example.com"})
+    assert len(result["body"]) == 10
+    assert result["truncated"] is True
+
+
+async def test_http_fetch_accepts_custom_timeout_and_marks_untruncated(http, monkeypatch):
+    seen_timeouts: list[float] = []
+    orig_client = activities.httpx.AsyncClient
+
+    def capture_client(*args, **kwargs):
+        seen_timeouts.append(kwargs.get("timeout"))
+        return orig_client(*args, **kwargs)
+
+    monkeypatch.setattr(activities.httpx, "AsyncClient", capture_client)
+    http["https://example.com"] = json_body({"ok": True})
+    result = await activities.http_fetch({"url": "https://example.com", "timeout": 120})
+    assert result["truncated"] is False
+    assert seen_timeouts == [120.0]
+
+
+@pytest.mark.parametrize("bad_timeout", [0, -5, 301, True, "60", float("nan")])
+async def test_http_fetch_rejects_invalid_timeout(bad_timeout):
+    with pytest.raises(ValueError, match="http_fetch timeout must be between 1 and 300 seconds"):
+        await activities.http_fetch({"url": "https://example.com", "timeout": bad_timeout})
 
 
 @pytest.mark.parametrize("url", [None, "", "file:///etc/passwd", "ftp://example.com"])
