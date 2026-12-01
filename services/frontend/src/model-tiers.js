@@ -9,12 +9,28 @@ export const TIER_META = {
   genius: { label: 'Genius', color: 'var(--session-color)' }
 }
 
-export function formatUsdPerMillion (value) {
+export function formatUsd (value) {
   if (value == null || !Number.isFinite(value)) return '—'
   if (value === 0) return 'Free'
   if (value < 0.01) return `$${value.toFixed(4)}`
   if (value < 1) return `$${value.toFixed(3)}`
   return `$${value.toFixed(2)}`
+}
+
+export const formatUsdPerMillion = formatUsd
+
+export function modelCostPer100 (model) {
+  if (!model) return null
+  if (model.usd_per_100_requests != null && Number.isFinite(model.usd_per_100_requests)) {
+    return model.usd_per_100_requests
+  }
+  return model.composite_usd_per_million
+}
+
+export function modelOutputTokensPerRequest (model) {
+  const out100 = model?.tokens_per_100_requests?.output ?? model?.openrouter_tokens_per_100_requests?.output
+  if (out100 == null || !Number.isFinite(out100)) return null
+  return Math.round(out100 / 100)
 }
 
 export function formatPercent (fraction) {
@@ -82,10 +98,12 @@ export function scatterLayout (models, { width = 760, height = 400 } = {}) {
   const plotRight = width - pad.right
   const plotBottom = height - pad.bottom
 
-  const positives = models.map(m => m.composite_usd_per_million).filter(v => v > 0)
-  const minPos = positives.length ? Math.min(...positives, 0.03) : 0.03
-  const maxPos = positives.length ? Math.max(...positives, 15) : 15
-  const logMin = Math.log10(Math.max(0.005, minPos * 0.85))
+  const positives = models.map(modelCostPer100).filter(v => v > 0)
+  const rawMin = positives.length ? Math.min(...positives) : 0.05
+  const rawMax = positives.length ? Math.max(...positives) : 15
+  const minPos = Math.min(rawMin, rawMax / 10)
+  const maxPos = Math.max(rawMax, rawMin * 10)
+  const logMin = Math.log10(Math.max(0.002, minPos * 0.85))
   const logMax = Math.log10(maxPos * 1.18)
   const maxScore = Math.max(70, Math.ceil((Math.max(0, ...models.map(m => m.intelligence_index || 0)) + 5) / 10) * 10)
 
@@ -99,7 +117,7 @@ export function scatterLayout (models, { width = 760, height = 400 } = {}) {
     return plotBottom - ratio * (plotBottom - pad.top)
   }
 
-  const candidateTicks = [0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100]
+  const candidateTicks = [0.003, 0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100, 300]
   const xTicks = candidateTicks
     .filter(v => Math.log10(v) >= logMin && Math.log10(v) <= logMax)
     .map(value => ({ value, x: px(value), label: `$${value}` }))

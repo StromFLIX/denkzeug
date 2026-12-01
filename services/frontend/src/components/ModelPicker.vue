@@ -17,7 +17,7 @@
         <div class="picker__tier-choices">
           <button v-for="tier in provider.options" :key="tier.id" type="button"
             class="picker__tier" :class="{ 'picker__tier--on': tier.id === modelValue }"
-            :aria-pressed="tier.id === modelValue" :title="`Primary: ${tier.primary_name} · Same-provider fallback`"
+            :aria-pressed="tier.id === modelValue" :title="tierTooltip(tier)"
             @click="choose(tier.id)">{{ tier.tier_label }}</button>
         </div>
       </section>
@@ -78,7 +78,7 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
 import { store } from '../store'
-import { groupTierOptions } from '../model-tiers'
+import { formatUsd, groupTierOptions, modelCostPer100 } from '../model-tiers'
 
 const RECENT_KEY = 'nautionette.recentModels'
 const QUICK_COUNT = 5
@@ -138,6 +138,12 @@ const quick = computed(() => {
     .filter(Boolean)
     .slice(0, QUICK_COUNT)
 })
+
+function tierTooltip (tier) {
+  const cost = modelCostPer100(tier)
+  const pricePart = cost != null && Number.isFinite(cost) ? ` (${formatUsd(cost)}/100 req)` : ''
+  return `Primary: ${tier.primary_name}${pricePart} · Same-provider fallback`
+}
 
 function shortName (model) {
   // "Anthropic: Claude Sonnet 4" reads as "Claude Sonnet 4" under its own heading.

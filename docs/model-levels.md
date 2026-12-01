@@ -13,11 +13,12 @@ model meets; provider summaries count qualifying models, so counts overlap.
 Models below the lowest configured minimum remain visible as unclassified
 reference points but are not eligible for automatic level selection.
 
-Within the selected integration, eligible models are ordered by composite price
-ascending, then intelligence descending, then stable model ID. The cheapest
-remaining eligible model is on that remaining set's Pareto frontier. If it
-fails, the next price is tried in the same live session. Prices never determine
-level membership. Expensive weak models cannot qualify for a higher minimum.
+Within the selected integration, eligible models are ordered by estimated cost
+per 100 requests ascending, then intelligence descending, then stable model ID.
+The cheapest remaining eligible model is on that remaining set's Pareto
+frontier. If it fails, the next price is tried in the same live session. Prices
+never determine level membership. Expensive weak models cannot qualify for a
+higher minimum.
 
 Providers with no model reaching a minimum show a disabled level, which is
 omitted from model pickers. There is no provider-specific clustering or scaling
@@ -42,11 +43,18 @@ pinned model and fallback chain.
 
 ## Daily prices and safety
 
-OpenRouter scores and list rates refresh every 24 hours. Composite prices use
-reported workspace token usage over the last 30 days, including input, output,
-cache reads and cache writes. Missing cache prices use the input rate. These are
-OpenRouter reference costs, not bills from another provider or subscription.
-No usage uses the visible 90% input / 10% output default mix.
+OpenRouter scores, list rates and request-level token telemetry refresh every
+24 hours. Estimated cost per 100 requests combines reported workspace prompt and
+cache-token volumes over the last 30 days with each model's observed OpenRouter
+output and reasoning tokens per 100 requests (debiased by the models run in the
+workspace). Verbose reasoning models therefore pay for their actual output
+volume instead of appearing artificially cheap on per-token rates alone. When
+workspace usage is empty, OpenRouter's median prompt/cache profile is paired
+with each model's observed output tokens per 100 requests; if per-model token
+telemetry is unavailable, OpenRouter's published cost per 100 requests (or the
+90% input / 10% output list-rate mix) is used. Missing cache prices use the
+input rate. These are OpenRouter reference costs, not bills from another
+provider or subscription.
 
 Fallback is bounded, remains on the same provider, and does not replay tools or
 restart the task. Authentication, billing, safety and invalid-request failures

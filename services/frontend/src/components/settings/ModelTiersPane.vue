@@ -51,24 +51,37 @@
       <details class="settings-disclosure tiers__method">
         <summary><span class="grow">How selection works</span><span class="caption dim">Updated {{ refreshedLabel }}</span></summary>
         <div class="tiers__method-body">
-          <p>Each level sets a minimum intelligence score. Start with the cheapest qualifying model; fallback moves to the next price on the same provider. Dot colors show the highest minimum each model meets.</p>
-          <p>Price mix: {{ formatPercent(weights.input) }} input + {{ formatPercent(weights.output) }} output
+          <p>Each level sets a minimum intelligence score. Start with the lowest-cost qualifying model per 100 requests; fallback moves to the next price on the same provider. Dot colors show the highest minimum each model meets.</p>
+          <p v-if="costBasis === 'workspace_and_openrouter_tokens'">
+            100-request estimate: {{ compact(Math.round(promptPer100.total)) }} workspace prompt tokens/100 requests
+            ({{ formatPercent(weights.input) }} input<template v-if="data.usage?.uses_cache_pricing"> · {{ formatPercent(weights.cache_read) }} cache read · {{ formatPercent(weights.cache_write) }} cache write</template>
+            from {{ compact(data.usage.tokens.total) }} reported tokens across {{ compact(data.usage.requests || data.usage.responses) }} requests over {{ data.usage.days }} days)
+            plus each model’s OpenRouter output &amp; reasoning volume<template v-if="outputScaleLabel"> ({{ outputScaleLabel }} workspace output scale)</template>.
+          </p>
+          <p v-else-if="costBasis === 'openrouter_tokens'">
+            100-request estimate: OpenRouter median prompt &amp; cache volume ({{ compact(Math.round(promptPer100.total)) }} tokens/100 requests) plus each model’s observed output &amp; reasoning tokens/100 requests until workspace usage is reported.
+          </p>
+          <p v-else-if="costBasis === 'openrouter_requests'">
+            100-request estimate: OpenRouter average billed cost per 100 requests.
+          </p>
+          <p v-else>
+            100-request estimate from token rates: {{ formatPercent(weights.input) }} input + {{ formatPercent(weights.output) }} output
             <template v-if="data.usage?.uses_cache_pricing"> + {{ formatPercent(weights.cache_read) }} cache read + {{ formatPercent(weights.cache_write) }} cache write</template>.
             <template v-if="data.usage?.source === 'usage'">From {{ compact(data.usage.tokens.total) }} reported tokens over {{ data.usage.days }} days.</template>
             <template v-else>Default mix until usage is reported.</template>
           </p>
-          <p>OpenRouter reference rates, not provider bills. Missing cache rates use input price. {{ data.stats?.excluded_batch }} batch and {{ data.stats?.excluded_unscored }} unscored entries omitted. Next daily check {{ nextRefreshLabel }}.</p>
+          <p>OpenRouter reference rates and request telemetry, not provider bills. Verbose or heavy-reasoning models move right even when per-token rates look low. Missing cache rates use input price. {{ data.stats?.excluded_batch }} batch and {{ data.stats?.excluded_unscored }} unscored entries omitted. Next daily check {{ nextRefreshLabel }}.</p>
           <p>Fallback stays in the same provider and level. Authentication, billing and safety errors stop the request; completed tools are not replayed.</p>
         </div>
       </details>
 
       <!-- Scatter plot section -->
-      <section id="model-tiers-chart" class="tiers__section" aria-label="Intelligence vs composite price scatter plot">
+      <section id="model-tiers-chart" class="tiers__section" aria-label="Intelligence vs cost per 100 requests scatter plot">
         <div class="tiers__section-head">
           <div>
-            <h3>Intelligence vs. composite price</h3>
+            <h3>Intelligence vs. cost per 100 requests</h3>
             <p class="caption dim">
-              Smarter and cheaper toward the upper-left.
+              Smarter and cheaper toward the upper-left. Verbose models move right.
             </p>
           </div>
           <label class="tiers__scope">
@@ -87,7 +100,7 @@
             :viewBox="`0 0 ${layout.width} ${layout.height}`"
             class="tiers__svg"
             role="img"
-            aria-label="Scatter plot of model intelligence index against usage-weighted composite price per million tokens"
+            aria-label="Scatter plot of model intelligence index against estimated cost per 100 requests"
           >
             <!-- Grid lines -->
             <g class="tiers__grid">
@@ -116,7 +129,7 @@
             <g v-if="selectedProvider !== '__all__'" class="tiers__bg-dots">
               <circle
                 v-for="m in data.models" :key="`bg-${m.id}`"
-                :cx="layout.px(m.composite_usd_per_million)"
+                :cx="layout.px(modelCostPer100(m))"
                 :cy="layout.py(m.intelligence_index)"
                 r="3.2"
                 :fill="TIER_META[m.tier]?.color || 'var(--text-dim)'"
@@ -134,7 +147,7 @@
                 :opacity="m.tier_disabled ? 0.3 : 1"
                 @keydown.enter.prevent="pinned = pinned?.id === m.id ? null : m"
                 @keydown.space.prevent="pinned = pinned?.id === m.id ? null : m"
-                :aria-label="`${m.name}, ${TIER_META[m.tier]?.label || 'Below minimum'} level, intelligence ${formatScore(m.intelligence_index)}, composite ${formatUsdPerMillion(m.composite_usd_per_million)} per million`"
+                :aria-label="`${m.name}, ${TIER_META[m.tier]?.label || 'Below minimum'} level, intelligence ${formatScore(m.intelligence_index)}, ${formatUsd(modelCostPer100(m))} per 100 requests`"
                 @mouseenter="hovered = m"
                 @mouseleave="hovered = null"
                 @focus="hovered = m"
@@ -143,7 +156,7 @@
               >
                 <circle
                   v-if="m.pareto_frontier"
-                  :cx="layout.px(m.composite_usd_per_million)"
+                  :cx="layout.px(modelCostPer100(m))"
                   :cy="layout.py(m.intelligence_index)"
                   r="8.2"
                   fill="none"
@@ -152,7 +165,7 @@
                   stroke-opacity="0.7"
                 />
                 <circle
-                  :cx="layout.px(m.composite_usd_per_million)"
+                  :cx="layout.px(modelCostPer100(m))"
                   :cy="layout.py(m.intelligence_index)"
                   :r="hovered?.id === m.id || pinned?.id === m.id ? 6.5 : 4.8"
                   :fill="TIER_META[m.tier]?.color || 'var(--text-dim)'"
@@ -177,7 +190,7 @@
               >{{ tick.label }}</text>
               <text :x="layout.pad.left" :y="14" class="tiers__axis-title">Intelligence index ↑</text>
               <text :x="(layout.logLeft + layout.plotRight) / 2" :y="layout.height - 6" text-anchor="middle" class="tiers__axis-title">
-                Composite price (USD / 1M tokens, log scale)
+                Estimated cost (USD / 100 requests, log scale)
               </text>
             </g>
           </svg>
@@ -191,7 +204,14 @@
               <strong>{{ inspected.name }}</strong>
               <span v-if="inspected.tier_disabled" class="caption dim">Level disabled for this provider</span>
               <span class="tiers__stat">Intelligence <strong>{{ formatScore(inspected.intelligence_index) }}</strong></span>
-              <span class="tiers__stat">Composite <strong>{{ formatUsdPerMillion(inspected.composite_usd_per_million) }}</strong>/1M</span>
+              <span class="tiers__stat">100 req <strong>{{ formatUsd(modelCostPer100(inspected)) }}</strong></span>
+              <span v-if="modelOutputTokensPerRequest(inspected) != null" class="tiers__stat">
+                Avg output <strong>{{ compact(modelOutputTokensPerRequest(inspected)) }}</strong>/req
+              </span>
+              <span v-if="inspected.openrouter_usd_per_100_requests != null && inspected.cost_source !== 'openrouter_requests'" class="tiers__stat caption dim">
+                OpenRouter <strong>{{ formatUsd(inspected.openrouter_usd_per_100_requests) }}</strong>/100
+              </span>
+              <span class="tiers__stat caption dim">Rate <strong>{{ formatUsdPerMillion(inspected.composite_usd_per_million) }}</strong>/1M</span>
 
               <span v-if="inspected.pareto_frontier" class="chip chip--success">Pareto frontier</span>
               <span v-else-if="inspected.pareto_rank" class="caption dim">Pareto rank #{{ inspected.pareto_rank }}</span>
@@ -260,7 +280,7 @@
                   <li v-for="(m, idx) in prov.tiers[tierKey].models" :key="m.id" class="tiers__chain-item">
                     <span class="tiers__rank">{{ idx === 0 ? 'Primary' : `Retry ${idx}` }}</span>
                     <div class="tiers__chain-body"><span :title="m.id">{{ m.name }}</span>
-                      <span class="caption dim">Index {{ formatScore(m.intelligence_index) }} · {{ formatUsdPerMillion(m.composite_usd_per_million) }}/1M</span>
+                      <span class="caption dim">Index {{ formatScore(m.intelligence_index) }} · {{ formatUsd(modelCostPer100(m)) }}/100 req<template v-if="modelOutputTokensPerRequest(m) != null"> · {{ compact(modelOutputTokensPerRequest(m)) }} out/req</template></span>
                     </div>
                   </li>
                 </ol>
@@ -288,7 +308,10 @@ import {
   TIER_ORDER,
   formatPercent,
   formatScore,
+  formatUsd,
   formatUsdPerMillion,
+  modelCostPer100,
+  modelOutputTokensPerRequest,
   scatterLayout
 } from '../../model-tiers'
 
@@ -309,12 +332,18 @@ const TIER_META = computed(() => Object.fromEntries(TIER_ORDER.map(key => [key, 
 
 const compact = value => compactTokens(value)
 const weights = computed(() => data.value?.usage?.weights || { input: 0.9, output: 0.1, cache_read: 0, cache_write: 0 })
+const costBasis = computed(() => data.value?.usage?.cost_basis || '')
+const promptPer100 = computed(() => data.value?.usage?.prompt_per_100_requests || { total: 0 })
+const outputScaleLabel = computed(() => {
+  const s = data.value?.usage?.output_scale
+  return s != null && Number.isFinite(s) && Math.abs(s - 1) >= 0.02 ? `${s.toFixed(2)}×` : ''
+})
 const providerList = computed(() => Object.values(data.value?.providers || {}))
 const inspected = computed(() => hovered.value || pinned.value)
 
 const layout = computed(() => scatterLayout([
   ...(data.value?.models || []),
-  ...(data.value?.levels || []).map(level => ({ intelligence_index: level.min_score, composite_usd_per_million: 0 }))
+  ...(data.value?.levels || []).map(level => ({ intelligence_index: level.min_score, usd_per_100_requests: 0, composite_usd_per_million: 0 }))
 ]))
 
 const activePlotModels = computed(() => {

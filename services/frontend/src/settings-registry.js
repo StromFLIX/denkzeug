@@ -74,12 +74,12 @@ export const SETTINGS_SECTIONS = [
   },
   {
     key: 'model-tiers', label: 'Model tiers', icon: 'scatter_plot', group: 'Build & connect', scope: 'Instance',
-    scopeNote: 'Shared intelligence minimums. Prices follow workspace usage; fallback stays on the selected provider.',
+    scopeNote: 'Shared intelligence minimums. Costs per 100 requests combine workspace usage with OpenRouter token telemetry; fallback stays on the selected provider.',
     load: () => import('./components/settings/ModelTiersPane.vue'),
     entries: [
-      entry('model-tiers-overview', 'Intelligence levels', 'Cheapest qualifying model, with same-provider fallback.', 'basic general smart genius pareto frontier fallback openrouter intelligence'),
+      entry('model-tiers-overview', 'Intelligence levels', 'Cheapest qualifying model per 100 requests, with same-provider fallback.', 'basic general smart genius pareto frontier fallback openrouter intelligence'),
       entry('model-level-settings', 'Intelligence minimums and names', 'Rename the four levels and choose their minimum intelligence scores.', 'breakpoints thresholds minimum configure'),
-      entry('model-tiers-chart', 'Intelligence vs. composite price scatter plot', 'Intelligence minimums and qualifying models for each provider.', 'scatter chart graph price'),
+      entry('model-tiers-chart', 'Intelligence vs. cost per 100 requests scatter plot', 'Intelligence minimums, request costs and model verbosity for each provider.', 'scatter chart graph price composite 100 requests tokens'),
       entry('model-tiers-providers', 'Per-provider tier mapping & fallback order', 'Inspect how each provider maps to tiers and the exact Pareto fallback sequence.', 'provider fallback retry order chain')
     ]
   },
