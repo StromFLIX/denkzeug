@@ -39,7 +39,7 @@ def validate(values: dict[str, Any]) -> dict[str, str]:
             raise ValueError(f"Git {identity} name must be at most 200 characters and cannot contain < or >")
         if email and (len(email) > 254 or not re.fullmatch(r"[^\s<>@]+@[^\s<>@]+", email)):
             raise ValueError(f"Git {identity} email must be a valid email address")
-    return result
+    return {key: str(value) for key, value in result.items()}
 
 
 def for_job() -> dict[str, str]:

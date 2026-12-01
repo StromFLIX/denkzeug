@@ -15,6 +15,7 @@ from ..db import db
 from ..events import bus
 from ..reasoning import validate_effort
 from ..runtime import forget_catalog
+from ..schemas import AgentProfileResponse, AgentsListResponse, OkResponse
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -25,8 +26,8 @@ def _changed(agent_id: str) -> None:
     bus.publish("agent.profile.changed", {"agent_id": agent_id})
 
 
-def _result(agent: dict[str, Any]) -> dict[str, Any]:
-    return {**agent, "resolved": agent_profiles.resolve(agent["config"])}
+def _result(agent: dict[str, Any]) -> AgentProfileResponse:
+    return AgentProfileResponse.model_validate({**agent, "resolved": agent_profiles.resolve(agent["config"])})
 
 
 async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -70,7 +71,7 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
 
 
 @router.get("/api/agents")
-async def list_agents() -> dict[str, Any]:
+async def list_agents() -> AgentsListResponse:
     from .. import access
 
     result = agent_profiles.catalog_entries()
@@ -82,11 +83,11 @@ async def list_agents() -> dict[str, Any]:
             result["default_agent_id"] = None
         result["global_chat_defaults"] = {}
         result["chat_defaults"] = {}
-    return result
+    return AgentsListResponse.model_validate(result)
 
 
 @router.post("/api/agents", status_code=201)
-async def create_agent(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def create_agent(payload: dict[str, Any] = Body(...)) -> AgentProfileResponse:
     values = await _validated(payload)
     agent_id = uuid.uuid4().hex[:12]
     now = time.time()
@@ -113,12 +114,12 @@ async def create_agent(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 
 @router.get("/api/agents/{agent_id}")
-async def get_agent(agent_id: str) -> dict[str, Any]:
+async def get_agent(agent_id: str) -> AgentProfileResponse:
     return _result(agent_profiles.get_agent(agent_id))
 
 
 @router.patch("/api/agents/{agent_id}")
-async def update_agent(agent_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def update_agent(agent_id: str, payload: dict[str, Any] = Body(...)) -> AgentProfileResponse:
     """Update metadata or replace config. Omitted config keys inherit global defaults."""
     values = await _validated(payload, agent_profiles.get_agent(agent_id))
     try:
@@ -163,8 +164,8 @@ async def run_agent_dream(agent_id: str) -> dict[str, Any]:
 
 
 @router.delete("/api/agents/{agent_id}")
-async def delete_agent(agent_id: str) -> dict[str, bool]:
+async def delete_agent(agent_id: str) -> OkResponse:
     agent_profiles.get_agent(agent_id)
     db.delete_agent(agent_id)
     _changed(agent_id)
-    return {"ok": True}
+    return OkResponse()

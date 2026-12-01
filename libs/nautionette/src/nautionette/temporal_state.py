@@ -10,6 +10,7 @@ import io
 import json
 import re
 import tarfile
+from typing import Any
 
 COMPLETED_RECEIPT = "/opt/maintenance/completed.json"
 MAX_RECEIPT_BYTES = 16 * 1024
@@ -17,7 +18,7 @@ MAX_ARCHIVE_BYTES = 64 * 1024
 PUBLIC_FIELDS = ("status", "commit", "target", "shards", "safe_to_retry")
 
 
-def _project(state: dict, container) -> dict:
+def _project(state: dict[str, Any], container: Any) -> dict[str, Any]:
     commit = container.labels.get("nautionette.temporal.commit", "")
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or not isinstance(state, dict):
         raise ValueError("Invalid maintenance receipt identity")
@@ -26,7 +27,7 @@ def _project(state: dict, container) -> dict:
     return {key: state[key] for key in PUBLIC_FIELDS if key in state}
 
 
-def completed_receipt(container) -> dict | None:
+def completed_receipt(container: Any) -> dict[str, Any] | None:
     """Read the small container-local receipt, also when the container is stopped."""
     try:
         chunks, _ = container.get_archive(COMPLETED_RECEIPT)
@@ -58,7 +59,7 @@ def completed_receipt(container) -> dict | None:
     return state
 
 
-def controller_state(container) -> dict:
+def controller_state(container: Any) -> dict[str, Any]:
     """Prefer the immutable completion receipt; only live unfinished jobs use exec."""
     container.reload()
     receipt = completed_receipt(container)

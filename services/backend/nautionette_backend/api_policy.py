@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from fastapi import HTTPException, Request
-from fastapi.routing import iter_route_contexts
+from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.requests import HTTPConnection
 from starlette.routing import Match, Mount, WebSocketRoute
 
@@ -111,7 +112,7 @@ AUTHENTICATION = {
 }
 
 
-def validate_routes(app, prefix: str = "") -> None:
+def validate_routes(app: Any, prefix: str = "") -> None:
     """Fail startup/CI for missing policies, including hidden routes and mounts."""
     for route in iter_route_contexts(app.routes):
         if isinstance(route.original_route, Mount):
@@ -134,20 +135,20 @@ def validate_routes(app, prefix: str = "") -> None:
             mounted = route.original_route.app
             if not hasattr(mounted, "routes"):
                 raise RuntimeError(f"Mounted API must expose routes for policy review: {route.path}")
-            validate_routes(mounted, prefix + route.path)
-        if hasattr(route, "openapi_extra") and keys:
+            validate_routes(mounted, prefix + (route.path or ""))
+        if isinstance(route.original_route, APIRoute) and keys:
             route.original_route.openapi_extra = {
                 **(route.openapi_extra or {}),
                 "x-denkzeug-policy": MANIFEST[keys[0]],
             }
 
 
-def annotate_openapi(app) -> None:
+def annotate_openapi(app: Any) -> None:
     # MCP discovery may have built/cached OpenAPI before app assembly finished.
     # Annotate the final document, not only lazily included route contexts.
     original = app.openapi
 
-    def openapi():
+    def openapi() -> dict[str, Any]:
         document = original()
         for path, operations in document.get("paths", {}).items():
             for method, operation in operations.items():
@@ -159,12 +160,12 @@ def annotate_openapi(app) -> None:
     app.openapi = openapi
 
 
-def resolve(request: HTTPConnection, app, prefix: str = ""):
+def resolve(request: HTTPConnection, app: Any, prefix: str = "") -> Policy:
     for route in iter_route_contexts(app.routes):
         match, child = route.matches(request.scope)
         if match != Match.FULL:
             continue
-        path = prefix + route.path
+        path = prefix + (route.path or "")
         method = "WEBSOCKET" if request.scope["type"] == "websocket" else request.scope["method"]
         key = f"MOUNT {path}" if isinstance(route.original_route, Mount) else f"{method} {path}"
         policy = POLICIES.get(key)
@@ -194,7 +195,7 @@ def resolve(request: HTTPConnection, app, prefix: str = ""):
     raise HTTPException(404, "not found")
 
 
-async def admit(request: Request, app) -> None:
+async def admit(request: Request, app: Any) -> None:
     policy = resolve(request, app)
     if policy.authentication in {"public", "protocol", "ticket", "mcp"}:
         return  # Explicit, purpose-specific protocol verifier; never ambient account access.

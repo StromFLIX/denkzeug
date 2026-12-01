@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from typing import Any
 from urllib.parse import quote
 
@@ -140,10 +141,10 @@ def get_output_file(
         )
     body, size = output_storage.get_store().open(key)
 
-    def chunks():
+    def chunks() -> Iterator[bytes]:
         try:
             while chunk := body.read(1024 * 1024):
-                yield chunk
+                yield bytes(chunk)
         finally:
             body.close()
 

@@ -75,7 +75,7 @@ def status() -> dict[str, Any]:
     }
 
 
-async def migrate_public_url(connection_id: str, public_url: str, callbacks_updated: bool) -> dict:
+async def migrate_public_url(connection_id: str, public_url: str, callbacks_updated: bool) -> dict[str, Any]:
     """Move local App metadata only after its owner updates GitHub registration.
 
     Callback URLs cannot be edited/read through the GitHub App API. Require an
@@ -396,7 +396,7 @@ def webhook(body: bytes, signature: str, event: str, delivery: str) -> dict[str,
 
 def record_webhook(
     config: dict[str, Any], event: str, payload: dict[str, Any], result: dict[str, Any] | None = None
-):
+) -> None:
     """Record verified deliveries, including accepted and ignored issue comments."""
     if config.get("id"):
         config["webhook"] = {"last_received_at": time.time(), "event": event}

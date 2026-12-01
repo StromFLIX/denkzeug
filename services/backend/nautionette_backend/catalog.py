@@ -165,7 +165,7 @@ async def tool_catalog(
         # A lone HTTP target is just as unambiguous as a lone stdio target.
         # Do not make an unauthenticated remote probe to attribute its tools.
         single_target = len(targets) == 1
-        return owner_of.get(name) or prefixed(name) or (targets[0]["name"] if single_target else "other")
+        return str(owner_of.get(name) or prefixed(name) or (targets[0]["name"] if single_target else "other"))
 
     tools = [{**tool, "server": server_for(tool["name"])} for tool in federated]
     from . import mcp_auth_wait
@@ -230,16 +230,21 @@ async def _discover(generation: int, *, strict: bool) -> dict[str, Any]:
     with contextlib.suppress(HTTPException):
         await ensure_defaults()
     config = await (gateway.config() if strict else attempt(gateway.config(), dict(EMPTY_CONFIG)))
-    results = await asyncio.gather(
+    agent_sets_res, models_res, tools_res = await asyncio.gather(
         attempt(broker.agent_sets(), []),
         model_catalog(config, strict=strict),
         tool_catalog(config, strict=strict, generation=generation),
         return_exceptions=True,
     )
-    for result in results:
-        if isinstance(result, BaseException):
-            raise result
-    agent_sets, models, (tools, servers) = results
+    if isinstance(agent_sets_res, BaseException):
+        raise agent_sets_res
+    if isinstance(models_res, BaseException):
+        raise models_res
+    if isinstance(tools_res, BaseException):
+        raise tools_res
+    agent_sets = agent_sets_res
+    models = models_res
+    tools, servers = tools_res
     tiers = await model_tiers.tier_options(catalog_models=models)
     return {
         "agent_sets": agent_sets or [{"name": settings.default_agent_set, "ready": True}],

@@ -54,7 +54,8 @@ def inventory(*, offset: int = 0, limit: int = 50, sort: str = "largest", query:
         "COUNT(*) AS file_count"
     )
     grouped = source + " GROUP BY r.output_id, r.revision"
-    total = db.one("SELECT COUNT(*) AS n FROM (SELECT 1" + grouped + ")", search)["n"]  # noqa: S608 - static SQL
+    total_row = db.one("SELECT COUNT(*) AS n FROM (SELECT 1" + grouped + ")", search)  # noqa: S608 - static SQL
+    total = int(total_row["n"]) if total_row is not None else 0
     rows = db.query(
         select + grouped + " ORDER BY " + orders[sort] + " LIMIT ? OFFSET ?",  # noqa: S608 - whitelisted sort
         (*search, limit, offset),

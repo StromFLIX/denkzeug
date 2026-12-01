@@ -361,16 +361,22 @@ class TemporalGateway:
         )
         if update_only:
             # Keep the existing action ID, pause, note and overlap policy when editing.
-            def update(current):
+            def update(current: Any) -> ScheduleUpdate:
                 existing = current.description.schedule
+                action = existing.action
+                new_action = schedule.action
+                if not isinstance(action, ScheduleActionStartWorkflow) or not isinstance(
+                    new_action, ScheduleActionStartWorkflow
+                ):
+                    return ScheduleUpdate(schedule=replace(existing, spec=spec, action=new_action))
                 return ScheduleUpdate(
                     schedule=replace(
                         existing,
                         spec=spec,
                         action=replace(
-                            existing.action,
-                            args=schedule.action.args,
-                            execution_timeout=schedule.action.execution_timeout,
+                            action,
+                            args=new_action.args,
+                            execution_timeout=new_action.execution_timeout,
                         ),
                     )
                 )
@@ -409,7 +415,7 @@ class TemporalGateway:
         """
         client = await self.client()
 
-        def update(current):
+        def update(current: Any) -> ScheduleUpdate | None:
             schedule = current.description.schedule
             state = schedule.state
             owned = (state.note or "").startswith(DISABLED_SCHEDULE_NOTE)
@@ -437,7 +443,7 @@ class TemporalGateway:
         client = await self.client()
         timeout = timedelta(minutes=timeout_minutes)
 
-        def update(current):
+        def update(current: Any) -> ScheduleUpdate | None:
             schedule = current.description.schedule
             action = schedule.action
             if not isinstance(action, ScheduleActionStartWorkflow) or action.execution_timeout == timeout:
@@ -453,7 +459,8 @@ class TemporalGateway:
         schedule_id = schedule_id or self._schedule_id(workflow)
         description = await client.get_schedule_handle(schedule_id).describe()
         action = description.schedule.action
-        decoded = await description.data_converter.decode(action.args)
+        args = getattr(action, "args", None)
+        decoded = await description.data_converter.decode(args) if args is not None else []
         payload = decoded[0] if decoded and isinstance(decoded[0], dict) else {}
         return {
             "id": schedule_id,
@@ -542,7 +549,7 @@ def _cron_of(spec: Any) -> str | None:
         return None
     expressions = getattr(spec, "cron_expressions", None)
     if expressions:
-        return expressions[0]
+        return str(expressions[0])
     calendars = getattr(spec, "calendars", None)
     if not calendars:
         return None

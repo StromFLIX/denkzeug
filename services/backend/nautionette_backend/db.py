@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -615,7 +615,7 @@ class Database:
         return rows[0] if rows else None
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self) -> Generator[sqlite3.Connection]:
         """Serialize a complete operation and commit or roll it back atomically."""
         with observed_lock(self._lock, "transaction"), self._conn:
             # Acquire the SQLite write reservation BEFORE reading invariants.
@@ -625,7 +625,7 @@ class Database:
             yield self._conn
 
     @contextmanager
-    def read_snapshot(self) -> Iterator[sqlite3.Connection]:
+    def read_snapshot(self) -> Generator[sqlite3.Connection]:
         """A consistent read across related projections without a write reservation."""
         with observed_lock(self._lock, "read_snapshot"):
             self._conn.execute("BEGIN")
@@ -702,7 +702,10 @@ class Database:
                 owner_user_id,
             ),
         )
-        return self.get_chat(chat_id)  # type: ignore[return-value]
+        chat = self.get_chat(chat_id)
+        if chat is None:
+            raise RuntimeError(f"Inserted chat {chat_id} could not be loaded")
+        return chat
 
     def update_chat(self, chat_id: str, fields: dict[str, Any]) -> dict[str, Any] | None:
         allowed = {k: v for k, v in fields.items() if k in _EDITABLE_CHAT_COLUMNS}
@@ -986,7 +989,7 @@ class Database:
             )
             state = "queued" if waiting else "running"
             now = time.time()
-            meta = {"project_ids": project_ids} if project_ids else {}
+            meta: dict[str, Any] = {"project_ids": project_ids} if project_ids else {}
             if sender:
                 meta["sender_agent"] = sender
             if origin:
@@ -1125,7 +1128,7 @@ class Database:
         self,
         turn_id: str,
         event: dict[str, Any],
-        steps: list,
+        steps: list[dict[str, Any]],
         status: str,
         timing: dict[str, Any] | None = None,
     ) -> bool:
@@ -1277,7 +1280,10 @@ class Database:
                 workflow_id,
             ),
         )
-        return self.one("SELECT * FROM runs WHERE workflow_id = ?", (workflow_id,))  # type: ignore[return-value]
+        row = self.one("SELECT * FROM runs WHERE workflow_id = ?", (workflow_id,))
+        if row is None:
+            raise RuntimeError(f"Inserted run {workflow_id} could not be loaded")
+        return row
 
     def update_run(self, workflow_id: str, status: str, result: Any = None) -> None:
         self.execute(

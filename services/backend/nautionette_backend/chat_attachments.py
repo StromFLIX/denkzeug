@@ -99,7 +99,7 @@ def attachment_ids(value: Any) -> list[str]:
         raise HTTPException(422, "attachment_ids must contain at most 4 attachment IDs")
     if len(set(value)) != len(value):
         raise HTTPException(422, "Duplicate attachment IDs are not allowed")
-    return value
+    return [str(item) for item in value]
 
 
 def load_attachments(chat_id: str, attachments: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:

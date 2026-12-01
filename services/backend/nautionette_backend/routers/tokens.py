@@ -17,7 +17,7 @@ from ..api_policy import SCOPES
 from ..auth_store import audit, store, throttle
 from ..clients import authoring
 from ..config import settings
-from ..security import require_user
+from ..security import Principal, require_user
 from ..workflow_control import workflow_lock
 
 router = APIRouter(dependencies=[Depends(require_user)], tags=["API keys"])
@@ -35,14 +35,14 @@ class WebhookCreate(BaseModel):
     days: int | None = Field(default=7, ge=1, le=30, strict=True)
 
 
-def who(request):
-    principal = request.state.principal
-    if principal.service:
+def who(request: Request) -> Principal:
+    principal = getattr(request.state, "principal", None)
+    if not isinstance(principal, Principal) or principal.service:
         raise HTTPException(403, "User account required")
     return principal
 
 
-async def workflow_definition(name: str):
+async def workflow_definition(name: str) -> dict[str, Any]:
     try:
         return await authoring.get_workflow(name)
     except httpx.HTTPStatusError as error:
@@ -54,7 +54,7 @@ async def workflow_definition(name: str):
 
 
 @router.get("/api/tokens/catalog")
-async def catalog(request: Request):
+async def catalog(request: Request) -> dict[str, Any]:
     principal = who(request)
     resources = []
     warnings = []
@@ -144,7 +144,7 @@ async def catalog(request: Request):
 
 
 @router.get("/api/tokens")
-def list_tokens(request: Request):
+def list_tokens(request: Request) -> dict[str, Any]:
     principal = who(request)
     rows = store().query(
         "SELECT k.*,COALESCE(SUM(d.requests),0) AS requests_7d,COALESCE(SUM(d.failures),0) AS failures_7d "
@@ -156,7 +156,7 @@ def list_tokens(request: Request):
 
 
 @router.post("/api/tokens", status_code=201)
-def create_token(request: Request, body: KeyCreate):
+def create_token(request: Request, body: KeyCreate) -> dict[str, Any]:
     principal = who(request)
     throttle("api-key-create:" + principal.user_id, 30, window=3600)
     expiry = body.expires_at if "expires_at" in body.model_fields_set else api_keys.DEFAULT_EXPIRY
@@ -164,7 +164,7 @@ def create_token(request: Request, body: KeyCreate):
 
 
 @router.delete("/api/tokens/{token_id}")
-def revoke_token(token_id: str, request: Request):
+def revoke_token(token_id: str, request: Request) -> dict[str, Any]:
     principal = who(request)
     api_keys.owned_key(token_id, principal.user_id)
     with store().transaction() as conn:
@@ -176,7 +176,7 @@ def revoke_token(token_id: str, request: Request):
 
 
 @router.post("/api/tokens/{token_id}/rotate", status_code=201)
-def rotate_token(token_id: str, request: Request):
+def rotate_token(token_id: str, request: Request) -> dict[str, Any]:
     principal = who(request)
     throttle("api-key-create:" + principal.user_id, 30, window=3600)
     original = api_keys.owned_key(token_id, principal.user_id)
@@ -222,21 +222,20 @@ def requests(
     request: Request,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
-):
+) -> dict[str, Any]:
     api_keys.owned_key(token_id, who(request).user_id)
     rows = store().query(
         "SELECT id,request_id,created_at,method,route,resource_id,required_scope,status,duration_ms,"
         "outcome,tool,run_id FROM api_key_requests WHERE token_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
         (token_id, limit, offset),
     )
-    count = store().one("SELECT COUNT(*) AS total FROM api_key_requests WHERE token_id=?", (token_id,))[
-        "total"
-    ]
+    count_row = store().one("SELECT COUNT(*) AS total FROM api_key_requests WHERE token_id=?", (token_id,))
+    count = int(count_row["total"]) if count_row is not None else 0
     return {"requests": rows, "total": count}
 
 
 @router.get("/api/tokens/{token_id}/usage")
-def usage(token_id: str, request: Request):
+def usage(token_id: str, request: Request) -> dict[str, Any]:
     api_keys.owned_key(token_id, who(request).user_id)
     return {
         "days": store().query(
@@ -247,12 +246,14 @@ def usage(token_id: str, request: Request):
 
 
 @router.post("/api/workflows/{name}/webhook-token", status_code=201)
-async def webhook_token(name: str, request: Request, body: WebhookCreate = Body(default=WebhookCreate())):
+async def webhook_token(
+    name: str, request: Request, body: WebhookCreate = Body(default=WebhookCreate())
+) -> dict[str, Any]:
     async with workflow_lock(name):
         return await _webhook_token(name, request, body)
 
 
-async def _webhook_token(name: str, request: Request, body: WebhookCreate):
+async def _webhook_token(name: str, request: Request, body: WebhookCreate) -> dict[str, Any]:
     principal = who(request)
     access.require_resource("workflow", name, principal)
     await workflow_definition(name)  # Do not mint credentials for a nonexistent workflow.

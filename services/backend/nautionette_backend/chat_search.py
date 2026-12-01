@@ -8,7 +8,7 @@ import logging
 import re
 import threading
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import sqlite_vec
 
@@ -51,11 +51,14 @@ class ChatSearch:
         try:
             passages = list(chunks(document["title"] or document["content"]))
             vectors = []
+            encoder = self.encoder
+            if encoder is None:
+                return False
             for offset in range(0, len(passages), 8):
                 # Release between batches so an interactive query can interleave
                 # even when one saved message contains a very long answer.
                 with self._encoder_lock:
-                    vectors.extend(self.encoder.embed(passages[offset : offset + 8], batch_size=8))
+                    vectors.extend(encoder.embed(passages[offset : offset + 8], batch_size=8))
             if len(vectors) != len(passages) or any(len(vector) != DIMENSIONS for vector in vectors):
                 raise ValueError("embedding shape does not match the search index")
             with self.db.transaction() as conn:
@@ -104,9 +107,12 @@ class ChatSearch:
                 await asyncio.sleep(60)
 
     def _embed_query(self, query: str) -> bytes:
-        return sqlite_vec.serialize_float32(next(iter(self.encoder.query_embed(query))))
+        encoder = self.encoder
+        if encoder is None:
+            raise RuntimeError("Search encoder is not loaded")
+        return sqlite_vec.serialize_float32(next(iter(encoder.query_embed(query))))
 
-    def semantic(self, query: str) -> list[dict] | None:
+    def semantic(self, query: str) -> list[dict[str, Any]] | None:
         # Backfill must not queue interactive queries behind long inference.
         if self.encoder is None or not self._encoder_lock.acquire(timeout=0.15):
             return None
@@ -127,7 +133,7 @@ class ChatSearch:
             (vector, access.human_id()) if access.human_id() is not None else (vector,),
         )
 
-    def keyword(self, query: str) -> list[dict]:
+    def keyword(self, query: str) -> list[dict[str, Any]]:
         # Never pass raw user text as FTS syntax. Prefix matching keeps the
         # palette useful while typing, including punctuation and code names.
         terms = re.findall(r"\w+", query, flags=re.UNICODE)[:32]
@@ -148,7 +154,7 @@ class ChatSearch:
             (expression, access.human_id()) if access.human_id() is not None else (expression,),
         )
 
-    async def search(self, query: str, limit: int = 30) -> dict:
+    async def search(self, query: str, limit: int = 30) -> dict[str, Any]:
         keyword = await asyncio.to_thread(self.keyword, query)
         semantic = []
         state = self.state
@@ -171,13 +177,14 @@ class ChatSearch:
             + ("AND c.owner_user_id = ?" if access.human_id() is not None else ""),
             (access.human_id(),) if access.human_id() is not None else (),
         )
-        if state == "ready" and pending["count"]:
+        pending_count = int(pending["count"]) if pending is not None else 0
+        if state == "ready" and pending_count:
             state = "indexing"
         # Fuse chat-level ranks, not raw chunk counts: long conversations should
         # not beat short ones simply because they have more passages.
-        matches = {}
+        matches: dict[str, dict[str, Any]] = {}
         for kind, rows in (("keyword", keyword), ("semantic", semantic)):
-            seen = set()
+            seen: set[str] = set()
             for row in rows:
                 chat_id = row["chat_id"]
                 if chat_id in seen:
@@ -196,8 +203,8 @@ class ChatSearch:
                 elif matches[chat_id]["match"] != kind:
                     matches[chat_id]["match"] = "both"
                 matches[chat_id]["score"] += 1 / (60 + rank)
-        results = sorted(matches.values(), key=lambda row: (-row["score"], row["chat_id"]))[:limit]
-        return {"results": results, "semantic": {"state": state, "pending": pending["count"]}}
+        results = sorted(matches.values(), key=lambda row: (-float(row["score"]), row["chat_id"]))[:limit]
+        return {"results": results, "semantic": {"state": state, "pending": pending_count}}
 
 
 search = ChatSearch(db)

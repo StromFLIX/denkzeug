@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import time
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
 from .db import db
@@ -48,7 +49,7 @@ class EventBus:
         ]
 
     @contextlib.asynccontextmanager
-    async def subscribe(self):
+    async def subscribe(self) -> AsyncGenerator[asyncio.Queue[dict[str, Any]]]:
         """A bounded app-event subscription, cleaned up with its HTTP/worker owner."""
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
         self._subscribers.add(queue)
@@ -57,7 +58,7 @@ class EventBus:
         finally:
             self._subscribers.discard(queue)
 
-    async def stream(self, who=None):
+    async def stream(self, who: Any = None) -> AsyncIterator[str]:
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
         self._subscribers.add(queue)
         try:

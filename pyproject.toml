@@ -10,6 +10,7 @@ members = [
 dev = [
     "docker>=7.1", # Disposable Temporal deployment rehearsal only; no Python broker.
     "ruff>=0.9",
+    "ty>=1.0.0",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
 ]
@@ -25,8 +26,40 @@ line-length = 110
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "S"]
+select = ["E", "F", "I", "UP", "B", "S", "ANN001", "ANN201", "ANN202"]
 ignore = ["S101", "B008"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S105", "S106"]
+"tests/**" = ["S105", "S106", "ANN"]
+"scripts/**" = ["ANN"]
+"services/agentgateway/**" = ["ANN"]
+"services/stt/**" = ["ANN"]
+"services/docker-broker-rust/**" = ["ANN"]
+"images/**" = ["ANN"]
+
+[tool.ty.environment]
+python-version = "3.13"
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.ty.rules]
+blanket-ignore-comment = "error"
+disjoint-cast = "error"
+division-by-zero = "error"
+missing-type-argument = "error"
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+possibly-unresolved-reference = "error"
+unsound-assignment = "error"
+unsound-return = "error"
+unsound-yield = "error"
+unsupported-dynamic-base = "error"
+
+[tool.ty.src]
+include = [
+    "libs",
+    "services/backend",
+    "services/worker",
+    "services/workflow-mcp",
+]

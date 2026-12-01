@@ -5,12 +5,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from collections.abc import AsyncIterable, AsyncIterator
+from typing import TYPE_CHECKING, Any
 
 from . import access
 from .db import db
 
+if TYPE_CHECKING:
+    from .security import Principal
 
-def live(who) -> bool:
+
+def live(who: Principal | None) -> bool:
     if who is None or who.service:
         return False
     if getattr(who, "token_id", None):
@@ -36,7 +41,7 @@ def live(who) -> bool:
     )
 
 
-def visible(event: dict, who) -> bool:
+def visible(event: dict[str, Any], who: Principal | None) -> bool:
     if who is None or who.service:
         return False
     if event.get("chat_id"):
@@ -50,7 +55,7 @@ def visible(event: dict, who) -> bool:
             )
         )
     if event.get("user_id"):
-        return event["user_id"] == who.user_id
+        return bool(event["user_id"] == who.user_id)
     if event.get("workflow"):
         return access.allowed("workflow", event["workflow"], who)
     kind = event.get("kind", "")
@@ -58,30 +63,38 @@ def visible(event: dict, who) -> bool:
         return True
     # Resource-less operational events go only to admins. Unknown/private event
     # families are denied even to admins rather than risking private payloads.
-    return who.role == "admin" and kind.startswith(
-        (
-            "system.",
-            "worker.",
-            "settings.",
-            "model.",
-            "mcp.",
-            "project.",
-            "agent.profile.",
-            "workflow.",
-            "pi.package.",
-            "creative.",
+    return bool(
+        who.role == "admin"
+        and isinstance(kind, str)
+        and kind.startswith(
+            (
+                "system.",
+                "worker.",
+                "settings.",
+                "model.",
+                "mcp.",
+                "project.",
+                "agent.profile.",
+                "workflow.",
+                "pi.package.",
+                "creative.",
+            )
         )
     )
 
 
-async def guarded(source, who):
+async def guarded[T](source: AsyncIterable[T], who: Principal | None) -> AsyncIterator[T]:
     """Check every frame and at least every five seconds, even while source waits."""
     iterator = source.__aiter__()
-    pending = None
+    pending: asyncio.Task[T] | None = None
+
+    async def next_item() -> T:
+        return await anext(iterator)
+
     try:
         while live(who):
             if pending is None:
-                pending = asyncio.create_task(anext(iterator))
+                pending = asyncio.create_task(next_item())
             done, _ = await asyncio.wait({pending}, timeout=5)
             if not done:
                 continue
@@ -98,5 +111,6 @@ async def guarded(source, who):
             pending.cancel()
             with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
                 await pending
-        if hasattr(iterator, "aclose"):
-            await iterator.aclose()
+        aclose = getattr(iterator, "aclose", None)
+        if callable(aclose):
+            await aclose()

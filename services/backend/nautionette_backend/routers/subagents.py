@@ -1,11 +1,12 @@
 """Private MCP transports; agents use local wrappers that inject the capability."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import subagents
+from ..schemas import SubagentLimits, SubagentListResponse
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -34,17 +35,17 @@ class AgentWait(Capability):
 
 
 @router.post("/api/subagents/list")
-async def list_callable_agents(body: Capability):
+async def list_callable_agents(body: Capability) -> SubagentListResponse:
     """Private turn-scoped transport for list_subagents."""
     _, _, job = subagents.caller(body.grant, "list_subagents")
-    return {
-        "agents": subagents.available(job),
-        "limits": {key: subagents.runtime(key) for key in subagents.LIMIT_KEYS},
-    }
+    return SubagentListResponse(
+        agents=subagents.available(job),
+        limits=SubagentLimits.model_validate({key: subagents.runtime(key) for key in subagents.LIMIT_KEYS}),
+    )
 
 
 @router.post("/api/subagents/call")
-async def call_subagent(body: AgentCall):
+async def call_subagent(body: AgentCall) -> dict[str, Any]:
     """Private idempotent transport for call_subagent."""
     return await subagents.start(
         body.grant,
@@ -58,6 +59,6 @@ async def call_subagent(body: AgentCall):
 
 
 @router.post("/api/subagents/wait")
-async def wait_for_subagent(body: AgentWait):
+async def wait_for_subagent(body: AgentWait) -> dict[str, Any]:
     """Private bounded long-poll transport for wait_for_subagent."""
     return await subagents.wait(body.grant, body.call_id, body.timeout_seconds)

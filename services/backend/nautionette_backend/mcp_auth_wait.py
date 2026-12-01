@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -19,7 +20,7 @@ from .events import bus
 WAIT_SECONDS = 180
 
 
-def remember_tools(tools: list[dict]) -> None:
+def remember_tools(tools: list[dict[str, Any]]) -> None:
     servers = mcp_http_oauth.public_connections()
     for tool in tools:
         if tool.get("server") in servers:
@@ -31,7 +32,7 @@ def remember_tools(tools: list[dict]) -> None:
             )
 
 
-def unavailable_tools() -> list[dict]:
+def unavailable_tools() -> list[dict[str, Any]]:
     servers = mcp_http_oauth.public_connections()
     return [
         {**json.loads(row["schema"]), "server": row["server"]}
@@ -40,7 +41,7 @@ def unavailable_tools() -> list[dict]:
     ]
 
 
-def gate(payload: dict) -> dict:
+def gate(payload: dict[str, Any]) -> dict[str, Any]:
     if not payload.get("grant"):
         # Non-chat agents may use healthy connections, but cannot create an
         # unowned interactive prompt or hold a workflow indefinitely.
@@ -96,7 +97,7 @@ def gate(payload: dict) -> dict:
     return {"status": "waiting", "server": server}
 
 
-def pending() -> list[dict]:
+def pending() -> list[dict[str, Any]]:
     # Completed/stopped turns and timed-out gates cannot cause login prompts.
     return db.query(
         "SELECT w.id,w.server,w.deadline FROM mcp_oauth_waits w "

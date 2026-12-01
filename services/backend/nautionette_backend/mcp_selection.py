@@ -36,8 +36,9 @@ def target_headers(targets: list[str] | None) -> dict[str, str]:
 
 def has_scope(target: dict[str, Any]) -> bool:
     condition = target.get("condition")
-    return condition == CONDITION or (
-        isinstance(condition, str) and condition.startswith("(") and condition.endswith(_SUFFIX)
+    return bool(
+        condition == CONDITION
+        or (isinstance(condition, str) and condition.startswith("(") and condition.endswith(_SUFFIX))
     )
 
 

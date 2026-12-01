@@ -6,6 +6,7 @@ import fcntl
 import os
 import re
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -23,7 +24,7 @@ def chat_directory(chat_id: str) -> Path:
 
 
 @contextmanager
-def session_lock(chat_id: str):
+def session_lock(chat_id: str) -> Generator[None]:
     """Keep the lock inode outside the agent's subpath, including after deletion."""
     chat_directory(chat_id)
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
@@ -43,7 +44,7 @@ def session_lock(chat_id: str):
 
 
 @contextmanager
-def worktree_lock(chat_id: str, *, wait_seconds: float = 0):
+def worktree_lock(chat_id: str, *, wait_seconds: float = 0) -> Generator[None]:
     """Fence worktree preparation, agent startup and retention across processes.
 
     This is separate from the native-session lock: preparation precedes native

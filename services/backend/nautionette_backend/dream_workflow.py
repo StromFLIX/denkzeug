@@ -46,13 +46,16 @@ def _track_activity_run(agent_id: str, manual: bool) -> str | None:
         return None
     info = activity.info()
     wf_id = info.workflow_id
+    run_id = info.workflow_run_id
+    if not wf_id or not run_id:
+        return None
     owner = dreams.owner_id(agent_id)
     if owner:
         try:
             row = db.record_run(
                 WORKFLOW,
                 wf_id,
-                info.workflow_run_id,
+                run_id,
                 "manual" if manual else "schedule",
                 {"agent_id": agent_id},
                 owner_user_id=owner,
@@ -149,18 +152,20 @@ async def reconcile(client: Client) -> None:
         )
         handle = client.get_schedule_handle(schedule_id)
 
-        async def update(current, *, wanted=managed):
+        async def update(current: Any, *, wanted: Schedule = managed) -> ScheduleUpdate | None:
             existing = current.description.schedule
+            wanted_action = wanted.action
             if (
                 existing.spec == wanted.spec
                 and existing.policy == wanted.policy
                 and isinstance(existing.action, ScheduleActionStartWorkflow)
-                and existing.action.workflow == wanted.action.workflow
-                and existing.action.id == wanted.action.id
-                and existing.action.task_queue == wanted.action.task_queue
-                and existing.action.execution_timeout == wanted.action.execution_timeout
+                and isinstance(wanted_action, ScheduleActionStartWorkflow)
+                and existing.action.workflow == wanted_action.workflow
+                and existing.action.id == wanted_action.id
+                and existing.action.task_queue == wanted_action.task_queue
+                and existing.action.execution_timeout == wanted_action.execution_timeout
                 and await current.description.data_converter.decode(existing.action.args)
-                == list(wanted.action.args)
+                == list(wanted_action.args)
             ):
                 return None
             return ScheduleUpdate(schedule=replace(wanted, state=existing.state))

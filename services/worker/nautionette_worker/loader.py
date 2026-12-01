@@ -142,7 +142,7 @@ def _load_file(file: Path) -> tuple[list[type], str | None]:
         sys.modules.pop(module_name, None)
         return [], f"{type(exc).__name__}: {exc}"
 
-    found = [
+    found: list[type] = [
         value
         for value in vars(module).values()
         if isinstance(value, type) and getattr(value, "__temporal_workflow_definition", None)

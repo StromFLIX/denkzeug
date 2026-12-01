@@ -14,6 +14,7 @@ from ..fields import normalise
 from ..integrations import copilot_login
 from ..integrations.registry import integration_fields, integration_spec, integration_type
 from ..runtime import forget_catalog, remember_agent_result, runtime
+from ..schemas import OAuthGateResponse, OAuthToolsResponse, StatusResponse
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -99,13 +100,13 @@ class OAuthDismiss(BaseModel):
 
 
 @router.post("/api/mcp-oauth/gate")
-async def mcp_oauth_gate(body: OAuthGate) -> dict:
+async def mcp_oauth_gate(body: OAuthGate) -> OAuthGateResponse:
     """Private pre-dispatch gate; never expose its capability to the model."""
-    return mcp_auth_wait.gate(body.model_dump())
+    return OAuthGateResponse.model_validate(mcp_auth_wait.gate(body.model_dump()))
 
 
 @router.post("/api/mcp-oauth/tools")
-async def mcp_oauth_tools(body: dict[str, Any] = Body(default={})) -> dict:
+async def mcp_oauth_tools(body: dict[str, Any] = Body(default={})) -> OAuthToolsResponse:
     """Private bridge discovery, including saved tools awaiting authentication."""
     from ..catalog import EMPTY_CONFIG, tool_catalog
     from ..clients import gateway
@@ -146,16 +147,16 @@ async def mcp_oauth_tools(body: dict[str, Any] = Body(default={})) -> dict:
             )
         else:
             tools = mcp_auth_wait.unavailable_tools()
-    return {
-        "tools": tools,
-        "oauth_tools": [row["name"] for row in db.query("SELECT name FROM mcp_oauth_tools")],
-    }
+    return OAuthToolsResponse(
+        tools=tools,
+        oauth_tools=[row["name"] for row in db.query("SELECT name FROM mcp_oauth_tools")],
+    )
 
 
 @router.post("/api/mcp-oauth/dismiss")
-async def dismiss_mcp_oauth(body: OAuthDismiss) -> dict:
+async def dismiss_mcp_oauth(body: OAuthDismiss) -> StatusResponse:
     mcp_auth_wait.reject(body.requests)
-    return {"status": "failed"}
+    return StatusResponse(status="failed")
 
 
 @router.post("/api/mcp-oauth/prepare/{name}")

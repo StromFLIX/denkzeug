@@ -35,13 +35,13 @@ class AppArchive(BaseModel):
 
 
 @router.get("/api/apps", name="list_apps")
-async def list_apps():
+async def list_apps() -> dict[str, Any]:
     """List this account's private user-authored MCP Apps, including archived apps."""
     return local_apps.list_apps()
 
 
 @router.post("/api/apps", name="publish_app")
-async def publish_app(body: AppPublish):
+async def publish_app(body: AppPublish) -> dict[str, Any]:
     """Publish an immutable single-file HTML app revision (0 creates a new slug).
 
     Use a self-contained HTML document, a Draft 2020-12 JSON schema with only
@@ -55,24 +55,24 @@ async def publish_app(body: AppPublish):
 
 
 @router.get("/api/apps/{app_id}", name="get_app")
-async def get_app(app_id: Slug):
+async def get_app(app_id: Slug) -> dict[str, Any]:
     """Get a private app's summary, revision history, and active revision source."""
     return local_apps.get_app(app_id)
 
 
 @router.get("/api/apps/{app_id}/revisions/{revision}", name="get_app_revision")
-async def get_app_revision(app_id: Slug, revision: Annotated[int, Path(ge=1)]):
+async def get_app_revision(app_id: Slug, revision: Annotated[int, Path(ge=1)]) -> dict[str, Any]:
     """Read immutable HTML, schema, sample data and hash for a private app revision."""
     return local_apps.get_revision(app_id, revision)
 
 
 @router.patch("/api/apps/{app_id}", name="archive_app")
-async def archive_app(app_id: Slug, body: AppArchive):
+async def archive_app(app_id: Slug, body: AppArchive) -> dict[str, Any]:
     """Archive/unarchive an app; existing snapshots survive, new references are blocked."""
     return local_apps.archive(app_id, body.archived, body.expected_revision)
 
 
 @router.get("/api/chats/{chat_id}/apps/{instance_id}", name="get_chat_app")
-async def get_chat_app(chat_id: str, instance_id: str):
+async def get_chat_app(chat_id: str, instance_id: str) -> dict[str, Any]:
     """Read an immutable app/data snapshot belonging to your chat."""
     return local_apps.get_instance(chat_id, instance_id)

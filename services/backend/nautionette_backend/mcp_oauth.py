@@ -15,6 +15,7 @@ import secrets
 import sqlite3
 import time
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 from fastapi import HTTPException
@@ -36,10 +37,10 @@ _lock = asyncio.Lock()
 @dataclass
 class Login:
     name: str
-    config: dict
-    auth: dict
+    config: dict[str, Any]
+    auth: dict[str, Any]
     gateway_id: str
-    previous: dict | None
+    previous: dict[str, Any] | None
     expires: float
     complete: bool = False
 
@@ -47,17 +48,17 @@ class Login:
 _sessions: dict[str, Login] = {}
 
 
-def args(value, label: str) -> list[str]:
+def args(value: Any, label: str) -> list[str]:
     if (
         not isinstance(value, list)
         or len(value) > 256
         or any(not isinstance(v, str) or len(v) > 8192 or "\0" in v for v in value)
     ):
         raise HTTPException(400, f"{label} must be a bounded JSON array of strings")
-    return value
+    return [str(v) for v in value]
 
 
-def profile(payload: dict, config: dict) -> dict:
+def profile(payload: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     provider = payload.get("provider", "generic")
     if provider == "workiq":
         if config["command"] != "npx" or config["args"] != [*WORKIQ_ARGS, "mcp"]:
@@ -85,7 +86,7 @@ def profile(payload: dict, config: dict) -> dict:
     }
 
 
-async def control(method: str, path: str, payload: dict | None = None) -> dict:
+async def control(method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
         return await gateway.cli_oauth(method, path, payload)
     except httpx.HTTPStatusError as exc:
@@ -107,7 +108,7 @@ async def control(method: str, path: str, payload: dict | None = None) -> dict:
         ) from exc
 
 
-async def capabilities() -> dict:
+async def capabilities() -> dict[str, Any]:
     try:
         if not settings.auth_enabled:
             raise HTTPException(403, "Configure APP_TOKEN before using CLI OAuth")
@@ -146,7 +147,7 @@ async def capabilities() -> dict:
     }
 
 
-async def prepare(name: str, payload: dict) -> dict:
+async def prepare(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Use the saved connection for one-click relogin; never return env values."""
     if not settings.auth_enabled:
         raise HTTPException(403, "Configure APP_TOKEN before using OAuth")
@@ -167,7 +168,7 @@ async def prepare(name: str, payload: dict) -> dict:
         return await mcp_oauth_setup.prepare(name, payload)
 
 
-async def connect_server(name: str, payload: dict) -> dict:
+async def connect_server(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Single setup action: connect an open/token server or prepare OAuth automatically."""
     config = mcp_servers.normalise_config(name, payload)
     authentication = payload.get("authentication", "auto")
@@ -193,7 +194,7 @@ async def connect_server(name: str, payload: dict) -> dict:
     return {"status": "complete"}
 
 
-def auth_status() -> dict:
+def auth_status() -> dict[str, Any]:
     from .mcp_auth_wait import pending
 
     return {
@@ -202,7 +203,7 @@ def auth_status() -> dict:
     }
 
 
-async def start(name: str, payload: dict) -> dict:
+async def start(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     if not settings.auth_enabled:
         raise HTTPException(403, "Configure APP_TOKEN before using CLI OAuth")
     hosted = payload.get("transport", "http") == "http"
@@ -278,7 +279,7 @@ def session(identifier: str) -> Login:
     return login
 
 
-async def poll(identifier: str) -> dict:
+async def poll(identifier: str) -> dict[str, Any]:
     async with _lock:
         if identifier.startswith("http-"):
             return await mcp_http_oauth.poll(identifier)
@@ -311,7 +312,7 @@ async def poll(identifier: str) -> dict:
         return {"status": "complete", "message": "CLI login finished and the MCP handshake passed."}
 
 
-async def callback(identifier: str, payload: dict) -> dict:
+async def callback(identifier: str, payload: dict[str, Any]) -> dict[str, Any]:
     if identifier.startswith("http-"):
         async with _lock:
             return await mcp_http_oauth.callback(identifier, payload)
@@ -357,7 +358,7 @@ async def forget(name: str) -> None:
     db.execute("DELETE FROM mcp_cli_oauth WHERE name=?", (name,))
 
 
-def public_connections() -> dict:
+def public_connections() -> dict[str, Any]:
     return {
         **{
             row["name"]: {"mode": "cli", **json.loads(row["config"])}

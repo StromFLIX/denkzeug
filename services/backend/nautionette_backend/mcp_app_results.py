@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import time
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -12,7 +14,7 @@ from . import access, local_apps
 from .app_sandbox import origin
 
 
-def install_schema(conn):
+def install_schema(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE TABLE IF NOT EXISTS mcp_app_instances (id TEXT PRIMARY KEY, "
         "chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, "
@@ -23,7 +25,7 @@ def install_schema(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS mcp_app_instances_owner ON mcp_app_instances(owner_user_id)")
 
 
-def approved_csp(value) -> dict:
+def approved_csp(value: Any) -> dict[str, list[str]]:
     if not isinstance(value, dict):
         raise ValueError("Invalid resource policy")
     result = {}
@@ -35,7 +37,7 @@ def approved_csp(value) -> dict:
     return result
 
 
-def capture_result(job: dict, event: dict) -> dict:
+def capture_result(job: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
     """Business success survives snapshot failures. Never retain raw HTML in events."""
     from .db import db
 
@@ -111,7 +113,7 @@ def capture_result(job: dict, event: dict) -> dict:
     return event
 
 
-def get_instance(chat_id: str, instance_id: str) -> dict:
+def get_instance(chat_id: str, instance_id: str) -> dict[str, Any]:
     from .db import db
 
     access.require_chat(chat_id)

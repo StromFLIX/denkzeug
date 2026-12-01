@@ -20,7 +20,7 @@ def token_counts(usage: Any) -> dict[str, int] | None:
         return None
     if not all(type(usage.get(key)) is int and usage[key] >= 0 for key in TOKEN_FIELDS):
         return None
-    counts = {key: usage[key] for key in TOKEN_FIELDS}
+    counts = {key: int(usage[key]) for key in TOKEN_FIELDS}
     # Pi uses all-zero placeholders when the provider did not report usage.
     return counts if sum(counts.values()) else None
 
@@ -86,7 +86,7 @@ class AgentStatistics:
             self.tokens = {key: self.tokens[key] + counts[key] for key in TOKEN_FIELDS}
 
     def snapshot(self) -> dict[str, Any]:
-        grouped: dict[tuple[str, str], Counter] = {}
+        grouped: dict[tuple[str, str], Counter[str]] = {}
         for tool in self.tools:
             counts = grouped.setdefault((tool["name"], tool["source"]), Counter())
             counts["calls"] += 1
@@ -129,8 +129,8 @@ def record_call(
 def statistics(workflow_id: str, row: dict[str, Any] | None = None) -> dict[str, Any]:
     rows = db.query("SELECT * FROM workflow_calls WHERE workflow_id = ?", (workflow_id,))
     tracked = bool((row or {}).get("statistics_version"))
-    agents: dict[tuple[str, str], Counter] = {}
-    tools: dict[tuple[str, str], Counter] = {}
+    agents: dict[tuple[str, str], Counter[str]] = {}
+    tools: dict[tuple[str, str], Counter[str]] = {}
     tokens = dict.fromkeys(TOKEN_FIELDS, 0)
     requests = reported = agent_calls = direct_mcp = 0
     usage_complete = True
@@ -163,16 +163,16 @@ def statistics(workflow_id: str, row: dict[str, Any] | None = None) -> dict[str,
             for key in ("calls", "completed", "failed", "running"):
                 target = "interrupted" if key == "running" and status != "running" else key
                 counts[target] += tool.get(key, 0)
-    tool_rows = [
+    tool_rows: list[dict[str, Any]] = [
         {"name": name, "source": source, **counts} for (name, source), counts in sorted(tools.items())
     ]
-    mcp_calls = sum(item["calls"] for item in tool_rows if item["source"] in {"workflow", "agent_mcp"})
+    mcp_calls = sum(int(item["calls"]) for item in tool_rows if item["source"] in {"workflow", "agent_mcp"})
     return {
         "available": tracked or bool(rows),
         "coverage": "recorded" if tracked else "partial" if rows else "unavailable",
         "agent_calls": agent_calls,
         "model_requests": requests,
-        "tool_calls": sum(item["calls"] for item in tool_rows),
+        "tool_calls": sum(int(item["calls"]) for item in tool_rows),
         "mcp_calls": mcp_calls,
         "direct_mcp_calls": direct_mcp,
         "usage_reports": reported,

@@ -101,7 +101,7 @@ class Timeline:
 
     @property
     def text(self) -> str:
-        return "".join(s["text"] for s in self.steps if s["kind"] == "text").strip()
+        return "".join(str(s["text"]) for s in self.steps if s["kind"] == "text").strip()
 
     @property
     def tools(self) -> list[str]:
@@ -259,7 +259,7 @@ async def call_agent(
         elif kind == "result":
             result = event
         elif kind == "error":
-            error = event.get("message", "agent failed")
+            error = str(event.get("message", "agent failed"))
 
     if result is None:
         return {

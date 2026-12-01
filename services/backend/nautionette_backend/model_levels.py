@@ -1,6 +1,7 @@
 """Editable intelligence floors. Stable keys preserve existing agent selections."""
 
 import math
+from typing import Any, TypedDict
 
 from fastapi import HTTPException
 
@@ -8,7 +9,29 @@ from .db import db
 
 KEYS = ("cheap", "general", "smart", "genius")
 SETTING = "model_intelligence_levels_v1"
-DEFAULTS = [
+
+
+class IntelligenceLevel(TypedDict):
+    key: str
+    name: str
+    min_score: int | float
+
+
+class TierLevelSummary(TypedDict):
+    tier: str
+    label: str
+    min_score: int | float
+    count: int
+
+
+class TierMethodology(TypedDict):
+    kind: str
+    eligibility: str
+    order: str
+    levels: list[IntelligenceLevel]
+
+
+DEFAULTS: list[IntelligenceLevel] = [
     {"key": "cheap", "name": "Basic", "min_score": 0},
     {"key": "general", "name": "General", "min_score": 20},
     {"key": "smart", "name": "Smart", "min_score": 40},
@@ -16,10 +39,10 @@ DEFAULTS = [
 ]
 
 
-def validate(value):
+def validate(value: Any) -> list[IntelligenceLevel]:
     if not isinstance(value, list) or len(value) != 4:
         raise HTTPException(422, "Provide exactly four intelligence levels")
-    result = []
+    result: list[IntelligenceLevel] = []
     for key, item in zip(KEYS, value, strict=True):
         if not isinstance(item, dict) or set(item) != {"key", "name", "min_score"} or item["key"] != key:
             raise HTTPException(422, "Keep the four stable level keys in order")
@@ -36,22 +59,24 @@ def validate(value):
     return result
 
 
-def current():
+def current() -> list[IntelligenceLevel]:
     return validate(db.get_setting(SETTING, DEFAULTS))
 
 
-def names():
+def names() -> dict[str, str]:
     return {item["key"]: item["name"] for item in current()}
 
 
-def classify(models):
+def classify(
+    models: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[TierLevelSummary], TierMethodology]:
     """Dot colors show the highest floor met; routing eligibility overlaps."""
     levels = current()
-    tagged = []
+    tagged: list[dict[str, Any]] = []
     for model in models:
         eligible = [level for level in levels if model["intelligence_index"] >= level["min_score"]]
         tagged.append({**model, "tier": eligible[-1]["key"] if eligible else None})
-    summaries = []
+    summaries: list[TierLevelSummary] = []
     for level in levels:
         members = [m for m in models if m["intelligence_index"] >= level["min_score"]]
         summaries.append(

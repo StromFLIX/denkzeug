@@ -11,7 +11,8 @@ from nautionette_backend.routers import operational, system
 
 
 def _component(payload, name):
-    return next(item for item in payload["components"] if item["name"] == name)
+    data = payload.model_dump() if hasattr(payload, "model_dump") else payload
+    return next(item for item in data["components"] if item["name"] == name)
 
 
 def test_every_component_reports_in(client):
@@ -46,8 +47,8 @@ async def test_system_snapshot_does_not_replace_manual_or_internal_checks(backen
 
     monkeypatch.setattr(live.broker, "health", refuse)
     for result in await asyncio.gather(*(system.system_status() for _ in range(5))):
-        assert result["stale"] is True
-        assert result["checked_at"] == checked["checked_at"]
+        assert result.stale is True
+        assert result.checked_at == checked.checked_at
         assert _component(result, "broker")["status"] == "ok"
     await asyncio.wait_for(entered.wait(), 1)
     manual = asyncio.create_task(system.system_status(refresh=True))
@@ -56,12 +57,12 @@ async def test_system_snapshot_does_not_replace_manual_or_internal_checks(backen
 
     private = await operational.system_status()
     assert _component(private, "broker")["status"] == "down"
-    assert private["stale"] is False
+    assert private.stale is False
     finish.set()
     refreshed = await manual
     assert _component(refreshed, "broker")["status"] == "down"
-    assert refreshed["stale"] is False
-    assert refreshed["checked_at"] >= checked["checked_at"]
+    assert refreshed.stale is False
+    assert refreshed.checked_at >= checked.checked_at
     assert await system.system_status() == refreshed
     assert calls == 2
 

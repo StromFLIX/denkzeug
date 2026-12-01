@@ -71,7 +71,8 @@ class BrokerClient:
             timeout=360,
         )
         response.raise_for_status()
-        return response.json()
+        data = response.json()
+        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
     async def restart_worker(self) -> dict[str, Any]:
         response = await shared().post(
@@ -88,7 +89,8 @@ class BrokerClient:
             timeout=10,
         )
         response.raise_for_status()
-        return response.json()["agents"]
+        raw_agents = response.json()["agents"]
+        return [{str(k): str(v) for k, v in item.items()} for item in raw_agents]
 
     async def cleanup_chat_agent(self, chat_id: str, turn_id: str) -> None:
         response = await shared().post(

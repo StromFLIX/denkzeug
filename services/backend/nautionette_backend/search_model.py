@@ -1,9 +1,11 @@
 """Pinned, CPU-only model artifacts. No conversation text leaves this process."""
 
+from typing import Any
+
 from .search_index import MODEL, MODEL_REVISION
 
 
-def load_encoder(cache_dir: str, *, local_files_only: bool = False):
+def load_encoder(cache_dir: str, *, local_files_only: bool = False) -> Any:
     from fastembed import TextEmbedding
     from huggingface_hub import snapshot_download
 

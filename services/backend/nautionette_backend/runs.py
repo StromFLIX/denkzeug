@@ -37,7 +37,7 @@ POLL_FLOOR_SECONDS = 5.0
 POLL_CEILING_SECONDS = 60.0
 RECONCILE_SECONDS = 60.0
 log = logging.getLogger(__name__)
-_watchers: dict[str, asyncio.Task] = {}
+_watchers: dict[str, asyncio.Task[Any]] = {}
 
 
 def follow(name: str, workflow_id: str) -> None:
@@ -48,7 +48,7 @@ def follow(name: str, workflow_id: str) -> None:
     task = spawn(watch(name, workflow_id), name=f"watch-{workflow_id}")
     _watchers[workflow_id] = task
 
-    def finished(done):
+    def finished(done: asyncio.Task[Any]) -> None:
         if _watchers.get(workflow_id) is done:
             _watchers.pop(workflow_id, None)
 
@@ -299,6 +299,8 @@ async def complete_run(name: str, workflow_id: str, status: str, result: Any) ->
         )
     )
     sealed = stored_run(workflow_id)
+    if sealed is None:
+        return
     # Concurrent completion/termination observers share the first sealed result.
     await try_delivery(name, workflow_id, sealed["status"], sealed["result"])
     bus.publish(

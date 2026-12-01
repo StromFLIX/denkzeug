@@ -31,7 +31,7 @@ def discovery_resource_id(instance: str) -> str:
 
 def stored_config(instance: str) -> dict[str, str]:
     stored = db.get_setting(f"{CONFIG_SETTING}{instance}", {})
-    return stored if isinstance(stored, dict) else {}
+    return {str(k): str(v) for k, v in stored.items()} if isinstance(stored, dict) else {}
 
 
 def forget_config(instance: str) -> None:

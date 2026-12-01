@@ -36,7 +36,7 @@ _WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday"]
 def schedule_workflow_name(schedule_id: str) -> str | None:
     """Recognize legacy IDs and independently managed schedules, not external IDs."""
     match = re.fullmatch(r"schedule-([a-z][a-z0-9_]{2,63})(?:--[0-9a-f]{32})?", schedule_id)
-    return match.group(1) if match else None
+    return str(match.group(1)) if match else None
 
 
 class _ScheduleBase(BaseModel):

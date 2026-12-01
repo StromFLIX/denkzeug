@@ -78,17 +78,19 @@ def revision_id(value: Any) -> str:
 def filters(value: Any) -> dict[str, list[str]]:
     if not isinstance(value, dict) or value.keys() - set(RESOURCE_TYPES):
         raise ValueError("Resource filters accept extensions, skills, prompts and themes")
-    result = {}
+    result: dict[str, list[str]] = {}
     for kind, patterns in value.items():
-        if not isinstance(patterns, list) or len(patterns) > 100:
+        if not isinstance(kind, str) or not isinstance(patterns, list) or len(patterns) > 100:
             raise ValueError("Each resource filter must be a list of at most 100 patterns")
+        validated: list[str] = []
         for pattern in patterns:
             if not isinstance(pattern, str) or not pattern or len(pattern) > 300:
                 raise ValueError("Resource patterns must be non-empty strings of at most 300 characters")
             path = pattern.lstrip("!+-")
             if not path or path.startswith(("/", "~")) or ".." in path.split("/") or "\\" in path:
                 raise ValueError("Resource filters must stay inside the package")
-        result[kind] = patterns
+            validated.append(pattern)
+        result[kind] = validated
     return result
 
 

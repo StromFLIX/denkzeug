@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import traceback
+from collections.abc import AsyncIterator
 from pathlib import Path
 from time import monotonic
 from typing import Any
@@ -24,7 +25,7 @@ from .runtime import remember_agent_result, runtime
 CHAT_PROGRESS_NOTICE_INTERVAL = 1.0
 
 CLEANUP_FAILURE = "The old chat agent could not be cleaned up. Retry your message to retry cleanup."
-_turn_owners: dict[str, asyncio.Task] = {}
+_turn_owners: dict[str, asyncio.Task[Any]] = {}
 
 
 def turn_has_owner(turn_id: str) -> bool:
@@ -249,7 +250,8 @@ async def recover_failed_turn(turn_id: str, chat_id: str, error: BaseException) 
 
 async def run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
     owner = asyncio.current_task()
-    _turn_owners[turn_id] = owner
+    if owner is not None:
+        _turn_owners[turn_id] = owner
     try:
         from .access import require_owner_execution
 
@@ -603,7 +605,7 @@ def recover_interrupted() -> None:
         db.finish_chat_turn(turn["id"], content or failure, {"steps": steps, "error": failure})
 
 
-async def turn_events(turn_id: str):
+async def turn_events(turn_id: str) -> AsyncIterator[str]:
     cursor = 0
     while True:
         rows = db.query(
@@ -621,7 +623,7 @@ async def turn_events(turn_id: str):
         await asyncio.sleep(0.1)
 
 
-async def chat_snapshots(chat_id: str):
+async def chat_snapshots(chat_id: str) -> AsyncIterator[str]:
     previous = ""
     ticks = 0
     while True:

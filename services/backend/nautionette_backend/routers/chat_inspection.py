@@ -45,13 +45,13 @@ def _chat(chat_id: str) -> dict[str, Any]:
     return chat
 
 
-def _page(rows: list[dict], offset: int, limit: int, key: str) -> dict:
+def _page(rows: list[dict[str, Any]], offset: int, limit: int, key: str) -> dict[str, Any]:
     return {key: rows[:limit], "next_offset": offset + limit if len(rows) > limit else None}
 
 
-def _tool_stats(ids: list[str], *, by_chat: bool) -> dict[str, dict]:
+def _tool_stats(ids: list[str], *, by_chat: bool) -> dict[str, dict[str, Any]]:
     """Two indexed metadata queries for the entire authorized page, not per row."""
-    stats = {
+    stats: dict[str, dict[str, Any]] = {
         identifier: {
             "tool_call_count": 0,
             "tools_used": [],
@@ -100,7 +100,7 @@ _ERROR = (
 )
 
 
-def _chat_summaries(chats: list[dict]) -> list[dict]:
+def _chat_summaries(chats: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not chats:
         return chats
     ids = [chat["id"] for chat in chats]
@@ -150,13 +150,14 @@ def search_chats(
     has_error: bool | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=50),
-) -> dict:
+) -> dict[str, Any]:
     """Find every chat with paging. Search ID/title/message text, model, tool used, or failures.
 
     Returns compact summaries and tool counts, not transcripts. Use chat IDs with
     inspect_chat, list_chat_sessions and inspect_chat_messages to drill down.
     """
-    clauses, params = ["c.owner_user_id = ?"], [access.human_id()]
+    clauses: list[str] = ["c.owner_user_id = ?"]
+    params: list[Any] = [access.human_id()]
     if query:
         clauses.append(
             "(instr(c.id, ?) > 0 OR instr(lower(c.title), lower(?)) > 0 OR EXISTS "
@@ -192,7 +193,7 @@ def search_chats(
 
 
 @router.get("/chats/{chat_id}")
-def inspect_chat(chat_id: str) -> dict:
+def inspect_chat(chat_id: str) -> dict[str, Any]:
     """Inspect one chat's configuration, session/message counts and tools used without its transcript."""
     return _chat_summaries([_chat(chat_id)])[0]
 
@@ -208,7 +209,7 @@ def list_chat_sessions(
     tool: str | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=50),
-) -> dict:
+) -> dict[str, Any]:
     """List all durable chat sessions (turns), globally or by chat ID, state, error or tool.
 
     Includes session IDs usable with inspect_chat_session_events, timestamps,
@@ -216,7 +217,8 @@ def list_chat_sessions(
     from orphaned SQL state; it is null for non-running sessions.
     Never includes prompts or private job data.
     """
-    clauses, params = ["c.owner_user_id = ?"], [access.human_id()]
+    clauses: list[str] = ["c.owner_user_id = ?"]
+    params: list[Any] = [access.human_id()]
     if chat_id:
         _chat(chat_id)
         clauses.append("t.chat_id = ?")
@@ -288,7 +290,7 @@ def list_chat_tools(
     session_id: str | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
-) -> dict:
+) -> dict[str, Any]:
     """Page through tools used and their call counts, globally or for a chat/session.
 
     Chat/session summaries include only the top 20 tools; this tool enumerates the
@@ -317,7 +319,7 @@ def list_chat_tools(
     return _page(rows, offset, limit, "tools")
 
 
-def _bounded(value: Any, max_chars: int, offset: int = 0) -> dict:
+def _bounded(value: Any, max_chars: int, offset: int = 0) -> dict[str, Any]:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     excerpt = text[offset : offset + max_chars]
     return {
@@ -339,7 +341,7 @@ def inspect_chat_messages(
     limit: int = Query(10, ge=1, le=50),
     max_chars: int = Query(500, ge=0, le=4000),
     content_offset: int = Query(0, ge=0),
-) -> dict:
+) -> dict[str, Any]:
     """Read filtered, paginated message excerpts. Raise max_chars to inspect a specific answer.
 
     Metadata is deliberately projected; tool args/results are available separately
@@ -378,7 +380,7 @@ def inspect_chat_session_events(
     data_offset: int = Query(0, ge=0),
     max_chars: int = Query(500, ge=0, le=4000),
     limit: int = Query(20, ge=1, le=100),
-) -> dict:
+) -> dict[str, Any]:
     """Inspect a session's events by sequence cursor, event types and tool name.
 
     Default: compact tool/failure summaries. Set include_data=true for bounded JSON

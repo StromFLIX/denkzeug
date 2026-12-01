@@ -9,13 +9,18 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import sqlite3
 import time
 from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, Request
 
 from .api_policy import SCOPES, Policy
 from .auth_store import audit, digest, identifier, secret, store, throttle
+
+if TYPE_CHECKING:
+    from .security import Principal
 
 DEFAULT_DAYS = 90
 MAX_DAYS = 365
@@ -73,7 +78,7 @@ CREATE TABLE IF NOT EXISTS api_key_daily (
 """
 
 
-def install(conn) -> None:
+def install(conn: sqlite3.Connection) -> None:
     """Allow non-expiring keys without losing IDs, hashes or retained request history."""
     conn.executescript(SCHEMA)
     if not any(row[1] == "expires_at" and row[3] for row in conn.execute("PRAGMA table_info(api_keys)")):
@@ -105,16 +110,17 @@ def workflow_identity(name: str) -> str:
             "INSERT OR IGNORE INTO api_resource_ids(kind,name,id) VALUES('workflow',?,?)",
             (name, identifier()),
         )
-        return conn.execute(
+        row = conn.execute(
             "SELECT id FROM api_resource_ids WHERE kind='workflow' AND name=?", (name,)
-        ).fetchone()[0]
+        ).fetchone()
+        return str(row[0])
 
 
 def invalidate_workflow(name: str) -> None:
     store().execute("DELETE FROM api_resource_ids WHERE kind='workflow' AND name=?", (name,))
 
 
-def public_key(row: dict) -> dict:
+def public_key(row: dict[str, Any]) -> dict[str, Any]:
     return {
         **{
             key: row.get(key)
@@ -139,14 +145,14 @@ def public_key(row: dict) -> dict:
     }
 
 
-def owned_key(token_id: str, owner: str) -> dict:
+def owned_key(token_id: str, owner: str) -> dict[str, Any]:
     row = store().one("SELECT * FROM api_keys WHERE id=? AND owner_user_id=?", (token_id, owner))
     if not row:
         raise HTTPException(404, "API key not found")
     return row
 
 
-def validate_grants(grants: list, who) -> list:
+def validate_grants(grants: list[Any], who: Principal) -> list[dict[str, Any]]:
     from . import access
 
     if not isinstance(grants, list) or not 1 <= len(grants) <= len(SCOPES):
@@ -194,16 +200,16 @@ def validate_grants(grants: list, who) -> list:
 
 
 def issue(
-    who,
+    who: Principal,
     name: str,
-    grants: list,
+    grants: list[Any],
     expires_at: float | None | object = DEFAULT_EXPIRY,
     *,
-    kind="api_key",
-    replacement_for=None,
-    conn=None,
-    validated=False,
-) -> dict:
+    kind: str = "api_key",
+    replacement_for: str | None = None,
+    conn: sqlite3.Connection | None = None,
+    validated: bool = False,
+) -> dict[str, Any]:
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or any(ord(c) < 32 for c in name):
         raise HTTPException(422, "Give this key a name of 1–100 characters")
     now = time.time()
@@ -231,7 +237,7 @@ def issue(
         "replacement_for": replacement_for,
     }
 
-    def insert(connection):
+    def insert(connection: sqlite3.Connection) -> None:
         user = connection.execute(
             "SELECT role,status,must_change_password FROM auth_users WHERE id=?", (who.user_id,)
         ).fetchone()
@@ -253,7 +259,7 @@ def issue(
                 replacement_for,
             ),
         )
-        audit(connection, "api_key.created", who.user_id, who.user_id, row["id"])
+        audit(connection, "api_key.created", who.user_id, who.user_id, str(row["id"]))
 
     if conn is not None:
         insert(conn)
@@ -263,7 +269,7 @@ def issue(
     return {"token": public_key(row), "secret": raw}
 
 
-def observe(raw: str, request: Request) -> dict | None:
+def observe(raw: str, request: Request) -> dict[str, Any] | None:
     """Attribute attempts before authentication or payload admission; no secret logging."""
     if len(raw) > 512:
         return None
@@ -277,7 +283,7 @@ def observe(raw: str, request: Request) -> dict | None:
     return row
 
 
-def identify(raw: str, request: Request) -> dict:
+def identify(raw: str, request: Request) -> dict[str, Any]:
     row = observe(raw, request)
     if row is None:
         throttle("api-key-failure:" + (request.client.host if request.client else "local"), 60, window=60)
@@ -294,7 +300,7 @@ def identify(raw: str, request: Request) -> dict:
     return row
 
 
-def authorize_key(request: Request, row: dict, policy: Policy) -> None:
+def authorize_key(request: Request, row: dict[str, Any], policy: Policy) -> None:
     if policy.authentication not in {"account", "api_key", "mcp"}:
         raise HTTPException(403, "This credential is not accepted for this operation")
     kind, resource_id = None, None
@@ -313,7 +319,8 @@ def authorize_key(request: Request, row: dict, policy: Policy) -> None:
             continue
         resources = grant["resources"]
         if resources is None or (
-            kind == SCOPES[policy.scope]["resource_kind"]
+            policy.scope is not None
+            and kind == SCOPES[policy.scope]["resource_kind"]
             and resource_id is not None
             and resource_id in resources
         ):
@@ -354,7 +361,7 @@ def begin_request(request: Request) -> int | None:
             "ON CONFLICT(token_id,day) DO UPDATE SET requests=requests+1",
             (row["id"], int(now // 86400) * 86400),
         )
-        return cursor.lastrowid
+        return int(cursor.lastrowid) if cursor.lastrowid is not None else None
 
 
 def finish_request(request_id: int | None, status: int, elapsed: float, request: Request) -> None:
@@ -400,5 +407,5 @@ async def maintenance() -> None:
         await asyncio.sleep(3600)
 
 
-def webhook_limit(row: dict) -> None:
+def webhook_limit(row: dict[str, Any]) -> None:
     throttle("workflow-webhook:" + row["id"], 60, window=60)

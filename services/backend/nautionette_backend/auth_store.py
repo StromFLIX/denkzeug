@@ -14,7 +14,10 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, NoReturn, cast
+
+if TYPE_CHECKING:
+    from .db import Database
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -123,7 +126,7 @@ def install(conn: sqlite3.Connection) -> None:
     install_api_keys(conn)
 
 
-def store():
+def store() -> Database:
     from .db import db
 
     return db
@@ -141,7 +144,7 @@ def identifier() -> str:
     return uuid.uuid4().hex
 
 
-def fail(status: int, code: str, message: str) -> None:
+def fail(status: int, code: str, message: str) -> NoReturn:
     raise HTTPException(status, detail={"code": code, "message": message})
 
 
@@ -254,7 +257,7 @@ def valid_token(conn: sqlite3.Connection, token: str, purpose: str) -> sqlite3.R
     ).fetchone()
     if not row:
         fail(400, "invalid_link", "This link or code has expired, was revoked, or has already been used.")
-    return row
+    return cast(sqlite3.Row, row)
 
 
 def throttle(key: str, limit: int, window: int = 300) -> None:

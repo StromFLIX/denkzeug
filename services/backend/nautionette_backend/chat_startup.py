@@ -1,6 +1,7 @@
 """Payload-free startup timings; no exporter work is awaited by a turn."""
 
 from time import monotonic_ns, time_ns
+from typing import Any
 
 from opentelemetry import metrics, trace
 
@@ -39,7 +40,7 @@ _SEGMENTS = (
 
 
 class ChatStartup:
-    def __init__(self, chat_id: str, turn_id: str, job: dict) -> None:
+    def __init__(self, chat_id: str, turn_id: str, job: dict[str, Any]) -> None:
         self._start = monotonic_ns()
         self._wall = time_ns()
         self._marks = {"begin": 0}

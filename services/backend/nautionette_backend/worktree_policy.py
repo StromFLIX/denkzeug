@@ -1,5 +1,7 @@
 """Instance-wide worktree retention policy, independent of repository contents."""
 
+from typing import Any
+
 DEFAULTS = {
     "worktree_cleanup_enabled": True,
     "worktree_cleanup_clean_enabled": True,
@@ -11,7 +13,7 @@ DEFAULTS = {
 }
 
 
-def validate(values: dict) -> None:
+def validate(values: dict[str, Any]) -> None:
     for key, value in values.items():
         if key not in DEFAULTS or value is None:
             continue

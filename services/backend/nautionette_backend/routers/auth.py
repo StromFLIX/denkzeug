@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,6 +19,22 @@ from ..auth_store import (
     store,
     throttle,
     verify_password,
+)
+from ..schemas import (
+    AuthenticatedResponse,
+    AuthMeResponse,
+    AuthMetaResponse,
+    AuthPolicyResponse,
+    MessageResponse,
+    PasswordChangedResponse,
+    PasswordResetResponse,
+    ProfileUpdateResponse,
+    PublicUser,
+    QueuedResponse,
+    RevokedCountResponse,
+    SecurityEventsResponse,
+    SignedOutResponse,
+    VerifiedResponse,
 )
 from ..security import (
     CSRF_COOKIE,
@@ -134,7 +150,7 @@ def clear_cookies(response: Response) -> None:
         )
 
 
-def _invitation(row) -> dict:
+def _invitation(row: Any) -> dict[str, Any]:
     status = (
         "revoked"
         if row["revoked_at"]
@@ -151,20 +167,19 @@ def _invitation(row) -> dict:
 
 
 @router.get("/meta")
-def metadata() -> dict:
-    return {
-        "setup_required": auth.setup_required(),
-        "registration_mode": store().one("SELECT registration_mode FROM auth_policy WHERE id=1")[
-            "registration_mode"
-        ],
-        "mail_available": auth_mail.available(),
-        "providers": [],
-        "native_min_version": 1,
-    }
+def metadata() -> AuthMetaResponse:
+    policy_row = store().one("SELECT registration_mode FROM auth_policy WHERE id=1")
+    return AuthMetaResponse(
+        setup_required=auth.setup_required(),
+        registration_mode=policy_row["registration_mode"] if policy_row else "invite_only",
+        mail_available=auth_mail.available(),
+        providers=[],
+        native_min_version=1,
+    )
 
 
 @router.post("/bootstrap")
-def bootstrap(body: Bootstrap, request: Request, response: Response) -> dict:
+def bootstrap(body: Bootstrap, request: Request, response: Response) -> dict[str, Any]:
     (validate_public_origin if body.native else validate_origin)(request)
     rate(request, "bootstrap")
     user = auth.bootstrap(body.token, body.username, body.email, body.password)
@@ -172,7 +187,7 @@ def bootstrap(body: Bootstrap, request: Request, response: Response) -> dict:
 
 
 @router.post("/login")
-def login(body: Login, request: Request, response: Response) -> dict:
+def login(body: Login, request: Request, response: Response) -> dict[str, Any]:
     # Native WebViews have explicitly configured origins and use bearer sessions,
     # never cross-origin browser cookies.
     (validate_public_origin if body.native else validate_origin)(request)
@@ -182,20 +197,28 @@ def login(body: Login, request: Request, response: Response) -> dict:
 
 
 @router.get("/me")
-def me(request: Request, principal: User) -> dict:
+def me(request: Request, principal: User) -> AuthMeResponse:
     row = store().one("SELECT * FROM auth_users WHERE id=?", (principal.user_id,))
+    if row is None:
+        fail(404, "not_found", "No such account.")
     csrf = "" if request.state.auth_session["native"] else request.cookies.get(CSRF_COOKIE, "")
-    return {"user": public_user(row), "session_id": principal.session_id, "csrf_token": csrf}
+    return AuthMeResponse(
+        user=PublicUser.model_validate(public_user(row)),
+        session_id=principal.session_id,
+        csrf_token=csrf,
+    )
 
 
 @router.post("/refresh")
-def refresh(body: Refresh, request: Request) -> dict:
+def refresh(body: Refresh, request: Request) -> dict[str, Any]:
     rate(request, "refresh")
     return auth.rotate_refresh(body.refresh_token)
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response, principal: User, body: Logout | None = None) -> dict:
+def logout(
+    request: Request, response: Response, principal: User, body: Logout | None = None
+) -> SignedOutResponse | RevokedCountResponse:
     if body and body.other_devices and body.all_devices:
         fail(422, "invalid_logout", "Choose all devices or other devices, not both.")
     with store().transaction() as conn:
@@ -207,7 +230,7 @@ def logout(request: Request, response: Response, principal: User, body: Logout |
                 (time.time(), principal.user_id, principal.session_id),
             )
             audit(conn, "session.others_revoked", principal.user_id, principal.user_id)
-            return {"revoked": True, "count": result.rowcount}
+            return RevokedCountResponse(revoked=True, count=result.rowcount)
         if body and body.all_devices:
             auth.revoke(conn, principal.user_id)
         else:
@@ -216,18 +239,18 @@ def logout(request: Request, response: Response, principal: User, body: Logout |
             )
         audit(conn, "session.signed_out", principal.user_id, principal.user_id)
     clear_cookies(response)
-    return {"signed_out": True}
+    return SignedOutResponse(signed_out=True)
 
 
 @router.post("/invitation")
-def inspect_invitation(body: InvitationLookup, request: Request) -> dict:
+def inspect_invitation(body: InvitationLookup, request: Request) -> dict[str, Any]:
     # POST keeps the invitation secret out of reverse-proxy/access-log URLs.
     rate(request, "invite.inspect")
     return auth.invitation(body.code)
 
 
 @router.post("/register")
-def register(body: Registration, request: Request, response: Response) -> dict:
+def register(body: Registration, request: Request, response: Response) -> dict[str, Any]:
     validate_public_origin(request)
     rate(request, "register")
     user = auth.register(body.code, body.username, body.password, body.email or None)
@@ -239,55 +262,59 @@ def register(body: Registration, request: Request, response: Response) -> dict:
 
 
 @router.post("/verify-email")
-def verify_email(body: TokenForm, request: Request) -> dict:
+def verify_email(body: TokenForm, request: Request) -> VerifiedResponse:
     rate(request, "verify_email")
     auth.verify_email(body.token)
-    return {"verified": True}
+    return VerifiedResponse(verified=True)
 
 
 @router.post("/forgot-password")
-def forgot_password(body: Forgot, request: Request) -> dict:
+def forgot_password(body: Forgot, request: Request) -> MessageResponse:
     validate_public_origin(request)
     address = email(body.email)
     rate(request, "recovery", address, per_identity=3)
     auth.forgot_password(address)
-    return {
-        "message": "If an account matches this email, a recovery link is on its way. "
+    return MessageResponse(
+        message="If an account matches this email, a recovery link is on its way. "
         "Check your inbox and spam folder."
-    }
+    )
 
 
 @router.post("/reset-password")
-def reset_password(body: Reset, request: Request, response: Response) -> dict:
+def reset_password(body: Reset, request: Request, response: Response) -> PasswordResetResponse:
     validate_public_origin(request)
     rate(request, "reset")
     auth.reset_password(body.token, body.password)
     clear_cookies(response)
-    return {"reset": True, "message": "Password reset. Sign in with your new password."}
+    return PasswordResetResponse(reset=True, message="Password reset. Sign in with your new password.")
 
 
 @router.post("/change-password")
-def change_password(body: PasswordChange, request: Request, response: Response, principal: User) -> dict:
+def change_password(
+    body: PasswordChange, request: Request, response: Response, principal: User
+) -> PasswordChangedResponse:
     rate(request, "password.change", principal.user_id)
     auth.change_password(principal, body.current_password, body.password)
     clear_cookies(response)
-    return {"changed": True, "signed_out": True}
+    return PasswordChangedResponse(changed=True, signed_out=True)
 
 
 @router.post("/reauth")
-def reauthenticate(body: Reauthentication, request: Request, principal: User) -> dict:
+def reauthenticate(body: Reauthentication, request: Request, principal: User) -> AuthenticatedResponse:
     rate(request, "reauth", principal.user_id)
     user = store().one("SELECT * FROM auth_users WHERE id=?", (principal.user_id,))
-    if not verify_password(user["password_hash"], body.password):
+    if user is None or not verify_password(user["password_hash"], body.password):
         fail(403, "invalid_credentials", "The password is incorrect.")
     store().execute("UPDATE auth_sessions SET reauth_at=? WHERE id=?", (time.time(), principal.session_id))
-    return {"authenticated": True}
+    return AuthenticatedResponse(authenticated=True)
 
 
 @router.patch("/profile")
-def profile(body: Profile, request: Request, principal: User) -> dict:
+def profile(body: Profile, request: Request, principal: User) -> ProfileUpdateResponse:
     address = email(body.email) if body.email else None
     user = store().one("SELECT * FROM auth_users WHERE id=?", (principal.user_id,))
+    if user is None:
+        fail(404, "not_found", "No such account.")
     changing_email = "email" in body.model_fields_set and address != user["email"]
     if changing_email:
         rate(request, "email.change", principal.user_id, 3)
@@ -337,34 +364,37 @@ def profile(body: Profile, request: Request, principal: User) -> dict:
             auth.request_email_verification(principal.user_id)
         except (OSError, ValueError, HTTPException):
             pass  # The optional address was saved; retry verification from Profile & security.
-    return {
-        "user": public_user(store().one("SELECT * FROM auth_users WHERE id=?", (principal.user_id,))),
-        "verification_required": False,
-        "email_verification_pending": bool(changing_email and address),
-    }
+    updated = store().one("SELECT * FROM auth_users WHERE id=?", (principal.user_id,))
+    if updated is None:
+        fail(404, "not_found", "No such account.")
+    return ProfileUpdateResponse(
+        user=PublicUser.model_validate(public_user(updated)),
+        verification_required=False,
+        email_verification_pending=bool(changing_email and address),
+    )
 
 
 @router.post("/verify-email/request")
-def request_verification(request: Request, principal: User) -> dict:
+def request_verification(request: Request, principal: User) -> QueuedResponse:
     require_recent(request)
     rate(request, "verify_email.request", principal.user_id, 3)
     auth.request_email_verification(principal.user_id)
-    return {"queued": True}
+    return QueuedResponse(queued=True)
 
 
 @router.get("/security-events")
-def own_security_events(principal: User) -> dict:
-    return {
-        "events": store().query(
+def own_security_events(principal: User) -> SecurityEventsResponse:
+    return SecurityEventsResponse(
+        events=store().query(
             "SELECT action,created_at,actor_user_id FROM auth_audit_events "
             "WHERE subject_user_id=? ORDER BY created_at DESC LIMIT 50",
             (principal.user_id,),
         )
-    }
+    )
 
 
 @router.get("/sessions")
-def sessions(principal: User) -> dict:
+def sessions(principal: User) -> dict[str, Any]:
     rows = store().query(
         "SELECT id,created_at,last_seen_at,expires_at,device,native FROM auth_sessions "
         "WHERE user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY last_seen_at DESC",
@@ -374,7 +404,7 @@ def sessions(principal: User) -> dict:
 
 
 @router.delete("/sessions/{session_id}")
-def revoke_session(session_id: str, principal: User) -> dict:
+def revoke_session(session_id: str, principal: User) -> dict[str, Any]:
     with store().transaction() as conn:
         result = conn.execute(
             "UPDATE auth_sessions SET revoked_at=? WHERE id=? AND user_id=?",
@@ -389,20 +419,21 @@ def revoke_session(session_id: str, principal: User) -> dict:
 @router.get("/users")
 def users(
     principal: Admin, offset: int = Query(default=0, ge=0), limit: int = Query(default=100, ge=1, le=100)
-) -> dict:
+) -> dict[str, Any]:
     rows = store().query(
         "SELECT u.*,(SELECT MAX(s.created_at) FROM auth_sessions s WHERE s.user_id=u.id) "
         "AS last_sign_in FROM auth_users u ORDER BY u.created_at,u.id LIMIT ? OFFSET ?",
         (limit, offset),
     )
+    total_row = store().one("SELECT COUNT(*) AS n FROM auth_users")
     return {
         "users": [{**public_user(row), "last_sign_in": row["last_sign_in"]} for row in rows],
-        "total": store().one("SELECT COUNT(*) AS n FROM auth_users")["n"],
+        "total": int(total_row["n"]) if total_row is not None else 0,
     }
 
 
 @router.patch("/users/{user_id}")
-async def update_user(user_id: str, body: UserChange, request: Request, principal: Admin) -> dict:
+async def update_user(user_id: str, body: UserChange, request: Request, principal: Admin) -> dict[str, Any]:
     require_recent(request)
     with store().transaction() as conn:
         row = conn.execute("SELECT * FROM auth_users WHERE id=?", (user_id,)).fetchone()
@@ -447,14 +478,17 @@ async def update_user(user_id: str, body: UserChange, request: Request, principa
                 pending = not await suspend_owned_work(user_id)
         except Exception:  # noqa: BLE001 - access was revoked; durable automation cleanup must retry.
             pending = True
+    updated = store().one("SELECT * FROM auth_users WHERE id=?", (user_id,))
+    if updated is None:
+        fail(404, "not_found", "User not found.")
     return {
-        "user": public_user(store().one("SELECT * FROM auth_users WHERE id=?", (user_id,))),
+        "user": public_user(updated),
         "automation_pause_pending": pending,
     }
 
 
 @router.post("/users/{user_id}/recovery")
-def recovery_code(user_id: str, request: Request, principal: Admin) -> dict:
+def recovery_code(user_id: str, request: Request, principal: Admin) -> dict[str, Any]:
     require_recent(request)
     rate(request, "recovery.admin", principal.user_id, 10)
     with store().transaction() as conn:
@@ -487,7 +521,7 @@ def recovery_code(user_id: str, request: Request, principal: Admin) -> dict:
 
 
 @router.get("/invitations")
-def invitations(principal: Admin, offset: int = Query(default=0, ge=0)) -> dict:
+def invitations(principal: Admin, offset: int = Query(default=0, ge=0)) -> dict[str, Any]:
     return {
         "invitations": [
             _invitation(row)
@@ -501,7 +535,7 @@ def invitations(principal: Admin, offset: int = Query(default=0, ge=0)) -> dict:
 
 
 @router.post("/invitations")
-def create_invitation(body: Invitation, request: Request, principal: Admin) -> dict:
+def create_invitation(body: Invitation, request: Request, principal: Admin) -> dict[str, Any]:
     require_recent(request)
     rate(request, "invitation.create", principal.user_id, 30)
     address = email(body.email) if body.email else None
@@ -536,6 +570,12 @@ def create_invitation(body: Invitation, request: Request, principal: Admin) -> d
         conn.execute("UPDATE auth_tokens SET label=? WHERE id=?", (body.label.strip(), token_id))
         url = auth.link("invite", code) if settings.public_url else None
         if body.send_email:
+            if not address or not url:
+                fail(
+                    400,
+                    "invite_email_unavailable",
+                    "Email address and public URL are required to send an invitation.",
+                )
             auth_mail.enqueue(
                 conn,
                 address,
@@ -551,7 +591,7 @@ def create_invitation(body: Invitation, request: Request, principal: Admin) -> d
 
 
 @router.post("/invitations/{invitation_id}/revoke")
-def revoke_invitation(invitation_id: str, request: Request, principal: Admin) -> dict:
+def revoke_invitation(invitation_id: str, request: Request, principal: Admin) -> dict[str, Any]:
     require_recent(request)
     with store().transaction() as conn:
         changed = conn.execute(
@@ -565,33 +605,34 @@ def revoke_invitation(invitation_id: str, request: Request, principal: Admin) ->
 
 
 @router.get("/policy")
-def policy(principal: Admin) -> dict:
-    return {
-        **store().one("SELECT registration_mode FROM auth_policy WHERE id=1"),
-        "mail_available": auth_mail.available(),
-    }
+def policy(principal: Admin) -> AuthPolicyResponse:
+    policy_row = store().one("SELECT registration_mode FROM auth_policy WHERE id=1") or {}
+    return AuthPolicyResponse(
+        registration_mode=str(policy_row.get("registration_mode", "invite_only")),
+        mail_available=auth_mail.available(),
+    )
 
 
 @router.patch("/policy")
-def update_policy(body: Policy, request: Request, principal: Admin) -> dict:
+def update_policy(body: Policy, request: Request, principal: Admin) -> AuthPolicyResponse:
     require_recent(request)
     with store().transaction() as conn:
         conn.execute("UPDATE auth_policy SET registration_mode=? WHERE id=1", (body.registration_mode,))
         audit(conn, "registration.policy_changed", principal.user_id, detail=body.registration_mode)
-    return {"registration_mode": body.registration_mode, "mail_available": auth_mail.available()}
+    return AuthPolicyResponse(registration_mode=body.registration_mode, mail_available=auth_mail.available())
 
 
 @router.get("/audit")
-def audit_events(principal: Admin, offset: int = Query(default=0, ge=0)) -> dict:
-    return {
-        "events": store().query(
+def audit_events(principal: Admin, offset: int = Query(default=0, ge=0)) -> SecurityEventsResponse:
+    return SecurityEventsResponse(
+        events=store().query(
             "SELECT * FROM auth_audit_events ORDER BY created_at DESC LIMIT 100 OFFSET ?", (offset,)
         )
-    }
+    )
 
 
 @router.get("/mail-status")
-def mail_status(principal: Admin) -> dict:
+def mail_status(principal: Admin) -> dict[str, Any]:
     return {
         "available": auth_mail.available(),
         "deliveries": store().query(
@@ -602,15 +643,18 @@ def mail_status(principal: Admin) -> dict:
 
 
 @router.post("/test-email")
-def test_email(request: Request, principal: Admin) -> dict:
+def test_email(request: Request, principal: Admin) -> QueuedResponse:
     require_recent(request)
     rate(request, "mail.test", principal.user_id, 3)
     if not auth_mail.available():
         fail(503, "mail_unavailable", "Transactional account mail is not configured.")
-    address = store().one("SELECT email FROM auth_users WHERE id=?", (principal.user_id,))["email"]
+    user_row = store().one("SELECT email FROM auth_users WHERE id=?", (principal.user_id,))
+    address = user_row["email"] if user_row else None
+    if not address:
+        fail(400, "missing_email", "Add a recovery email to your account before sending a test email.")
     with store().transaction() as conn:
         auth_mail.enqueue(
             conn, address, "Denkzeug account mail test", "Your account mail delivery is working."
         )
         audit(conn, "mail.test_queued", principal.user_id)
-    return {"queued": True}
+    return QueuedResponse(queued=True)

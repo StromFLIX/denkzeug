@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 from ..clients.http import shared
 from ..config import settings
+from ..schemas import McpAppsRuntimeResponse
 from ..security import require_user
 
 router = APIRouter()
@@ -47,9 +48,9 @@ def app_sandbox_url() -> str:
 
 
 @router.get("/api/mcp-apps/runtime", dependencies=[Depends(require_user)])
-async def mcp_apps_runtime() -> dict:
+async def mcp_apps_runtime() -> McpAppsRuntimeResponse:
     """Browser sandbox configuration. No credentials or application authority."""
-    return {"sandbox_url": app_sandbox_url(), "capabilities": {"openLinks": {}}}
+    return McpAppsRuntimeResponse(sandbox_url=app_sandbox_url(), capabilities={"openLinks": {}})
 
 
 @router.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)

@@ -7,6 +7,7 @@ handling of storage modes, resource lookups and refusals is shared.
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable
 from typing import Any
 
 import httpx
@@ -22,7 +23,7 @@ def resource_map(resources: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def storage_mode(runtime_state: dict[str, Any]) -> str:
-    return (runtime_state.get("ui") or {}).get("configStoreMode", "unknown")
+    return str((runtime_state.get("ui") or {}).get("configStoreMode", "unknown"))
 
 
 def require_writable(mode: str) -> None:
@@ -71,7 +72,7 @@ def gateway_problem(exc: httpx.HTTPError, credential: str = "") -> HTTPException
     return HTTPException(status_code=response_status, detail=detail)
 
 
-async def attempt(coro, fallback):
+async def attempt[T](coro: Awaitable[T], fallback: T) -> T:
     """Run a call whose failure is an empty answer, not an error page."""
     try:
         return await coro

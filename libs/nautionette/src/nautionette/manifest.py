@@ -92,9 +92,9 @@ def validate_manifest(manifest: Any) -> list[str]:
         embedded = manifest.get(key)
         if not isinstance(embedded, dict):
             continue
-        try:
-            from jsonschema import Draft202012Validator, SchemaError
+        from jsonschema import Draft202012Validator, SchemaError
 
+        try:
             Draft202012Validator.check_schema(embedded)
         except SchemaError as exc:
             errors.append(f"{key}: invalid JSON Schema: {exc.message}")
@@ -107,7 +107,7 @@ def validate_manifest(manifest: Any) -> list[str]:
     return errors
 
 
-def _presentation_problems(schema: dict, path: str) -> list[str]:
+def _presentation_problems(schema: dict[str, Any], path: str) -> list[str]:
     errors = []
     properties = schema.get("properties", {})
     if not isinstance(properties, dict):

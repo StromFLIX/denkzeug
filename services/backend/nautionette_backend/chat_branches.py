@@ -16,6 +16,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
 from fastapi import HTTPException
 from nautionette.chat_sessions import SESSION_FILE, chat_directory, session_lock
@@ -60,7 +61,7 @@ def _copy_tree(
             raise ValueError("Cannot branch chat state containing special files")
 
 
-def branch(chat_id: str) -> dict:
+def branch(chat_id: str) -> dict[str, Any]:
     target_id = uuid.uuid4().hex[:12]
     target = chat_directory(target_id)
     target_created = False
@@ -245,7 +246,10 @@ def branch(chat_id: str) -> dict:
                 connection.execute(
                     "UPDATE chats SET last_read_message_id = ? WHERE id = ?", (message_id, target_id)
                 )
-        return db.get_chat(target_id)
+        chat = db.get_chat(target_id)
+        if chat is None:
+            raise HTTPException(500, "Branched chat could not be loaded")
+        return chat
     except BaseException:
         if target_created and target.exists():
             shutil.rmtree(target)

@@ -132,7 +132,7 @@ def pending_context(chat_id: str) -> list[dict[str, Any]]:
     return messages
 
 
-def acknowledge_context(chat_id: str, sent: list[dict], received: list[str]) -> None:
+def acknowledge_context(chat_id: str, sent: list[dict[str, Any]], received: list[str]) -> None:
     # A runner may acknowledge only immutable message IDs sent to this turn.
     allowed = {message["id"] for message in sent}
     for message_id in received:

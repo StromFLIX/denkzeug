@@ -11,6 +11,7 @@ import logging
 import sqlite3
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import HTTPException, Request, Response
@@ -143,7 +144,7 @@ def initialize() -> None:
             )
 
 
-def bootstrap(token: str, name: str, address: str | None, password: str) -> dict:
+def bootstrap(token: str, name: str, address: str | None, password: str) -> dict[str, Any]:
     name, address, encoded = username(name), email(address) if address else None, password_hash(password)
     try:
         with store().transaction() as conn:
@@ -151,13 +152,16 @@ def bootstrap(token: str, name: str, address: str | None, password: str) -> dict
             user_id = _create_admin(conn, name, address, encoded, temporary=False)
     except sqlite3.IntegrityError:
         fail(409, "account_conflict", "That account identity is unavailable.")
-    return store().one("SELECT * FROM auth_users WHERE id=?", (user_id,))
+    user = store().one("SELECT * FROM auth_users WHERE id=?", (user_id,))
+    if user is None:
+        fail(500, "account_unavailable", "Account could not be loaded.")
+    return user
 
 
-def authenticate(name: str, password: str) -> dict:
+def authenticate(name: str, password: str) -> dict[str, Any]:
     row = store().one("SELECT * FROM auth_users WHERE username=? COLLATE NOCASE", (name.strip(),))
     valid = verify_password(row["password_hash"] if row else None, password)
-    if not valid or row["status"] != "active":
+    if not valid or row is None or row["status"] != "active":
         with store().transaction() as conn:
             audit(conn, "signin.failed")
         fail(
@@ -177,7 +181,9 @@ def authenticate(name: str, password: str) -> dict:
     return row
 
 
-def create_session(user: dict, request: Request, response: Response, native: bool = False) -> dict:
+def create_session(
+    user: dict[str, Any], request: Request, response: Response, native: bool = False
+) -> dict[str, Any]:
     now, token, csrf = time.time(), secret(), secret()
     refresh = secret() if native else None
     session_id = identifier()
@@ -224,7 +230,7 @@ def create_session(user: dict, request: Request, response: Response, native: boo
     return result
 
 
-def rotate_refresh(token: str) -> dict:
+def rotate_refresh(token: str) -> dict[str, Any]:
     hashed, now = digest(token), time.time()
     replay = False
     with store().transaction() as conn:
@@ -269,7 +275,7 @@ def revoke(conn: sqlite3.Connection, user_id: str) -> None:
     )
 
 
-def invitation(code: str) -> dict:
+def invitation(code: str) -> dict[str, Any]:
     with store().transaction() as conn:
         policy = conn.execute("SELECT registration_mode FROM auth_policy WHERE id=1").fetchone()
         if policy["registration_mode"] != "invite_only":
@@ -278,7 +284,7 @@ def invitation(code: str) -> dict:
         return {key: row[key] for key in ("role", "expires_at")}
 
 
-def register(code: str, name: str, password: str, address: str | None = None) -> dict:
+def register(code: str, name: str, password: str, address: str | None = None) -> dict[str, Any]:
     name, encoded = username(name), password_hash(password)
     address = email(address) if address else None
     try:
@@ -308,7 +314,10 @@ def register(code: str, name: str, password: str, address: str | None = None) ->
             request_email_verification(user_id)
         except (OSError, ValueError, HTTPException):
             log.warning("Optional recovery-email verification could not be queued")
-    return store().one("SELECT * FROM auth_users WHERE id=?", (user_id,))
+    user = store().one("SELECT * FROM auth_users WHERE id=?", (user_id,))
+    if user is None:
+        fail(500, "account_unavailable", "Account could not be loaded.")
+    return user
 
 
 def verify_email(token: str) -> None:
@@ -435,6 +444,8 @@ def reset_password(token: str, password: str) -> None:
 
 def change_password(principal: Principal, current: str, password: str) -> None:
     row = store().one("SELECT * FROM auth_users WHERE id=?", (principal.user_id,))
+    if row is None:
+        fail(404, "not_found", "No such account.")
     if not verify_password(row["password_hash"], current):
         fail(403, "invalid_credentials", "The current password is incorrect.")
     if verify_password(row["password_hash"], password):

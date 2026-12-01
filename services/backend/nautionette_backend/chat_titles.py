@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import time
+from typing import Any
 
 from . import model_tiers
 from .clients import gateway
@@ -39,7 +40,7 @@ def clean_title(text: str) -> str:
     return " ".join(words)
 
 
-def title_messages(chat_id: str) -> list[dict]:
+def title_messages(chat_id: str) -> list[dict[str, Any]]:
     """Exclude tools, queued input, failures and workflow/system notifications."""
     return [
         message
@@ -50,7 +51,7 @@ def title_messages(chat_id: str) -> list[dict]:
     ]
 
 
-def title_context(messages: list[dict]) -> str:
+def title_context(messages: list[dict[str, Any]]) -> str:
     """Bound the prompt without allowing a long opening to crowd out later corrections."""
     selected = messages if len(messages) <= 8 else messages[:2] + messages[-6:]
     context = []

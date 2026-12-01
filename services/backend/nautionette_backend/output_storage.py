@@ -8,6 +8,7 @@ serializes publication/cleanup/migration in the supported single backend process
 from __future__ import annotations
 
 import base64
+import builtins
 import errno
 import hashlib
 import io
@@ -314,13 +315,15 @@ class S3Store:
 
     def download_url(self, key: str) -> str:
         try:
-            return self.client.generate_presigned_url(
-                "get_object", Params={"Bucket": self.bucket, "Key": key}, ExpiresIn=TRANSFER_SECONDS
+            return str(
+                self.client.generate_presigned_url(
+                    "get_object", Params={"Bucket": self.bucket, "Key": key}, ExpiresIn=TRANSFER_SECONDS
+                )
             )
         except (BotoCoreError, ClientError) as exc:
             raise _storage_error(exc) from None
 
-    def put(self, key: str, data: bytes | BinaryIO, size: int) -> None:
+    def put(self, key: str, data: builtins.bytes | BinaryIO, size: int) -> None:
         self.call(
             "put_object", Key=key, Body=data, ContentLength=size, ContentType="application/octet-stream"
         )
@@ -357,7 +360,7 @@ class S3Store:
         finally:
             body.close()
 
-    def bytes(self, key: str, size: int, sha256: str) -> bytes:
+    def bytes(self, key: str, size: int, sha256: str) -> builtins.bytes:
         target = io.BytesIO()
         self.download(key, target, size, sha256)
         return target.getvalue()

@@ -27,7 +27,9 @@ def clear() -> None:
     STATE_PATH.unlink(missing_ok=True)
 
 
-async def maintain(stopping: asyncio.Event, report: list[dict], loaded_sources: dict[str, str]) -> None:
+async def maintain(
+    stopping: asyncio.Event, report: list[dict[str, Any]], loaded_sources: dict[str, str]
+) -> None:
     while not stopping.is_set():
         state = {"at": time.time(), "files": report, "sources": loaded_sources}
         temporary = STATE_PATH.with_suffix(".tmp")

@@ -11,6 +11,7 @@ import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 PROXY = Path(__file__).with_name("data").joinpath("app-sandbox.js").read_text()
@@ -63,7 +64,7 @@ def approved_origins() -> set[str]:
     return origins
 
 
-def sandbox_policy(parent: str, csp: dict) -> dict[str, str]:
+def sandbox_policy(parent: str, csp: dict[str, Any]) -> dict[str, str]:
     if parent not in approved_origins():
         raise ValueError("Embedding origin is not configured")
     allowed_keys = {"connectDomains", "resourceDomains", "frameDomains", "baseUriDomains"}
@@ -101,7 +102,7 @@ def sandbox_policy(parent: str, csp: dict) -> dict[str, str]:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
+    def do_GET(self) -> None:
         parsed = urlsplit(self.path)
         if parsed.path == "/healthz":
             self.send_response(200)
@@ -131,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(DOCUMENT)
 
-    def log_message(self, *_):
+    def log_message(self, format: str, *args: object) -> None:
         pass  # URLs contain domain policy, not useful application activity.
 
 

@@ -12,12 +12,16 @@ import json
 import secrets
 import sqlite3
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
+
+if TYPE_CHECKING:
+    from .security import Principal
 
 KINDS = frozenset({"agent", "project", "workflow", "tool", "repository"})
 OWNED_TABLES = {"chats": "id", "runs": "id", "workflow_settings": "name"}
@@ -45,7 +49,9 @@ def release_activity_grant(token: str) -> None:
 
 
 @contextmanager
-def activity_grant(user_id: str | None, run_id: str, tools: list[str] | None, ttl: int = 900):
+def activity_grant(
+    user_id: str | None, run_id: str, tools: list[str] | None, ttl: int = 900
+) -> Generator[dict[str, str] | None]:
     token = issue_activity_grant(user_id, run_id, tools, ttl) if user_id else None
     try:
         yield {"grant": token} if token else None
@@ -54,7 +60,7 @@ def activity_grant(user_id: str | None, run_id: str, tools: list[str] | None, tt
             release_activity_grant(token)
 
 
-def delegate(who, *, tools: list[str] | None = None) -> str:
+def delegate(who: Principal, *, tools: list[str] | None = None) -> str:
     token = secrets.token_urlsafe(32)
     _delegations[token] = {"principal": who, "tools": tools}
     return token
@@ -87,7 +93,7 @@ def authorize_actor_tool(token: str, tool: str) -> None:
         raise HTTPException(403, "This tool is not enabled for this agent turn")
 
 
-def actor_for_grant(token: str):
+def actor_for_grant(token: str) -> Principal:
     from .chat_outputs import grant_scope
     from .db import db
     from .security import Principal
@@ -122,6 +128,8 @@ def actor_for_grant(token: str):
         if not live(delegated):
             raise HTTPException(403, "The delegated session expired")
         user = db.one("SELECT role FROM auth_users WHERE id=?", (delegated.user_id,))
+        if not user:
+            raise HTTPException(403, "The delegated user is unavailable")
         return Principal(delegated.user_id, user["role"], delegated.session_id)
     chat_id, turn_id = grant_scope(token)
     row = db.one(
@@ -141,12 +149,12 @@ def actor_for_grant(token: str):
     return Principal(row["owner_user_id"], row["role"])
 
 
-def principal():
+def principal() -> Principal | None:
     # Lazy import: Database is initialized before security/auth storage.
     from . import security
 
     context = getattr(security, "current_principal", None)
-    return context.get() if context is not None else None
+    return cast("Principal | None", context.get()) if context is not None else None
 
 
 def human_id() -> str | None:
@@ -248,7 +256,7 @@ def claim_legacy(user_id: str, conn: sqlite3.Connection | None = None) -> None:
     conn.execute("UPDATE access_state SET legacy_owner=? WHERE id=1", (user_id,))
 
 
-def require_chat(chat_id: str, who=None) -> dict[str, Any]:
+def require_chat(chat_id: str, who: Principal | None = None) -> dict[str, Any]:
     from .db import db
 
     who = who or principal()
@@ -258,7 +266,7 @@ def require_chat(chat_id: str, who=None) -> dict[str, Any]:
     return row
 
 
-def require_run(workflow_id: str, who=None) -> dict[str, Any]:
+def require_run(workflow_id: str, who: Principal | None = None) -> dict[str, Any]:
     from .db import db
 
     who = who or principal()
@@ -268,7 +276,7 @@ def require_run(workflow_id: str, who=None) -> dict[str, Any]:
     return row
 
 
-def allowed(kind: str, resource_id: str, who=None) -> bool:
+def allowed(kind: str, resource_id: str, who: Principal | None = None) -> bool:
     from .db import db
 
     who = who or principal()
@@ -285,12 +293,12 @@ def allowed(kind: str, resource_id: str, who=None) -> bool:
     )
 
 
-def require_resource(kind: str, resource_id: str, who=None) -> None:
+def require_resource(kind: str, resource_id: str, who: Principal | None = None) -> None:
     if not allowed(kind, resource_id, who):
         raise HTTPException(404, "Resource not found")
 
 
-def visible(kind: str, rows: list[dict], key: str = "id") -> list[dict]:
+def visible(kind: str, rows: list[dict[str, Any]], key: str = "id") -> list[dict[str, Any]]:
     return [row for row in rows if allowed(kind, str(row[key]))]
 
 
@@ -324,7 +332,7 @@ def member_tools(selection: list[str] | None, user_id: str) -> list[str]:
     return sorted(shared if selection is None else shared.intersection(selection))
 
 
-def require_execution(who=None) -> None:
+def require_execution(who: Principal | None = None) -> None:
     """Execution is deliberate sharing inside a trusted, not hostile-tenant workspace."""
     who = who or principal()
     if who is None or who.role == "admin":
@@ -359,15 +367,19 @@ def require_owner_execution(table: str, resource_id: str) -> None:
         raise HTTPException(403, "The runtime owner is unavailable")
     if table == "chats":
         owner = db.one("SELECT role FROM auth_users WHERE id=?", (row["owner_user_id"],))
-        if owner["role"] != "admin":
+        if owner is not None and owner["role"] != "admin":
             chat = db.one("SELECT agent_id FROM chats WHERE id=?", (resource_id,))
-            if not chat["agent_id"] or not db.one(
-                "SELECT 1 FROM access_grants WHERE kind='agent' AND resource_id=? AND user_id=?",
-                (chat["agent_id"], row["owner_user_id"]),
+            if (
+                not chat
+                or not chat["agent_id"]
+                or not db.one(
+                    "SELECT 1 FROM access_grants WHERE kind='agent' AND resource_id=? AND user_id=?",
+                    (chat["agent_id"], row["owner_user_id"]),
+                )
             ):
                 raise HTTPException(403, "This agent is no longer shared with the chat owner")
             projects = db.one("SELECT project_ids,tools,packages FROM chats WHERE id=?", (resource_id,))
-            if projects["tools"] is None or json.loads(projects["packages"] or "[]"):
+            if not projects or projects["tools"] is None or json.loads(projects["packages"] or "[]"):
                 raise HTTPException(403, "Start a new chat using a shared agent to use member permissions")
             for tool in json.loads(projects["tools"]):
                 if not db.one(
@@ -435,7 +447,7 @@ async def account_maintenance() -> None:
         await asyncio.sleep(15)
 
 
-async def authorize_request(request: Request, who) -> None:
+async def authorize_request(request: Request, who: Principal) -> None:
     """Called by require_user after authentication; default-deny for members."""
     path, method = request.url.path.rstrip("/"), request.method
     parts = path.split("/")
@@ -590,7 +602,7 @@ async def authorize_request(request: Request, who) -> None:
 
 
 # Keep schema installation independent of security/auth-store import order.
-async def _authenticated(request: Request):
+async def _authenticated(request: Request) -> Principal:
     from .security import require_user
 
     return await require_user(request)
@@ -611,7 +623,7 @@ def _admin(request: Request | None = None) -> None:
 
 
 @router.get("/resources")
-def list_resources() -> dict:
+def list_resources() -> dict[str, Any]:
     _admin()
     from .db import db
 
@@ -629,7 +641,7 @@ def list_resources() -> dict:
 
 
 @router.get("/grants")
-def list_grants() -> dict:
+def list_grants() -> dict[str, Any]:
     _admin()
     from .db import db
 
@@ -637,7 +649,7 @@ def list_grants() -> dict:
 
 
 @router.put("/grants")
-def grant(request: Request, payload: dict = Body(...)) -> dict:
+def grant(request: Request, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     _admin(request)
     from .db import db
 
@@ -668,7 +680,7 @@ def grant(request: Request, payload: dict = Body(...)) -> dict:
 
 
 @router.delete("/grants")
-def revoke(request: Request, payload: dict = Body(...)) -> dict:
+def revoke(request: Request, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     _admin(request)
     from .auth_store import audit
     from .db import db

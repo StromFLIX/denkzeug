@@ -21,7 +21,7 @@ import statistics
 import time
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, TypedDict
 
 from fastapi import HTTPException
 
@@ -40,6 +40,39 @@ OPENROUTER_BENCHMARKS_URL = "https://openrouter.ai/api/frontend/v1/public/stats/
 TIERS = ("cheap", "general", "smart", "genius")
 TIER_PREFIX = "tier:"
 TIER_PATTERN = re.compile(r"^tier:([a-z0-9][a-z0-9-]{0,39}):(cheap|general|smart|genius)$")
+
+
+class FailoverSettings(TypedDict):
+    sticky_enabled: bool
+    sticky_minutes: int
+
+
+class UsageWeightsResult(TypedDict):
+    source: str
+    days: int
+    window_start: str
+    window_end: str
+    executions: int
+    responses: int
+    requests: int
+    tokens: dict[str, int]
+    per_100_requests: dict[str, float]
+    weights: dict[str, float]
+    uses_cache_pricing: bool
+
+
+class RequestTelemetryLookup(TypedDict):
+    slug_to_perma: dict[str, str]
+    analytics: dict[str, dict[str, float]]
+    cost_per_100: dict[str, float]
+
+
+class OpenRouterIndex(TypedDict):
+    exact_id: dict[str, dict[str, Any]]
+    by_slug: dict[str, list[dict[str, Any]]]
+    by_loose: dict[str, list[dict[str, Any]]]
+    by_vendor_loose: dict[tuple[str, str], list[dict[str, Any]]]
+
 
 SNAPSHOT_KEY = "model_tiers_snapshot_v1"
 SNAPSHOT_VERSION = 3
@@ -75,7 +108,7 @@ def parse_tier_selection(value: str | None) -> tuple[str, str] | None:
     match = TIER_PATTERN.fullmatch(value.strip())
     if not match:
         return None
-    return match.group(1), match.group(2)
+    return str(match.group(1)), str(match.group(2))
 
 
 def tier_selection_id(integration: str, tier: str) -> str:
@@ -120,19 +153,20 @@ def usage_weights(
     *,
     days: int = USAGE_LOOKBACK_DAYS,
     now: float | None = None,
-) -> dict[str, Any]:
+) -> UsageWeightsResult:
     """Compute token mix weights and per-100-request volumes from saved usage over the last N days."""
     end_ts = time.time() if now is None else float(now)
     start_ts = end_ts - days * 86_400.0
     facts: list[dict[str, Any]] = []
     try:
         facts = _facts(start_ts, end_ts, None, db.query)
-        metrics = _metrics(facts)
+        metrics: dict[str, Any] = _metrics(facts)
     except Exception:
         log.warning("Could not read usage observations for tier pricing; using defaults", exc_info=True)
         metrics = {"tokens": None, "executions": 0, "responses": 0, "reports": 0}
 
-    tokens = metrics.get("tokens") or {}
+    raw_tokens = metrics.get("tokens")
+    tokens: dict[str, Any] = raw_tokens if isinstance(raw_tokens, dict) else {}
     total = int(tokens.get("total") or 0)
     if total <= 0:
         return {
@@ -254,7 +288,7 @@ def request_bundle_cost(
 def _build_request_telemetry_lookup(
     find_payload: dict[str, Any] | None,
     benchmarks_payload: dict[str, Any] | None,
-) -> dict[str, Any]:
+) -> RequestTelemetryLookup:
     """Index OpenRouter per-model token analytics and benchmark cost-per-100-requests by slug/permaslug."""
     slug_to_perma: dict[str, str] = {}
     analytics_by_key: dict[str, dict[str, float]] = {}
@@ -326,7 +360,7 @@ def _lookup_telemetry(
     model_id: str,
     canonical_slug: str,
     is_free: bool,
-    telemetry: dict[str, Any],
+    telemetry: RequestTelemetryLookup,
 ) -> tuple[dict[str, float] | None, float | None]:
     lower_id = model_id.strip().lower()
     lower_canon = canonical_slug.strip().lower()
@@ -343,11 +377,14 @@ def _lookup_telemetry(
         if candidate and candidate not in candidates:
             candidates.append(candidate)
 
-    or_tokens = next((telemetry["analytics"][c] for c in candidates if c in telemetry["analytics"]), None)
+    raw_tokens = next((telemetry["analytics"][c] for c in candidates if c in telemetry["analytics"]), None)
+    or_tokens: dict[str, float] | None = (
+        {str(k): float(v) for k, v in raw_tokens.items()} if isinstance(raw_tokens, dict) else None
+    )
     if is_free:
         return or_tokens, (0.0 if telemetry["cost_per_100"] or or_tokens is not None else None)
     or_cpr = next((telemetry["cost_per_100"][c] for c in candidates if c in telemetry["cost_per_100"]), None)
-    return or_tokens, (round(or_cpr, 6) if or_cpr is not None else None)
+    return or_tokens, (round(float(or_cpr), 6) if or_cpr is not None else None)
 
 
 def extract_openrouter_models(
@@ -356,7 +393,7 @@ def extract_openrouter_models(
     *,
     find_payload: dict[str, Any] | None = None,
     benchmarks_payload: dict[str, Any] | None = None,
-    usage: dict[str, Any] | None = None,
+    usage: UsageWeightsResult | None = None,
 ) -> dict[str, Any]:
     """Filter OpenRouter models to scored, non-batch entries and price 100 requests."""
     items = payload.get("data") if isinstance(payload, dict) else []
@@ -447,7 +484,7 @@ def _apply_per_100_request_pricing(
     scored: list[dict[str, Any]],
     *,
     weights: dict[str, float],
-    usage: dict[str, Any] | None,
+    usage: UsageWeightsResult | None,
 ) -> dict[str, Any]:
     """Populate `usd_per_100_requests`, `tokens_per_100_requests` and `cost_source` in place."""
     with_or_tokens = [m for m in scored if isinstance(m.get("openrouter_tokens_per_100_requests"), dict)]
@@ -623,7 +660,7 @@ def _dominates(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """True when model `a` is strictly Pareto-better than `b` (smarter and cheaper/equal per 100 req)."""
     a_score, b_score = a["intelligence_index"], b["intelligence_index"]
     a_price, b_price = effective_cost_per_100_requests(a), effective_cost_per_100_requests(b)
-    return (a_score >= b_score and a_price <= b_price) and (a_score > b_score or a_price < b_price)
+    return bool((a_score >= b_score and a_price <= b_price) and (a_score > b_score or a_price < b_price))
 
 
 def pareto_order(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -692,7 +729,7 @@ def _loose_slug(value: str) -> str:
     return text
 
 
-def _build_openrouter_index(or_models: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_openrouter_index(or_models: list[dict[str, Any]]) -> OpenRouterIndex:
     exact_id: dict[str, dict[str, Any]] = {}
     by_slug: dict[str, list[dict[str, Any]]] = {}
     by_loose: dict[str, list[dict[str, Any]]] = {}
@@ -741,7 +778,7 @@ def _pick_single(candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 def match_catalog_model(
     catalog_model: dict[str, Any],
-    index: dict[str, Any],
+    index: OpenRouterIndex,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Reliably map a Denkzeug catalog model onto an OpenRouter analyzed entry.
 
@@ -1276,7 +1313,7 @@ async def resolve_selection(
     }
 
 
-def failover_settings() -> dict[str, Any]:
+def failover_settings() -> FailoverSettings:
     enabled = db.get_setting(STICKY_FAILOVER_ENABLED_KEY, DEFAULT_STICKY_FAILOVER_ENABLED)
     minutes = db.get_setting(STICKY_FAILOVER_MINUTES_KEY, DEFAULT_STICKY_FAILOVER_MINUTES)
     return {
@@ -1289,7 +1326,7 @@ def failover_settings() -> dict[str, Any]:
     }
 
 
-def validate_failover_settings(value: Any) -> dict[str, Any]:
+def validate_failover_settings(value: Any) -> FailoverSettings:
     if not isinstance(value, dict):
         raise HTTPException(422, "Failover settings must be an object")
     unknown = set(value) - {"sticky_enabled", "sticky_minutes"}

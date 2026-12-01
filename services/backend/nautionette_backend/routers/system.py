@@ -17,6 +17,12 @@ from ..clients import authoring, broker, gateway, temporal
 from ..config import settings
 from ..events import bus
 from ..runtime import agent_has_answered
+from ..schemas import (
+    ComponentHealth,
+    HealthzResponse,
+    RecentEventsResponse,
+    SystemStatusResponse,
+)
 from ..security import current_principal, require_user
 
 router = APIRouter()
@@ -29,15 +35,15 @@ _refresh_task: asyncio.Task[dict[str, Any]] | None = None
 
 
 @router.get("/healthz")
-async def healthz() -> dict[str, Any]:
-    return {
-        "status": "ok",
-        "version": settings.version,
-        "build_commit": settings.build_commit,
-        "release_tag": settings.release_tag,
-        "environment": settings.environment,
-        "chat_draining": is_draining(),
-    }
+async def healthz() -> HealthzResponse:
+    return HealthzResponse(
+        status="ok",
+        version=settings.version,
+        build_commit=settings.build_commit,
+        release_tag=settings.release_tag,
+        environment=settings.environment,
+        chat_draining=is_draining(),
+    )
 
 
 async def probe_components() -> dict[str, Any]:
@@ -51,7 +57,7 @@ async def probe_components() -> dict[str, Any]:
             "detail": temporal.last_error or settings.temporal_address,
         }
 
-    async def safe(coro, name: str) -> dict[str, Any]:
+    async def safe(coro: Any, name: str) -> dict[str, Any]:
         try:
             detail = await asyncio.wait_for(coro, PROBE_TIMEOUT)
             if name == "temporal":
@@ -84,18 +90,20 @@ async def probe_components() -> dict[str, Any]:
     }
 
 
-def status_payload(snapshot: dict[str, Any], *, stale: bool = False) -> dict[str, Any]:
-    return {
-        "version": settings.version,
-        "build_commit": settings.build_commit,
-        "release_tag": settings.release_tag,
-        "environment": settings.environment,
-        "auth_enabled": settings.auth_enabled,
-        "model": settings.agent_model,
-        "model_key_present": settings.model_key_present or agent_has_answered(),
-        **snapshot,
-        "stale": stale,
-    }
+def status_payload(snapshot: dict[str, Any], *, stale: bool = False) -> SystemStatusResponse:
+    return SystemStatusResponse(
+        version=settings.version,
+        build_commit=settings.build_commit,
+        release_tag=settings.release_tag,
+        environment=settings.environment,
+        auth_enabled=settings.auth_enabled,
+        model=settings.agent_model,
+        model_key_present=settings.model_key_present or agent_has_answered(),
+        components=[ComponentHealth.model_validate(c) for c in snapshot["components"]],
+        agent_sets=snapshot["agent_sets"],
+        checked_at=snapshot["checked_at"],
+        stale=stale,
+    )
 
 
 async def _refresh_snapshot() -> dict[str, Any]:
@@ -113,7 +121,7 @@ def refresh_snapshot() -> asyncio.Task[dict[str, Any]]:
 
 
 @router.get("/api/system", dependencies=[Depends(require_user)])
-async def system_status(refresh: bool = False) -> dict[str, Any]:
+async def system_status(refresh: bool = False) -> SystemStatusResponse:
     """Report component health. Set refresh to wait for live checks."""
     if refresh or _snapshot is None:
         return status_payload(await asyncio.shield(refresh_snapshot()))
@@ -139,9 +147,9 @@ async def events_stream() -> StreamingResponse:
 
 
 @router.get("/api/events/recent", dependencies=[Depends(require_user)])
-async def events_recent() -> dict[str, Any]:
+async def events_recent() -> RecentEventsResponse:
     who = current_principal.get()
-    return {"events": [event for event in bus.recent(100) if visible(event, who)]}
+    return RecentEventsResponse(events=[event for event in bus.recent(100) if visible(event, who)])
 
 
 @router.post("/api/system/worker/restart", dependencies=[Depends(require_user)])

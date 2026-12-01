@@ -15,7 +15,9 @@ from .clients import temporal
 from .db import db
 
 
-def workflow_origin(name: str, workflow_id: str, *, relation: str, trigger: str = "unknown", **extra) -> dict:
+def workflow_origin(
+    name: str, workflow_id: str, *, relation: str, trigger: str = "unknown", **extra
+) -> dict[str, Any]:
     return {
         "kind": "workflow",
         "relation": relation,
@@ -26,7 +28,7 @@ def workflow_origin(name: str, workflow_id: str, *, relation: str, trigger: str 
     }
 
 
-async def workflow_call(source: dict[str, str] | None) -> dict:
+async def workflow_call(source: dict[str, str] | None) -> dict[str, Any]:
     if not source or not all(source.get(key) for key in ("workflow", "workflow_id", "run_id", "activity_id")):
         raise HTTPException(422, "Workflow agent calls require execution provenance from the worker")
     row = db.one("SELECT workflow, run_id, trigger FROM runs WHERE workflow_id = ?", (source["workflow_id"],))
@@ -51,7 +53,7 @@ async def workflow_call(source: dict[str, str] | None) -> dict:
     )
 
 
-def agent_call(sender: dict, parent: dict | None = None) -> dict:
+def agent_call(sender: dict[str, Any], parent: dict[str, Any] | None = None) -> dict[str, Any]:
     origin = {
         "kind": "agent",
         "relation": "call",

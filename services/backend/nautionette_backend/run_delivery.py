@@ -41,7 +41,7 @@ def finish(workflow_id: str, status: str, result: Any, *, notify: bool) -> None:
         )
 
 
-def pending() -> list[dict]:
+def pending() -> list[dict[str, Any]]:
     return db.query(
         "SELECT r.workflow, r.workflow_id, r.status, r.result FROM run_deliveries d "
         "JOIN runs r ON r.id = d.run_id WHERE d.state = 'pending' AND d.retry_at <= ? "
@@ -64,7 +64,7 @@ def commit(
     name: str,
     workflow_id: str,
     body: str,
-    meta: dict,
+    meta: dict[str, Any],
     *,
     title: str,
     agent_set: str,
@@ -166,4 +166,4 @@ def commit(
                 "UPDATE run_deliveries SET state = 'delivered', chat_id = ?, message_id = ? WHERE run_id = ?",
                 (chat_id, message_id, delivery["run_id"]),
             )
-    return chat_id
+    return str(chat_id) if chat_id is not None else None

@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import resource
 import sys
+from typing import NoReturn
 
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.exceptions import NoSuchResource
 
 
-def deny_retrieval(uri):
+def deny_retrieval(uri: str) -> NoReturn:
     raise NoSuchResource(ref=uri)
 
 

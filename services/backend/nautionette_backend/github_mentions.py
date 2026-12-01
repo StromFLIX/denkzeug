@@ -90,7 +90,9 @@ def configure(connection_id: str, user_ids: Any, acknowledge: Any) -> dict[str, 
     return projects.app_status(connection_id)
 
 
-async def acknowledge(config: dict[str, Any], project: dict[str, Any], payload: dict[str, Any], chat_id: str):
+async def acknowledge(
+    config: dict[str, Any], project: dict[str, Any], payload: dict[str, Any], chat_id: str
+) -> None:
     # Use an issues-only, repository-scoped token, never the workspace Git token.
     result = await projects.github(
         "POST",
@@ -105,8 +107,11 @@ async def acknowledge(config: dict[str, Any], project: dict[str, Any], payload: 
     page = 1
     while True:
         comments = await projects.github("GET", f"{path}?per_page=100&page={page}", token)
+        if not isinstance(comments, list):
+            break
         if any(
-            marker in (comment.get("body") or "")
+            isinstance(comment, dict)
+            and marker in (comment.get("body") or "")
             and comment.get("user", {}).get("login", "").lower() == f"{config['slug']}[bot]".lower()
             for comment in comments
         ):
@@ -203,7 +208,7 @@ async def process(row: dict[str, Any]) -> None:
 
 async def consume_once() -> None:
     # FIFO per issue, including retries; one broken connection must not block others.
-    blocked: set[tuple] = set()
+    blocked: set[tuple[Any, ...]] = set()
     for row in db.query(
         "SELECT * FROM github_mentions WHERE state IN ('pending', 'acknowledged') ORDER BY rowid"
     ):

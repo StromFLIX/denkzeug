@@ -157,8 +157,9 @@ async def installation_token(repository_id: int | None = None, connection_id: st
     if cached and cached[1] > time.time() and config.get("installation_status", "connected") == "connected":
         return cached[0]
     result = await installation_access(repository_id, config.get("id", ""))
-    _tokens[key] = (result["token"], time.time() + 3000)
-    return result["token"]
+    token = str(result["token"])
+    _tokens[key] = (token, time.time() + 3000)
+    return token
 
 
 async def installation_access(repository_id: int | None = None, connection_id: str = "") -> dict[str, Any]:
@@ -212,7 +213,7 @@ def list_projects() -> list[dict[str, Any]]:
 def selection(value: Any) -> list[str]:
     if not isinstance(value, list) or len(value) > 20 or any(not isinstance(item, str) for item in value):
         raise HTTPException(422, "project_ids must be a list of at most 20 project IDs")
-    selected = list(dict.fromkeys(value))
+    selected = [str(item) for item in dict.fromkeys(value)]
     for project_id in selected:
         project = db.one("SELECT status FROM projects WHERE id = ?", (project_id,))
         if not project or project["status"] != "ready" or not checkout(project_id).is_dir():
@@ -227,7 +228,7 @@ async def add_repository(full_name: str, connection_id: str = "") -> dict[str, A
     repository = await github(
         "GET", f"/repos/{full_name}", await installation_token(connection_id=config.get("id", ""))
     )
-    connection_id = config["id"]
+    connection_id = str(config["id"])
     await installation_token(repository["id"], connection_id)
     existing = db.one("SELECT * FROM projects WHERE repository_id = ?", (repository["id"],))
     if existing:
@@ -351,6 +352,8 @@ async def agent_credentials(project_ids: list[str]) -> list[dict[str, Any]]:
 
     async def issue(index: int) -> None:
         project = db.one("SELECT * FROM projects WHERE id = ?", (selected[index],))
+        if project is None:
+            raise HTTPException(404, f"Project {selected[index]} not found")
         access = await installation_access(project["repository_id"], project["connection_id"])
         # Record each success before yielding so cancellation cannot lose it.
         credentials[index] = {
@@ -400,12 +403,14 @@ def prepare_worktrees(chat_id: str, project_ids: list[str]) -> dict[str, Any]:
             directory.mkdir(parents=True, exist_ok=True)
             touch_worktree(project_id, chat_id)
             project = db.one("SELECT default_branch, full_name FROM projects WHERE id = ?", (project_id,))
+            if project is None:
+                raise HTTPException(404, f"Project {project_id} not found")
             baselines[project_id] = project["default_branch"]
             remotes[project_id] = project["full_name"]
     return {"project_baselines": baselines, "project_remotes": remotes}
 
 
-def touch_worktree(project_id: str, chat_id: str, *, connection=None) -> None:
+def touch_worktree(project_id: str, chat_id: str, *, connection: Any = None) -> None:
     (connection if connection is not None else db).execute(
         "INSERT INTO project_worktree_activity (project_id, chat_id, last_used_at) VALUES (?,?,?) "
         "ON CONFLICT(project_id, chat_id) DO UPDATE SET last_used_at = excluded.last_used_at",

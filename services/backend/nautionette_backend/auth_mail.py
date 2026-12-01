@@ -14,6 +14,7 @@ import ssl
 import time
 from email.message import EmailMessage
 from pathlib import Path
+from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
@@ -81,7 +82,7 @@ def _cipher() -> Fernet:
 
 
 def enqueue(
-    conn, address: str, subject: str, body: str, ttl: int = 1800, *, cipher: Fernet | None = None
+    conn: Any, address: str, subject: str, body: str, ttl: int = 1800, *, cipher: Fernet | None = None
 ) -> None:
     if not available():
         raise RuntimeError("Transactional account mail is not configured")
@@ -99,7 +100,7 @@ def enqueue(
     )
 
 
-def notify(conn, address: str | None, subject: str, body: str) -> None:
+def notify(conn: Any, address: str | None, subject: str, body: str) -> None:
     """Best-effort security notice; optional SMTP must not block password recovery."""
     if not address or not available():
         return
@@ -112,9 +113,12 @@ def notify(conn, address: str | None, subject: str, body: str) -> None:
 def send(encrypted: str) -> None:
     payload = _cipher().decrypt(encrypted.encode())
     context = ssl.create_default_context()
-    factory = smtplib.SMTP_SSL if settings.smtp_tls_mode == "ssl" else smtplib.SMTP
-    kwargs = {"context": context} if settings.smtp_tls_mode == "ssl" else {}
-    with factory(settings.smtp_host, settings.smtp_port, timeout=15, **kwargs) as smtp:
+    client = (
+        smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=15, context=context)
+        if settings.smtp_tls_mode == "ssl"
+        else smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15)
+    )
+    with client as smtp:
         smtp.ehlo()
         if settings.smtp_tls_mode == "starttls":
             smtp.starttls(context=context)

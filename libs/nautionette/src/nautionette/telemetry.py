@@ -10,6 +10,7 @@ import logging
 import os
 from collections.abc import Sequence
 from importlib.util import find_spec
+from typing import Any
 
 from opentelemetry import metrics, trace
 from opentelemetry._logs import SeverityNumber
@@ -22,7 +23,7 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import Event, ReadableSpan, TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.trace import Status
 
 _ALLOWED = {
@@ -62,7 +63,7 @@ _ALLOWED = {
     "gen_ai.tool.name",
     "nautionette.agent_set",
 }
-_providers: list = []
+_providers: list[Any] = []
 _initialized = False
 
 
@@ -82,7 +83,7 @@ def safe_span(span: ReadableSpan) -> ReadableSpan:
         events=[
             Event("exception", {"exception.type": event.attributes["exception.type"]}, event.timestamp)
             for event in span.events
-            if "exception.type" in (event.attributes or {})
+            if event.attributes and "exception.type" in event.attributes
         ],
         links=[],
         kind=span.kind,
@@ -97,13 +98,13 @@ class SafeSpanExporter(SpanExporter):
     def __init__(self, delegate: SpanExporter):
         self.delegate = delegate
 
-    def export(self, spans: Sequence[ReadableSpan]):
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
         return self.delegate.export([safe_span(span) for span in spans])
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         self.delegate.shutdown()
 
-    def force_flush(self, timeout_millis: int = 30000):
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
         return self.delegate.force_flush(timeout_millis)
 
 
@@ -202,14 +203,14 @@ def enabled() -> bool:
     return _initialized
 
 
-def instrument_app(app, service: str) -> None:
+def instrument_app(app: Any, service: str) -> None:
     if configure(service):
         from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
         FastAPIInstrumentor.instrument_app(app, exclude_spans=["receive", "send"])
 
 
-def temporal_interceptors() -> list:
+def temporal_interceptors() -> list[Any]:
     if not _initialized:
         return []
     from temporalio.contrib.opentelemetry import TracingInterceptor

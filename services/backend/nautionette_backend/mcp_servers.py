@@ -204,6 +204,7 @@ async def probe_target(target: dict[str, Any]) -> dict[str, Any]:
                 # initialization. Retry only bounded read-only initialization,
                 # on this same route/token; never repeat PUT or OAuth exchange.
                 initialization_retries = 0
+                tools: list[dict[str, Any]] = []
                 for attempt in range(50):
                     try:
                         with trace.get_tracer(__name__).start_as_current_span("mcp.probe") as span:

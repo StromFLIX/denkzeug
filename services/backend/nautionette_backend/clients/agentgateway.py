@@ -126,7 +126,7 @@ class MCPHTTPError(httpx.HTTPStatusError):
         )
 
 
-def _mcp_status(response: httpx.Response, stage: str):
+def _mcp_status(response: httpx.Response, stage: str) -> None:
     try:
         response.raise_for_status()
     except httpx.HTTPStatusError:
@@ -221,7 +221,9 @@ class GatewayClient:
             "targets": targets,
         }
 
-    async def cli_oauth(self, method: str, path: str, payload: dict | None = None) -> dict:
+    async def cli_oauth(
+        self, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Private, fixed-origin CLI supervisor. Browser callback fields stay in POST bodies."""
         token = settings.internal_token or settings.app_token
         if not token:
@@ -379,14 +381,14 @@ class GatewayClient:
         payload = response.json()
         if use_responses:
             return "".join(
-                part.get("text", "")
+                str(part.get("text", ""))
                 for item in payload.get("output", [])
                 if item.get("type") == "message"
                 for part in item.get("content", [])
                 if part.get("type") == "output_text"
             )
         choices = payload.get("choices") or []
-        return (choices[0].get("message", {}).get("content") or "") if choices else ""
+        return str(choices[0].get("message", {}).get("content") or "") if choices else ""
 
     async def models(self) -> list[dict[str, Any]]:
         """Whatever the provider behind the gateway is willing to serve."""

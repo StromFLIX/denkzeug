@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 log = logging.getLogger("nautionette")
@@ -34,7 +34,7 @@ def spawn(coro: Coroutine[Any, Any, Any], name: str, *, chat_turn: bool = False)
     return task
 
 
-async def run_blocking(function, *args):
+async def run_blocking[T](function: Callable[..., T], *args: Any) -> T:
     """Finish filesystem work before cancellation can release its reservations."""
     task = asyncio.create_task(asyncio.to_thread(function, *args))
     cancelled = False

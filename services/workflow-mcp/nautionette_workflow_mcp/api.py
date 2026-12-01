@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException
@@ -32,7 +33,7 @@ def _checked_name(name: str, status: int = 400) -> str:
         raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
-def _found(call, name: str) -> dict[str, Any]:
+def _found(call: Callable[[str], dict[str, Any]], name: str) -> dict[str, Any]:
     try:
         return call(name)
     except store.StoreError as exc:

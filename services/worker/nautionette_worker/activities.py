@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -107,10 +108,10 @@ async def agent_call(params: dict[str, Any]) -> dict[str, Any]:
 def _workflow_source() -> dict[str, str]:
     info = activity.info()
     return {
-        "workflow": info.workflow_type,
-        "workflow_id": info.workflow_id,
-        "run_id": info.workflow_run_id,
-        "activity_id": info.activity_id,
+        "workflow": info.workflow_type or "",
+        "workflow_id": info.workflow_id or "",
+        "run_id": info.workflow_run_id or "",
+        "activity_id": info.activity_id or "",
     }
 
 
@@ -268,7 +269,7 @@ class _MCPResponseError(Exception):
     pass
 
 
-def _rpc(method: str, request_id: int | None = None, **params: Any) -> dict:
+def _rpc(method: str, request_id: int | None = None, **params: Any) -> dict[str, Any]:
     body = {"jsonrpc": "2.0", "method": method, "params": params}
     if request_id is not None:
         body["id"] = request_id
@@ -295,7 +296,7 @@ async def _mcp_target(client: httpx.AsyncClient, tool: str, first_party: str | N
                     isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9.-]{1,128}", name) for name in values
                 ):
                     raise _MCPResponseError("MCPInvalidTargetCatalog")
-                names = frozenset(values)
+                names: frozenset[str] = frozenset(name for name in values if isinstance(name, str))
         except (TimeoutError, httpx.HTTPError, ValueError, KeyError, _MCPResponseError):
             names = frozenset()
             log.warning("MCP target catalog unavailable; using bounded compatibility handshake")
@@ -322,7 +323,7 @@ def _mcp_budget(deadline: float, seconds: float) -> float:
 
 
 @contextmanager
-def _mcp_phase(phase: str, *, tool: str, target: str | None, attempt: int, budget: float):
+def _mcp_phase(phase: str, *, tool: str, target: str | None, attempt: int, budget: float) -> Generator[None]:
     start, outcome = time.monotonic(), "ok"
     with _MCP_TRACER.start_as_current_span(
         f"workflow.mcp.{phase}",
@@ -356,7 +357,7 @@ def _mcp_phase(phase: str, *, tool: str, target: str | None, attempt: int, budge
             _MCP_PHASE_DURATION.record(time.monotonic() - start, {"stage": phase, "outcome": outcome})
 
 
-async def _observe_mcp(client: httpx.AsyncClient, info: activity.Info | None, tool: str, status: str):
+async def _observe_mcp(client: httpx.AsyncClient, info: activity.Info | None, tool: str, status: str) -> None:
     if not info or not info.workflow_id:
         return
     try:
@@ -402,9 +403,10 @@ async def mcp_call(params: dict[str, Any]) -> dict[str, Any]:
     target = first_party
     held = dispatched = False
     grant = None
+    budget = 0.0
     async with httpx.AsyncClient(timeout=MCP_CALL_SECONDS) as client:
 
-        async def cleanup(stage: str, request) -> None:
+        async def cleanup(stage: str, request: Callable[[], Awaitable[httpx.Response]]) -> None:
             try:
                 with _mcp_phase(stage, tool=tool, target=target, attempt=attempt, budget=MCP_CLEANUP_SECONDS):
                     async with asyncio.timeout(MCP_CLEANUP_SECONDS):

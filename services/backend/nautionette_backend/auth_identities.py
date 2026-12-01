@@ -7,9 +7,10 @@ before returning VerifiedIdentity. Provider claims never imply workspace access.
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from .auth_store import audit, fail, identifier, public_user, store
@@ -53,7 +54,7 @@ class IdentityProvider(Protocol):
     ) -> VerifiedIdentity: ...
 
 
-def resolve_identity(identity: VerifiedIdentity) -> dict:
+def resolve_identity(identity: VerifiedIdentity) -> dict[str, Any]:
     row = store().one(
         "SELECT u.* FROM auth_identities i JOIN auth_users u ON u.id=i.user_id "
         "WHERE i.provider=? AND i.issuer=? AND i.subject=?",
@@ -65,7 +66,7 @@ def resolve_identity(identity: VerifiedIdentity) -> dict:
     return public_user(row)
 
 
-def _recent(conn, principal: Principal) -> None:
+def _recent(conn: sqlite3.Connection, principal: Principal) -> None:
     row = conn.execute(
         "SELECT s.reauth_at,s.revoked_at,s.expires_at,u.status FROM auth_sessions s "
         "JOIN auth_users u ON u.id=s.user_id WHERE s.id=? AND s.user_id=?",

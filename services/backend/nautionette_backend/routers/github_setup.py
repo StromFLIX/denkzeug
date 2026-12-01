@@ -3,9 +3,10 @@ from __future__ import annotations
 import html
 import json
 import secrets
+from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import github_mentions, github_setup
@@ -32,7 +33,7 @@ class PublicOrigin(BaseModel):
     dependencies=[Depends(require_user)],
     operation_id="migrate_github_project_origin",
 )
-async def migrate_public_url(connection_id: str, payload: PublicOrigin):
+async def migrate_public_url(connection_id: str, payload: PublicOrigin) -> dict[str, Any]:
     return await github_setup.migrate_public_url(connection_id, payload.public_url, payload.callbacks_updated)
 
 
@@ -48,19 +49,19 @@ def failure_response(error: HTTPException) -> HTMLResponse:
 
 
 @router.put(github_setup.BASE_PATH + "/{connection_id}/mentions", dependencies=[Depends(require_user)])
-async def configure_mentions(connection_id: str, payload: dict = Body(...)):
+async def configure_mentions(connection_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     return github_mentions.configure(connection_id, payload.get("user_ids"), payload.get("acknowledge", True))
 
 
 @router.post(github_setup.BASE_PATH + "/connect", dependencies=[Depends(require_user)])
-async def connect(payload: Connect):
+async def connect(payload: Connect) -> dict[str, Any]:
     return github_setup.begin(
         payload.public_url, payload.organization, payload.connection_id, payload.new_app
     )
 
 
 @router.get(github_setup.BASE_PATH + "/start", include_in_schema=False)
-async def start(state: str = Query(max_length=100)):
+async def start(state: str = Query(max_length=100)) -> Response:
     try:
         flow = github_setup.start(state)
     except HTTPException as exc:
@@ -101,7 +102,7 @@ async def callback(
     request: Request,
     state: str = Query(default="", max_length=100),
     code: str = Query(default="", max_length=200),
-):
+) -> Response:
     try:
         target = await github_setup.convert(state, request.cookies.get(github_setup.COOKIE, ""), code)
         return RedirectResponse(target, status_code=303, headers=HEADERS)
@@ -115,7 +116,7 @@ async def installed(
     state: str = Query(default="", max_length=100),
     installation_id: str = Query(default="", max_length=30),
     setup_action: str = "",
-):
+) -> Response:
     if not state:
         return RedirectResponse("/settings/projects", status_code=303, headers=HEADERS)
     try:
@@ -130,7 +131,7 @@ async def installed(
 
 
 @router.post(github_setup.BASE_PATH + "/webhook", include_in_schema=False)
-async def webhook(request: Request):
+async def webhook(request: Request) -> dict[str, Any]:
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > github_setup.MAX_WEBHOOK_BYTES:

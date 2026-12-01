@@ -7,6 +7,7 @@ import json
 import secrets
 import time
 from contextlib import suppress
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
+from ..schemas import SpeechCapabilitiesResponse
 from ..security import require_user
 
 router = APIRouter()
@@ -28,8 +30,8 @@ _handshakes = asyncio.Semaphore(16)
 
 
 @router.get("/api/speech", dependencies=[Depends(require_user)], operation_id="speech_capabilities")
-async def capabilities() -> dict:
-    return {"languages": LANGUAGES, "max_seconds": 120, "max_bytes": MAX_BYTES}
+async def capabilities() -> SpeechCapabilitiesResponse:
+    return SpeechCapabilitiesResponse(languages=LANGUAGES, max_seconds=120, max_bytes=MAX_BYTES)
 
 
 class TicketRequest(BaseModel):
@@ -39,7 +41,7 @@ class TicketRequest(BaseModel):
 @router.post(
     "/api/speech/stream-ticket", dependencies=[Depends(require_user)], operation_id="speech_stream_ticket"
 )
-async def stream_ticket(request: Request, body: TicketRequest):
+async def stream_ticket(request: Request, body: TicketRequest) -> JSONResponse:
     if body.language not in LANGUAGES:
         raise HTTPException(422, "Choose English or German for local dictation.")
     now = time.monotonic()
@@ -54,10 +56,10 @@ async def stream_ticket(request: Request, body: TicketRequest):
     return JSONResponse({"ticket": ticket}, headers={"Cache-Control": "no-store"})
 
 
-async def relay(client: WebSocket, upstream):
+async def relay(client: WebSocket, upstream: Any) -> None:
     """Bound both directions, finish only on the recognizer's final acknowledgement."""
 
-    async def audio():
+    async def audio() -> None:
         size = sequence = 0
         rate = None
         ended = False
@@ -98,7 +100,7 @@ async def relay(client: WebSocket, upstream):
                     raise ValueError("Invalid control frame")
                 await upstream.send(text)
 
-    async def transcripts():
+    async def transcripts() -> None:
         revision = -1
         while True:
             raw = await upstream.recv()
@@ -131,7 +133,7 @@ async def relay(client: WebSocket, upstream):
 
 
 @router.websocket("/api/speech/stream")
-async def stream(client: WebSocket):
+async def stream(client: WebSocket) -> None:
     # Unauthenticated sockets have their own bounded budget, never the inference slot.
     if _handshakes.locked():
         await client.close(code=1013)

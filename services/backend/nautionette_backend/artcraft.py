@@ -33,7 +33,7 @@ CHECK_INTERVAL = 3600
 log = logging.getLogger("nautionette.artcraft")
 
 
-def updates(conn=None) -> dict[str, Any]:
+def updates(conn: Any = None) -> dict[str, Any]:
     if conn is None:
         value = db.get_setting(_UPDATE_KEY, {})
     else:
@@ -42,7 +42,7 @@ def updates(conn=None) -> dict[str, Any]:
     return {"revision": 0, "automatic": False, "checking": False, "checked_at": None, "latest": {}, **value}
 
 
-def _write_updates(conn, state) -> None:
+def _write_updates(conn: Any, state: dict[str, Any]) -> None:
     conn.execute(
         "INSERT INTO settings (key, value) VALUES (?,?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -50,12 +50,12 @@ def _write_updates(conn, state) -> None:
     )
 
 
-def _version_key(value: str) -> tuple:
+def _version_key(value: str) -> tuple[int | bool, ...]:
     base, _, suffix = value.partition("-")
     return (*map(int, base.split(".")), not bool(suffix))
 
 
-def _read(app: str, conn=None) -> dict[str, Any]:
+def _read(app: str, conn: Any = None) -> dict[str, Any]:
     if conn is None:
         value = db.get_setting(_PREFIX + app, {})
     else:
@@ -72,7 +72,7 @@ def _read(app: str, conn=None) -> dict[str, Any]:
     }
 
 
-def _write(conn, app: str, state: dict[str, Any]) -> None:
+def _write(conn: Any, app: str, state: dict[str, Any]) -> None:
     conn.execute(
         "INSERT INTO settings (key, value) VALUES (?,?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -154,7 +154,7 @@ async def releases(app: str, refresh: bool = False) -> list[dict[str, Any]]:
             timeout=15,
         )
         response.raise_for_status()
-        items = []
+        items: list[dict[str, Any]] = []
         for data in response.json():
             if data.get("draft") or data.get("prerelease"):
                 continue
@@ -164,7 +164,7 @@ async def releases(app: str, refresh: bool = False) -> list[dict[str, Any]]:
                 continue
             if "-" not in spec["version"]:
                 items.append({"version": spec["version"], "release": spec})
-        items.sort(key=lambda item: _version_key(item["version"]), reverse=True)
+        items.sort(key=lambda item: _version_key(str(item["version"])), reverse=True)
     except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(
             502, "ArtCraft release lookup is unavailable or rate-limited; retry later"
@@ -176,7 +176,8 @@ async def releases(app: str, refresh: bool = False) -> list[dict[str, Any]]:
 async def resolve(app: str, selected: str) -> dict[str, str]:
     for item in await releases(app):
         if item["version"] == selected:
-            return item["release"]
+            release = item["release"]
+            return {str(k): str(v) for k, v in release.items()}
     # Support older pins without an unbounded release-list scan.
     try:
         response = await shared().get(
@@ -315,7 +316,7 @@ async def check_updates() -> None:
     """Called after begin_check. Persist partial results; outages are not 'up to date'."""
     slots = asyncio.Semaphore(3)
 
-    async def check(app):
+    async def check(app: str) -> None:
         async with slots:
             error, spec = "", None
             try:

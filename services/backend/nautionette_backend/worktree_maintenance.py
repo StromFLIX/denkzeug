@@ -10,6 +10,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
 from nautionette.chat_sessions import session_lock, worktree_lock
 
@@ -24,13 +25,13 @@ STATUS_KEY = "worktree_cleanup_status"
 _sweep_lock = asyncio.Lock()
 
 
-def policy() -> dict:
+def policy() -> dict[str, Any]:
     result = {key: runtime(key) for key in worktree_policy.DEFAULTS}
     worktree_policy.validate(result)
     return result
 
 
-def status() -> dict:
+def status() -> dict[str, Any]:
     return {"policy": policy(), "last_run": db.get_setting(STATUS_KEY, None)}
 
 
@@ -79,7 +80,7 @@ def _last_used(project_id: str, chat_id: str, directory: Path, metadata: Path) -
     )
 
 
-def inspect(project_id: str, chat_id: str, settings: dict, now: float) -> dict:
+def inspect(project_id: str, chat_id: str, settings: dict[str, Any], now: float) -> dict[str, Any]:
     resolved = project_changes.worktree_metadata(project_id, chat_id)
     if resolved is None:
         return {"reason": "missing"}
@@ -118,7 +119,9 @@ def inspect(project_id: str, chat_id: str, settings: dict, now: float) -> dict:
     return {"reason": "eligible" if eligible else "retained", "kind": kind, "age_days": age}
 
 
-def _retire(project_id: str, chat_id: str, settings: dict, now: float) -> tuple[dict, Path | None]:
+def _retire(
+    project_id: str, chat_id: str, settings: dict[str, Any], now: float
+) -> tuple[dict[str, Any], Path | None]:
     # Recheck after Docker inventory, under both shared locks. No setting, age or
     # clean/pushed decision from a preview is trusted by a later deletion.
     current = policy()
@@ -127,7 +130,10 @@ def _retire(project_id: str, chat_id: str, settings: dict, now: float) -> tuple[
     result = inspect(project_id, chat_id, current, now)
     if result["reason"] != "eligible":
         return result, None
-    directory, metadata = project_changes.worktree_metadata(project_id, chat_id)
+    metadata_info = project_changes.worktree_metadata(project_id, chat_id)
+    if metadata_info is None:
+        return {"reason": "missing_metadata"}, None
+    directory, metadata = metadata_info
     root = projects.PROJECTS_DIR
     quarantine = project_changes._inside(root / ".retired-worktrees", root)
     quarantine.mkdir(mode=0o700, exist_ok=True)
@@ -181,7 +187,7 @@ def _collect_retired() -> int:
     return errors
 
 
-async def sweep(*, dry_run: bool = True) -> dict:
+async def sweep(*, dry_run: bool = True) -> dict[str, Any]:
     async with _sweep_lock:
         settings = policy()
         report = {

@@ -25,7 +25,11 @@ def activity_metadata(
     if isinstance(payload, ast.Dict) and all(
         isinstance(key, ast.Constant) and isinstance(key.value, str) for key in payload.keys
     ):
-        params = {key.value: value for key, value in zip(payload.keys, payload.values, strict=True)}
+        params: dict[str, Any] | None = {
+            key.value: value
+            for key, value in zip(payload.keys, payload.values, strict=True)
+            if isinstance(key, ast.Constant) and isinstance(key.value, str)
+        }
     else:
         params = payload if isinstance(payload, dict) else None
     details: list[dict[str, Any]] = []
@@ -101,6 +105,7 @@ def activity_metadata(
                     detail(key.title(), result[key])
     if isinstance(payload, ast.AST) and params is None:
         detail("Input expression", payload)
+    opts = options or {}
     for key, label in (
         ("task_queue", "Task queue"),
         ("start_to_close_timeout", "Execution timeout"),
@@ -108,6 +113,6 @@ def activity_metadata(
         ("heartbeat_timeout", "Heartbeat timeout"),
         ("retry_policy", "Retry policy"),
     ):
-        if key in (options or {}):
-            detail(label, options[key])
+        if key in opts:
+            detail(label, opts[key])
     return {"activity_type": name, "category": category, "title": title, "details": details}

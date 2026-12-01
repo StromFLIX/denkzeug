@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -27,8 +28,8 @@ def task_ids(key: str) -> tuple[str, str]:
 
 
 async def start(
-    key: str, agent_id: str, prompt: str, *, validate_only: bool = False, source: dict | None = None
-) -> dict:
+    key: str, agent_id: str, prompt: str, *, validate_only: bool = False, source: dict[str, Any] | None = None
+) -> dict[str, Any]:
     chat_id, turn_id = task_ids(key)
     owner_run = db.one(
         "SELECT owner_user_id FROM runs WHERE workflow_id=?", ((source or {}).get("workflow_id"),)
@@ -70,6 +71,8 @@ async def start(
         (key, chat_id, agent_id, prompt_hash),
     )
     task = db.one("SELECT * FROM workflow_agent_tasks WHERE key = ?", (key,))
+    if task is None:
+        raise HTTPException(500, "Workflow agent task record missing")
     if task["agent_id"] != agent_id or task["prompt_hash"] != prompt_hash:
         raise HTTPException(409, "Activity key already belongs to a different agent request")
     chat = db.get_chat(chat_id)
@@ -98,14 +101,14 @@ async def start(
     return status(key)
 
 
-async def stop(key: str) -> dict:
+async def stop(key: str) -> dict[str, Any]:
     result = status(key)
     if "ok" not in result:
         await stop_chat(result["chat_id"], {"turn_id": result["turn_id"]})
     return {"ok": True}
 
 
-def status(key: str) -> dict:
+def status(key: str) -> dict[str, Any]:
     chat_id, turn_id = task_ids(key)
     task = db.one("SELECT admitted FROM workflow_agent_tasks WHERE key = ?", (key,))
     if task and task["admitted"] and not db.get_chat(chat_id):

@@ -194,9 +194,9 @@ def definition_graph(code: str, name: str) -> dict[str, Any]:
             scope["exits"].append(
                 {"kind": kind, "label": label, "source": source, "target": target, "node": node}
             )
-        elif kind == "break":
+        elif kind == "break" and target is not None:
             target["breaks"].append((node, "Exit"))
-        elif kind == "continue_loop":
+        elif kind == "continue_loop" and target is not None:
             connect([(node, "Next")], target["id"], role="repeat")
 
     def block(kind: str, label: str, body: list[ast.stmt]) -> str:
@@ -292,11 +292,12 @@ def definition_graph(code: str, name: str) -> dict[str, Any]:
                 )
                 loop = add("loop", label, statement)
                 connect(incoming, loop)
-                scope = {"id": loop, "breaks": []}
+                breaks: list[tuple[str, str]] = []
+                scope: dict[str, Any] = {"id": loop, "breaks": breaks}
                 loops.append(scope)
                 connect(statements(statement.body, [(loop, "Each")]), loop, role="repeat")
                 loops.pop()
-                incoming = statements(statement.orelse, [(loop, "Done")]) + scope["breaks"]
+                incoming = statements(statement.orelse, [(loop, "Done")]) + breaks
                 warnings.append("Loops are structural; iteration counts depend on the run.")
             elif isinstance(statement, (ast.Try, ast.TryStar)):
                 incoming = try_statement(statement, incoming)

@@ -1,8 +1,9 @@
 """Measure SQLite serialization and work without capturing SQL or parameter values."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from time import monotonic_ns, time_ns
+from typing import Any
 
 from opentelemetry import metrics, trace
 
@@ -19,7 +20,7 @@ _slow_ns = 25_000_000
 
 
 @contextmanager
-def observed_lock(lock, operation: str) -> Iterator[None]:
+def observed_lock(lock: Any, operation: str) -> Generator[None]:
     """Report once the Python lock is released; transaction callers include commit/rollback."""
     wall = time_ns()
     start = monotonic_ns()

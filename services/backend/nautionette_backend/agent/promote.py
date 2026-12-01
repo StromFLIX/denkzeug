@@ -30,7 +30,7 @@ def summarise_for_title(text: str) -> str:
 def extract_code(text: str) -> str | None:
     fenced = re.search(r"```(?:python)?\s*\n(.*?)```", text, re.S)
     if fenced:
-        return fenced.group(1).strip() + "\n"
+        return str(fenced.group(1)).strip() + "\n"
     if "MANIFEST" in text and "workflow.defn" in text:
         return text.strip() + "\n"
     return None
@@ -139,7 +139,8 @@ async def promote_chat(chat: dict[str, Any], messages: list[dict[str, Any]]) -> 
                 code = extract_code(response.get("text") or "")
                 generated = {"name": name, "code": code} if code else None
         else:
-            agent_error = response.get("error")
+            raw_error = response.get("error")
+            agent_error = str(raw_error) if raw_error is not None else None
     except Exception as exc:  # noqa: BLE001 - promotion must degrade, not explode
         agent_error = str(exc)
 

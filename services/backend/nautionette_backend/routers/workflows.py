@@ -26,7 +26,7 @@ router = APIRouter(dependencies=[Depends(require_user)])
 CHAT_MODES = {"same", "new"}
 
 
-def _private_settings(name: str) -> dict:
+def _private_settings(name: str) -> dict[str, Any]:
     fields = dict(db.workflow_settings(name))
     if fields.get("chat_id"):
         row = db.one("SELECT owner_user_id FROM chats WHERE id=?", (fields["chat_id"],))
@@ -229,13 +229,22 @@ async def _save_schedule(
         if db.workflow_settings(name)["disabled"]:
             raise HTTPException(409, f"{name} is disabled; enable it before changing its schedules")
         try:
-            result = await temporal.set_schedule(
-                name,
-                temporal_spec(payload),
-                payload.input,
-                timeout_minutes=manifest.get("timeout_minutes", 30),
-                **({"schedule_id": schedule_id, "update_only": update_only} if schedule_id else {}),
-            )
+            if schedule_id:
+                result = await temporal.set_schedule(
+                    name,
+                    temporal_spec(payload),
+                    payload.input,
+                    timeout_minutes=manifest.get("timeout_minutes", 30),
+                    schedule_id=schedule_id,
+                    update_only=update_only,
+                )
+            else:
+                result = await temporal.set_schedule(
+                    name,
+                    temporal_spec(payload),
+                    payload.input,
+                    timeout_minutes=manifest.get("timeout_minutes", 30),
+                )
         except RPCError as exc:
             if update_only and exc.status == RPCStatusCode.NOT_FOUND:
                 raise HTTPException(404, "Schedule not found") from exc

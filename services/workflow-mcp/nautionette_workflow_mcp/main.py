@@ -10,6 +10,7 @@ Agent writes deploy directly after validation and return their diff and reload s
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -26,7 +27,7 @@ mcp_app = tools.build_app()
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     store.ensure_dirs()
     if mcp_app is None:
         yield

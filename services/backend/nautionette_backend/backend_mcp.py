@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import quote
@@ -20,6 +21,7 @@ from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
 from .api_policy import POLICIES
 from .config import settings
@@ -173,7 +175,7 @@ class BackendMCP:
         self.manager: StreamableHTTPSessionManager | None = None
 
         @asynccontextmanager
-        async def lifespan(_: Starlette):
+        async def lifespan(_: Starlette) -> AsyncGenerator[None]:
             self.manager = StreamableHTTPSessionManager(
                 self.server,
                 json_response=True,
@@ -191,7 +193,7 @@ class BackendMCP:
             lifespan=lifespan,
         )
 
-    async def __call__(self, scope, receive, send) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         authorization = Headers(scope=scope).get("authorization", "")
         supplied = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
         # The gateway transport is a service, never an APP_TOKEN-backed human.
@@ -217,7 +219,9 @@ class BackendMCP:
             return
         await self.manager.handle_request(scope, receive, send)
 
-    def key_context(self, context, scope: str, tool: str | None = None):
+    def key_context(
+        self, context: Any, scope: str, tool: str | None = None
+    ) -> tuple[dict[str, Any] | None, str | None]:
         """Transport request context is explicit: MCP may dispatch in another task."""
         from . import api_keys
         from .api_policy import Policy
@@ -238,7 +242,7 @@ class BackendMCP:
         api_keys.authorize_key(request, row, policy)
         return row, raw
 
-    async def list_tools(self, context, params) -> types.ListToolsResult:
+    async def list_tools(self, context: Any, params: Any) -> types.ListToolsResult:
         row, _ = self.key_context(context, "mcp:read")
         if row is None:
             return types.ListToolsResult(tools=self.tools)
@@ -258,7 +262,7 @@ class BackendMCP:
         ]
         return types.ListToolsResult(tools=tools)
 
-    async def call_tool(self, context, params: types.CallToolRequestParams) -> types.CallToolResult:
+    async def call_tool(self, context: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
         from . import api_keys
         from .security import Principal, current_principal
 

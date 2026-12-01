@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 import warnings
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from tempfile import TemporaryFile
 from typing import Any, BinaryIO
@@ -153,7 +153,7 @@ _grant_lock = threading.Lock()
 
 
 @contextmanager
-def publication_grant(chat_id: str, turn_id: str) -> Iterator[dict[str, str] | None]:
+def publication_grant(chat_id: str, turn_id: str) -> Generator[dict[str, str] | None]:
     if not chat_id or not turn_id:
         yield None
         return
@@ -321,7 +321,7 @@ def _revision(conn: Any, chat_id: str, payload: dict[str, Any]) -> tuple[str, in
             raise storage.failure(
                 "output_revision_limit", "Output revision limit reached; publish a new output.", 409
             )
-        return payload["output_id"], current["next_revision"]
+        return str(payload["output_id"]), int(current["next_revision"])
     if (
         conn.execute("SELECT COUNT(*) FROM chat_outputs WHERE chat_id = ?", (chat_id,)).fetchone()[0]
         >= MAX_OUTPUTS
@@ -363,7 +363,7 @@ def prepare(payload: dict[str, Any]) -> dict[str, Any]:
     metadata = {key: _text(payload.get(key, "")) for key in ("title", "summary", "source_app")}
     if not metadata["title"]:
         raise HTTPException(422, "An output needs a title")
-    document = {
+    document: dict[str, Any] = {
         **metadata,
         "files": files,
         **{key: payload[key] for key in ("output_id", "expected_revision") if key in payload},
@@ -480,6 +480,8 @@ def publish(payload: dict[str, Any]) -> dict[str, Any]:
     if "output" in uploaded:
         return uploaded["output"]
     stored = db.one("SELECT payload FROM chat_output_uploads WHERE id = ?", (uploaded["upload_id"],))
+    if stored is None:
+        raise HTTPException(500, "Prepared output upload record missing")
     for item, target in zip(files, json.loads(stored["payload"])["files"], strict=True):
         storage.get_store().put(target["object_key"], item["data"], item["size"])
     return _commit_upload(
@@ -508,7 +510,7 @@ def _commit_upload(payload: dict[str, Any]) -> dict[str, Any]:
             storage.check_quota(conn, scope[0], upload["reserved_bytes"], upload["id"])
         _sizes(document["files"])
         store = storage.get_store()
-        files = []
+        files: list[dict[str, Any]] = []
         try:
             storage.require_space(upload["reserved_bytes"])
             storage.require_space(max(item["size"] for item in document["files"]), backend=True)
@@ -552,7 +554,10 @@ def _commit_upload(payload: dict[str, Any]) -> dict[str, Any]:
                 _active(conn, scope)
                 _revision(conn, scope[0], document)  # Stop/deletion/update fence.
                 storage.check_quota(
-                    conn, scope[0], sum(item["size"] + item["preview_size"] for item in files), upload["id"]
+                    conn,
+                    scope[0],
+                    sum(int(item["size"]) + int(item["preview_size"]) for item in files),
+                    upload["id"],
                 )
                 manifest = {
                     "id": output_id,

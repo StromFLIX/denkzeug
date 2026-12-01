@@ -87,7 +87,7 @@ class _HTML(HTMLParser):
         super().__init__()
         self.has_html = False
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.has_html |= tag == "html"
         for name, value in attrs:
             if name in {"src", "srcset", "poster", "data"} or (tag == "link" and name == "href"):
@@ -110,7 +110,7 @@ def validate_html(html: str) -> None:
         raise HTTPException(422, "Provide a complete HTML document with an html element")
 
 
-def validate_schema_shape(schema: dict) -> None:
+def validate_schema_shape(schema: dict[str, Any]) -> None:
     encoded(schema, MAX_SCHEMA_BYTES, "Input schema")
     # Ban all external identifiers/references, including unused branches. A
     # retrieval-denying registry is a second boundary against network/file I/O.
@@ -132,7 +132,7 @@ def validate_schema_shape(schema: dict) -> None:
             remaining.extend((child, depth + 1) for child in value)
 
 
-def validate_data(schema: dict, data: dict) -> str:
+def validate_data(schema: dict[str, Any], data: dict[str, Any]) -> str:
     text = encoded(data, MAX_DATA_BYTES, "App data")
     validate_schema_shape(schema)
     if not _VALIDATION_SLOTS.acquire(timeout=0.1):
@@ -158,14 +158,14 @@ def validate_data(schema: dict, data: dict) -> str:
     return text
 
 
-def _summary(row) -> dict:
+def _summary(row: dict[str, Any]) -> dict[str, Any]:
     value = dict(row)
     value.pop("owner_user_id", None)
     value["archived"] = bool(value["archived"])
     return value
 
 
-def _revision(row) -> dict:
+def _revision(row: dict[str, Any]) -> dict[str, Any]:
     value = dict(row)
     value.pop("owner_user_id", None)
     value.pop("size_bytes", None)
@@ -175,7 +175,7 @@ def _revision(row) -> dict:
     return value
 
 
-def list_apps() -> dict:
+def list_apps() -> dict[str, Any]:
     from .db import db
 
     return {
@@ -188,7 +188,7 @@ def list_apps() -> dict:
     }
 
 
-def get_app(app_id: str) -> dict:
+def get_app(app_id: str) -> dict[str, Any]:
     from .db import db
 
     user = owner()
@@ -200,15 +200,16 @@ def get_app(app_id: str) -> dict:
         "WHERE owner_user_id=? AND app_id=? ORDER BY revision DESC",
         (user, app_id),
     )
+    saved_count = db.one(
+        "SELECT COUNT(*) AS n FROM app_instances WHERE owner_user_id=? AND app_id=?",
+        (user, app_id),
+    )
     return {
         "app": _summary(row),
         "revisions": revisions,
         "revision": get_revision(app_id, row["active_revision"]),
         "usage": {
-            "saved_results": db.one(
-                "SELECT COUNT(*) AS n FROM app_instances WHERE owner_user_id=? AND app_id=?",
-                (user, app_id),
-            )["n"],
+            "saved_results": int(saved_count["n"]) if saved_count is not None else 0,
             "workflows": [
                 item["workflow"]
                 for item in db.query(
@@ -221,7 +222,7 @@ def get_app(app_id: str) -> dict:
     }
 
 
-def get_revision(app_id: str, revision: int) -> dict:
+def get_revision(app_id: str, revision: int) -> dict[str, Any]:
     from .db import db
 
     row = db.one(
@@ -233,7 +234,7 @@ def get_revision(app_id: str, revision: int) -> dict:
     return _revision(row)
 
 
-def publish(payload) -> dict:
+def publish(payload: Any) -> dict[str, Any]:
     from .db import db
 
     user = owner()
@@ -291,7 +292,7 @@ def publish(payload) -> dict:
     return get_app(payload.id)
 
 
-def archive(app_id: str, archived: bool, expected_revision: int) -> dict:
+def archive(app_id: str, archived: bool, expected_revision: int) -> dict[str, Any]:
     from .db import db
 
     user = owner()
@@ -310,7 +311,7 @@ def archive(app_id: str, archived: bool, expected_revision: int) -> dict:
     return get_app(app_id)
 
 
-def prepare_workflow(run, result) -> dict | None:
+def prepare_workflow(run: dict[str, Any], result: Any) -> dict[str, Any] | None:
     """Resolve/validate outside the event loop and outside the completion lock."""
     from .db import db
 
@@ -355,7 +356,7 @@ def prepare_workflow(run, result) -> dict | None:
         return {"invalid": True}
 
 
-def snapshot_workflow(conn, run, prepared) -> None:
+def snapshot_workflow(conn: sqlite3.Connection, run: dict[str, Any], prepared: dict[str, Any] | None) -> None:
     """Atomic pin/outbox, with no executable schema work inside the transaction."""
     if prepared is None:
         return
@@ -395,7 +396,9 @@ def snapshot_workflow(conn, run, prepared) -> None:
         conn.execute("INSERT INTO workflow_app_diagnostics VALUES(?,?)", (run["id"], "invalid_app_result"))
 
 
-def attach_workflow(conn, run_id: str, chat_id: str, body: str, meta: dict) -> tuple[str, dict]:
+def attach_workflow(
+    conn: sqlite3.Connection, run_id: str, chat_id: str, body: str, meta: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
     instance = conn.execute("SELECT * FROM app_instances WHERE run_id=?", (run_id,)).fetchone()
     if instance:
         conn.execute("UPDATE app_instances SET chat_id=? WHERE id=?", (chat_id, instance["id"]))
@@ -418,7 +421,7 @@ def attach_workflow(conn, run_id: str, chat_id: str, body: str, meta: dict) -> t
     return body, meta
 
 
-def workflow_view(workflow_id: str, user: str) -> dict:
+def workflow_view(workflow_id: str, user: str) -> dict[str, Any]:
     """Return lightweight display metadata without reading executable HTML or app data."""
     from .db import db
 
@@ -436,7 +439,7 @@ def workflow_view(workflow_id: str, user: str) -> dict:
     return {}
 
 
-def get_workflow_instance(workflow_id: str) -> dict:
+def get_workflow_instance(workflow_id: str) -> dict[str, Any]:
     from .db import db
 
     row = db.one(
@@ -451,7 +454,7 @@ def get_workflow_instance(workflow_id: str) -> dict:
     return _instance_document(row)
 
 
-def get_instance(chat_id: str, instance_id: str) -> dict:
+def get_instance(chat_id: str, instance_id: str) -> dict[str, Any]:
     from .db import db
 
     access.require_chat(chat_id)
@@ -468,7 +471,7 @@ def get_instance(chat_id: str, instance_id: str) -> dict:
     return _instance_document(row)
 
 
-def _instance_document(row: dict) -> dict:
+def _instance_document(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "html": row["html"],
         "input": {},

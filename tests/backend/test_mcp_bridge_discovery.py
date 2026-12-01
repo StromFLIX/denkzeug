@@ -237,10 +237,10 @@ async def test_changes_during_config_io_take_fresh_config_and_conservative_disco
     assert reads == 2  # Do not attribute a new tool using the pre-login config snapshot.
     assert bridge.discovery_calls == ["federation"]
     if change == "remove":
-        assert payload["oauth_tools"] == []
-        assert not any(tool["name"] == "example_write" for tool in payload["tools"])
+        assert payload.oauth_tools == []
+        assert not any(tool["name"] == "example_write" for tool in payload.tools)
     else:
-        assert f"{owner}_fresh" in payload["oauth_tools"]
+        assert f"{owner}_fresh" in payload.oauth_tools
         assert (
             bridge.db.one("SELECT server FROM mcp_oauth_tools WHERE name=?", (f"{owner}_fresh",))["server"]
             == owner

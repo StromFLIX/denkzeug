@@ -14,6 +14,7 @@ import os
 import signal
 import sys
 from datetime import timedelta
+from typing import Any
 
 import httpx
 from nautionette.telemetry import configure, flush, temporal_interceptors
@@ -40,7 +41,7 @@ GRACE_SECONDS = int(os.environ.get("WORKER_GRACE_SECONDS", "50"))
 BAD_HEADERS: dict[str, str] = {}
 
 
-async def announce(report: list[dict]) -> None:
+async def announce(report: list[dict[str, Any]]) -> None:
     headers = {"X-Internal-Token": INTERNAL_TOKEN} if INTERNAL_TOKEN else {}
     body = {
         "scope": "worker",

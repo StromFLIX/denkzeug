@@ -28,11 +28,13 @@ class NightlyDream:
             if scheduled_at is None or attributes.get(_SCHEDULED_BY) != SCHEDULE_PREFIX + agent_id:
                 raise ApplicationError("Dreaming must be started by its system schedule", non_retryable=True)
             activity_args = [agent_id, schedule_revision, scheduled_at.isoformat()]
-        return await workflow.execute_activity(
-            ACTIVITY,
-            args=activity_args,
-            result_type=str,
-            start_to_close_timeout=timedelta(seconds=120),
-            schedule_to_close_timeout=timedelta(minutes=12),
-            retry_policy=RetryPolicy(initial_interval=timedelta(seconds=20), maximum_attempts=3),
+        return str(
+            await workflow.execute_activity(
+                ACTIVITY,
+                args=activity_args,
+                result_type=str,
+                start_to_close_timeout=timedelta(seconds=120),
+                schedule_to_close_timeout=timedelta(minutes=12),
+                retry_policy=RetryPolicy(initial_interval=timedelta(seconds=20), maximum_attempts=3),
+            )
         )

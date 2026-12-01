@@ -19,6 +19,7 @@ import secrets
 import socket
 import time
 from dataclasses import dataclass, field
+from typing import Any, cast
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
@@ -53,7 +54,7 @@ _sessions: dict[str, Login] = {}
 logger = logging.getLogger(__name__)
 
 
-def https_url(value) -> str:
+def https_url(value: Any) -> str:
     try:
         parsed = urlsplit(value)
         if (
@@ -76,10 +77,10 @@ def https_url(value) -> str:
     return value
 
 
-def redirect_uri(value, *, ephemeral=False) -> str:
+def redirect_uri(value: Any, *, ephemeral: bool = False) -> str:
     callback = provider.callback_url_if_configured()
     if callback is not None and value == callback:
-        return value
+        return callback
     try:
         parsed = urlsplit(value)
         if (
@@ -104,14 +105,14 @@ def redirect_uri(value, *, ephemeral=False) -> str:
     return value
 
 
-def string_list(value, label) -> list[str]:
+def string_list(value: Any, label: str) -> list[str]:
     if (
         not isinstance(value, list)
         or len(value) > 128
         or any(not isinstance(v, str) or len(v) > 2048 for v in value)
     ):
         raise HTTPException(400, f"Invalid OAuth {label}")
-    return value
+    return [str(v) for v in value]
 
 
 def microsoft_issuer(issuer: str) -> bool:
@@ -122,7 +123,7 @@ def microsoft_issuer(issuer: str) -> bool:
 
 
 def public_addresses(host: str) -> list[str]:
-    addresses = sorted({item[4][0] for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
+    addresses = sorted({str(item[4][0]) for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
     if not addresses or any(
         not ipaddress.ip_address(ip).is_global
         or ipaddress.ip_address(ip).is_multicast
@@ -133,10 +134,10 @@ def public_addresses(host: str) -> list[str]:
     return addresses
 
 
-async def public_url(url):
+async def public_url(url: str) -> list[str]:
     https_url(url)
     try:
-        addresses = await asyncio.to_thread(public_addresses, urlsplit(url).hostname)
+        addresses = await asyncio.to_thread(public_addresses, urlsplit(url).hostname or "")
         # Docker hosts often have no IPv6 route. Pin a validated IPv4 address
         # first, rather than lexically choosing an unreachable IPv6 address.
         return sorted(addresses, key=lambda address: ipaddress.ip_address(address).version)
@@ -144,13 +145,17 @@ async def public_url(url):
         raise HTTPException(502, "OAuth provider DNS could not be resolved") from exc
 
 
-def network_client():
+def network_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=httpx.Timeout(20, connect=4))
 
 
 async def fetch(
-    url: str, data: dict | None = None, *, json_body: dict | None = None, headers: dict | None = None
-) -> tuple[int, dict, dict]:
+    url: str,
+    data: dict[str, Any] | None = None,
+    *,
+    json_body: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], dict[str, Any]]:
     """Bounded, pinned public HTTPS with original TLS/SNI and no ambient auth/proxy."""
     parsed = urlsplit(https_url(url))
     try:
@@ -182,7 +187,13 @@ async def fetch(
         ) from exc
 
 
-async def request_at(parsed, address, data, json_body, headers=None):
+async def request_at(
+    parsed: Any,
+    address: str,
+    data: dict[str, Any] | None,
+    json_body: dict[str, Any] | None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], dict[str, Any]]:
     address = f"[{address}]" if ":" in address else address
     authority = address + (f":{parsed.port}" if parsed.port not in (None, 443) else "")
     path = (parsed.path or "/") + ("?" + parsed.query if parsed.query else "")
@@ -207,7 +218,7 @@ async def request_at(parsed, address, data, json_body, headers=None):
             return response.status_code, dict(response.headers), value if isinstance(value, dict) else {}
 
 
-async def discover(payload: dict) -> dict:
+async def discover(payload: dict[str, Any]) -> dict[str, Any]:
     url = https_url(payload.get("url"))
     if urlsplit(url).query:
         raise HTTPException(400, "Use the MCP resource URL without credentials or query parameters")
@@ -222,9 +233,9 @@ async def discover(payload: dict) -> dict:
         try:
             status, headers, _ = await fetch(url)
             response = httpx.Response(status, headers=headers)
-            challenge_url = extract_resource_metadata_from_www_auth(response)
+            challenge_url = extract_resource_metadata_from_www_auth(cast(Any, response))
             if status in {401, 403}:
-                challenge_scope = extract_scope_from_www_auth(response)
+                challenge_scope = extract_scope_from_www_auth(cast(Any, response))
             if challenge_url:
                 https_url(challenge_url)
         except HTTPException as error:
@@ -307,10 +318,13 @@ async def discover(payload: dict) -> dict:
     if grant == "device_code":
         endpoint_keys.append("device_authorization_endpoint")
     for key in endpoint_keys:
-        await public_url(auth[key])
-        if microsoft and urlsplit(auth[key]).hostname != "login.microsoftonline.com":
+        endpoint_url = str(auth[key])
+        await public_url(endpoint_url)
+        if microsoft and urlsplit(endpoint_url).hostname != "login.microsoftonline.com":
             raise HTTPException(400, "Unexpected Microsoft authorization endpoint")
-    if set(parse_qs(urlsplit(auth.get("authorization_endpoint") or "").query, keep_blank_values=True)) & {
+    auth_endpoint = auth.get("authorization_endpoint")
+    auth_query = urlsplit(auth_endpoint if isinstance(auth_endpoint, str) else "").query
+    if set(parse_qs(auth_query, keep_blank_values=True)) & {
         "client_id",
         "state",
         "redirect_uri",
@@ -323,7 +337,7 @@ async def discover(payload: dict) -> dict:
     }:
         raise HTTPException(400, "OAuth endpoint contains conflicting authorization parameters")
     registration = auth.get("registration_endpoint")
-    if registration:
+    if isinstance(registration, str) and registration:
         await public_url(registration)
     client_id = payload.get("client_id") or (WORKIQ_CLIENT if url == WORKIQ_URL else "")
     if not isinstance(client_id, str) or len(client_id) > 512 or any(ord(c) < 33 for c in client_id):
@@ -405,7 +419,7 @@ async def discover(payload: dict) -> dict:
     }
 
 
-def ready_key():
+def ready_key() -> None:
     try:
         # Never mint a replacement key over credentials whose backup key is lost.
         existing = db.one(
@@ -422,24 +436,24 @@ def ready_key():
 @dataclass
 class Login:
     name: str
-    profile: dict
-    previous: dict | None
+    profile: dict[str, Any]
+    previous: dict[str, Any] | None
     verifier: str
-    authorization: dict
+    authorization: dict[str, Any]
     expires: float = field(default_factory=lambda: time.monotonic() + TTL)
     used: bool = False
     digest: str = ""
-    tokens: dict | None = None
+    tokens: dict[str, Any] | None = None
     revision: str = field(default_factory=lambda: secrets.token_hex(16))
     complete: bool = False
     failed: bool = False
-    device: dict | None = None
+    device: dict[str, Any] | None = None
     device_code: str = ""
     next_poll: float = 0
     owner_user_id: str | None = None
 
 
-async def start(name: str, payload: dict) -> dict:
+async def start(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload.get("discovery_fingerprint"), str) or not re.fullmatch(
         r"[a-f0-9]{64}", payload["discovery_fingerprint"]
     ):
@@ -528,7 +542,7 @@ async def start(name: str, payload: dict) -> dict:
         "authorization_url": profile["authorization_endpoint"] + separator + urlencode(params),
         "state": state,
         "redirect_uri": profile["redirect_uri"],
-        "port": actual.port,
+        "port": urlsplit(profile["redirect_uri"]).port,
         "response_mode": profile["response_mode"],
     }
     if profile.get("callback_mode") == "web":
@@ -552,7 +566,7 @@ def session(identifier: str) -> Login:
     return login
 
 
-def authorize_login_owner(login):
+def authorize_login_owner(login: Login) -> None:
     from .security import current_principal
 
     who = current_principal.get()
@@ -560,7 +574,9 @@ def authorize_login_owner(login):
         raise HTTPException(403, "This pending OAuth login belongs to another account")
 
 
-async def exchange(profile: dict, data: dict, previous: dict | None = None) -> dict:
+async def exchange(
+    profile: dict[str, Any], data: dict[str, Any], previous: dict[str, Any] | None = None
+) -> dict[str, Any]:
     form, headers = provider.authenticate(profile, data)
     status, _, value = (
         await fetch(profile["token_endpoint"], form, headers=headers)
@@ -584,7 +600,7 @@ async def exchange(profile: dict, data: dict, previous: dict | None = None) -> d
     return parse_tokens(value, previous, profile.get("token_expiry_seconds"))
 
 
-async def start_device(login: Login):
+async def start_device(login: Login) -> None:
     form, headers = provider.authenticate(
         login.profile,
         {
@@ -607,10 +623,12 @@ async def start_device(login: Login):
             raise HTTPException(502, "Provider returned invalid device authorization")
     expiry, interval = value.get("expires_in"), value.get("interval", 5)
     if (
-        any(
-            isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
-            for v in (expiry, interval)
-        )
+        isinstance(expiry, bool)
+        or not isinstance(expiry, (int, float))
+        or not math.isfinite(expiry)
+        or isinstance(interval, bool)
+        or not isinstance(interval, (int, float))
+        or not math.isfinite(interval)
         or not 1 <= expiry <= 3600
         or not 1 <= interval <= 60
     ):
@@ -635,8 +653,8 @@ async def start_device(login: Login):
     login.next_poll = time.monotonic() + interval
 
 
-async def poll_device(login: Login):
-    if time.monotonic() < login.next_poll:
+async def poll_device(login: Login) -> None:
+    if time.monotonic() < login.next_poll or login.device is None:
         return
     # Serialize under the lifecycle lock and enforce the provider's interval on
     # the server, regardless of how often a browser polls us.
@@ -668,7 +686,9 @@ async def poll_device(login: Login):
         raise
 
 
-def parse_tokens(value: dict, previous: dict | None = None, fallback_expiry: int | None = None) -> dict:
+def parse_tokens(
+    value: dict[str, Any], previous: dict[str, Any] | None = None, fallback_expiry: int | None = None
+) -> dict[str, Any]:
     token, refresh = (
         value.get("access_token"),
         value.get("refresh_token", (previous or {}).get("refresh_token", "")),
@@ -698,7 +718,7 @@ def parse_tokens(value: dict, previous: dict | None = None, fallback_expiry: int
     }
 
 
-async def web_callback(fields: dict, method: str) -> None:
+async def web_callback(fields: dict[str, Any], method: str) -> None:
     state = fields.get("state", "")
     if not isinstance(state, str) or not state.isascii() or not 1 <= len(state) <= 512:
         raise HTTPException(400, "Invalid OAuth return")
@@ -728,7 +748,7 @@ async def web_callback(fields: dict, method: str) -> None:
     await callback(match, {"capture_id": login.authorization["id"], "method": method, "fields": fields})
 
 
-async def callback(identifier: str, payload: dict) -> dict:
+async def callback(identifier: str, payload: dict[str, Any]) -> dict[str, Any]:
     login = session(identifier)
     if login.profile.get("grant_type", "authorization_code") != "authorization_code":
         raise HTTPException(400, "This login does not accept authorization-code callbacks")
@@ -797,7 +817,7 @@ async def callback(identifier: str, payload: dict) -> dict:
     return {"status": "forwarded"}
 
 
-def public_profile(profile: dict) -> dict:
+def public_profile(profile: dict[str, Any]) -> dict[str, Any]:
     return {
         "mode": "https",
         **{key: profile[key] for key in ["url", "issuer", "client_id", "scope", "response_mode"]},
@@ -807,7 +827,7 @@ def public_profile(profile: dict) -> dict:
     }
 
 
-def store(login: Login, tool_names: list[str], status="gateway_pending"):
+def store(login: Login, tool_names: list[str], status: str = "gateway_pending") -> None:
     prior = db.one("SELECT * FROM mcp_http_oauth WHERE name=?", (login.name,))
     backup = prior
     readiness_deadline = time.time() + READINESS_SECONDS
@@ -824,6 +844,9 @@ def store(login: Login, tool_names: list[str], status="gateway_pending"):
         "tool_names": tool_names,
         "readiness_deadline": readiness_deadline,
     }
+    tokens = login.tokens
+    if tokens is None:
+        raise HTTPException(500, "OAuth tokens missing before persistence")
     db.execute(
         "INSERT INTO mcp_http_oauth VALUES (?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET "
         "profile=excluded.profile,secret=excluded.secret,status=excluded.status,expires_at=excluded.expires_at,"
@@ -833,29 +856,29 @@ def store(login: Login, tool_names: list[str], status="gateway_pending"):
             json.dumps(
                 {
                     **public_profile(login.profile),
-                    "refreshable": bool(login.tokens["refresh_token"])
+                    "refreshable": bool(tokens["refresh_token"])
                     or login.profile.get("grant_type") == "client_credentials",
                 }
             ),
             seal(value, namespace=NAMESPACE),
             status,
-            login.tokens["expires_at"],
+            tokens["expires_at"],
             time.time(),
             login.revision,
         ),
     )
 
 
-async def current_target(name: str) -> dict | None:
+async def current_target(name: str) -> dict[str, Any] | None:
     _, targets = await mcp_servers.fetch_resources()
     return resource_map(targets).get(name, {}).get("value")
 
 
-def target(name, value):
+def target(name: str, value: dict[str, Any]) -> dict[str, Any]:
     return mcp_servers.target_value(name, value["profile"]["url"], value["tokens"]["access_token"])
 
 
-async def activate(row, value) -> bool:
+async def activate(row: dict[str, Any], value: dict[str, Any]) -> bool:
     try:
         async with asyncio.timeout(10):
             return await _activate(row, value)
@@ -863,7 +886,7 @@ async def activate(row, value) -> bool:
         return False
 
 
-async def _activate(row, value) -> bool:
+async def _activate(row: dict[str, Any], value: dict[str, Any]) -> bool:
     # Config-store acknowledgement/readback is not data-plane readiness. A
     # fresh federated MCP session must initialize and list this target's tools
     # before held calls are released. Never call a business tool here or retry
@@ -909,7 +932,7 @@ async def _activate(row, value) -> bool:
     return True
 
 
-def updated_target(name, previous, expected):
+def updated_target(name: str, previous: dict[str, Any] | None, expected: dict[str, Any]) -> None:
     # A managed refresh is not an external edit. Keep reconnect snapshots current.
     from . import mcp_oauth
 
@@ -921,11 +944,11 @@ def updated_target(name, previous, expected):
             login.previous = expected
 
 
-def discard(row):
+def discard(row: dict[str, Any]) -> None:
     db.execute("DELETE FROM mcp_http_oauth WHERE name=? AND revision=?", (row["name"], row["revision"]))
 
 
-def restore(row, value):
+def restore(row: dict[str, Any], value: dict[str, Any]) -> None:
     backup = value.get("backup")
     if backup:
         db.execute(
@@ -946,7 +969,7 @@ def restore(row, value):
         discard(row)
 
 
-async def poll(identifier: str) -> dict:
+async def poll(identifier: str) -> dict[str, Any]:
     login = session(identifier)
     if login.complete:
         return {"status": "complete", "message": "HTTPS OAuth connected and MCP handshake passed."}
@@ -992,6 +1015,8 @@ async def poll(identifier: str) -> dict:
         raise HTTPException(
             502, "Gateway update is uncertain; retry connection checking, not the OAuth code"
         ) from exc
+    if row is None:
+        raise HTTPException(409, "OAuth credentials were removed during sign-in")
     value = unseal(row["secret"], namespace=NAMESPACE)
     if "readiness_deadline" not in value:  # Pending login saved by an older backend.
         value["readiness_deadline"] = time.time() + READINESS_SECONDS
@@ -1014,7 +1039,7 @@ async def poll(identifier: str) -> dict:
     return {"status": "complete", "message": "HTTPS OAuth connected and MCP handshake passed."}
 
 
-async def cancel(identifier: str):
+async def cancel(identifier: str) -> None:
     existing = _sessions.get(identifier)
     if existing:
         authorize_login_owner(existing)
@@ -1036,7 +1061,7 @@ async def cancel(identifier: str):
     login.tokens, login.verifier, login.previous = None, "", None
 
 
-async def expire():
+async def expire() -> None:
     for identifier in list(_sessions):
         if _sessions[identifier].expires <= time.monotonic():
             try:
@@ -1045,7 +1070,7 @@ async def expire():
                 logger.warning("HTTPS OAuth cleanup needs attention; no credentials logged")
 
 
-def forget(name):
+def forget(name: str) -> None:
     for identifier in list(_sessions):
         if _sessions[identifier].name == name:
             login = _sessions.pop(identifier)
@@ -1053,7 +1078,7 @@ def forget(name):
     db.execute("DELETE FROM mcp_http_oauth WHERE name=?", (name,))
 
 
-def public_connections():
+def public_connections() -> dict[str, dict[str, Any]]:
     result = {}
     for row in db.query("SELECT name,profile,status,expires_at,revision FROM mcp_http_oauth"):
         profile = json.loads(row["profile"])
@@ -1067,7 +1092,7 @@ def public_connections():
     return result
 
 
-async def disable(row, value):
+async def disable(row: dict[str, Any], value: dict[str, Any]) -> None:
     # Fence cleanup before gateway I/O. If DELETE succeeds but its reply is lost,
     # maintenance must finish this cleanup, not mistake the missing target for
     # an external edit and discard the saved sign-in profile. Retain the sealed
@@ -1095,7 +1120,7 @@ async def disable(row, value):
     bus.publish("mcp.oauth.reauth", {"server": row["name"]})
 
 
-async def refresh_once():
+async def refresh_once() -> None:
     now = time.time()
     for row in db.query("SELECT * FROM mcp_http_oauth WHERE retry_at<=?", (now,)):
         if not row["secret"]:

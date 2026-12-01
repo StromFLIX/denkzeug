@@ -21,7 +21,7 @@ router = APIRouter()
 CALLBACK_BODY_SECONDS = 10
 
 
-def headers():
+def headers() -> dict[str, str]:
     return {
         "Cache-Control": "no-store",
         "Referrer-Policy": "no-referrer",
@@ -31,7 +31,7 @@ def headers():
 
 
 @router.get("/api/mcp-oauth/client-metadata")
-async def client_metadata():
+async def client_metadata() -> JSONResponse:
     return JSONResponse(
         {
             "client_id": provider.metadata_client_url(),
@@ -47,7 +47,7 @@ async def client_metadata():
 
 @router.get("/api/mcp-oauth/web-callback")
 @router.post("/api/mcp-oauth/web-callback")
-async def browser_return(request: Request):
+async def browser_return(request: Request) -> HTMLResponse:
     try:
         if request.method == "POST":
             if (

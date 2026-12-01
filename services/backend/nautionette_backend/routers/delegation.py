@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .. import access, provenance
 from ..auth_store import fail
 from ..db import db
+from ..schemas import ActivityGrantResponse, RevokedResponse, WorkflowMcpTargetsResponse
 from ..security import Principal, require_internal
 from .internal import WorkflowCaller
 
@@ -45,7 +46,7 @@ class ActivityGrant(BaseModel):
 
 
 @router.get("/internal/mcp/targets")
-async def workflow_mcp_targets() -> dict:
+async def workflow_mcp_targets() -> WorkflowMcpTargetsResponse:
     # The worker needs only names for routing. Never send it gateway admin
     # configuration, target URLs or the credentials in hybrid resources.
     from ..clients import gateway
@@ -54,12 +55,12 @@ async def workflow_mcp_targets() -> dict:
     targets = config["targets"]
     mode = config.get("mcp_prefix_mode", "conditional")
     if mode == "never" or (len(targets) < 2 and mode != "always"):
-        return {"targets": []}  # Raw names carry no reliable ownership information.
-    return {"targets": [target["name"] for target in targets]}
+        return WorkflowMcpTargetsResponse(targets=[])  # Raw names carry no reliable ownership information.
+    return WorkflowMcpTargetsResponse(targets=[target["name"] for target in targets])
 
 
 @router.post("/internal/auth/activity-grant")
-async def activity_grant(body: ActivityGrant) -> dict:
+async def activity_grant(body: ActivityGrant) -> ActivityGrantResponse:
     if not body.tool.startswith(("backend_", "workflows_")):
         fail(422, "invalid_tool", "This adapter is only for first-party account-scoped tools.")
     source = body.source.model_dump()
@@ -96,7 +97,7 @@ async def activity_grant(body: ActivityGrant) -> dict:
             "workflows_list_runs",
             "workflows_read_run",
         }
-    return {"grant": token, "read_only": read_only}
+    return ActivityGrantResponse(grant=token, read_only=read_only)
 
 
 class ActivityRevoke(BaseModel):
@@ -105,13 +106,13 @@ class ActivityRevoke(BaseModel):
 
 
 @router.post("/internal/auth/revoke-activity-grant")
-def revoke_activity_grant(body: ActivityRevoke) -> dict:
+def revoke_activity_grant(body: ActivityRevoke) -> RevokedResponse:
     access.release_activity_grant(body.grant)
-    return {"revoked": True}
+    return RevokedResponse(revoked=True)
 
 
 @router.post("/internal/mcp/workflow-call")
-async def workflow_call(body: WorkflowTool) -> dict:
+async def workflow_call(body: WorkflowTool) -> dict[str, Any]:
     from ..main import backend_mcp
 
     fields = {
@@ -168,12 +169,16 @@ async def workflow_call(body: WorkflowTool) -> dict:
         if type(limit) is not int or not 1 <= limit <= 200:
             result = backend_mcp.result({"error": "Use a run limit between 1 and 200"}, error=True)
         else:
-            value = json.loads(result.content[0].text)
+            first = result.content[0]
+            text = getattr(first, "text", None)
+            value = json.loads(text if isinstance(text, str) else "{}")
             value["runs"] = value.get("runs", [])[:limit]
             value["temporal"] = value.get("temporal", [])[:limit]
             result = backend_mcp.result(value)
     if not result.is_error and body.tool == "list_workflows":
-        value = json.loads(result.content[0].text)
+        first = result.content[0]
+        text = getattr(first, "text", None)
+        value = json.loads(text if isinstance(text, str) else "{}")
         value["drafts"] = []
         result = backend_mcp.result(value)
     return result.model_dump(mode="json", by_alias=True, exclude_none=True)

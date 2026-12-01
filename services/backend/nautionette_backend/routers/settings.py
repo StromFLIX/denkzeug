@@ -89,7 +89,8 @@ async def put_settings(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         ("subagent_max_parallel", 100),
     ):
         if key in values and values[key] is not None:
-            if type(values[key]) is not int or not 0 <= values[key] <= ceiling:
+            value = values[key]
+            if type(value) is not int or not 0 <= value <= ceiling:
                 raise HTTPException(422, f"{key} must be an integer between 0 and {ceiling}")
     if "model_failover_sticky_enabled" in values and values["model_failover_sticky_enabled"] is not None:
         if type(values["model_failover_sticky_enabled"]) is not bool:
@@ -115,12 +116,12 @@ async def put_settings(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 
 @router.get("/api/settings/worktrees")
-async def worktree_status() -> dict:
+async def worktree_status() -> dict[str, Any]:
     return worktree_maintenance.status()
 
 
 @router.post("/api/settings/worktrees/cleanup")
-async def cleanup_worktrees(payload: dict = Body(...)) -> dict:
+async def cleanup_worktrees(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     dry_run = payload.get("dry_run", True)
     if type(dry_run) is not bool or (not dry_run and payload.get("confirm") is not True):
         raise HTTPException(422, "Use a boolean dry_run and confirm=true to delete eligible worktrees")

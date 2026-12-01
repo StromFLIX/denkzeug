@@ -73,7 +73,9 @@ def validate_inputs(name: str, schema: Any, payload: Any, *, scheduled: bool = F
         raise HTTPException(400, "Resource input fields currently support manual runs only.")
 
 
-def input_options(schema: dict, field: str, query: str, selected: str, offset: int, limit: int) -> dict:
+def input_options(
+    schema: dict[str, Any], field: str, query: str, selected: str, offset: int, limit: int
+) -> dict[str, Any]:
     # A JSON Pointer, not an arbitrary caller-selected resource kind.
     fields = resource_fields(schema)
     key = field[1:].replace("~1", "/").replace("~0", "~") if field.startswith("/") else ""
@@ -110,7 +112,8 @@ def input_options(schema: dict, field: str, query: str, selected: str, offset: i
         ]
         if selected and _available(kind, selected):
             row = db.one("SELECT id,name,description FROM agent_profiles WHERE id=?", (selected,))
-            exact = {"value": row["id"], "label": row["name"], "description": row["description"]}
+            if row is not None:
+                exact = {"value": row["id"], "label": row["name"], "description": row["description"]}
     return {
         "items": items[:limit],
         "next_offset": offset + limit if len(items) > limit else None,

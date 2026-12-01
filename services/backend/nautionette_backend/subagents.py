@@ -158,14 +158,16 @@ async def start(
         depth = parent["depth"] + 1 if parent else 1
         if depth > effective["subagent_max_depth"]:
             raise HTTPException(409, "Subagent maximum depth reached")
-        width = db.one("SELECT COUNT(*) AS n FROM agent_calls WHERE parent_turn_id=?", (parent_turn,))["n"]
+        width_row = db.one("SELECT COUNT(*) AS n FROM agent_calls WHERE parent_turn_id=?", (parent_turn,))
+        width = int(width_row["n"]) if width_row is not None else 0
         if width >= effective["subagent_max_width"]:
             raise HTTPException(409, "Subagent maximum width reached (all calls in this turn count)")
-        active = db.one(
+        active_row = db.one(
             "SELECT COUNT(*) AS n FROM agent_calls c JOIN chat_turns t ON t.id=c.child_turn_id "
             "WHERE c.root_turn_id=? AND t.state IN ('running','queued')",
             (root,),
-        )["n"]
+        )
+        active = int(active_row["n"]) if active_row is not None else 0
         if active >= effective["subagent_max_parallel"]:
             raise HTTPException(
                 409,
@@ -213,8 +215,10 @@ async def start(
                 # Leave the title provisional: normal message admission generates
                 # a task title from the delegated prompt, just like a human chat.
                 parent_owner = db.one("SELECT owner_user_id FROM chats WHERE id=?", (parent_chat,))
+                if parent_owner is None:
+                    raise HTTPException(404, "Parent chat not found")
                 chat = await new_chat({"agent_id": agent_id}, owner_user_id=parent_owner["owner_user_id"])
-                chat_id = chat["id"]
+                chat_id = str(chat["id"])
                 db.execute("UPDATE chats SET delegated_parent_chat_id=? WHERE id=?", (parent_chat, chat_id))
                 db.execute("UPDATE agent_calls SET child_chat_id=? WHERE id=?", (chat_id, call_id))
 
@@ -276,7 +280,7 @@ def ancestor_stopped(turn_id: str) -> bool:
         call = db.one("SELECT parent_turn_id FROM agent_calls WHERE child_turn_id=?", (turn_id,))
         if not call:
             return False
-        turn_id = call["parent_turn_id"]
+        turn_id = str(call["parent_turn_id"])
         turn = db.one("SELECT state, stop_requested, chat_id FROM chat_turns WHERE id=?", (turn_id,))
         if not turn or turn["stop_requested"]:
             return True

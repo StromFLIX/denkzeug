@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hmac
 import time
+from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import Header, HTTPException, Request
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .auth_store import digest, fail, store
 from .config import settings
@@ -50,7 +53,7 @@ def validate_origin(request: Request) -> None:
         fail(403, "invalid_origin", "This request did not originate from this instance.")
 
 
-def session_for_token(token: str, *, native: bool | None = None) -> dict:
+def session_for_token(token: str, *, native: bool | None = None) -> dict[str, Any]:
     if len(token) > 512:
         fail(401, "unauthorized", "Please sign in.")
     row = store().one(
@@ -78,7 +81,7 @@ def session_for_token(token: str, *, native: bool | None = None) -> dict:
 
 async def require_user(request: Request) -> Principal:
     existing = getattr(request.state, "principal", None)
-    if existing is not None:
+    if isinstance(existing, Principal):
         return existing
     authorization = request.headers.get("authorization", "")
     bearer = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
@@ -180,10 +183,18 @@ async def require_internal(request: Request, x_internal_token: str | None = Head
 class AccountBoundaryMiddleware:
     """Reset principal context even for failures/stream termination; protect API docs."""
 
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
-    async def reject(self, request: Request, status: int, detail, receive, send, extra_headers=None):
+    async def reject(
+        self,
+        request: Request,
+        status: int,
+        detail: Any,
+        receive: Receive,
+        send: Send,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> None:
         """Admission errors still need native-client CORS and safe response headers."""
         from starlette.datastructures import Headers
         from starlette.middleware.cors import CORSMiddleware
@@ -213,7 +224,7 @@ class AccountBoundaryMiddleware:
         # Do not re-run preflight admission: preserve an invalid preflight's status.
         return await cors.simple_response(request.scope, receive, send, request_headers=request_headers)
 
-    async def websocket(self, scope, receive, send):
+    async def websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
         from starlette.requests import HTTPConnection
 
         from . import api_keys
@@ -246,7 +257,7 @@ class AccountBoundaryMiddleware:
                 raise HTTPException(403, "A signed-in user is required")
             audit_id = api_keys.begin_request(request)
 
-            async def guarded_receive():
+            async def guarded_receive() -> Message:
                 if not live(who):
                     return {"type": "websocket.disconnect", "code": 1008}
                 message = await receive()
@@ -254,7 +265,7 @@ class AccountBoundaryMiddleware:
                     return {"type": "websocket.disconnect", "code": 1008}
                 return message
 
-            async def guarded_send(message):
+            async def guarded_send(message: Message) -> None:
                 if message["type"] in {"websocket.accept", "websocket.send"} and not live(who):
                     return await send({"type": "websocket.close", "code": 1008})
                 await send(message)
@@ -269,7 +280,7 @@ class AccountBoundaryMiddleware:
             current_principal.reset(reset)
             execution_scope.reset(execution_reset)
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "websocket":
             return await self.websocket(scope, receive, send)
         if scope["type"] != "http":
@@ -339,7 +350,7 @@ class AccountBoundaryMiddleware:
                         break
                 original_receive, body, delivered = receive, b"".join(chunks), False
 
-                async def credential_receive():
+                async def credential_receive() -> Message:
                     nonlocal delivered
                     if not delivered:
                         delivered = True
@@ -373,7 +384,7 @@ class AccountBoundaryMiddleware:
             if hasattr(request, "_body"):
                 buffered, delivered, original_receive = request._body, False, receive
 
-                async def replay_receive():
+                async def replay_receive() -> Message:
                     nonlocal delivered
                     if not delivered:
                         delivered = True
@@ -382,7 +393,7 @@ class AccountBoundaryMiddleware:
 
                 receive = replay_receive
 
-            async def safe_send(message):
+            async def safe_send(message: Message) -> None:
                 nonlocal response_started
                 if message["type"] == "http.response.start":
                     response_started = True

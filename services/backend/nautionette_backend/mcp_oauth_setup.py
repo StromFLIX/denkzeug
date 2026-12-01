@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Any
 
 from fastapi import HTTPException
 from nautionette.brand import NAME
@@ -44,7 +45,7 @@ FIELDS = {
 OVERRIDES = {"client_id", "scope", "redirect_uri", "response_mode"}
 
 
-def save(name: str, profile: dict, *, validated_at: float | None = None):
+def save(name: str, profile: dict[str, Any], *, validated_at: float | None = None) -> None:
     value = {key: profile[key] for key in FIELDS if key in profile}
     db.execute(
         "INSERT INTO mcp_oauth_setups VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET "
@@ -53,7 +54,7 @@ def save(name: str, profile: dict, *, validated_at: float | None = None):
     )
 
 
-def saved(name: str, url: str | None = None) -> dict | None:
+def saved(name: str, url: str | None = None) -> dict[str, Any] | None:
     row = db.one("SELECT * FROM mcp_oauth_setups WHERE name=?", (name,))
     if row and (url is None or row["url"] == url):
         return {"profile": json.loads(row["profile"]), "updated_at": row["updated_at"]}
@@ -74,7 +75,7 @@ def saved(name: str, url: str | None = None) -> dict | None:
     return None
 
 
-def apply(profile: dict, payload: dict) -> dict:
+def apply(profile: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     result = {**profile, **{key: payload[key] for key in OVERRIDES if payload.get(key) not in (None, "")}}
     client = result.get("client_id", "")
     scope = result.get("scope", "")
@@ -88,7 +89,7 @@ def apply(profile: dict, payload: dict) -> dict:
     return provider.validate(result)
 
 
-def retain_registration_fence(profile: dict, previous: dict | None):
+def retain_registration_fence(profile: dict[str, Any], previous: dict[str, Any] | None) -> None:
     prior = previous["profile"] if previous else {}
     if prior.get("registration_outcome") in {"pending", "uncertain", "rejected"} and all(
         prior.get(key) == profile.get(key) for key in ("issuer", "resource", "registration_endpoint")
@@ -96,7 +97,7 @@ def retain_registration_fence(profile: dict, previous: dict | None):
         profile["registration_outcome"] = prior["registration_outcome"]
 
 
-async def prepare(name: str, payload: dict) -> dict:
+async def prepare(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     previous = saved(name, payload.get("url"))
     defaults = previous["profile"] if previous else {}
     options = {
@@ -200,7 +201,7 @@ async def prepare(name: str, payload: dict) -> dict:
     return {"transport": "http", **provider.redact(profile), "share_account": True}
 
 
-async def ready(name: str, payload: dict) -> dict:
+async def ready(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     cached = saved(name, payload.get("url"))
     if (
         cached
@@ -222,7 +223,7 @@ async def ready(name: str, payload: dict) -> dict:
     return profile
 
 
-async def register(name: str, profile: dict) -> dict:
+async def register(name: str, profile: dict[str, Any]) -> dict[str, Any]:
     if profile.get("grant_type") == "client_credentials":
         raise HTTPException(400, "Service-account OAuth requires a pre-registered client ID")
     if profile.get("token_endpoint_auth_method") == "private_key_jwt":
@@ -307,5 +308,5 @@ async def register(name: str, profile: dict) -> dict:
     return result
 
 
-def forget(name: str):
+def forget(name: str) -> None:
     db.execute("DELETE FROM mcp_oauth_setups WHERE name=?", (name,))

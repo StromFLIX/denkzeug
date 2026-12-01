@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from .. import output_storage
+from ..schemas import SystemStatusResponse
 from ..security import require_internal
 from . import system
 
@@ -18,7 +19,7 @@ router = APIRouter(dependencies=[Depends(require_internal)], include_in_schema=F
 
 
 @router.get("/internal/system")
-async def system_status() -> dict[str, Any]:
+async def system_status() -> SystemStatusResponse:
     return system.status_payload(await system.probe_components())
 
 

@@ -161,6 +161,8 @@ async def get_run_graph(workflow_id: str) -> dict[str, Any]:
     row, info = await runs.describe_run(workflow_id)
     history, history_status = await runs.retained_history(workflow_id, info, limit=2001)
     if info is None:
+        if row is None:
+            raise HTTPException(404, f"Run {workflow_id!r} not found")
         saved = runs.digest(row)
         info = {
             "workflow_id": workflow_id,

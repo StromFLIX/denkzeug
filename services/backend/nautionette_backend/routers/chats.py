@@ -187,6 +187,7 @@ async def update_chat(chat_id: str, payload: dict[str, Any] = Body(default={})) 
     for key in ("model", "agent_set"):
         if key in overrides and overrides[key] in (None, ""):
             overrides[key] = runtime(agent_profiles.SETTING_KEYS[key])
+    selected: dict[str, Any] | None = None
     if "agent_id" in payload:
         selected = agent_profiles.for_chat(payload["agent_id"])
         # Applying an agent is explicit and atomic. It never changes accepted turn jobs.
@@ -198,7 +199,7 @@ async def update_chat(chat_id: str, payload: dict[str, Any] = Body(default={})) 
             config["reasoning_effort"] = None
     normalized = agent_profiles.normalize(config)
     fields.update(normalized)
-    if "agent_id" in payload:
+    if selected is not None:
         fields["agent_customized"] = not agent_profiles.same_config(normalized, selected)
     elif normalized and not agent_profiles.same_config({**current, **normalized}, current):
         # Never recover membership just by undoing an override: only the latest
@@ -210,8 +211,10 @@ async def update_chat(chat_id: str, payload: dict[str, Any] = Body(default={})) 
     if "title" in payload:
         fields["title"] = (payload.get("title") or "Untitled").strip()[:120]
     chat = db.update_chat(chat_id, fields)
+    if chat is None:
+        raise HTTPException(404, f"Chat {chat_id!r} not found")
     bus.publish("chat.updated", {"chat_id": chat_id})
-    return chat  # type: ignore[return-value]
+    return chat
 
 
 @router.post("/api/chats/{chat_id}/title/regenerate")
@@ -390,7 +393,9 @@ def discard_attachment(chat_id: str, image_id: str) -> dict[str, bool]:
 
 
 @router.post("/api/chats/{chat_id}/messages", response_model=None)
-async def send_message(chat_id: str, request: Request, payload: dict[str, Any] = Body(...)):
+async def send_message(
+    chat_id: str, request: Request, payload: dict[str, Any] = Body(...)
+) -> Response | dict[str, Any]:
     # A delegated agent can also reach this route. Only a signed-in human may
     # opt a turn into its owner's private dream; never take identity from payload.
     session = getattr(request.state, "auth_session", None)
@@ -423,7 +428,7 @@ async def submit_message(
     model_override: str | None = None,
     select_tools: Callable[[list[str] | None], list[str] | None] | None = None,
     before_accept: Callable[[dict[str, Any]], None] | None = None,
-):
+) -> Response | dict[str, Any]:
     """Submit through the normal chat pipeline, including its durable follow-up queue."""
     access.require_owner_execution("chats", chat_id)
     _require_chat_admission()

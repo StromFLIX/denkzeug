@@ -7,6 +7,7 @@ attachments or message metadata. Triggers cover every writer, including cascades
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
 
 import sqlite_vec
 
@@ -127,7 +128,7 @@ def install(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE search_index_version SET sources_ready = 1")
 
 
-def chunks(text: str):
+def chunks(text: str) -> Iterator[str]:
     """Overlapping short passages, including long code/URLs without whitespace."""
     start = 0
     while start < len(text):

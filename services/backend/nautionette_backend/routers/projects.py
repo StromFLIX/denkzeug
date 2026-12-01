@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from .. import github_setup, projects
+from ..schemas import OkResponse, ProjectsListResponse
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -21,12 +24,12 @@ class Repository(BaseModel):
 
 
 @router.get("/api/projects/github-app")
-async def project_app_status():
+async def project_app_status() -> dict[str, Any]:
     return github_setup.status()
 
 
 @router.put("/api/projects/github-app")
-async def configure_project_app(payload: GitHubApp):
+async def configure_project_app(payload: GitHubApp) -> dict[str, Any]:
     return await projects.configure(payload.app_id, payload.installation_id, payload.private_key)
 
 
@@ -34,23 +37,23 @@ async def configure_project_app(payload: GitHubApp):
 async def project_repositories(
     page: int = Query(default=1, ge=1, le=1000),
     connection_id: str = Query(default="", max_length=100),
-):
+) -> dict[str, Any]:
     return await projects.repositories(page, connection_id)
 
 
 @router.get("/api/projects")
-async def project_list():
+async def project_list() -> ProjectsListResponse:
     from .. import access
 
-    return {"projects": access.visible("project", projects.list_projects())}
+    return ProjectsListResponse(projects=access.visible("project", projects.list_projects()))
 
 
 @router.post("/api/projects", status_code=202)
-async def add_project(payload: Repository):
+async def add_project(payload: Repository) -> dict[str, Any]:
     return await projects.add_repository(payload.full_name, payload.connection_id)
 
 
 @router.delete("/api/projects/{project_id}")
-async def archive_project(project_id: str):
+async def archive_project(project_id: str) -> OkResponse:
     projects.archive(project_id)
-    return {"ok": True}
+    return OkResponse()

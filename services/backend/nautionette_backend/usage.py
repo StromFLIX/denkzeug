@@ -11,13 +11,17 @@ import csv
 import io
 import json
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
 
 from .db import db
+
+if TYPE_CHECKING:
+    from .security import Principal
 from .run_statistics import TOKEN_FIELDS, token_counts
 
 GROUPS = {"models", "agents", "workflows", "users", "executions", "runs"}
@@ -50,7 +54,7 @@ def window(start: str, end: str, timezone: str) -> tuple[date, date, ZoneInfo, f
     return first, last, zone, lower, upper
 
 
-def _json(value: Any) -> dict:
+def _json(value: Any) -> dict[str, Any]:
     try:
         parsed = json.loads(value) if isinstance(value, str) else value
         return parsed if isinstance(parsed, dict) else {}
@@ -62,7 +66,7 @@ def _integer(value: Any) -> int:
     return value if type(value) is int and value >= 0 else 0
 
 
-def _counts(usage: Any, context: Any = None) -> dict | None:
+def _counts(usage: Any, context: Any = None) -> dict[str, Any] | None:
     counts = token_counts(_json(usage))
     if counts is not None:
         return counts
@@ -82,14 +86,16 @@ def _counts(usage: Any, context: Any = None) -> dict | None:
     return None
 
 
-def _workflow(origin: dict) -> dict:
+def _workflow(origin: dict[str, Any]) -> dict[str, Any]:
     if origin.get("kind") == "workflow":
         return origin
     root = origin.get("root")
     return root if isinstance(root, dict) and root.get("kind") == "workflow" else {}
 
 
-def _facts(lower: float, upper: float, owner: str | None, query) -> list[dict]:
+def _facts(
+    lower: float, upper: float, owner: str | None, query: Callable[..., list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
     owner_sql = " AND c.owner_user_id = ?" if owner is not None else ""
     params = (lower, upper, owner) if owner is not None else (lower, upper)
     # Limit the expensive JSON event reads to executions in the selected window.
@@ -110,7 +116,7 @@ def _facts(lower: float, upper: float, owner: str | None, query) -> list[dict]:
         "WHERE m.created_at >= ? AND m.created_at < ? AND t.state NOT IN ('queued','steered')" + owner_sql,
         params,
     )
-    facts = {}
+    facts: dict[str, dict[str, Any]] = {}
     for turn in turns:
         origin = _workflow(_json(turn.pop("origin"))) or _workflow(_json(turn.pop("root_origin")))
         turn.pop("root_origin", None)
@@ -210,19 +216,19 @@ def _facts(lower: float, upper: float, owner: str | None, query) -> list[dict]:
     return result
 
 
-def _sum(left: dict | None, right: dict | None) -> dict | None:
+def _sum(left: dict[str, Any] | None, right: dict[str, Any] | None) -> dict[str, Any] | None:
     if right is None:
         return left
     return {key: (left or {}).get(key, 0) + right.get(key, 0) for key in TOKEN_FIELDS}
 
 
-def _sum_cost(left: dict | None, right: dict | None) -> dict | None:
+def _sum_cost(left: dict[str, Any] | None, right: dict[str, Any] | None) -> dict[str, Any] | None:
     if right is None:
         return left
     return {key: (left or {}).get(key, 0.0) + right.get(key, 0.0) for key in TOKEN_FIELDS}
 
 
-def _round_cost(cost: dict | None) -> dict | None:
+def _round_cost(cost: dict[str, Any] | None) -> dict[str, Any] | None:
     if cost is None:
         return None
     rounded = {key: round(cost.get(key, 0.0), 6) for key in TOKEN_FIELDS}
@@ -230,7 +236,7 @@ def _round_cost(cost: dict | None) -> dict | None:
     return rounded
 
 
-def _metrics(facts: list[dict]) -> dict:
+def _metrics(facts: list[dict[str, Any]]) -> dict[str, Any]:
     tokens = None
     cost = None
     for fact in facts:
@@ -245,7 +251,7 @@ def _metrics(facts: list[dict]) -> dict:
     }
 
 
-def _options(facts: list[dict], key: str, label: str | None = None) -> list[dict]:
+def _options(facts: list[dict[str, Any]], key: str, label: str | None = None) -> list[dict[str, Any]]:
     options = {f.get(key) or "": f.get(label or key) or f.get(key) or "Unknown" for f in facts}
     return [
         {"id": k, "label": v}
@@ -253,11 +259,17 @@ def _options(facts: list[dict], key: str, label: str | None = None) -> list[dict
     ]
 
 
-def _workload(fact: dict) -> str:
+def _workload(fact: dict[str, Any]) -> str:
     return "workflows" if fact["workflow"] or fact["source"] == "workflow" else "chats"
 
 
-def _chart(group: str, days: list[dict], buckets: dict, facets: dict, metric: str = "tokens") -> dict:
+def _chart(
+    group: str,
+    days: list[dict[str, Any]],
+    buckets: dict[str, Any],
+    facets: dict[str, Any],
+    metric: str = "tokens",
+) -> dict[str, Any]:
     """Use one range-wide series order so the colors and totals reconcile every day."""
     key = CHART_KEYS[group]
     if group == "workload":
@@ -315,7 +327,7 @@ def _chart(group: str, days: list[dict], buckets: dict, facets: dict, metric: st
     return {"group": group, "metric": metric, "series": series}
 
 
-def _row(fact: dict, who) -> dict:
+def _row(fact: dict[str, Any], who: Principal) -> dict[str, Any]:
     own = fact["user"] == who.user_id
     return {
         "id": fact["id"],
@@ -342,7 +354,7 @@ def report(
     start: str,
     end: str,
     timezone: str,
-    who,
+    who: Principal,
     group: str = "models",
     user: str = "",
     model: str = "",
@@ -354,7 +366,7 @@ def report(
     sort: str = "tokens",
     chart_group: str | None = None,
     chart_metric: str = "tokens",
-) -> dict:
+) -> dict[str, Any]:
     first, last, zone, lower, upper = window(start, end, timezone)
     if (
         group not in GROUPS
@@ -412,7 +424,7 @@ def report(
     from . import model_tiers
 
     lookup = model_tiers.pricing_index()
-    rate_cache: dict[str, dict | None] = {}
+    rate_cache: dict[str, dict[str, Any] | None] = {}
     priced_tokens = 0
     unpriced_tokens = 0
     unpriced_models: set[str] = set()
@@ -500,13 +512,23 @@ def report(
                 }
             )
     if sort == "newest":
-        rows.sort(key=lambda row: (-row["created_at"], row["id"]))
+        rows.sort(key=lambda row: (-float(row["created_at"]), row["id"]))
     elif sort == "name":
-        rows.sort(key=lambda row: (row["label"].lower(), row["id"]))
+        rows.sort(key=lambda row: (str(row["label"]).lower(), row["id"]))
     elif sort == "cost":
-        rows.sort(key=lambda row: (-((row.get("cost") or {}).get("total", -1.0)), row["id"]))
+        rows.sort(
+            key=lambda row: (
+                -(cost["total"] if isinstance(cost := row.get("cost"), dict) else -1.0),
+                row["id"],
+            )
+        )
     else:
-        rows.sort(key=lambda row: (-((row["tokens"] or {}).get("total", -1)), row["id"]))
+        rows.sort(
+            key=lambda row: (
+                -(tokens["total"] if isinstance(tokens := row.get("tokens"), dict) else -1),
+                row["id"],
+            )
+        )
     return {
         "start": start,
         "end": end,
@@ -529,7 +551,7 @@ def report(
     }
 
 
-def export_csv(data: dict) -> str:
+def export_csv(data: dict[str, Any]) -> str:
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     fields = [

@@ -8,6 +8,7 @@ This module only assembles the app; every route lives in `routers/`.
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -57,7 +58,7 @@ def initialize_workflow_storage() -> None:
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     if not settings.internal_token:
         raise ValueError("INTERNAL_TOKEN is required for authenticated internal services")
     validate_routes(app)
@@ -123,7 +124,7 @@ app.add_middleware(ResponseStartTiming)
 
 
 @app.exception_handler(RequestValidationError)
-async def account_validation_error(request: Request, exc: RequestValidationError):
+async def account_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     # Pydantic's default error includes submitted values, including passwords and
     # recovery tokens. Never reflect those into responses or telemetry.
     return JSONResponse(

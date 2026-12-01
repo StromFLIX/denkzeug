@@ -1,7 +1,7 @@
 """Session-only, metric-only usage analytics with private member scopes."""
 
 from datetime import datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -24,7 +24,7 @@ def selection(
     workflow: str = "",
     workload: str = "",
     sort: str = "tokens",
-) -> dict:
+) -> dict[str, Any]:
     try:
         today = datetime.now(ZoneInfo(timezone)).date()
     except (ValueError, ZoneInfoNotFoundError) as exc:
@@ -46,13 +46,13 @@ def selection(
 
 @router.get("")
 def get_usage(
-    selected: Annotated[dict, Depends(selection)],
+    selected: Annotated[dict[str, Any], Depends(selection)],
     response: Response,
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     chart_group: str | None = None,
     chart_metric: str = "tokens",
-) -> dict:
+) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     return usage.report(
         **selected,
@@ -64,7 +64,7 @@ def get_usage(
 
 
 @router.get("/export")
-def export_usage(selected: Annotated[dict, Depends(selection)]) -> Response:
+def export_usage(selected: Annotated[dict[str, Any], Depends(selection)]) -> Response:
     # Explicit cap, never silently truncate an export to the UI's first page.
     data = usage.report(**selected, limit=10001)
     if data["count"] > 10000:

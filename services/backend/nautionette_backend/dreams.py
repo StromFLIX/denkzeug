@@ -9,7 +9,7 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -159,10 +159,10 @@ def owner_id(agent_id: str) -> str | None:
         "WHERE r.kind='agent' AND a.id=?",
         (agent_id,),
     )
-    return row["owner_user_id"] if row else None
+    return str(row["owner_user_id"]) if row and row["owner_user_id"] is not None else None
 
 
-def require_enabled_for_owner(agent_id: str) -> dict:
+def require_enabled_for_owner(agent_id: str) -> dict[str, Any]:
     require_owner(agent_id)
     row = db.one(
         f"SELECT d.*, a.name AS agent_name, r.owner_user_id {_SCOPE} "  # noqa: S608
@@ -174,7 +174,7 @@ def require_enabled_for_owner(agent_id: str) -> dict:
     return row
 
 
-def owned_schedules(owner_user_id: str) -> list[dict]:
+def owned_schedules(owner_user_id: str) -> list[dict[str, Any]]:
     return db.query(
         f"SELECT d.agent_id, a.name AS agent_name, d.at, d.timezone, d.schedule_revision {_SCOPE} "  # noqa: S608
         f"WHERE {_ACTIVE} AND r.owner_user_id=? ORDER BY a.name",
@@ -182,7 +182,7 @@ def owned_schedules(owner_user_id: str) -> list[dict]:
     )
 
 
-def view(agent_id: str) -> dict:
+def view(agent_id: str) -> dict[str, Any]:
     row = db.one("SELECT * FROM agent_dreams WHERE agent_id=?", (agent_id,)) or {}
     schedule = (
         {"at": row["at"], "timezone": row["timezone"]}
@@ -202,7 +202,7 @@ def view(agent_id: str) -> dict:
     }
 
 
-def save(agent_id: str, change: DreamUpdate) -> dict:
+def save(agent_id: str, change: DreamUpdate) -> dict[str, Any]:
     now = time.time()
     at, zone = (change.schedule.at, change.schedule.timezone) if change.schedule else (None, None)
     with db.transaction() as con:
@@ -242,14 +242,14 @@ def save(agent_id: str, change: DreamUpdate) -> dict:
     return view(agent_id)
 
 
-def scheduled_agents() -> list[dict]:
+def scheduled_agents() -> list[dict[str, Any]]:
     return db.query(
         f"SELECT d.agent_id, d.at, d.timezone, d.schedule_revision {_SCOPE} WHERE {_ACTIVE}",  # noqa: S608
         (settings.environment,),
     )
 
 
-def _current(agent_id: str, schedule_revision: int) -> dict | None:
+def _current(agent_id: str, schedule_revision: int) -> dict[str, Any] | None:
     return db.one(
         f"SELECT d.*, a.config, a.updated_at AS profile_updated_at, r.owner_user_id {_SCOPE} "  # noqa: S608
         f"WHERE {_ACTIVE} AND d.agent_id=? AND d.schedule_revision=?",
@@ -276,7 +276,7 @@ class ChatDream:
         )
 
 
-def chat_dream(chat_id: str, job: dict) -> ChatDream | None:
+def chat_dream(chat_id: str, job: dict[str, Any]) -> ChatDream | None:
     """Resolve private context just for a directly submitted turn, never from a profile export."""
     agent_id, sender_id = job.get("agent_id"), job.get("dream_owner_id")
     if not agent_id or not sender_id:
@@ -297,7 +297,7 @@ class Window:
     end: float
 
 
-def _window(row: dict, nominal: datetime, *, manual: bool = False) -> Window | None:
+def _window(row: dict[str, Any], nominal: datetime, *, manual: bool = False) -> Window | None:
     zone = ZoneInfo(row["timezone"])
     local = nominal.astimezone(zone)
     # Use Temporal's scheduled instant, never a delayed worker's wall clock.
@@ -315,7 +315,7 @@ def _window(row: dict, nominal: datetime, *, manual: bool = False) -> Window | N
     return Window(start, nominal.timestamp()) if start < nominal.timestamp() else None
 
 
-def _evidence(agent_id: str, owner: str, window: Window) -> tuple[list[dict], set[str], bool]:
+def _evidence(agent_id: str, owner: str, window: Window) -> tuple[list[dict[str, Any]], set[str], bool]:
     # Only immutable accepted-turn identities. Do not attribute legacy/unbound
     # turns using the chat's current profile, or count copied branch transcripts.
     with db.read_snapshot() as con:
@@ -407,7 +407,7 @@ def _evidence(agent_id: str, owner: str, window: Window) -> tuple[list[dict], se
 
 
 def _record(
-    row: dict,
+    row: dict[str, Any],
     window: Window,
     status: str,
     text: str | None,
@@ -484,7 +484,8 @@ async def reflect(
         ):
             return "superseded"
         profile = agent_profiles.resolve(json.loads(row["config"]))
-        model = profile["model"] or None
+        raw_model = profile["model"]
+        model = str(raw_model) if raw_model else None
         if not model:
             raise DreamError("no_model_configured", "No model is configured for this agent.", retryable=False)
         resolved = await model_tiers.resolve_selection(model)
@@ -509,14 +510,13 @@ async def reflect(
             call_timeout = min(85.0, remaining)
             try:
                 async with asyncio.timeout(call_timeout + 5.0):
-                    options: dict[str, object] = {"max_tokens": 4096, "timeout": call_timeout}
-                    if candidate_api:
-                        options["api"] = candidate_api
                     result = await gateway.text_completion(
                         candidate_model,
                         DREAM_PROMPT,
                         payload_json,
-                        **options,
+                        max_tokens=4096,
+                        timeout=call_timeout,
+                        api=candidate_api or None,
                     )
                 raw = result.strip()
                 # Some providers wrap JSON in a Markdown fence despite the format request.

@@ -10,6 +10,7 @@ import base64
 import json
 import secrets
 import time
+from typing import Any
 from urllib.parse import quote_plus
 
 import jwt
@@ -58,7 +59,7 @@ def metadata_client_url() -> str:
     return callback_url().rsplit("/", 1)[0] + "/client-metadata"
 
 
-def validate(profile: dict) -> dict:
+def validate(profile: dict[str, Any]) -> dict[str, Any]:
     result = dict(profile)
     defaults = {
         "grant_type": "authorization_code",
@@ -111,19 +112,21 @@ def validate(profile: dict) -> dict:
     return result
 
 
-def redact(profile: dict) -> dict:
+def redact(profile: dict[str, Any]) -> dict[str, Any]:
     return {
         **{k: v for k, v in profile.items() if k not in SECRETS | {"sealed_client_credentials"}},
         **{f"{key}_configured": bool(credentials(profile).get(key)) for key in SECRETS},
     }
 
 
-def credentials(profile: dict) -> dict:
+def credentials(profile: dict[str, Any]) -> dict[str, Any]:
     value = profile.get("sealed_client_credentials")
     return unseal(value, namespace="mcp-oauth") if value else {}
 
 
-def configure_credentials(profile: dict, payload: dict, previous: dict | None) -> dict:
+def configure_credentials(
+    profile: dict[str, Any], payload: dict[str, Any], previous: dict[str, Any] | None
+) -> dict[str, Any]:
     # A client/issuer change must never silently send an old secret to a new provider.
     stored = credentials(previous) if previous else {}
     bindings = stored.get("_bindings", {})
@@ -169,7 +172,7 @@ def configure_credentials(profile: dict, payload: dict, previous: dict | None) -
     return result
 
 
-def private_key(value):
+def private_key(value: Any) -> tuple[Any, str]:
     try:
         key = serialization.load_pem_private_key(value.encode(), password=None)
         if isinstance(key, rsa.RSAPrivateKey) and key.key_size >= 2048:
@@ -185,7 +188,7 @@ def private_key(value):
     raise HTTPException(400, "Use an unencrypted RSA (2048+ bit), P-256/P-384/P-521 or EdDSA signing key")
 
 
-def require_credentials(profile):
+def require_credentials(profile: dict[str, Any]) -> None:
     method = profile.get("token_endpoint_auth_method", "none")
     values = credentials(profile)
     required = "private_key" if method == "private_key_jwt" else "client_secret"
@@ -197,7 +200,9 @@ def require_credentials(profile):
         signing_key(profile, values)
 
 
-def verify_binding(profile, values, endpoint_key, endpoint):
+def verify_binding(
+    profile: dict[str, Any], values: dict[str, Any], endpoint_key: str, endpoint: str | None
+) -> None:
     bindings = values.get("_bindings", {})
     if (
         not bindings
@@ -207,15 +212,16 @@ def verify_binding(profile, values, endpoint_key, endpoint):
         raise HTTPException(400, "OAuth credential destination changed; re-enter the client credential")
 
 
-def registration_token(profile):
+def registration_token(profile: dict[str, Any]) -> str | None:
     values = credentials(profile)
     token = values.get("registration_access_token")
     if token:
         verify_binding(profile, values, "registration_endpoint", profile["registration_endpoint"])
-    return token
+        return str(token)
+    return None
 
 
-def signing_key(profile, values):
+def signing_key(profile: dict[str, Any], values: dict[str, Any]) -> tuple[Any, str]:
     method = profile["token_endpoint_auth_method"]
     if method == "private_key_jwt":
         key, default = private_key(values["private_key"])
@@ -225,19 +231,21 @@ def signing_key(profile, values):
     advertised = profile.get("token_endpoint_auth_signing_alg_values_supported", [])
     requested = profile.get("token_endpoint_auth_signing_alg")
     alg = requested or next((a for a in allowed if not advertised or a in advertised), None)
-    if alg not in allowed or advertised and alg not in advertised:
+    if alg is None or alg not in allowed or (advertised and alg not in advertised):
         raise HTTPException(400, "Signing algorithm is not supported by both this client's key and provider")
     if alg.startswith("HS") and len(key.encode()) < int(alg[2:]) // 8:
         raise HTTPException(400, "Client secret is too short for the selected HMAC signing algorithm")
     return key, alg
 
 
-def resource_fields(profile) -> dict:
+def resource_fields(profile: dict[str, Any]) -> dict[str, str]:
     parameter = profile.get("resource_parameter", "resource" if profile.get("use_resource", True) else "none")
     return {} if parameter == "none" else {parameter: profile.get("resource_value") or profile["resource"]}
 
 
-def authenticate(profile, data, *, endpoint=None):
+def authenticate(
+    profile: dict[str, Any], data: dict[str, Any], *, endpoint: str | None = None
+) -> tuple[dict[str, Any], dict[str, str]]:
     """Return a fresh token form + optional Authorization header; never mutate caller data."""
     require_credentials(profile)
     form, headers = dict(data), {}
