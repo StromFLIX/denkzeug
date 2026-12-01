@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, HTTPException
 
 from .. import model_levels, model_tiers
 from ..db import db
@@ -22,10 +22,21 @@ async def get_model_tiers() -> dict[str, Any]:
 
 @router.put("/settings")
 async def update_model_levels(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    levels = model_levels.validate(payload.get("levels"))
-    db.save_settings({model_levels.SETTING: levels})
-    forget_catalog()
+    if not isinstance(payload, dict) or ("levels" not in payload and "failover" not in payload):
+        raise HTTPException(422, "Provide levels and/or failover settings")
+    updates: dict[str, Any] = {}
+    if "levels" in payload:
+        updates[model_levels.SETTING] = model_levels.validate(payload.get("levels"))
+    if "failover" in payload:
+        failover = model_tiers.validate_failover_settings(payload.get("failover"))
+        updates[model_tiers.STICKY_FAILOVER_ENABLED_KEY] = failover["sticky_enabled"]
+        updates[model_tiers.STICKY_FAILOVER_MINUTES_KEY] = failover["sticky_minutes"]
+    db.save_settings(updates)
+    if "levels" in payload:
+        forget_catalog()
     bus.publish("model_tiers.changed", {})
+    if "failover" in payload:
+        bus.publish("settings.changed", {})
     return await model_tiers.view()
 
 

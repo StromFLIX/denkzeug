@@ -91,12 +91,23 @@ async def put_settings(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         if key in values and values[key] is not None:
             if type(values[key]) is not int or not 0 <= values[key] <= ceiling:
                 raise HTTPException(422, f"{key} must be an integer between 0 and {ceiling}")
+    if "model_failover_sticky_enabled" in values and values["model_failover_sticky_enabled"] is not None:
+        if type(values["model_failover_sticky_enabled"]) is not bool:
+            raise HTTPException(422, "model_failover_sticky_enabled must be a boolean")
+    if "model_failover_sticky_minutes" in values and values["model_failover_sticky_minutes"] is not None:
+        if (
+            type(values["model_failover_sticky_minutes"]) is not int
+            or not 1 <= values["model_failover_sticky_minutes"] <= 10080
+        ):
+            raise HTTPException(422, "model_failover_sticky_minutes must be an integer between 1 and 10080")
     if values.get("default_agent_id") is not None:
         agent_profiles.get_agent(values["default_agent_id"])
     # No setting is written until the entire edit is valid. Arrays stay arrays.
     db.save_settings(values)
     forget_catalog()
     bus.publish("settings.changed", {})
+    if {"model_failover_sticky_enabled", "model_failover_sticky_minutes"} & values.keys():
+        bus.publish("model_tiers.changed", {})
     return _current()
 
 

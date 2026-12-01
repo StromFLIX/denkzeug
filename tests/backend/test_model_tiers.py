@@ -517,3 +517,304 @@ def test_agent_profile_accepts_tier_selection(client, monkeypatch):
     assert created.status_code == 201
     assert created.json()["config"]["model"] == "tier:copilot:smart"
     assert created.json()["resolved"]["model"] == "tier:copilot:smart"
+
+
+def test_model_tier_failover_settings_api(client, monkeypatch):
+    async def fake_payload(url: str) -> dict[str, Any]:
+        return _sample_openrouter_payload()
+
+    monkeypatch.setattr(model_tiers.model_catalog, "payload", fake_payload)
+    client.post("/api/model-tiers/refresh")
+
+    initial = client.get("/api/model-tiers").json()
+    assert initial["failover"] == {"sticky_enabled": True, "sticky_minutes": 60}
+
+    updated = client.put(
+        "/api/model-tiers/settings",
+        json={"failover": {"sticky_enabled": False, "sticky_minutes": 30}},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["failover"] == {"sticky_enabled": False, "sticky_minutes": 30}
+    settings_payload = client.get("/api/settings").json()["settings"]
+    assert settings_payload["model_failover_sticky_enabled"] is False
+    assert settings_payload["model_failover_sticky_minutes"] == 30
+
+    bad_minutes = client.put("/api/model-tiers/settings", json={"failover": {"sticky_minutes": 0}})
+    assert bad_minutes.status_code == 422
+    bad_enabled = client.put("/api/model-tiers/settings", json={"failover": {"sticky_enabled": "no"}})
+    assert bad_enabled.status_code == 422
+    assert client.put("/api/model-tiers/settings", json={}).status_code == 422
+
+
+def _sample_copilot_catalog() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "copilot/gpt-6.1-terra",
+            "name": "OpenAI: GPT-6.1 Terra",
+            "provider": "openai",
+            "integration": "copilot",
+            "api": "openai-responses",
+            "supports_images": True,
+            "context_length": 400_000,
+        },
+        {
+            "id": "copilot/gemini-4-carbon",
+            "name": "Google: Gemini 4 Carbon",
+            "provider": "google",
+            "integration": "copilot",
+            "api": "openai-completions",
+            "supports_images": True,
+            "context_length": 1_000_000,
+        },
+        {
+            "id": "copilot/gpt-6.2-sol",
+            "name": "OpenAI: GPT-6.2 Sol",
+            "provider": "openai",
+            "integration": "copilot",
+            "api": "openai-responses",
+            "supports_images": True,
+            "context_length": 400_000,
+        },
+        {
+            "id": "copilot/claude-sonnet-5.5",
+            "name": "Anthropic: Claude Sonnet 5.5",
+            "provider": "anthropic",
+            "integration": "copilot",
+            "api": "openai-completions",
+            "supports_images": True,
+            "context_length": 1_000_000,
+        },
+    ]
+
+
+def test_sticky_failover_resumes_from_working_model_until_window_expires(client, monkeypatch):
+    import json
+    import time
+
+    from nautionette_backend import conversations
+    from nautionette_backend.db import db
+
+    async def fake_payload(url: str) -> dict[str, Any]:
+        return _sample_openrouter_payload()
+
+    async def fake_catalog_models() -> list[dict[str, Any]]:
+        return _sample_copilot_catalog()
+
+    monkeypatch.setattr(model_tiers.model_catalog, "payload", fake_payload)
+    monkeypatch.setattr(model_tiers, "_load_catalog_models", fake_catalog_models)
+    client.post("/api/model-tiers/refresh")
+
+    chat = client.post("/api/chats", json={"title": "Sticky", "model": "tier:copilot:smart"}).json()
+    chat_id = chat["id"]
+
+    # Determine the normal Smart chain for copilot from the refreshed snapshot.
+    tier_info = client.get("/api/model-tiers").json()["providers"]["copilot"]["tiers"]["smart"]
+    chain = [m["id"] for m in tier_info["models"]]
+    assert len(chain) >= 3
+    primary, second, third = chain[0], chain[1], chain[2]
+
+    captured_jobs: list[dict[str, Any]] = []
+    turn_index = 0
+
+    async def fake_stream_agent(job: dict[str, Any]):
+        nonlocal turn_index
+        turn_index += 1
+        captured_jobs.append(dict(job))
+        if turn_index == 1:
+            # First turn fails over from primary -> second -> third and succeeds on third.
+            yield {
+                "type": "recovery",
+                "attempt": 1,
+                "max_attempts": 3,
+                "reason": "temporary model service failure",
+                "fallback_model": second,
+                "message": f"Automatic fallback 1/3 to {second}",
+            }
+            yield {
+                "type": "recovery",
+                "attempt": 2,
+                "max_attempts": 3,
+                "reason": "temporary model service failure",
+                "fallback_model": third,
+                "message": f"Automatic fallback 2/3 to {third}",
+            }
+        yield {"type": "delta", "text": f"Answer {turn_index}"}
+        yield {"type": "result", "ok": True, "text": f"Answer {turn_index}"}
+
+    monkeypatch.setattr(conversations, "stream_agent", fake_stream_agent)
+
+    # Turn 1: starts from primary, fails over to third.
+    r1 = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Turn 1"})
+    assert r1.status_code == 200
+    assert captured_jobs[0]["model"] == primary
+    assert [fb["id"] for fb in captured_jobs[0]["model_fallbacks"]] == chain[1:]
+
+    # Turn 2 (immediately after): starts from working model `third` with rotated fallbacks.
+    r2 = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Turn 2"})
+    assert r2.status_code == 200
+    assert captured_jobs[1]["model"] == third
+    assert captured_jobs[1]["model_tier"]["sticky_failover"] is True
+    assert captured_jobs[1]["model_tier"]["tier_primary_model"] == primary
+    expected_rotated = [*chain[3:], primary, second]
+    assert [fb["id"] for fb in captured_jobs[1]["model_fallbacks"]] == expected_rotated
+
+    # Turn 3 (still within window, even though Turn 2 had no recovery event): stays on `third`.
+    r3 = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Turn 3"})
+    assert r3.status_code == 200
+    assert captured_jobs[2]["model"] == third
+
+    # Disable sticky failover in settings -> Turn 4 resets to primary even though last reply is fresh.
+    assert client.put("/api/settings", json={"model_failover_sticky_enabled": False}).status_code == 200
+    r4 = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Turn 4"})
+    assert r4.status_code == 200
+    assert captured_jobs[3]["model"] == primary
+
+    # Re-enable sticky failover with a 10-minute window and backdate the last assistant message by 11 minutes.
+    assert (
+        client.put(
+            "/api/settings",
+            json={"model_failover_sticky_enabled": True, "model_failover_sticky_minutes": 10},
+        ).status_code
+        == 200
+    )
+    last_msg = db.one(
+        "SELECT id, meta FROM messages WHERE chat_id = ? AND role = 'assistant' "
+        "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (chat_id,),
+    )
+    assert last_msg is not None
+    # Simulate a recent failover message that is 11 minutes old (> 10 min window).
+    stale_meta = json.loads(last_msg["meta"])
+    stale_meta["model_tier"] = {
+        "selection": "tier:copilot:smart",
+        "model": third,
+        "tier_primary_model": primary,
+        "failed_over": True,
+    }
+    db.execute(
+        "UPDATE messages SET created_at = ? WHERE chat_id = ? AND role = 'assistant'",
+        (time.time() - 11 * 60, chat_id),
+    )
+    db.execute(
+        "UPDATE messages SET meta = ? WHERE id = ?",
+        (json.dumps(stale_meta), last_msg["id"]),
+    )
+    r5 = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Turn 5"})
+    assert r5.status_code == 200
+    assert captured_jobs[4]["model"] == primary
+
+
+def test_sticky_failover_skips_errored_message_and_updates_queued_job(client, monkeypatch):
+    import json
+    import time
+
+    from nautionette_backend.db import db
+
+    async def fake_payload(url: str) -> dict[str, Any]:
+        return _sample_openrouter_payload()
+
+    async def fake_catalog_models() -> list[dict[str, Any]]:
+        return _sample_copilot_catalog()
+
+    monkeypatch.setattr(model_tiers.model_catalog, "payload", fake_payload)
+    monkeypatch.setattr(model_tiers, "_load_catalog_models", fake_catalog_models)
+    client.post("/api/model-tiers/refresh")
+
+    chat = client.post("/api/chats", json={"title": "Queued", "model": "tier:copilot:smart"}).json()
+    chat_id = chat["id"]
+    tier_info = client.get("/api/model-tiers").json()["providers"]["copilot"]["tiers"]["smart"]
+    chain = [m["id"] for m in tier_info["models"]]
+    primary, second = chain[0], chain[1]
+
+    # An errored assistant message must not trigger sticky failover.
+    db.execute(
+        "INSERT INTO messages (id, chat_id, role, content, meta, created_at) VALUES (?,?,?,?,?,?)",
+        (
+            "msg-err",
+            chat_id,
+            "assistant",
+            "Failed",
+            json.dumps(
+                {
+                    "error": "Upstream failed",
+                    "model_tier": {
+                        "selection": "tier:copilot:smart",
+                        "model": second,
+                        "tier_primary_model": primary,
+                        "failed_over": True,
+                    },
+                }
+            ),
+            time.time(),
+        ),
+    )
+    assert model_tiers.sticky_failover_model(chat_id, "tier:copilot:smart") is None
+
+    # A clean assistant message after failover updates a queued job in place.
+    db.execute(
+        "INSERT INTO messages (id, chat_id, role, content, meta, created_at) VALUES (?,?,?,?,?,?)",
+        (
+            "msg-ok",
+            chat_id,
+            "assistant",
+            "Worked",
+            json.dumps(
+                {
+                    "error": None,
+                    "model_tier": {
+                        "selection": "tier:copilot:smart",
+                        "model": second,
+                        "tier_primary_model": primary,
+                        "failed_over": True,
+                    },
+                }
+            ),
+            time.time() + 1,
+        ),
+    )
+    queued_job = {
+        "model": primary,
+        "model_api": "openai-completions",
+        "supports_images": True,
+        "model_limits": {"context_window": 128000},
+        "model_reasoning": {"supported": True, "efforts": ["low", "high"], "format": "openai"},
+        "reasoning_effort": "high",
+        "attachments": [],
+        "model_tier": {
+            "selection": "tier:copilot:smart",
+            "primary_model": primary,
+            "tier_primary_model": primary,
+            "sticky_failover": False,
+        },
+        "model_fallbacks": [
+            {
+                "id": second,
+                "name": second,
+                "api": "openai-responses",
+                "supports_images": False,
+                "limits": {"context_window": 200000},
+                "reasoning": {"supported": False, "efforts": [], "format": "openai"},
+            }
+        ],
+    }
+    assert model_tiers.apply_sticky_failover_to_job(chat_id, queued_job) is True
+    assert queued_job["model"] == second
+    assert queued_job["model_api"] == "openai-responses"
+    assert queued_job["reasoning_effort"] is None
+    assert [fb["id"] for fb in queued_job["model_fallbacks"]] == [primary]
+    assert queued_job["model_tier"]["sticky_failover"] is True
+
+    # Image attachment skips a text-only sticky fallback model.
+    image_job = {
+        "model": primary,
+        "model_api": "openai-completions",
+        "supports_images": True,
+        "model_limits": {},
+        "model_reasoning": {},
+        "reasoning_effort": None,
+        "attachments": [{"mime_type": "image/png"}],
+        "model_tier": {"selection": "tier:copilot:smart", "primary_model": primary},
+        "model_fallbacks": [{"id": second, "supports_images": False}],
+    }
+    assert model_tiers.apply_sticky_failover_to_job(chat_id, image_job) is False
+    assert image_job["model"] == primary

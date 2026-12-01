@@ -439,17 +439,6 @@ async def submit_message(
     tools = chat.get("tools")
     if select_tools is not None:
         tools = select_tools(tools)
-    # Direct API clients must receive the same capability checks as the UI, even
-    # after a backend restart before anyone has opened the model picker.
-    with trace.get_tracer(__name__).start_as_current_span(
-        "chat.admission.model_catalog", record_exception=False
-    ):
-        resolved_model = await model_tiers.resolve_selection(model_id)
-        model_info = resolved_model["model_info"]
-    effective_model_id = resolved_model["primary_model"]
-    if model_override is not None and not model_info:
-        raise HTTPException(422, "Unknown model ID; choose a model from the configured catalog")
-    effort = _effort(chat.get("reasoning_effort") if model_id == chat_model else None, model_info)
     has_images = any(
         chat_attachments.is_image(
             db.one("SELECT mime_type FROM chat_images WHERE id = ? AND chat_id = ?", (attachment_id, chat_id))
@@ -457,6 +446,29 @@ async def submit_message(
         )
         for attachment_id in attachment_ids
     )
+    # Direct API clients must receive the same capability checks as the UI, even
+    # after a backend restart before anyone has opened the model picker.
+    with trace.get_tracer(__name__).start_as_current_span(
+        "chat.admission.model_catalog", record_exception=False
+    ):
+        resolved_model = await model_tiers.resolve_selection(model_id)
+        if resolved_model["is_tier"]:
+            sticky_model = model_tiers.sticky_failover_model(chat_id, resolved_model["requested"])
+            resolved_model = model_tiers.apply_sticky_failover(
+                resolved_model, sticky_model, require_images=has_images
+            )
+        model_info = resolved_model["model_info"]
+    effective_model_id = resolved_model["primary_model"]
+    if model_override is not None and not model_info:
+        raise HTTPException(422, "Unknown model ID; choose a model from the configured catalog")
+    raw_effort = chat.get("reasoning_effort") if model_id == chat_model else None
+    if resolved_model.get("sticky_failover"):
+        try:
+            effort = validate_effort(raw_effort, model_info)
+        except ValueError:
+            effort = None
+    else:
+        effort = _effort(raw_effort, model_info)
     if has_images and model_info.get("supports_images") is False:
         reason = model_info.get("image_support_reason") or "This model is text-only."
         raise HTTPException(422, f"{reason} Choose an image-capable model/API route to send images.")
@@ -564,6 +576,8 @@ async def submit_message(
                     "tier": resolved_model["tier"],
                     "tier_label": resolved_model.get("tier_label"),
                     "primary_model": effective_model_id,
+                    "tier_primary_model": resolved_model.get("tier_primary_model") or effective_model_id,
+                    "sticky_failover": bool(resolved_model.get("sticky_failover")),
                 },
                 "model_fallbacks": [
                     {

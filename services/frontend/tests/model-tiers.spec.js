@@ -29,6 +29,7 @@ async function setup(context, { unqualified = false } = {}) {
     usd_per_100_requests: tiers[level.key].primary.usd_per_100_requests
   }))
   const data = { ready: true, models, providers, levels, tier_labels: Object.fromEntries(levels.map(l => [l.key, l.name])),
+    failover: { sticky_enabled: true, sticky_minutes: 60 },
     fetched_at: Date.now() / 1000, next_refresh_at: Date.now() / 1000 + 86400,
     usage: { source: 'usage', requests: 200, tokens: { total: 1000000 }, days: 30,
       weights: { input: 0.9, output: 0.1, cache_read: 0, cache_write: 0 },
@@ -38,10 +39,15 @@ async function setup(context, { unqualified = false } = {}) {
     clusters: levels.map(level => ({ tier: level.key, label: level.name, min_score: level.min_score, count: tiers[level.key].count })) }
   await context.route('**/api/model-tiers', route => route.fulfill({ json: data }))
   await context.route('**/api/model-tiers/settings', async route => {
-    const { levels: submitted } = route.request().postDataJSON()
-    data.levels = submitted
-    data.tier_labels = Object.fromEntries(submitted.map(l => [l.key, l.name]))
-    data.clusters.forEach((cl, i) => { cl.label = submitted[i].name; cl.min_score = submitted[i].min_score })
+    const body = route.request().postDataJSON()
+    if (body.levels) {
+      data.levels = body.levels
+      data.tier_labels = Object.fromEntries(body.levels.map(l => [l.key, l.name]))
+      data.clusters.forEach((cl, i) => { cl.label = body.levels[i].name; cl.min_score = body.levels[i].min_score })
+    }
+    if (body.failover) {
+      data.failover = { ...data.failover, ...body.failover }
+    }
     await route.fulfill({ json: data })
   })
   return state
@@ -121,4 +127,20 @@ test('chart and fallback chain surface 100-request cost and output verbosity', a
   await provider.locator('summary').first().click()
   await expect(provider.locator('.tiers__chain').first()).toContainText('/100 req')
   await expect(provider.locator('.tiers__chain').first()).toContainText('out/req')
+})
+
+test('session failover toggle and window are editable in model tiers settings', async ({ page, context }) => {
+  await setup(context)
+  await page.goto('/settings/model-tiers')
+  await expect(page.getByText('Resume working fallback for 1 hour', { exact: true })).toBeVisible()
+  await page.getByText('Session failover', { exact: true }).click()
+  await page.locator('#failover-sticky-minutes').fill('45')
+  await page.getByRole('button', { name: 'Save failover', exact: true }).click()
+  await expect(page.getByText('Failover settings saved', { exact: true })).toBeVisible()
+  await expect(page.getByText('Resume working fallback for 45 min', { exact: true })).toBeVisible()
+
+  await page.locator('#failover-sticky-enabled').uncheck()
+  await expect(page.locator('#failover-sticky-minutes')).toBeDisabled()
+  await page.getByRole('button', { name: 'Save failover', exact: true }).click()
+  await expect(page.getByText('Always start from primary', { exact: true })).toBeVisible()
 })

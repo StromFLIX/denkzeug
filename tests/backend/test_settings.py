@@ -16,6 +16,8 @@ DEFAULTS = {
     "subagent_max_depth": 3,
     "subagent_max_width": 5,
     "subagent_max_parallel": 4,
+    "model_failover_sticky_enabled": True,
+    "model_failover_sticky_minutes": 60,
     "history_chars": 0,
     "git_authorship_mode": "automation",
     "git_human_name": "",
@@ -185,3 +187,27 @@ async def test_project_turn_resolves_current_authorship_at_execution(backend, mo
     assert captured[0]["git_authorship"]["authorship_mode"] == "human_author_bot_coauthor"
     assert captured[0]["git_authorship"]["human_email"] == "jane@example.test"
     assert "Do not amend or rewrite existing commits" in captured[0]["system_prompt"]
+
+
+def test_model_failover_sticky_settings_validation_and_round_trip(client):
+    response = client.put(
+        "/api/settings",
+        json={"model_failover_sticky_enabled": False, "model_failover_sticky_minutes": 15},
+    )
+    assert response.status_code == 200
+    saved = response.json()["settings"]
+    assert saved["model_failover_sticky_enabled"] is False
+    assert saved["model_failover_sticky_minutes"] == 15
+
+    assert client.put("/api/settings", json={"model_failover_sticky_enabled": "yes"}).status_code == 422
+    assert client.put("/api/settings", json={"model_failover_sticky_minutes": 0}).status_code == 422
+    assert client.put("/api/settings", json={"model_failover_sticky_minutes": 10081}).status_code == 422
+    assert client.put("/api/settings", json={"model_failover_sticky_minutes": True}).status_code == 422
+
+    reset = client.put(
+        "/api/settings",
+        json={"model_failover_sticky_enabled": None, "model_failover_sticky_minutes": None},
+    )
+    assert reset.status_code == 200
+    assert reset.json()["settings"]["model_failover_sticky_enabled"] is True
+    assert reset.json()["settings"]["model_failover_sticky_minutes"] == 60

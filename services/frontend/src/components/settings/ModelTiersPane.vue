@@ -48,6 +48,27 @@
           </div>
         </form>
       </details>
+      <details id="model-failover-settings" class="settings-disclosure tiers__method">
+        <summary><span class="grow">Session failover</span><span class="caption dim">{{ failoverSummary }}</span></summary>
+        <form class="tiers__level-form" @submit.prevent="saveFailover">
+          <p class="caption dim">When a tier fails over to a working fallback model in a chat, start follow-up turns from that working model instead of retrying the failing primary first.</p>
+          <div class="tiers__failover-fields">
+            <label class="tiers__check" for="failover-sticky-enabled">
+              <input id="failover-sticky-enabled" v-model="failoverDraft.sticky_enabled" type="checkbox" :disabled="savingFailover" />
+              <span>Resume from the working fallback model in the same chat</span>
+            </label>
+            <label class="tiers__minutes" for="failover-sticky-minutes">
+              Keep while last agent reply is within (minutes)
+              <input id="failover-sticky-minutes" v-model.number="failoverDraft.sticky_minutes" class="field" type="number" min="1" max="10080" step="1" required :disabled="savingFailover || !failoverDraft.sticky_enabled" />
+            </label>
+          </div>
+          <div class="tiers__form-actions">
+            <button type="submit" class="btn btn--primary btn--sm" :disabled="savingFailover || !failoverDirty">{{ savingFailover ? 'Saving…' : 'Save failover' }}</button>
+            <button type="button" class="btn btn--outline btn--sm" :disabled="savingFailover || !failoverDirty" @click="resetFailover">Reset draft</button>
+            <span v-if="failoverSaved" class="caption dim" role="status">Failover settings saved</span>
+          </div>
+        </form>
+      </details>
       <details class="settings-disclosure tiers__method">
         <summary><span class="grow">How selection works</span><span class="caption dim">Updated {{ refreshedLabel }}</span></summary>
         <div class="tiers__method-body">
@@ -326,6 +347,25 @@ const levelDraft = ref([])
 const savingLevels = ref(false)
 const levelsSaved = ref(false)
 const levelsDirty = computed(() => JSON.stringify(levelDraft.value) !== JSON.stringify(data.value?.levels || []))
+const defaultFailover = () => ({ sticky_enabled: true, sticky_minutes: 60 })
+const savedFailover = computed(() => ({
+  sticky_enabled: data.value?.failover?.sticky_enabled ?? true,
+  sticky_minutes: data.value?.failover?.sticky_minutes ?? 60
+}))
+const failoverDraft = ref(defaultFailover())
+const savingFailover = ref(false)
+const failoverSaved = ref(false)
+const failoverDirty = computed(() => (
+  failoverDraft.value.sticky_enabled !== savedFailover.value.sticky_enabled ||
+  Number(failoverDraft.value.sticky_minutes) !== savedFailover.value.sticky_minutes
+))
+const failoverSummary = computed(() => {
+  if (!savedFailover.value.sticky_enabled) return 'Always start from primary'
+  const minutes = savedFailover.value.sticky_minutes
+  if (minutes === 60) return 'Resume working fallback for 1 hour'
+  if (minutes % 60 === 0) return `Resume working fallback for ${minutes / 60} hours`
+  return `Resume working fallback for ${minutes} min`
+})
 const TIER_META = computed(() => Object.fromEntries(TIER_ORDER.map(key => [key, {
   ...DEFAULT_TIER_META[key], label: data.value?.tier_labels?.[key] || DEFAULT_TIER_META[key].label
 }])))
@@ -362,6 +402,7 @@ const refreshedLabel = computed(() => formatRelative(data.value?.fetched_at))
 const nextRefreshLabel = computed(() => formatRelative(data.value?.next_refresh_at))
 
 function resetLevels () { levelDraft.value = (data.value?.levels || []).map(level => ({ ...level })); levelsSaved.value = false }
+function resetFailover () { failoverDraft.value = { ...savedFailover.value }; failoverSaved.value = false }
 async function saveLevels () {
   savingLevels.value = true; error.value = ''; levelsSaved.value = false
   try {
@@ -373,13 +414,27 @@ async function saveLevels () {
   finally { savingLevels.value = false }
 }
 
+async function saveFailover () {
+  savingFailover.value = true; error.value = ''; failoverSaved.value = false
+  try {
+    data.value = await api.saveModelFailover({
+      sticky_enabled: Boolean(failoverDraft.value.sticky_enabled),
+      sticky_minutes: Math.trunc(Number(failoverDraft.value.sticky_minutes))
+    })
+    resetFailover(); failoverSaved.value = true
+  } catch (failure) { error.value = failure.message || 'Could not save failover settings.' }
+  finally { savingFailover.value = false }
+}
+
 async function load () {
   loading.value = true
   error.value = ''
   const keepDraft = levelsDirty.value
+  const keepFailoverDraft = failoverDirty.value
   try {
     data.value = await api.modelTiers()
     if (!keepDraft) resetLevels()
+    if (!keepFailoverDraft) resetFailover()
   } catch (err) {
     error.value = err.message || 'Could not load model tiers.'
   } finally {
@@ -393,6 +448,7 @@ async function refreshNow () {
   try {
     data.value = await api.refreshModelTiers()
     resetLevels()
+    if (!failoverDirty.value) resetFailover()
     await actions.loadCatalog(true)
   } catch (err) {
     error.value = err.message || 'Could not refresh OpenRouter benchmarks.'
@@ -402,7 +458,7 @@ async function refreshNow () {
 }
 
 onMounted(load)
-const unsubscribe = onLiveEvent(event => { if (event.kind === 'model_tiers.changed' && !savingLevels.value && !refreshing.value) load() })
+const unsubscribe = onLiveEvent(event => { if (event.kind === 'model_tiers.changed' && !savingLevels.value && !savingFailover.value && !refreshing.value) load() })
 onUnmounted(unsubscribe)
 </script>
 
@@ -421,6 +477,10 @@ onUnmounted(unsubscribe)
 .tiers__level-form { padding: 0 16px 16px; }
 .tiers__level-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
 .tiers__level-inputs label { min-width: 0; display: grid; gap: 5px; font-size: 0.8125rem; color: var(--text-dim); }
+.tiers__failover-fields { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; }
+.tiers__check { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; color: var(--text); cursor: pointer; }
+.tiers__check input { width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+.tiers__minutes { display: grid; gap: 5px; max-width: 280px; font-size: 0.8125rem; color: var(--text-dim); }
 .tiers__form-actions { display: flex; align-items: center; gap: 12px; }
 .tiers__breakpoint { font-size: 11px; font-weight: 600; }
 

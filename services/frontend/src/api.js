@@ -158,6 +158,7 @@ export const api = {
   modelIntegrations: () => request('/api/model-integrations', { signal: AbortSignal.timeout(30000) }),
   modelTiers: () => request('/api/model-tiers'),
   saveModelLevels: levels => request('/api/model-tiers/settings', { method: 'PUT', ...json({ levels }) }),
+  saveModelFailover: failover => request('/api/model-tiers/settings', { method: 'PUT', ...json({ failover }) }),
   refreshModelTiers: () => request('/api/model-tiers/refresh', { method: 'POST' }),
   addModelIntegration: (id, config = {}) =>
     request(`/api/model-integrations/${encodeURIComponent(id)}`, { method: 'PUT', ...json(config) }),

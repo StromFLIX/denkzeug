@@ -13,6 +13,7 @@ rates alone. Stable selection IDs preserve saved agents across level renames.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import re
@@ -44,6 +45,11 @@ SNAPSHOT_KEY = "model_tiers_snapshot_v1"
 SNAPSHOT_VERSION = 3
 REFRESH_INTERVAL_SECONDS = 86_400.0  # 24 hours
 USAGE_LOOKBACK_DAYS = 30
+STICKY_FAILOVER_ENABLED_KEY = "model_failover_sticky_enabled"
+STICKY_FAILOVER_MINUTES_KEY = "model_failover_sticky_minutes"
+DEFAULT_STICKY_FAILOVER_ENABLED = True
+DEFAULT_STICKY_FAILOVER_MINUTES = 60
+MAX_STICKY_FAILOVER_MINUTES = 10080
 # Fallback token mix when the instance has no reported usage yet (90% input, 10% output; 10k tokens/request).
 DEFAULT_WEIGHTS = {
     "input": 0.90,
@@ -1092,6 +1098,7 @@ async def view(
             "tiers": list(TIERS),
             "tier_labels": model_levels.names(),
             "levels": model_levels.current(),
+            "failover": failover_settings(),
             "clusters": [],
             "models": [],
             "providers": {},
@@ -1116,6 +1123,7 @@ async def view(
         "tiers": list(TIERS),
         "tier_labels": model_levels.names(),
         "levels": model_levels.current(),
+        "failover": failover_settings(),
         "clusters": clusters,
         "models": tagged,
         "providers": providers,
@@ -1239,6 +1247,7 @@ async def resolve_selection(
                 "name": candidate["name"],
                 "api": info.get("api") or candidate.get("api") or "openai-completions",
                 "supports_images": info.get("supports_images"),
+                "image_support_reason": info.get("image_support_reason"),
                 "context_length": info.get("context_length"),
                 "max_input_tokens": info.get("max_input_tokens"),
                 "max_output_tokens": info.get("max_output_tokens"),
@@ -1260,9 +1269,185 @@ async def resolve_selection(
         "tier": tier,
         "tier_label": tier_group["label"],
         "primary_model": primary_id,
+        "tier_primary_model": primary_id,
+        "sticky_failover": False,
         "model_info": primary_info,
         "fallbacks": fallbacks,
     }
+
+
+def failover_settings() -> dict[str, Any]:
+    enabled = db.get_setting(STICKY_FAILOVER_ENABLED_KEY, DEFAULT_STICKY_FAILOVER_ENABLED)
+    minutes = db.get_setting(STICKY_FAILOVER_MINUTES_KEY, DEFAULT_STICKY_FAILOVER_MINUTES)
+    return {
+        "sticky_enabled": bool(enabled),
+        "sticky_minutes": (
+            minutes
+            if type(minutes) is int and 1 <= minutes <= MAX_STICKY_FAILOVER_MINUTES
+            else DEFAULT_STICKY_FAILOVER_MINUTES
+        ),
+    }
+
+
+def validate_failover_settings(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise HTTPException(422, "Failover settings must be an object")
+    unknown = set(value) - {"sticky_enabled", "sticky_minutes"}
+    if unknown:
+        raise HTTPException(422, f"Unknown failover setting(s): {', '.join(sorted(unknown))}")
+    current = failover_settings()
+    enabled = value.get("sticky_enabled", current["sticky_enabled"])
+    minutes = value.get("sticky_minutes", current["sticky_minutes"])
+    if type(enabled) is not bool:
+        raise HTTPException(422, "sticky_enabled must be a boolean")
+    if type(minutes) is not int or not 1 <= minutes <= MAX_STICKY_FAILOVER_MINUTES:
+        raise HTTPException(
+            422, f"sticky_minutes must be an integer between 1 and {MAX_STICKY_FAILOVER_MINUTES}"
+        )
+    return {"sticky_enabled": enabled, "sticky_minutes": minutes}
+
+
+def sticky_failover_model(
+    chat_id: str,
+    selection: str,
+    *,
+    now: float | None = None,
+) -> str | None:
+    """Return the working failover model from the latest assistant message if still fresh."""
+    cfg = failover_settings()
+    if not cfg["sticky_enabled"]:
+        return None
+    row = db.one(
+        "SELECT created_at, meta FROM messages WHERE chat_id = ? AND role = 'assistant' "
+        "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (chat_id,),
+    )
+    if not row:
+        return None
+    created_at = row.get("created_at")
+    current_time = time.time() if now is None else now
+    if created_at is None or current_time - float(created_at) > cfg["sticky_minutes"] * 60:
+        return None
+    raw_meta = row.get("meta")
+    if isinstance(raw_meta, str):
+        try:
+            meta = json.loads(raw_meta)
+        except json.JSONDecodeError:
+            return None
+    elif isinstance(raw_meta, dict):
+        meta = raw_meta
+    else:
+        return None
+    if meta.get("error") or meta.get("interrupted"):
+        return None
+    tier_state = meta.get("model_tier")
+    if not isinstance(tier_state, dict):
+        return None
+    if tier_state.get("selection") != selection or not tier_state.get("failed_over"):
+        return None
+    working_model = tier_state.get("model")
+    return working_model if isinstance(working_model, str) and working_model else None
+
+
+def apply_sticky_failover(
+    resolved: dict[str, Any],
+    sticky_model: str | None,
+    *,
+    require_images: bool = False,
+) -> dict[str, Any]:
+    """Rotate a resolved tier selection to start from a recently working failover model."""
+    if not resolved.get("is_tier") or not sticky_model or sticky_model == resolved.get("primary_model"):
+        return resolved
+    fallbacks = list(resolved.get("fallbacks") or [])
+    idx = next((i for i, fb in enumerate(fallbacks) if fb.get("id") == sticky_model), None)
+    if idx is None:
+        return resolved
+    target = fallbacks[idx]
+    if require_images and target.get("supports_images") is False:
+        return resolved
+    orig_info = resolved.get("model_info") or {}
+    orig_primary = {
+        "id": resolved["primary_model"],
+        "name": orig_info.get("name") or resolved["primary_model"],
+        "api": orig_info.get("api") or "openai-completions",
+        "supports_images": orig_info.get("supports_images"),
+        "image_support_reason": orig_info.get("image_support_reason"),
+        "context_length": orig_info.get("context_length"),
+        "max_input_tokens": orig_info.get("max_input_tokens"),
+        "max_output_tokens": orig_info.get("max_output_tokens"),
+        "supports_reasoning": orig_info.get("supports_reasoning"),
+        "reasoning_efforts": orig_info.get("reasoning_efforts", []),
+        "reasoning_format": orig_info.get("reasoning_format", "openai"),
+    }
+    rotated_fallbacks = [*fallbacks[idx + 1 :], orig_primary, *fallbacks[:idx]]
+    return {
+        **resolved,
+        "primary_model": target["id"],
+        "tier_primary_model": resolved.get("tier_primary_model") or resolved["primary_model"],
+        "sticky_failover": True,
+        "model_info": target,
+        "fallbacks": rotated_fallbacks,
+    }
+
+
+def apply_sticky_failover_to_job(
+    chat_id: str,
+    job: dict[str, Any],
+    *,
+    now: float | None = None,
+) -> bool:
+    """Update a queued tier job in place if a prior turn just failed over to a working model."""
+    tier = job.get("model_tier")
+    if not isinstance(tier, dict) or not isinstance(tier.get("selection"), str):
+        return False
+    sticky_model = sticky_failover_model(chat_id, tier["selection"], now=now)
+    if not sticky_model or sticky_model == job.get("model"):
+        return False
+    fallbacks = list(job.get("model_fallbacks") or [])
+    idx = next((i for i, fb in enumerate(fallbacks) if fb.get("id") == sticky_model), None)
+    if idx is None:
+        return False
+    target = fallbacks[idx]
+    from . import chat_attachments
+    from .reasoning import validate_effort
+
+    has_images = any(chat_attachments.is_image(item) for item in (job.get("attachments") or []))
+    if has_images and target.get("supports_images") is False:
+        return False
+    orig_primary = {
+        "id": job["model"],
+        "name": job["model"],
+        "api": job.get("model_api") or "openai-completions",
+        "supports_images": job.get("supports_images"),
+        "limits": dict(job.get("model_limits") or {}),
+        "reasoning": dict(job.get("model_reasoning") or {}),
+    }
+    job["model"] = target["id"]
+    job["model_api"] = target.get("api") or "openai-completions"
+    job["supports_images"] = target.get("supports_images")
+    job["model_limits"] = dict(target.get("limits") or {})
+    target_reasoning = dict(target.get("reasoning") or {})
+    job["model_reasoning"] = target_reasoning
+    try:
+        job["reasoning_effort"] = validate_effort(
+            job.get("reasoning_effort"),
+            {
+                "supports_reasoning": target_reasoning.get("supported"),
+                "reasoning_efforts": target_reasoning.get("efforts", []),
+            },
+        )
+    except ValueError:
+        job["reasoning_effort"] = None
+    job["model_fallbacks"] = [*fallbacks[idx + 1 :], orig_primary, *fallbacks[:idx]]
+    job["model_tier"] = {
+        **tier,
+        "primary_model": target["id"],
+        "tier_primary_model": (
+            tier.get("tier_primary_model") or tier.get("primary_model") or orig_primary["id"]
+        ),
+        "sticky_failover": True,
+    }
+    return True
 
 
 async def maintenance() -> None:

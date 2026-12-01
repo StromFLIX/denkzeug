@@ -50,6 +50,8 @@ def defaults() -> dict[str, Any]:
         "subagent_max_depth": 3,
         "subagent_max_width": 5,
         "subagent_max_parallel": 4,
+        "model_failover_sticky_enabled": True,
+        "model_failover_sticky_minutes": 60,
         # 0 means "work it out from the model", which is what you want by default.
         "history_chars": 0,
         **GIT_AUTHORSHIP_DEFAULTS,

@@ -10,7 +10,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any
 
-from . import chat_attachments, chat_sessions, dreams, git_authorship, projects, subagents
+from . import chat_attachments, chat_sessions, dreams, git_authorship, model_tiers, projects, subagents
 from .agent import Timeline, stream_agent
 from .background import is_draining, run_blocking, spawn
 from .chat_startup import ChatStartup
@@ -80,8 +80,11 @@ def launch_next(chat_id: str) -> None:
     turn = db.next_chat_turn(chat_id)
     if turn:
         bus.publish("chat.queue.changed", {"chat_id": chat_id})
+        job = json.loads(turn["job"])
+        if model_tiers.apply_sticky_failover_to_job(chat_id, job):
+            db.execute("UPDATE chat_turns SET job = ? WHERE id = ?", (json.dumps(job), turn["id"]))
         _turn_owners[turn["id"]] = spawn(
-            run_turn(turn["id"], chat_id, json.loads(turn["job"])),
+            run_turn(turn["id"], chat_id, job),
             name=f"chat-{turn['id']}",
             chat_turn=True,
         )
@@ -280,6 +283,22 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
     agent_requested = False
     cleanup_failed = False
     last_progress_notice = float("-inf")
+    tier_meta = job.get("model_tier") if isinstance(job.get("model_tier"), dict) else None
+    tier_primary_model = (
+        (tier_meta.get("tier_primary_model") or tier_meta.get("primary_model")) if tier_meta else None
+    )
+    active_model = job.get("model")
+
+    def _model_tier_meta() -> dict[str, Any] | None:
+        if not tier_meta or not tier_meta.get("selection") or not active_model:
+            return None
+        return {
+            "selection": tier_meta["selection"],
+            "model": active_model,
+            "tier_primary_model": tier_primary_model or active_model,
+            "failed_over": bool(tier_primary_model and active_model != tier_primary_model),
+        }
+
     try:
         turn = db.one("SELECT stop_requested FROM chat_turns WHERE id = ?", (turn_id,))
         if not turn or turn["stop_requested"] or subagents.ancestor_stopped(turn_id):
@@ -391,6 +410,7 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                         "UPDATE chats SET package_commands = ? WHERE id = ?", (json.dumps(commands), chat_id)
                     )
             elif kind == "input_consumed":
+                tier_state = _model_tier_meta()
                 if db.consume_chat_input(
                     turn_id,
                     event.get("id", ""),
@@ -399,6 +419,7 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                         "tools": timeline.tools,
                         "steps": timeline.steps,
                         "timing": timeline.timing.snapshot(final=True),
+                        **({"model_tier": tier_state} if tier_state else {}),
                     },
                 ):
                     timeline = Timeline()
@@ -431,12 +452,20 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                     }
                 )
             elif kind == "recovery":
+                fallback_model = event.get("fallback_model")
+                if isinstance(fallback_model, str) and fallback_model:
+                    active_model = fallback_model
                 timeline.steps.append(
                     {
                         "kind": "recovery",
                         "attempt": event.get("attempt"),
                         "max_attempts": event.get("max_attempts"),
                         "message": str(event.get("message") or "Automatic recovery")[:500],
+                        **(
+                            {"fallback_model": fallback_model}
+                            if isinstance(fallback_model, str) and fallback_model
+                            else {}
+                        ),
                     }
                 )
             elif kind == "delta":
@@ -528,6 +557,7 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
         if failure is not None or cleanup_failed or shutdown:
             db.execute("UPDATE chats SET queue_paused = 1 WHERE id = ?", (chat_id,))
         content = timeline.text or (f"The agent could not answer: {failure}" if failure else "(no answer)")
+        tier_state = _model_tier_meta()
         db.finish_chat_turn(
             turn_id,
             content,
@@ -538,6 +568,7 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                 "interrupted": interrupted,
                 "timing": timing,
                 "startup_ms": startup.milestones,
+                **({"model_tier": tier_state} if tier_state else {}),
             },
         )
         bus.publish("chat.answered", {"chat_id": chat_id, "ok": failure is None})
