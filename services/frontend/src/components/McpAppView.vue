@@ -1,6 +1,16 @@
 <template>
   <section ref="root" class="mcp-app" :aria-label="title">
-    <div class="mcp-app__title caption">{{ title }}</div>
+    <!-- The same dialog/iframe stays mounted inline and in the browser top layer. -->
+    <dialog ref="surface" class="mcp-app__surface" :role="fullscreen ? 'dialog' : 'presentation'" :aria-modal="fullscreen ? 'true' : undefined" :aria-label="fullscreen ? title : undefined" @cancel.prevent="exitFullscreen" @close="closedFullscreen">
+    <header class="mcp-app__title caption">
+      <span>{{ title }}</span>
+      <button v-if="!fullscreen" ref="expandButton" class="btn btn--icon btn--sm mcp-app__display" :aria-label="`Expand ${title}`" title="Expand app" @click="enterFullscreen">
+        <span class="material-icons" aria-hidden="true">open_in_full</span>
+      </button>
+      <button v-else class="btn btn--icon mcp-app__display" aria-label="Close fullscreen app" title="Close fullscreen" autofocus @click="exitFullscreen">
+        <span class="material-icons" aria-hidden="true">close</span>
+      </button>
+    </header>
     <div class="mcp-app__viewport" tabindex="0" :aria-label="`${title} app area`">
       <div v-if="!visible" class="mcp-app__notice caption dim">Interactive result loads when visible.</div>
       <p v-else-if="loading" class="mcp-app__notice mcp-app__loading caption" role="status">Loading {{ title }}…</p>
@@ -27,6 +37,7 @@
       <pre v-else-if="fallback">{{ fallback }}</pre>
       <p v-else class="caption dim">{{ failure ? 'The original result is in the conversation.' : 'Original result available when the app loads.' }}</p>
     </details>
+    </dialog>
   </section>
 </template>
 
@@ -54,6 +65,8 @@ const props = defineProps({
 const route = useRoute()
 const router = useRouter()
 const root = ref(null), frame = ref(null), document = ref(null), visible = ref(false)
+const surface = ref(null), expandButton = ref(null), fullscreen = ref(false)
+let previousOverflow = null
 const loading = ref(false), failure = ref(''), height = ref(320), pendingLink = ref(''), actionNotice = ref('')
 const startingChat = ref(false), handoff = ref(null)
 const title = computed(() => props.app?.title || props.instance?.title || 'Interactive result')
@@ -66,10 +79,10 @@ const fallback = computed(() => {
 const linkHost = computed(() => { try { return new URL(pendingLink.value).hostname } catch { return '' } })
 const hostContext = () => ({
   theme: window.getComputedStyle(window.document.documentElement).colorScheme === 'dark' ? 'dark' : 'light',
-  displayMode: 'inline', availableDisplayModes: ['inline'],
+  displayMode: fullscreen.value ? 'fullscreen' : 'inline', availableDisplayModes: ['inline', 'fullscreen'],
   platform: isNative ? (globalThis.denkzeugDesktop || globalThis.nautionetteDesktop ? 'desktop' : 'mobile') : 'web',
   locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  containerDimensions: { maxHeight: 1400 },
+  containerDimensions: fullscreen.value ? { height: Math.max(100, window.innerHeight - 100), width: window.innerWidth } : { maxHeight: 1400 },
   styles: { variables: {
     '--color-background-primary': currentTokens.value['surface-app'],
     '--color-background-secondary': currentTokens.value['surface-panel'],
@@ -83,6 +96,33 @@ const hostContext = () => ({
   } }
 })
 let bridge, observer, controller, generation = 0, destroyed = false
+function updateDisplayContext () { bridge?.setContext(hostContext()) }
+async function enterFullscreen () {
+  if (fullscreen.value || !surface.value?.showModal) return
+  // Native top-layer modal avoids both transformed-ancestor clipping and moving
+  // the iframe between parents (which would destroy the app's local state).
+  surface.value.showModal()
+  previousOverflow = window.document.body.style.overflow
+  window.document.body.style.overflow = 'hidden'
+  fullscreen.value = true
+  await nextTick()
+  surface.value?.querySelector('[aria-label="Close fullscreen app"]')?.focus()
+  updateDisplayContext()
+}
+function closedFullscreen () {
+  if (surface.value?.open) return
+  const wasFullscreen = fullscreen.value
+  fullscreen.value = false
+  if (previousOverflow !== null) {
+    window.document.body.style.overflow = previousOverflow
+    previousOverflow = null
+  }
+  if (wasFullscreen && !destroyed) {
+    updateDisplayContext()
+    nextTick(() => expandButton.value?.focus({ preventScroll: true }))
+  }
+}
+function exitFullscreen () { surface.value?.close(); closedFullscreen() }
 async function startHandoff () {
   const intent = handoff.value
   if (!intent || startingChat.value || intent.uncertain || !intent.text.trim()) return
@@ -116,6 +156,7 @@ async function startHandoff () {
 }
 async function close () { const previous = bridge; bridge = null; await previous?.close() }
 async function load () {
+  exitFullscreen()
   const mine = ++generation
   controller?.abort()
   controller = new AbortController()
@@ -162,6 +203,7 @@ async function load () {
         : undefined
     const connection = await connectApp(frame.value, data, config.sandbox_url, {
       context: hostContext(),
+      exitFullscreen,
       resize: value => { if (mine === generation) height.value = value },
       ready: () => { if (mine === generation) loading.value = false },
       error: text => { if (mine === generation) { loading.value = false; failure.value = text } },
@@ -186,6 +228,7 @@ watch([() => props.app, () => props.instance?.id, () => props.chatId, () => prop
 // update so new palette tokens are never paired with the previous light/dark mode.
 watch(currentTokens, async () => { await nextTick(); bridge?.setContext(hostContext()) }, { deep: true })
 onMounted(() => {
+  window.addEventListener('resize', updateDisplayContext)
   if (!window.IntersectionObserver) { visible.value = true; load(); return }
   observer = new IntersectionObserver(entries => {
     if (visible.value || destroyed || !entries.some(entry => entry.isIntersecting)) return
@@ -197,7 +240,7 @@ onMounted(() => {
   }, { rootMargin: '0px' })
   observer.observe(root.value)
 })
-onBeforeUnmount(() => { destroyed = true; ++generation; observer?.disconnect(); controller?.abort(); close() })
+onBeforeUnmount(() => { destroyed = true; exitFullscreen(); window.removeEventListener('resize', updateDisplayContext); ++generation; observer?.disconnect(); controller?.abort(); close() })
 </script>
 
 <style scoped>
@@ -206,7 +249,17 @@ onBeforeUnmount(() => { destroyed = true; ++generation; observer?.disconnect(); 
    App content scrolls here instead of moving the surrounding conversation. */
 .mcp-app__viewport { position: relative; height: 420px; max-height: 60svh; overflow: auto; }
 .mcp-app__viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.mcp-app__title { padding: 8px 14px; border-bottom: 1px solid var(--border); color: var(--text-muted); }
+.mcp-app__surface { position: static; display: block; width: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; color: var(--text); background: var(--surface-app); }
+.mcp-app__surface:modal { position: fixed; inset: 0; display: flex; flex-direction: column; width: 100dvw; height: 100dvh; max-width: 100dvw; max-height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box; }
+.mcp-app__surface::backdrop { background: var(--surface-app); }
+.mcp-app__surface:modal .mcp-app__viewport { flex: 1; min-height: 100px; height: auto; max-height: none; }
+.mcp-app__surface:modal .mcp-app__frame { height: 100% !important; max-height: none; }
+.mcp-app__surface:modal .mcp-app__handoff, .mcp-app__surface:modal .mcp-app__fallback[open] { max-height: 35dvh; overflow: auto; flex-shrink: 0; }
+.mcp-app__title { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 2px 6px 2px 14px; border-bottom: 1px solid var(--border); color: var(--text-muted); flex-shrink: 0; }
+.mcp-app__title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-app__display { flex: none; min-width: 44px; min-height: 44px; }
+.mcp-app__display:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.mcp-app__display .material-icons { font-size: 18px; }
 .mcp-app__loading { position: absolute; inset: 0 0 auto; background: var(--surface-app); z-index: 1; }
 .mcp-app__frame { display: block; border: 0; width: 100%; max-height: 1400px; background: var(--surface-app); color-scheme: inherit; }
 .mcp-app__notice { padding: 10px 14px; margin: 0; }

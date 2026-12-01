@@ -56,7 +56,7 @@ export function appMessageIntent (params) {
 
 /** SDK transport with exact window AND origin binding; never send to "*". */
 export class AppFrameTransport {
-  constructor (frame, origin) { this.frame = frame; this.origin = origin }
+  constructor (frame, origin, escape) { this.frame = frame; this.origin = origin; this.escape = escape }
   async start () {
     let windowStart = Date.now(), count = 0
     this.listener = event => {
@@ -64,6 +64,9 @@ export class AppFrameTransport {
       if (!event.data || event.data.jsonrpc !== '2.0') return
       if (Date.now() - windowStart > 10000) { windowStart = Date.now(); count = 0 }
       if (++count > 400) return
+      // Optional host-owned Escape relay from the opaque inner document. It can
+      // only leave this app's fullscreen view; it grants no application APIs.
+      if (event.data.method === 'ui/notifications/denkzeug-escape') { this.escape?.(); return }
       try { if (JSON.stringify(event.data).length > 2200000) return } catch { return }
       this.onmessage?.(event.data)
     }
@@ -84,7 +87,7 @@ export function appSurface (context = {}) {
   }
 }
 
-export async function connectApp (frame, app, sandbox, { context, resize, ready, error, openLink, sendMessage }) {
+export async function connectApp (frame, app, sandbox, { context, resize, ready, error, openLink, sendMessage, exitFullscreen }) {
   const address = sandboxAddress(sandbox, window.location.href, app.csp || {})
   // Set both the embedding element and proxy before navigation/first paint.
   // A transparent iframe can otherwise expose the browser's white backing tile.
@@ -132,7 +135,13 @@ export async function connectApp (frame, app, sandbox, { context, resize, ready,
   }
   // No automatic MCP client forwarding: remote MCP tool views get no tools,
   // chat messaging, model-context updates, storage or backend mutations.
-  const transport = new AppFrameTransport(frame, address.origin)
+  if (exitFullscreen) bridge.onrequestdisplaymode = async ({ mode }) => {
+    if (mode === 'inline') exitFullscreen()
+    // Entering fullscreen is always a trusted host button action, not an
+    // unsolicited request from a view. Report the actual resulting mode.
+    return { mode: frame.closest('dialog')?.open ? 'fullscreen' : 'inline' }
+  }
+  const transport = new AppFrameTransport(frame, address.origin, exitFullscreen)
   transport.onerror = fail
   await bridge.connect(transport)
   frame.src = address.href

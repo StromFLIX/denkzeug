@@ -67,7 +67,7 @@ window.addEventListener('message', event => {
       // Defense in depth for browser APIs not governed by connect-src. The
       // opaque app cannot borrow constructors from this proxy; deny nested
       // browsing/worker realms before any authored script executes.
-      const guard = `<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; child-src 'none'; worker-src 'none'"><meta http-equiv="x-dns-prefetch-control" content="off"><script>for(const key of ['RTCPeerConnection','webkitRTCPeerConnection']){Object.defineProperty(globalThis,key,{value:undefined,writable:false,configurable:false})}<\/script>`
+      const guard = `<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; child-src 'none'; worker-src 'none'"><meta http-equiv="x-dns-prefetch-control" content="off"><script>for(const key of ['RTCPeerConnection','webkitRTCPeerConnection']){Object.defineProperty(globalThis,key,{value:undefined,writable:false,configurable:false})}window.addEventListener('keydown',event=>{if(event.isTrusted&&event.key==='Escape')parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/denkzeug-escape',params:{}},'*')},true)<\/script>`
       const paint = `<script>(()=>{const surface=(${installSurface.toString()})(${JSON.stringify(surface.current())});window.addEventListener('message',event=>{if(event.source===parent&&event.origin===${JSON.stringify(location.origin)}&&event.data?.jsonrpc==='2.0'&&event.data.method==='ui/notifications/host-context-changed')surface.update(event.data.params)})})()<\/script>`
       view.srcdoc = '<!doctype html>' + guard + paint + message.params.html
     } else if (loaded && !message.method?.startsWith('ui/notifications/sandbox-')) {

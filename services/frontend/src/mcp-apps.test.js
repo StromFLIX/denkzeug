@@ -78,7 +78,8 @@ test('transport binds messages to the exact proxy window and origin', async () =
   const listeners = new Set(), sent = [], received = []
   globalThis.window = { addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn) }
   const source = { postMessage: (...args) => sent.push(args) }
-  const transport = new AppFrameTransport({ contentWindow: source }, 'https://sandbox.example')
+  let escapes = 0
+  const transport = new AppFrameTransport({ contentWindow: source }, 'https://sandbox.example', () => escapes++)
   transport.onmessage = event => received.push(event)
   await transport.start()
   const listener = [...listeners][0], data = { jsonrpc: '2.0', id: 1, result: {} }
@@ -86,6 +87,13 @@ test('transport binds messages to the exact proxy window and origin', async () =
   listener({ source, origin: 'https://evil.example', data })
   listener({ source, origin: 'https://sandbox.example', data: { hello: true } })
   listener({ source, origin: 'https://sandbox.example', data })
+  assert.deepEqual(received, [data])
+  const escape = { jsonrpc: '2.0', method: 'ui/notifications/denkzeug-escape', params: {} }
+  listener({ source: {}, origin: 'https://sandbox.example', data: escape })
+  listener({ source, origin: 'https://evil.example', data: escape })
+  assert.equal(escapes, 0)
+  listener({ source, origin: 'https://sandbox.example', data: escape })
+  assert.equal(escapes, 1)
   assert.deepEqual(received, [data])
   await transport.send(data)
   assert.deepEqual(sent, [[data, 'https://sandbox.example']])

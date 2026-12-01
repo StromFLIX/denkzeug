@@ -465,6 +465,45 @@ async function handoffFixture (page, context, { autoSend = false, missing = fals
   return { state, view }
 }
 
+for (const width of [1440, 390]) {
+  test(`fullscreen app covers Denkzeug and preserves iframe state at ${width}px`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const { state, view } = await handoffFixture(page, context)
+    const frame = page.locator('iframe[title="Audit"]')
+    const identity = await frame.elementHandle()
+    const overflow = await page.evaluate(() => document.body.style.overflow)
+    await view.getByRole('textbox', { name: 'Local filter' }).fill('keep this filter')
+    const expand = page.getByRole('button', { name: 'Expand Audit', exact: true })
+    await expand.click()
+    const dialog = page.getByRole('dialog', { name: 'Audit', exact: true })
+    await expect(dialog).toBeVisible()
+    const bounds = await dialog.boundingBox()
+    expect(bounds.x).toBe(0)
+    expect(bounds.y).toBe(0)
+    expect(bounds.width).toBe(width)
+    expect(bounds.height).toBe(900)
+    await expect(page.locator('body')).toHaveCSS('overflow', 'hidden')
+    await expect(view.getByRole('textbox', { name: 'Local filter' })).toHaveValue('keep this filter')
+    expect(await frame.evaluate((el, original) => el === original, identity)).toBe(true)
+    await page.getByRole('button', { name: 'Close fullscreen app' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(expand).toBeFocused()
+    await expect(view.getByRole('textbox', { name: 'Local filter' })).toHaveValue('keep this filter')
+    expect(await frame.evaluate((el, original) => el === original, identity)).toBe(true)
+    await expand.click()
+    await view.getByRole('textbox', { name: 'Local filter' }).focus()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(expand).toBeFocused()
+    await expand.click()
+    await page.screenshot({ path: `/workspace/fullscreen-app-${width}.png` })
+    expect(state.created).toEqual([])
+    expect(state.sent).toEqual([])
+    await page.goto('/settings')
+    await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe(overflow)
+  })
+}
+
 test('unsolicited app messages only prepare a host review and dismissal runs nothing', async ({ page, context }) => {
   const { state } = await handoffFixture(page, context, { autoSend: true })
   const panel = page.getByRole('region', { name: 'Start an agent chat' })

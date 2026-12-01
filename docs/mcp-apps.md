@@ -249,6 +249,15 @@ rewriting, nested external frames and top-level navigation are not granted.
 Messages are bound to exact frames/origins, size/rate bounded, and sandbox-control
 notifications cannot be forged by the inner view.
 
+Every app surface has an **Expand app** control. It opens the existing iframe in a
+full-window native modal above Denkzeug, with a top-right close control, Escape,
+focus restoration and background scroll locking. The frame is not reparented or
+reloaded: filters, selected items and edited prompts survive expansion and closing.
+This applies to workflow results, tool apps and Settings previews, including mobile.
+Host context reports the actual `inline`/`fullscreen` mode and updated dimensions.
+Apps may request `inline` through the SDK; entering fullscreen requires the trusted
+host button. An optional frame/origin-bound Escape relay only closes the app view.
+
 The host does **not** advertise or forward server tool calls, resource browsing,
 model-context updates, sampling, or arbitrary backend mutations from views.
 Owner-published workflow app snapshots (`source: "workflow"`) advertise
