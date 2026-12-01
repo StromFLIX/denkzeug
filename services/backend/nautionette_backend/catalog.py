@@ -12,7 +12,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, TypedDict
 
 from fastapi import HTTPException
 from nautionette.artcraft import TOOL_NAMES as CRAFT_TOOL_NAMES
@@ -112,13 +112,19 @@ async def model_catalog(config: Mapping[str, Any], *, strict: bool = False) -> l
     return sorted(out, key=lambda model: (model["gateway"], model["provider"], model["id"]))
 
 
+class ToolServerSummary(TypedDict):
+    name: str
+    host: str
+    count: int
+
+
 async def tool_catalog(
     config: Mapping[str, Any],
     *,
     selected_targets: list[str] | None = None,
     strict: bool = False,
     generation: int | None = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+) -> tuple[list[dict[str, Any]], list[ToolServerSummary]]:
     """Federated tools, each attributed to the MCP server it came from."""
     from .mcp_selection import target_headers
 
@@ -175,7 +181,7 @@ async def tool_catalog(
         mcp_auth_wait.remember_tools(tools)
     live_names = {tool["name"] for tool in tools}
     tools.extend(tool for tool in mcp_auth_wait.unavailable_tools() if tool["name"] not in live_names)
-    servers = [
+    servers: list[ToolServerSummary] = [
         {
             "name": target["name"],
             "host": target["host"],

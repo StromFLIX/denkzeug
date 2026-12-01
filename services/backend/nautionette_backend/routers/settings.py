@@ -14,6 +14,7 @@ from ..git_authorship import DEFAULTS as GIT_AUTHORSHIP_DEFAULTS
 from ..git_authorship import validate as validate_git_authorship
 from ..reasoning import validate_effort
 from ..runtime import defaults, forget_catalog, runtime
+from ..schemas import CatalogResponse
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -132,30 +133,32 @@ async def cleanup_worktrees(payload: dict[str, Any] = Body(...)) -> dict[str, An
 
 
 @router.get("/api/catalog")
-async def catalog(refresh: bool = False) -> dict[str, Any]:
+async def catalog(refresh: bool = False) -> CatalogResponse:
     from .. import access
 
     data = await catalog_service.build(refresh)
     who = access.principal()
     if who is None or who.role == "admin":
-        return data
+        return CatalogResponse.model_validate(data)
     agents = access.visible("agent", data.get("agents", []))
     selected = next(
         (item for item in agents if item["id"] == data.get("default_agent_id")), agents[0] if agents else None
     )
     defaults = {**(selected.get("resolved", {}) if selected else {}), "tools": [], "packages": []}
     model_ids = {agent.get("resolved", {}).get("model") for agent in agents}
-    return {
-        **data,
-        "agents": agents,
-        "default_agent_id": selected["id"] if selected else None,
-        "models": [model for model in data.get("models", []) if model.get("id") in model_ids],
-        "tools": [],
-        "tool_servers": [],
-        "global_chat_defaults": defaults,
-        "chat_defaults": {
-            **defaults,
-            "agent_id": selected["id"] if selected else None,
-            "agent_name": selected["name"] if selected else None,
-        },
-    }
+    return CatalogResponse.model_validate(
+        {
+            **data,
+            "agents": agents,
+            "default_agent_id": selected["id"] if selected else None,
+            "models": [model for model in data.get("models", []) if model.get("id") in model_ids],
+            "tools": [],
+            "tool_servers": [],
+            "global_chat_defaults": defaults,
+            "chat_defaults": {
+                **defaults,
+                "agent_id": selected["id"] if selected else None,
+                "agent_name": selected["name"] if selected else None,
+            },
+        }
+    )

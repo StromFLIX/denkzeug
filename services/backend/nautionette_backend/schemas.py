@@ -1062,3 +1062,27 @@ class ChatOutputsListResponse(BaseModel):
 
 class ChatOutputRevisionsResponse(BaseModel):
     revisions: list[dict[str, Any]]
+
+
+class ToolServerSummaryResponse(BaseModel):
+    name: str
+    host: str
+    count: int
+
+
+class CatalogResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    agent_sets: list[dict[str, Any]]
+    default_agent_set: str | None = None
+    models: list[dict[str, Any]]
+    model_tiers: list[dict[str, Any]] = Field(default_factory=list)
+    default_model: str | None = None
+    gateways: list[str] = Field(default_factory=list)
+    tools: list[dict[str, Any]]
+    tool_servers: list[ToolServerSummaryResponse]
+    context: dict[str, Any] = Field(default_factory=dict)
+    agents: list[dict[str, Any]] = Field(default_factory=list)
+    default_agent_id: str | None = None
+    global_chat_defaults: dict[str, Any] = Field(default_factory=dict)
+    chat_defaults: dict[str, Any] = Field(default_factory=dict)
