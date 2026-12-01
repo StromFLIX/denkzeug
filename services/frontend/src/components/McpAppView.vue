@@ -11,6 +11,16 @@
       <iframe v-if="document && visible && !failure" ref="frame" class="mcp-app__frame" :title="title" :style="{ height: `${height}px` }" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" />
     </div>
     <p v-if="pendingLink" class="mcp-app__notice caption"><a :href="pendingLink" target="_blank" rel="noopener noreferrer" @click="pendingLink = ''">Open {{ linkHost }} in a new tab</a></p>
+    <section v-if="handoff" class="mcp-app__handoff" aria-label="Start an agent chat">
+      <h3>New chat with {{ handoff.agentName }}</h3>
+      <p class="caption dim">Review the app-provided prompt. Starting sends it to the agent with its saved tools and projects.</p>
+      <label class="caption">Prompt<textarea v-model="handoff.text" rows="6" maxlength="32000" :disabled="startingChat" /></label>
+      <div class="mcp-app__handoff-actions">
+        <button class="btn btn--primary" :disabled="startingChat || !handoff.text.trim() || handoff.uncertain" @click="startHandoff">{{ startingChat ? 'Starting…' : 'Start chat' }}</button>
+        <button class="btn btn--outline" :disabled="startingChat" @click="handoff = null">Dismiss</button>
+      </div>
+    </section>
+    <p v-if="actionNotice" class="mcp-app__notice caption" role="status">{{ actionNotice }}</p>
     <details class="mcp-app__fallback" :open="Boolean(failure)">
       <summary class="caption">Original result</summary>
       <MarkdownBody v-if="fallbackText.trim()" :text="fallbackText" />
@@ -22,9 +32,15 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { request, isNative } from '../api'
+import { useRoute, useRouter } from 'vue-router'
+import { api, request, isNative } from '../api'
+import { belongsToAgent } from '../agent-config'
+import { delivery } from '../delivery'
 import { connectApp } from '../mcp-apps'
 import { currentTokens } from '../preferences'
+import { chatLocation } from '../router'
+import { actions } from '../store'
+import { chatCacheScope } from '../chat-cache'
 import MarkdownBody from './MarkdownBody.vue'
 
 const props = defineProps({
@@ -35,8 +51,11 @@ const props = defineProps({
   sandboxUrl: { type: String, default: '' },
   fallbackText: { type: String, default: '' }
 })
+const route = useRoute()
+const router = useRouter()
 const root = ref(null), frame = ref(null), document = ref(null), visible = ref(false)
-const loading = ref(false), failure = ref(''), height = ref(320), pendingLink = ref('')
+const loading = ref(false), failure = ref(''), height = ref(320), pendingLink = ref(''), actionNotice = ref('')
+const startingChat = ref(false), handoff = ref(null)
 const title = computed(() => props.app?.title || props.instance?.title || 'Interactive result')
 const fallback = computed(() => {
   const result = document.value?.result
@@ -57,10 +76,44 @@ const hostContext = () => ({
     '--color-text-primary': currentTokens.value.text,
     '--color-text-secondary': currentTokens.value['text-muted'],
     '--color-border-primary': currentTokens.value.border,
-    '--color-text-info': currentTokens.value.accent
+    '--color-text-info': currentTokens.value.accent,
+    '--color-text-success': currentTokens.value.success,
+    '--color-text-warning': currentTokens.value.warning,
+    '--color-text-danger': currentTokens.value.danger
   } }
 })
 let bridge, observer, controller, generation = 0, destroyed = false
+async function startHandoff () {
+  const intent = handoff.value
+  if (!intent || startingChat.value || intent.uncertain || !intent.text.trim()) return
+  const scope = chatCacheScope(), mine = generation
+  startingChat.value = true
+  actionNotice.value = ''
+  try {
+    // Never replay an uncertain create. A failed enqueue may reuse the known chat.
+    if (!intent.created) {
+      intent.uncertain = true
+      intent.created = await api.createChat({ agent_id: intent.agentId, ...(intent.title ? { title: intent.title } : {}) })
+      intent.uncertain = false
+    }
+    if (destroyed || mine !== generation || scope !== chatCacheScope()) return
+    const created = intent.created
+    if (created.agent_id !== intent.agentId) throw new Error('The saved agent changed. No prompt was sent.')
+    actions.addChat(created, scope)
+    if (!intent.enqueued) {
+      delivery.enqueue(created.id, intent.text.trim(), created.project_ids || [], [])
+      intent.enqueued = true
+    }
+    await router.push(chatLocation(created.id, belongsToAgent(created, route.query?.agent) ? route.query.agent : null))
+    handoff.value = null
+  } catch (err) {
+    if (mine === generation && !destroyed && scope === chatCacheScope()) {
+      actionNotice.value = intent.uncertain
+        ? 'Chat creation could not be confirmed. Check Chats before trying again; the prompt was not resent.'
+        : (err.message || 'Could not start chat. Your prompt is retained.')
+    }
+  } finally { startingChat.value = false }
+}
 async function close () { const previous = bridge; bridge = null; await previous?.close() }
 async function load () {
   const mine = ++generation
@@ -68,7 +121,7 @@ async function load () {
   controller = new AbortController()
   await close()
   if (!visible.value || destroyed) return
-  loading.value = true; failure.value = ''; pendingLink.value = ''
+  loading.value = true; failure.value = ''; pendingLink.value = ''; actionNotice.value = ''; handoff.value = null
   try {
     const signal = controller.signal
     const data = props.app || await request(props.workflowId
@@ -81,6 +134,32 @@ async function load () {
     if (!config.sandbox_url) throw new Error('Interactive apps need a configured sandbox origin. See Settings → Apps. The original result is unchanged.')
     await nextTick()
     if (mine !== generation || !frame.value || destroyed) return
+    const sendMessage = props.app
+      ? async intent => {
+        if (mine === generation && !destroyed) {
+          actionNotice.value = `Sample preview: "${intent.title || 'New chat'}" starts a live chat when opened from a workflow result.`
+        }
+        return {}
+      }
+      : data?.source === 'workflow'
+        ? async intent => {
+          if (mine !== generation || destroyed || startingChat.value || handoff.value) return { isError: true }
+          const scope = chatCacheScope()
+          try {
+            if (!intent.agentId) throw new Error('Choose a saved agent in the app before starting a chat.')
+            const agent = await api.agent(intent.agentId)
+            if (mine !== generation || destroyed || scope !== chatCacheScope() || handoff.value) return { isError: true }
+            handoff.value = { ...intent, agentName: agent.name || 'Selected agent', uncertain: false, enqueued: false, created: null }
+            // An iframe message is not proof of a human gesture. No mutation
+            // occurs until Start chat is clicked in this trusted host panel.
+            nextTick(() => root.value?.querySelector('.mcp-app__handoff')?.scrollIntoView({ block: 'nearest' }))
+            return { pending: true }
+          } catch (err) {
+            if (mine === generation && !destroyed) actionNotice.value = err.message || 'The selected agent is unavailable.'
+            return { isError: true }
+          }
+        }
+        : undefined
     const connection = await connectApp(frame.value, data, config.sandbox_url, {
       context: hostContext(),
       resize: value => { if (mine === generation) height.value = value },
@@ -89,7 +168,8 @@ async function load () {
       openLink: url => {
         if (mine !== generation) return
         if (!navigator.userActivation?.isActive || !window.open(url, '_blank', 'noopener,noreferrer')) pendingLink.value = url
-      }
+      },
+      sendMessage
     })
     if (mine !== generation || destroyed) await connection.close()
     else bridge = connection
@@ -130,6 +210,11 @@ onBeforeUnmount(() => { destroyed = true; ++generation; observer?.disconnect(); 
 .mcp-app__loading { position: absolute; inset: 0 0 auto; background: var(--surface-app); z-index: 1; }
 .mcp-app__frame { display: block; border: 0; width: 100%; max-height: 1400px; background: var(--surface-app); color-scheme: inherit; }
 .mcp-app__notice { padding: 10px 14px; margin: 0; }
+.mcp-app__handoff { border-top: 1px solid var(--border); padding: 16px; }
+.mcp-app__handoff h3 { font-size: 1rem; margin: 0 0 8px; }
+.mcp-app__handoff label { display: grid; gap: 6px; }
+.mcp-app__handoff textarea { width: 100%; padding: 10px; font: inherit; color: var(--text); background: var(--surface-input); border: 1px solid var(--border); border-radius: var(--radius-sm); resize: vertical; }
+.mcp-app__handoff-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .mcp-app__notice p { margin: 0 0 8px; }
 .mcp-app__notice a { color: var(--accent); overflow-wrap: anywhere; }
 .mcp-app__fallback { border-top: 1px solid var(--border); padding: 8px 14px; }

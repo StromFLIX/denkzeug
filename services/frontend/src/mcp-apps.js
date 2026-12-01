@@ -37,6 +37,23 @@ export function externalAppLink (value) {
   return url.href
 }
 
+export function appMessageIntent (params) {
+  if (!params || params.role !== 'user' || !Array.isArray(params.content) || !params.content.length || params.content.length > 16) {
+    throw new Error('Apps may only send bounded user text messages.')
+  }
+  if (params.content.some(block => !block || block.type !== 'text' || typeof block.text !== 'string')) {
+    throw new Error('Only text message blocks are supported.')
+  }
+  const text = params.content.map(block => block.text).join('\n\n').trim()
+  if (!text || text.length > 32000) throw new Error('App message text must be between 1 and 32,000 characters.')
+  const meta = params.content[0]?._meta?.denkzeug
+  const rawAgent = meta && typeof meta === 'object' ? meta.agentId : undefined
+  const agentId = typeof rawAgent === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(rawAgent) ? rawAgent : null
+  const rawTitle = meta && typeof meta === 'object' && typeof meta.title === 'string' ? meta.title.trim() : ''
+  const title = rawTitle ? rawTitle.slice(0, 120) : ''
+  return { text, agentId, title }
+}
+
 /** SDK transport with exact window AND origin binding; never send to "*". */
 export class AppFrameTransport {
   constructor (frame, origin) { this.frame = frame; this.origin = origin }
@@ -67,7 +84,7 @@ export function appSurface (context = {}) {
   }
 }
 
-export async function connectApp (frame, app, sandbox, { context, resize, ready, error, openLink }) {
+export async function connectApp (frame, app, sandbox, { context, resize, ready, error, openLink, sendMessage }) {
   const address = sandboxAddress(sandbox, window.location.href, app.csp || {})
   // Set both the embedding element and proxy before navigation/first paint.
   // A transparent iframe can otherwise expose the browser's white backing tile.
@@ -78,7 +95,8 @@ export async function connectApp (frame, app, sandbox, { context, resize, ready,
     return surface
   }
   for (const [key, value] of Object.entries(paint(context))) address.searchParams.set(key, value)
-  const bridge = new AppBridge(null, { name: 'Denkzeug', version: '1' }, { openLinks: {} }, { hostContext: context })
+  const capabilities = { openLinks: {}, ...(sendMessage ? { message: { text: {} } } : {}) }
+  const bridge = new AppBridge(null, { name: 'Denkzeug', version: '1' }, capabilities, { hostContext: context })
   let closed = false, delivered = false, resourcesSent = false
   const fail = () => { if (!closed) error('The app could not initialize. Your original result is still available.') }
   const timer = setTimeout(fail, 15000)
@@ -102,8 +120,18 @@ export async function connectApp (frame, app, sandbox, { context, resize, ready,
     openLink(externalAppLink(url))
     return {}
   }
-  // No automatic MCP client forwarding: this release grants no tools, chat
-  // messaging, model-context updates, storage or backend mutations to a view.
+  if (sendMessage) {
+    bridge.onmessage = async params => {
+      try {
+        const result = await sendMessage(appMessageIntent(params))
+        return result && typeof result === 'object' ? result : {}
+      } catch {
+        return { isError: true }
+      }
+    }
+  }
+  // No automatic MCP client forwarding: remote MCP tool views get no tools,
+  // chat messaging, model-context updates, storage or backend mutations.
   const transport = new AppFrameTransport(frame, address.origin)
   transport.onerror = fail
   await bridge.connect(transport)
