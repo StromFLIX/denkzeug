@@ -15,6 +15,7 @@ from ..integrations import copilot_login
 from ..integrations.registry import integration_fields, integration_spec, integration_type
 from ..runtime import forget_catalog, remember_agent_result, runtime
 from ..schemas import (
+    ModelTestResponse,
     OAuthCallbackResponse,
     OAuthGateResponse,
     OAuthPollResponse,
@@ -73,12 +74,16 @@ async def delete_model_integration(instance: str) -> dict[str, Any]:
     }
 
 
-@router.post("/api/model-integrations/{instance}/test")
-async def test_model_integration(instance: str) -> dict[str, Any]:
+@router.post(
+    "/api/model-integrations/{instance}/test",
+    response_model=ModelTestResponse,
+    response_model_exclude_unset=True,
+)
+async def test_model_integration(instance: str) -> ModelTestResponse:
     result = await integrations.test(instance)
     remember_agent_result(bool(result["ok"]))
     bus.publish("model.integration.test", {"integration": instance, "ok": result["ok"]})
-    return result
+    return ModelTestResponse.model_validate(result)
 
 
 # Interactive OAuth endpoints intentionally live outside /api/mcp-servers:

@@ -11,10 +11,10 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from .auth_store import install as install_auth_schema
 from .config import settings
@@ -460,6 +460,39 @@ def _dump_tools(tools: list[str] | None) -> str | None:
     return None if tools is None else json.dumps(sorted(set(tools)))
 
 
+class AgentActivityCounts(TypedDict):
+    running: int
+    queued: int
+
+
+class ChatActivity(TypedDict):
+    running: int
+    queued: int
+    agents: dict[str, AgentActivityCounts]
+
+
+class WorkflowSettingsRecord(TypedDict):
+    name: str
+    disabled: bool
+    chat_mode: str
+    chat_id: str | None
+
+
+class ChatSnapshot(TypedDict):
+    chat: dict[str, Any] | None
+    messages: list[dict[str, Any]]
+    active_turn: dict[str, Any] | None
+    outputs: list[dict[str, Any]]
+
+
+class EventRecord(TypedDict):
+    id: int
+    scope: str
+    kind: str
+    payload: dict[str, Any]
+    created_at: float
+
+
 class Database:
     def __init__(self, path: str) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -826,7 +859,7 @@ class Database:
             )
         }
 
-    def chat_activity(self, *, owner_user_id: str | None = None) -> dict[str, Any]:
+    def chat_activity(self, *, owner_user_id: str | None = None) -> ChatActivity:
         """Count live turns across all chats, not just the recent sidebar page.
 
         Agent membership follows the saved selection, including customized chats.
@@ -834,7 +867,7 @@ class Database:
         waiting message, including paused queues. Steered/completed turns are not
         waiting, even when their user messages remain in history.
         """
-        activity: dict[str, Any] = {"running": 0, "queued": 0, "agents": {}}
+        activity: ChatActivity = {"running": 0, "queued": 0, "agents": {}}
         for row in self.query(
             "SELECT c.agent_id, t.state, COUNT(*) AS n "
             "FROM chat_turns t JOIN chats c ON c.id = t.chat_id "
@@ -843,10 +876,17 @@ class Database:
             + "GROUP BY c.agent_id, t.state",
             (owner_user_id,) if owner_user_id is not None else (),
         ):
-            activity[row["state"]] += row["n"]
+            state = row["state"]
+            if state == "running":
+                activity["running"] += row["n"]
+            elif state == "queued":
+                activity["queued"] += row["n"]
             if row["agent_id"]:
                 counts = activity["agents"].setdefault(row["agent_id"], {"running": 0, "queued": 0})
-                counts[row["state"]] += row["n"]
+                if state == "running":
+                    counts["running"] += row["n"]
+                elif state == "queued":
+                    counts["queued"] += row["n"]
         return activity
 
     def set_chat_read_state(
@@ -1041,7 +1081,7 @@ class Database:
             )
         return message, True
 
-    def chat_snapshot(self, chat_id: str) -> dict[str, Any]:
+    def chat_snapshot(self, chat_id: str) -> ChatSnapshot:
         turn = self.one("SELECT * FROM chat_turns WHERE chat_id = ? AND state = 'running'", (chat_id,))
         if turn:
             job = json.loads(turn.pop("job") or "{}")
@@ -1297,13 +1337,24 @@ class Database:
 
     # ---------------------------------------------------------------- settings
 
-    def workflow_settings(self, name: str) -> dict[str, Any]:
+    def workflow_settings(self, name: str) -> WorkflowSettingsRecord:
         row = self.one("SELECT * FROM workflow_settings WHERE name = ?", (name,))
         if not row:
-            return {"name": name, **WORKFLOW_DEFAULTS}
-        return {**row, "disabled": bool(row["disabled"])}
+            default_chat_id = WORKFLOW_DEFAULTS["chat_id"]
+            return {
+                "name": name,
+                "disabled": bool(WORKFLOW_DEFAULTS["disabled"]),
+                "chat_mode": str(WORKFLOW_DEFAULTS["chat_mode"]),
+                "chat_id": default_chat_id if isinstance(default_chat_id, str) else None,
+            }
+        return {
+            "name": row["name"],
+            "disabled": bool(row["disabled"]),
+            "chat_mode": row["chat_mode"],
+            "chat_id": row["chat_id"],
+        }
 
-    def set_workflow_settings(self, name: str, fields: dict[str, Any]) -> dict[str, Any]:
+    def set_workflow_settings(self, name: str, fields: Mapping[str, Any]) -> WorkflowSettingsRecord:
         allowed = {k: v for k, v in fields.items() if k in _EDITABLE_WORKFLOW_COLUMNS}
         if "disabled" in allowed:
             allowed["disabled"] = int(bool(allowed["disabled"]))
@@ -1373,18 +1424,26 @@ class Database:
 
     # ------------------------------------------------------------------ events
 
-    def add_event(self, scope: str, kind: str, payload: dict[str, Any]) -> None:
+    def add_event(self, scope: str, kind: str, payload: Mapping[str, Any]) -> None:
         self.execute(
             "INSERT INTO events (scope, kind, payload, created_at) VALUES (?,?,?,?)",
-            (scope, kind, json.dumps(payload), time.time()),
+            (scope, kind, json.dumps(dict(payload)), time.time()),
         )
         self.execute("DELETE FROM events WHERE id < (SELECT MAX(id) - 5000 FROM events)")
 
-    def recent_events(self, limit: int = 100) -> list[dict[str, Any]]:
+    def recent_events(self, limit: int = 100) -> list[EventRecord]:
         rows = self.query("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))
-        for row in rows:
-            row["payload"] = json.loads(row["payload"])
-        return list(reversed(rows))
+        events: list[EventRecord] = [
+            {
+                "id": row["id"],
+                "scope": row["scope"],
+                "kind": row["kind"],
+                "payload": json.loads(row["payload"]),
+                "created_at": row["created_at"],
+            }
+            for row in reversed(rows)
+        ]
+        return events
 
     # ---------------------------------------------------------------- settings
 
@@ -1398,7 +1457,7 @@ class Database:
         row = self.one("SELECT value FROM settings WHERE key = ?", (key,))
         return json.loads(row["value"]) if row else default
 
-    def save_settings(self, values: dict[str, Any]) -> None:
+    def save_settings(self, values: Mapping[str, Any]) -> None:
         """Publish a validated settings edit atomically; null removes an override."""
         with observed_lock(self._lock, "settings_save"), self._conn:
             for key, value in values.items():

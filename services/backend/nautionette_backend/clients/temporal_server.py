@@ -8,7 +8,7 @@ import logging
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import timedelta
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 from nautionette.telemetry import temporal_interceptors
 from temporalio.api.enums.v1 import PendingActivityState
@@ -73,9 +73,51 @@ def _clip(value: Any) -> Any:
     return f"{text[:_MAX_VALUE_CHARS]}… (truncated from {len(text)} characters)"
 
 
-def _failure(failure: Any) -> dict[str, Any]:
+class TemporalFailureInfo(TypedDict):
+    message: str
+    type: NotRequired[str]
+    stack: NotRequired[str]
+    cause: NotRequired[TemporalFailureInfo]
+
+
+class PendingActivityInfo(TypedDict):
+    activity_id: str
+    state: str
+    attempt: int
+    started_at: str | None
+    error: TemporalFailureInfo | None
+
+
+class TemporalExecutionSummary(TypedDict):
+    workflow_id: str
+    run_id: str
+    workflow_type: str
+    status: str
+    start_time: str | None
+    close_time: str | None
+
+
+class TemporalExecutionDescription(TemporalExecutionSummary):
+    trigger: str
+    pending_activities: list[PendingActivityInfo]
+    result: NotRequired[Any]
+
+
+class ScheduledExecutionInfo(TypedDict):
+    workflow_id: str
+    run_id: str
+    workflow_type: str
+    start_time: float
+
+
+class WorkflowStartResult(TypedDict):
+    workflow_id: str
+    run_id: str | None
+
+
+def _failure(failure: Any) -> TemporalFailureInfo:
     """Temporal nests the real cause; flatten enough of it to act on."""
-    out: dict[str, Any] = {"message": failure.message}
+    out: TemporalFailureInfo = {"message": failure.message}
     if failure.WhichOneof("failure_info") == "application_failure_info":
         if kind := failure.application_failure_info.type:
             out["type"] = kind
@@ -137,7 +179,7 @@ class TemporalGateway:
 
     async def start(
         self, workflow: str, workflow_id: str, payload: dict[str, Any], timeout_minutes: int = 30
-    ) -> dict[str, Any]:
+    ) -> WorkflowStartResult:
         client = await self.client()
         handle = await client.start_workflow(
             workflow,
@@ -153,7 +195,7 @@ class TemporalGateway:
         handle = client.get_workflow_handle(workflow_id)
         return await asyncio.wait_for(handle.result(), timeout=timeout)
 
-    async def describe(self, workflow_id: str) -> dict[str, Any]:
+    async def describe(self, workflow_id: str) -> TemporalExecutionDescription:
         client = await self.client()
         handle = client.get_workflow_handle(workflow_id)
         info = await handle.describe()
@@ -183,9 +225,9 @@ class TemporalGateway:
             ],
         }
 
-    async def recent(self, limit: int = 50) -> list[dict[str, Any]]:
+    async def recent(self, limit: int = 50) -> list[TemporalExecutionSummary]:
         client = await self.client()
-        out: list[dict[str, Any]] = []
+        out: list[TemporalExecutionSummary] = []
         async for execution in client.list_workflows(page_size=min(limit, 100)):
             out.append(
                 {
@@ -201,7 +243,7 @@ class TemporalGateway:
                 break
         return out
 
-    async def scheduled_executions(self) -> AsyncIterator[dict[str, Any]]:
+    async def scheduled_executions(self) -> AsyncIterator[ScheduledExecutionInfo]:
         """Scan retained scheduled runs, not just the latest UI page.
 
         Visibility is eventually consistent. Rescanning also recovers runs after

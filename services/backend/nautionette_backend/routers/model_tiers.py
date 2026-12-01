@@ -10,18 +10,19 @@ from .. import model_levels, model_tiers
 from ..db import db
 from ..events import bus
 from ..runtime import forget_catalog
+from ..schemas import ModelTiersViewResponse
 from ..security import require_user
 
 router = APIRouter(prefix="/api/model-tiers", dependencies=[Depends(require_user)])
 
 
-@router.get("")
-async def get_model_tiers() -> dict[str, Any]:
-    return await model_tiers.view()
+@router.get("", response_model=ModelTiersViewResponse, response_model_exclude_unset=True)
+async def get_model_tiers() -> ModelTiersViewResponse:
+    return ModelTiersViewResponse.model_validate(await model_tiers.view())
 
 
-@router.put("/settings")
-async def update_model_levels(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+@router.put("/settings", response_model=ModelTiersViewResponse, response_model_exclude_unset=True)
+async def update_model_levels(payload: dict[str, Any] = Body(...)) -> ModelTiersViewResponse:
     if not isinstance(payload, dict) or ("levels" not in payload and "failover" not in payload):
         raise HTTPException(422, "Provide levels and/or failover settings")
     updates: dict[str, Any] = {}
@@ -37,9 +38,9 @@ async def update_model_levels(payload: dict[str, Any] = Body(...)) -> dict[str, 
     bus.publish("model_tiers.changed", {})
     if "failover" in payload:
         bus.publish("settings.changed", {})
-    return await model_tiers.view()
+    return ModelTiersViewResponse.model_validate(await model_tiers.view())
 
 
-@router.post("/refresh")
-async def refresh_model_tiers() -> dict[str, Any]:
-    return await model_tiers.refresh(force=True)
+@router.post("/refresh", response_model=ModelTiersViewResponse, response_model_exclude_unset=True)
+async def refresh_model_tiers() -> ModelTiersViewResponse:
+    return ModelTiersViewResponse.model_validate(await model_tiers.refresh(force=True))

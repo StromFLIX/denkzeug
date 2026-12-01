@@ -10,6 +10,7 @@ import httpx
 from fastapi import HTTPException
 
 from ..clients import gateway, upstream_problem
+from ..clients.agentgateway import ModelTestResult
 from ..db import db
 from ..gateway_config import credential_state, gateway_problem, require_writable, resource_map
 from ..runtime import forget_catalog, runtime
@@ -219,7 +220,7 @@ async def remove(instance: str) -> None:
     forget_catalog()
 
 
-async def test(instance: str) -> dict[str, Any]:
+async def test(instance: str) -> ModelTestResult | dict[str, Any]:
     """Discover, then make one real generation, so auth and routing are both proven."""
     type_id = integration_type(instance)
     if not type_id:

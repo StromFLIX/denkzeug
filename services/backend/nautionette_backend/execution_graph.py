@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from .activity_details import activity_metadata
 
 
 def execution_graph(
-    info: dict[str, Any], history: list[dict[str, Any]], truncated: bool = False
+    info: Mapping[str, Any], history: list[dict[str, Any]], truncated: bool = False
 ) -> dict[str, Any]:
     status = info.get("status", "unknown").lower()
     root = {

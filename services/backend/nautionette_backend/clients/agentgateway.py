@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 from urllib.parse import quote
 
 import httpx
@@ -31,29 +31,75 @@ def _strip_userinfo(url: str) -> str:
     return f"{scheme}://{rest.rsplit('@', 1)[1]}"
 
 
-def public_target(entry: dict[str, Any]) -> dict[str, Any]:
+class PublicMcpTarget(TypedDict):
+    name: str
+    host: str
+    transport: NotRequired[str]
+    command: NotRequired[str]
+    args: NotRequired[list[str]]
+    env: NotRequired[dict[str, None]]
+    selection_scoped: NotRequired[bool]
+
+
+class GatewayMcpHealth(TypedDict):
+    status: str
+    tool_count: NotRequired[int]
+    scope: NotRequired[str]
+
+
+class GatewayMcpSelectionHealth(TypedDict):
+    status: str
+    managed_targets: NotRequired[int]
+    scoped_targets: NotRequired[int]
+
+
+class GatewayHealth(TypedDict):
+    status: str
+    code: int
+    mcp: GatewayMcpHealth
+    mcp_selection: NotRequired[GatewayMcpSelectionHealth]
+
+
+class GatewayConfig(TypedDict):
+    mcp_prefix_mode: str
+    providers: list[str]
+    wildcard_models: bool
+    model_routes: list[dict[str, str]]
+    targets: list[PublicMcpTarget]
+
+
+class ModelTestResult(TypedDict):
+    ok: bool
+    status: int | None
+    model: NotRequired[str]
+    message: str
+
+
+def public_target(entry: dict[str, Any]) -> PublicMcpTarget:
     """Expose editable launch metadata, but never environment values or HTTP auth."""
     from ..mcp_selection import has_scope
     from ..mcp_stdio_runtime import logical_stdio
 
     entry = logical_stdio(entry)
-    scope = {"selection_scoped": True} if has_scope(entry) else {}
+    out: PublicMcpTarget
     if "stdio" in entry:
         stdio = entry["stdio"]
-        return {
+        out = {
             "name": entry.get("name") or "mcp",
             "host": "",
             "transport": "stdio",
             "command": stdio.get("cmd", ""),
             "args": stdio.get("args", []),
             "env": {key: None for key in stdio.get("env", {})},
-            **scope,
         }
-    return {
-        "name": entry.get("name") or "mcp",
-        "host": _strip_userinfo(entry.get("mcp", {}).get("host", "")),
-        **scope,
-    }
+    else:
+        out = {
+            "name": entry.get("name") or "mcp",
+            "host": _strip_userinfo(entry.get("mcp", {}).get("host", "")),
+        }
+    if has_scope(entry):
+        out["selection_scoped"] = True
+    return out
 
 
 def _rpc(request_id: int | None, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -137,13 +183,14 @@ class GatewayClient:
     def __init__(self, base_url: str | None = None) -> None:
         self.base_url = (base_url or settings.gateway_url).rstrip("/")
 
-    async def health(self) -> dict[str, Any]:
+    async def health(self) -> GatewayHealth:
         # Models can be healthy while the shared MCP handshake is completely
         # broken. Probe discovery too, without invoking any business tool.
         response = await shared().get(f"{self.base_url}/v1/models", timeout=5)
-        result = {
+        result: GatewayHealth = {
             "status": "ok" if response.status_code < 400 else "degraded",
             "code": response.status_code,
+            "mcp": {"status": "unavailable"},
         }
         try:
             from ..mcp_selection import target_headers
@@ -186,7 +233,7 @@ class GatewayClient:
                 result["mcp_selection"] = {"status": "unknown"}
         return result
 
-    async def config(self) -> dict[str, Any]:
+    async def config(self) -> GatewayConfig:
         """The gateway's own view of itself: which upstream, which MCP targets.
 
         Only the naming is taken. Anything that could carry a key stays here.
@@ -309,7 +356,7 @@ class GatewayClient:
         response.raise_for_status()
         return response.json()
 
-    async def test_model(self, model: str, name: str, credential: str) -> dict[str, Any]:
+    async def test_model(self, model: str, name: str, credential: str) -> ModelTestResult:
         """Make one small generation to prove an integration's auth and routing."""
         use_responses = model.startswith("copilot/")
         endpoint = "responses" if use_responses else "chat/completions"

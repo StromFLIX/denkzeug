@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import github_mentions, github_setup
+from ..schemas import GitHubAppStatusResponse
 from ..security import require_user
 
 router = APIRouter()
@@ -49,8 +50,12 @@ def failure_response(error: HTTPException) -> HTMLResponse:
 
 
 @router.put(github_setup.BASE_PATH + "/{connection_id}/mentions", dependencies=[Depends(require_user)])
-async def configure_mentions(connection_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    return github_mentions.configure(connection_id, payload.get("user_ids"), payload.get("acknowledge", True))
+async def configure_mentions(
+    connection_id: str, payload: dict[str, Any] = Body(...)
+) -> GitHubAppStatusResponse:
+    return GitHubAppStatusResponse.model_validate(
+        github_mentions.configure(connection_id, payload.get("user_ids"), payload.get("acknowledge", True))
+    )
 
 
 @router.post(github_setup.BASE_PATH + "/connect", dependencies=[Depends(require_user)])

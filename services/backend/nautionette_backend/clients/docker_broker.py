@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 
 import httpx
@@ -104,7 +104,7 @@ class BrokerClient:
             raise RuntimeError("Old chat agent cleanup was not confirmed")
 
     async def refresh_project_credentials(
-        self, chat_id: str, turn_id: str, credentials: list[dict[str, Any]]
+        self, chat_id: str, turn_id: str, credentials: Sequence[Mapping[str, Any]]
     ) -> bool:
         response = await shared().post(
             f"{self.base_url}/agent/project-credentials",

@@ -21,7 +21,7 @@ import statistics
 import time
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from fastapi import HTTPException
 
@@ -72,6 +72,91 @@ class OpenRouterIndex(TypedDict):
     by_slug: dict[str, list[dict[str, Any]]]
     by_loose: dict[str, list[dict[str, Any]]]
     by_vendor_loose: dict[tuple[str, str], list[dict[str, Any]]]
+
+
+class PricingLookup(TypedDict):
+    index: OpenRouterIndex
+    fetched_at: float | None
+
+
+class TierOption(TypedDict):
+    id: str
+    integration: str
+    gateway: str
+    tier: str
+    tier_label: str
+    min_score: float
+    name: str
+    primary_model: str
+    primary_name: str
+    fallback_models: list[str]
+    count: int
+    intelligence_index: float
+    composite_usd_per_million: float
+    usd_per_100_requests: float
+    supports_images: bool | None
+    supports_reasoning: bool | None
+    reasoning_efforts: list[str]
+    reasoning_format: str
+    api: str | None
+    context_length: int | None
+    max_input_tokens: int | None
+    max_output_tokens: int | None
+
+
+class FallbackModelInfo(TypedDict):
+    id: str
+    name: str
+    api: str
+    supports_images: bool | None
+    image_support_reason: str | None
+    context_length: int | None
+    max_input_tokens: int | None
+    max_output_tokens: int | None
+    supports_reasoning: bool | None
+    reasoning_efforts: list[str]
+    reasoning_format: str
+    intelligence_index: NotRequired[float]
+    composite_usd_per_million: NotRequired[float]
+    usd_per_100_requests: NotRequired[float]
+    pareto_rank: NotRequired[int]
+    pareto_frontier: NotRequired[bool]
+
+
+class ResolvedModelSelection(TypedDict):
+    requested: str
+    is_tier: bool
+    integration: str | None
+    tier: str | None
+    primary_model: str
+    model_info: dict[str, Any]
+    fallbacks: list[FallbackModelInfo]
+    integration_label: NotRequired[str]
+    tier_label: NotRequired[str]
+    tier_primary_model: NotRequired[str]
+    sticky_failover: NotRequired[bool]
+
+
+class ModelTiersView(TypedDict):
+    ready: bool
+    stale: bool
+    fetched_at: float | None
+    fetched_at_iso: str | None
+    next_refresh_at: float | None
+    next_refresh_at_iso: str | None
+    last_attempt_at: NotRequired[float | None]
+    last_error: str | None
+    source_url: str
+    usage: UsageWeightsResult | dict[str, Any] | None
+    method: model_levels.TierMethodology | None
+    stats: dict[str, Any] | None
+    tiers: list[str]
+    tier_labels: dict[str, str]
+    levels: list[model_levels.IntelligenceLevel]
+    failover: FailoverSettings
+    clusters: list[model_levels.TierLevelSummary]
+    models: list[dict[str, Any]]
+    providers: dict[str, dict[str, Any]]
 
 
 SNAPSHOT_KEY = "model_tiers_snapshot_v1"
@@ -954,18 +1039,19 @@ def stored_snapshot() -> dict[str, Any] | None:
     return raw if isinstance(raw, dict) and isinstance(raw.get("models"), list) else None
 
 
-def pricing_index(snapshot: dict[str, Any] | None = None) -> dict[str, Any] | None:
+def pricing_index(snapshot: dict[str, Any] | None = None) -> PricingLookup | None:
     """Build an OpenRouter pricing lookup index from the stored model-tiers snapshot."""
     snap = stored_snapshot() if snapshot is None else snapshot
     if not isinstance(snap, dict) or not isinstance(snap.get("models"), list) or not snap["models"]:
         return None
+    fetched_at = snap.get("fetched_at")
     return {
         "index": _build_openrouter_index(snap["models"]),
-        "fetched_at": snap.get("fetched_at"),
+        "fetched_at": float(fetched_at) if isinstance(fetched_at, (int, float)) else None,
     }
 
 
-def match_model_pricing(model_id: str | None, lookup: dict[str, Any] | None) -> dict[str, Any] | None:
+def match_model_pricing(model_id: str | None, lookup: PricingLookup | None) -> dict[str, Any] | None:
     """Resolve OpenRouter per-million USD rates for a saved usage model ID."""
     if not model_id or not lookup:
         return None
@@ -978,7 +1064,7 @@ def match_model_pricing(model_id: str | None, lookup: dict[str, Any] | None) -> 
     return matched
 
 
-def token_cost_usd(tokens: dict[str, Any] | None, rates: dict[str, Any] | None) -> dict[str, float] | None:
+def token_cost_usd(tokens: dict[str, int] | None, rates: dict[str, Any] | None) -> dict[str, float] | None:
     """Compute estimated USD cost per token category from OpenRouter per-million rates."""
     if not isinstance(tokens, dict) or not isinstance(rates, dict):
         return None
@@ -1024,7 +1110,7 @@ async def refresh(
     find_payload: dict[str, Any] | None = None,
     benchmarks_payload: dict[str, Any] | None = None,
     force: bool = True,
-) -> dict[str, Any]:
+) -> ModelTiersView:
     """Fetch scored OpenRouter models + request telemetry, compute 100-request costs, and persist."""
     async with _refresh_lock:
         existing = stored_snapshot()
@@ -1115,7 +1201,7 @@ async def view(
     *,
     catalog_models: list[dict[str, Any]] | None = None,
     snapshot: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+) -> ModelTiersView:
     """Build the API view combining the stored global analysis with live per-provider mappings."""
     snap = snapshot if snapshot is not None else stored_snapshot()
     models = catalog_models if catalog_models is not None else await _load_catalog_models()
@@ -1167,14 +1253,14 @@ async def view(
     }
 
 
-async def tier_options(catalog_models: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+async def tier_options(catalog_models: list[dict[str, Any]] | None = None) -> list[TierOption]:
     """Flat list of selectable provider/tier options for pickers and catalog API."""
     snap = stored_snapshot()
     if not snap:
         return []
     models = catalog_models if catalog_models is not None else await _load_catalog_models()
     providers = map_providers(models, snap["models"])
-    options: list[dict[str, Any]] = []
+    options: list[TierOption] = []
     for integration, provider in providers.items():
         for tier in TIERS:
             entry = provider["tiers"][tier]
@@ -1214,7 +1300,7 @@ async def resolve_selection(
     model_or_tier: str,
     *,
     catalog_models: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
+) -> ResolvedModelSelection:
     """Resolve a model ID or `tier:<integration>:<tier>` into concrete model + fallback chain.
 
     Returns:
@@ -1275,7 +1361,7 @@ async def resolve_selection(
     by_id = {m["id"]: m for m in models}
     primary_id = tier_group["primary"]["id"]
     primary_info = by_id.get(primary_id, {})
-    fallbacks = []
+    fallbacks: list[FallbackModelInfo] = []
     for candidate in tier_group["fallbacks"]:
         info = by_id.get(candidate["id"], {})
         fallbacks.append(
@@ -1387,11 +1473,11 @@ def sticky_failover_model(
 
 
 def apply_sticky_failover(
-    resolved: dict[str, Any],
+    resolved: ResolvedModelSelection,
     sticky_model: str | None,
     *,
     require_images: bool = False,
-) -> dict[str, Any]:
+) -> ResolvedModelSelection:
     """Rotate a resolved tier selection to start from a recently working failover model."""
     if not resolved.get("is_tier") or not sticky_model or sticky_model == resolved.get("primary_model"):
         return resolved
@@ -1403,7 +1489,7 @@ def apply_sticky_failover(
     if require_images and target.get("supports_images") is False:
         return resolved
     orig_info = resolved.get("model_info") or {}
-    orig_primary = {
+    orig_primary: FallbackModelInfo = {
         "id": resolved["primary_model"],
         "name": orig_info.get("name") or resolved["primary_model"],
         "api": orig_info.get("api") or "openai-completions",
@@ -1416,15 +1502,16 @@ def apply_sticky_failover(
         "reasoning_efforts": orig_info.get("reasoning_efforts", []),
         "reasoning_format": orig_info.get("reasoning_format", "openai"),
     }
-    rotated_fallbacks = [*fallbacks[idx + 1 :], orig_primary, *fallbacks[:idx]]
-    return {
+    rotated_fallbacks: list[FallbackModelInfo] = [*fallbacks[idx + 1 :], orig_primary, *fallbacks[:idx]]
+    updated: ResolvedModelSelection = {
         **resolved,
         "primary_model": target["id"],
         "tier_primary_model": resolved.get("tier_primary_model") or resolved["primary_model"],
         "sticky_failover": True,
-        "model_info": target,
+        "model_info": dict(target),
         "fallbacks": rotated_fallbacks,
     }
+    return updated
 
 
 def apply_sticky_failover_to_job(

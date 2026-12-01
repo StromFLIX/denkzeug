@@ -6,17 +6,17 @@ import asyncio
 import logging
 import time
 from datetime import datetime
-from typing import Any
 
 from . import projects
 from .clients import broker
 from .db import db
+from .projects import AgentProjectCredential
 
 RENEW_BEFORE = 300
 RETRY_SECONDS = 15
 
 
-def expires_at(credential: dict[str, Any]) -> float:
+def expires_at(credential: AgentProjectCredential) -> float:
     return datetime.fromisoformat(credential["expires_at"]).timestamp()
 
 
@@ -26,18 +26,18 @@ class TurnCredentials:
         self.turn_id = turn_id
         # Steering or edits to a chat's selection must never expand this turn's scope.
         self.project_ids = tuple(project_ids)
-        self.current: list[dict[str, Any]] = []
-        self.pending: list[dict[str, Any]] = []
-        self.issued: list[dict[str, Any]] = []
+        self.current: list[AgentProjectCredential] = []
+        self.pending: list[AgentProjectCredential] = []
+        self.issued: list[AgentProjectCredential] = []
 
-    async def issue(self) -> list[dict[str, Any]]:
+    async def issue(self) -> list[AgentProjectCredential]:
         # Also prune during prolonged delivery outages, not only on success.
         self.issued = [item for item in self.issued if expires_at(item) > time.time()]
         credentials = await projects.agent_credentials(list(self.project_ids))
         self.issued.extend(credentials)
         return credentials
 
-    async def start(self) -> list[dict[str, Any]]:
+    async def start(self) -> list[AgentProjectCredential]:
         self.current = await self.issue()
         return self.current
 

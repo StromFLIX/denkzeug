@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import logging
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import HTTPException
@@ -50,7 +51,7 @@ EMPTY_CONFIG: dict[str, Any] = {
 }
 
 
-def route_for_model(model_id: str, config: dict[str, Any]) -> dict[str, Any] | None:
+def route_for_model(model_id: str, config: Mapping[str, Any]) -> dict[str, Any] | None:
     """The route agentgateway itself would pick, so labels match where a call really goes."""
     winner: dict[str, Any] | None = None
     winner_score = -1
@@ -69,7 +70,7 @@ def route_for_model(model_id: str, config: dict[str, Any]) -> dict[str, Any] | N
     return winner
 
 
-async def model_catalog(config: dict[str, Any], *, strict: bool = False) -> list[dict[str, Any]]:
+async def model_catalog(config: Mapping[str, Any], *, strict: bool = False) -> list[dict[str, Any]]:
     """Models the gateway will serve, tagged with who owns them and who fronts them."""
     listed = await (gateway.models() if strict else attempt(gateway.models(), []))
     instances = configured_instances(config)
@@ -112,7 +113,7 @@ async def model_catalog(config: dict[str, Any], *, strict: bool = False) -> list
 
 
 async def tool_catalog(
-    config: dict[str, Any],
+    config: Mapping[str, Any],
     *,
     selected_targets: list[str] | None = None,
     strict: bool = False,

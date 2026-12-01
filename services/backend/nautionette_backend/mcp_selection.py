@@ -8,6 +8,7 @@ from logical ownership snapshots; external policies/conditions are preserved.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from typing import Any
 
@@ -60,7 +61,7 @@ def scoped_target(target: dict[str, Any]) -> dict[str, Any]:
 
 
 def targets_for_tools(
-    tools: list[str], targets: list[dict[str, Any]], local: set[str], offline: dict[str, str]
+    tools: list[str], targets: Sequence[Mapping[str, Any]], local: set[str], offline: dict[str, str]
 ) -> list[str] | None:
     # Truly singleton gateways use raw names; never guess their ownership or rename them.
     if len(targets) < 2:

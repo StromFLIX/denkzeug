@@ -15,6 +15,7 @@ from ..db import db
 from ..events import bus
 from ..execution_graph import execution_graph
 from ..schemas import (
+    LocalAppInstanceResponse,
     OkResponse,
     RunActionResponse,
     RunDetailResponse,
@@ -177,9 +178,14 @@ async def get_run(workflow_id: str) -> RunDetailResponse:
     )
 
 
-@router.get("/api/runs/{workflow_id}/app", dependencies=[Depends(require_user)])
-def get_run_app(workflow_id: str) -> dict[str, Any]:
-    return local_apps.get_workflow_instance(workflow_id)
+@router.get(
+    "/api/runs/{workflow_id}/app",
+    dependencies=[Depends(require_user)],
+    response_model=LocalAppInstanceResponse,
+    response_model_exclude_unset=True,
+)
+def get_run_app(workflow_id: str) -> LocalAppInstanceResponse:
+    return LocalAppInstanceResponse.model_validate(local_apps.get_workflow_instance(workflow_id))
 
 
 @router.get(

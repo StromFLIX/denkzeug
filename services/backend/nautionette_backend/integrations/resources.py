@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -113,7 +114,7 @@ def discovery_value(
     }
 
 
-def configured_instances(config: dict[str, Any]) -> list[str]:
+def configured_instances(config: Mapping[str, Any]) -> list[str]:
     """Which integrations the gateway's effective config says are in place."""
     out: list[str] = []
     for route in config.get("model_routes") or []:

@@ -72,7 +72,7 @@ def accept(config: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "accepted": bool(created), "duplicate": not bool(created)}
 
 
-def configure(connection_id: str, user_ids: Any, acknowledge: Any) -> dict[str, Any]:
+def configure(connection_id: str, user_ids: Any, acknowledge: Any) -> projects.GitHubAppStatus:
     config = projects.app_config(connection_id)
     if (
         not isinstance(user_ids, list)

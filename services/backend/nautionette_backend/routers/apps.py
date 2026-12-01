@@ -7,6 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, String
 from starlette.concurrency import run_in_threadpool
 
 from .. import local_apps
+from ..schemas import (
+    LocalAppDetailResponse,
+    LocalAppInstanceResponse,
+    LocalAppRevisionDetailResponse,
+    LocalAppsListResponse,
+)
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -35,13 +41,13 @@ class AppArchive(BaseModel):
 
 
 @router.get("/api/apps", name="list_apps")
-async def list_apps() -> dict[str, Any]:
+async def list_apps() -> LocalAppsListResponse:
     """List this account's private user-authored MCP Apps, including archived apps."""
-    return local_apps.list_apps()
+    return LocalAppsListResponse.model_validate(local_apps.list_apps())
 
 
 @router.post("/api/apps", name="publish_app")
-async def publish_app(body: AppPublish) -> dict[str, Any]:
+async def publish_app(body: AppPublish) -> LocalAppDetailResponse:
     """Publish an immutable single-file HTML app revision (0 creates a new slug).
 
     Use a self-contained HTML document, a Draft 2020-12 JSON schema with only
@@ -51,28 +57,37 @@ async def publish_app(body: AppPublish) -> dict[str, Any]:
     is not an OS-level network sandbox.
     Workflow results may use {summary, data, ui: {app: slug, revision?: number}}.
     """
-    return await run_in_threadpool(local_apps.publish, body)
+    return LocalAppDetailResponse.model_validate(await run_in_threadpool(local_apps.publish, body))
 
 
 @router.get("/api/apps/{app_id}", name="get_app")
-async def get_app(app_id: Slug) -> dict[str, Any]:
+async def get_app(app_id: Slug) -> LocalAppDetailResponse:
     """Get a private app's summary, revision history, and active revision source."""
-    return local_apps.get_app(app_id)
+    return LocalAppDetailResponse.model_validate(local_apps.get_app(app_id))
 
 
 @router.get("/api/apps/{app_id}/revisions/{revision}", name="get_app_revision")
-async def get_app_revision(app_id: Slug, revision: Annotated[int, Path(ge=1)]) -> dict[str, Any]:
+async def get_app_revision(
+    app_id: Slug, revision: Annotated[int, Path(ge=1)]
+) -> LocalAppRevisionDetailResponse:
     """Read immutable HTML, schema, sample data and hash for a private app revision."""
-    return local_apps.get_revision(app_id, revision)
+    return LocalAppRevisionDetailResponse.model_validate(local_apps.get_revision(app_id, revision))
 
 
 @router.patch("/api/apps/{app_id}", name="archive_app")
-async def archive_app(app_id: Slug, body: AppArchive) -> dict[str, Any]:
+async def archive_app(app_id: Slug, body: AppArchive) -> LocalAppDetailResponse:
     """Archive/unarchive an app; existing snapshots survive, new references are blocked."""
-    return local_apps.archive(app_id, body.archived, body.expected_revision)
+    return LocalAppDetailResponse.model_validate(
+        local_apps.archive(app_id, body.archived, body.expected_revision)
+    )
 
 
-@router.get("/api/chats/{chat_id}/apps/{instance_id}", name="get_chat_app")
-async def get_chat_app(chat_id: str, instance_id: str) -> dict[str, Any]:
+@router.get(
+    "/api/chats/{chat_id}/apps/{instance_id}",
+    name="get_chat_app",
+    response_model=LocalAppInstanceResponse,
+    response_model_exclude_unset=True,
+)
+async def get_chat_app(chat_id: str, instance_id: str) -> LocalAppInstanceResponse:
     """Read an immutable app/data snapshot belonging to your chat."""
-    return local_apps.get_instance(chat_id, instance_id)
+    return LocalAppInstanceResponse.model_validate(local_apps.get_instance(chat_id, instance_id))

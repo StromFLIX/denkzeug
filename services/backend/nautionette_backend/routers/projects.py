@@ -6,7 +6,12 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from .. import github_setup, projects
-from ..schemas import OkResponse, ProjectsListResponse
+from ..schemas import (
+    GitHubAppStatusResponse,
+    GitHubRepositoriesResponse,
+    OkResponse,
+    ProjectsListResponse,
+)
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -29,16 +34,18 @@ async def project_app_status() -> dict[str, Any]:
 
 
 @router.put("/api/projects/github-app")
-async def configure_project_app(payload: GitHubApp) -> dict[str, Any]:
-    return await projects.configure(payload.app_id, payload.installation_id, payload.private_key)
+async def configure_project_app(payload: GitHubApp) -> GitHubAppStatusResponse:
+    return GitHubAppStatusResponse.model_validate(
+        await projects.configure(payload.app_id, payload.installation_id, payload.private_key)
+    )
 
 
 @router.get("/api/projects/repositories")
 async def project_repositories(
     page: int = Query(default=1, ge=1, le=1000),
     connection_id: str = Query(default="", max_length=100),
-) -> dict[str, Any]:
-    return await projects.repositories(page, connection_id)
+) -> GitHubRepositoriesResponse:
+    return GitHubRepositoriesResponse.model_validate(await projects.repositories(page, connection_id))
 
 
 @router.get("/api/projects")

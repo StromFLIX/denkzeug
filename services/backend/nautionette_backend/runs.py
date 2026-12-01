@@ -12,6 +12,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -24,6 +25,7 @@ from temporalio.service import RPCError, RPCStatusCode
 from . import provenance, run_delivery, system_workflows
 from .background import run_blocking, spawn
 from .clients import authoring, broker, temporal
+from .clients.temporal_server import TemporalExecutionDescription
 from .db import db
 from .events import bus
 from .runtime import runtime
@@ -358,7 +360,9 @@ HISTORY_EXPIRED_NOTE = (
 )
 
 
-async def describe_run(workflow_id: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+async def describe_run(
+    workflow_id: str,
+) -> tuple[dict[str, Any] | None, TemporalExecutionDescription | None]:
     """Only a genuine NOT_FOUND means history is gone, never an upstream outage."""
     row = stored_run(workflow_id)
     try:
@@ -373,7 +377,7 @@ async def describe_run(workflow_id: str) -> tuple[dict[str, Any] | None, dict[st
 
 
 async def retained_history(
-    workflow_id: str, info: dict[str, Any] | None, limit: int
+    workflow_id: str, info: Mapping[str, Any] | None, limit: int
 ) -> tuple[list[dict[str, Any]], str]:
     if info is None:
         return [], "expired"
@@ -391,7 +395,7 @@ def _isotime(value: Any) -> str | None:
     return datetime.fromtimestamp(value, tz=UTC).isoformat(timespec="seconds") if value else None
 
 
-def digest(row: dict[str, Any] | None, info: dict[str, Any] | None = None) -> dict[str, Any]:
+def digest(row: Mapping[str, Any] | None, info: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """One run shaped for a prompt: names and times, not database columns."""
     row, info = row or {}, info or {}
     return {

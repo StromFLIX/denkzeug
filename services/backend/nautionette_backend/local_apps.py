@@ -19,7 +19,7 @@ import uuid
 from html.parser import HTMLParser
 from pathlib import Path
 from threading import BoundedSemaphore
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 from fastapi import HTTPException
 
@@ -158,24 +158,99 @@ def validate_data(schema: dict[str, Any], data: dict[str, Any]) -> str:
     return text
 
 
-def _summary(row: dict[str, Any]) -> dict[str, Any]:
-    value = dict(row)
-    value.pop("owner_user_id", None)
-    value["archived"] = bool(value["archived"])
-    return value
+class LocalAppSummary(TypedDict):
+    id: str
+    title: str
+    description: str
+    active_revision: int
+    archived: bool
+    updated_at: float
 
 
-def _revision(row: dict[str, Any]) -> dict[str, Any]:
-    value = dict(row)
-    value.pop("owner_user_id", None)
-    value.pop("size_bytes", None)
-    value["input_schema"] = json.loads(value["input_schema"])
-    value["sample_data"] = json.loads(value["sample_data"])
-    value["csp"] = {key: list(domains) for key, domains in CSP.items()}
-    return value
+class LocalAppRevisionSummary(TypedDict):
+    revision: int
+    title: str
+    description: str
+    change_note: str
+    html_sha256: str
+    created_at: float
 
 
-def list_apps() -> dict[str, Any]:
+class LocalAppRevisionDetail(TypedDict):
+    app_id: str
+    revision: int
+    title: str
+    description: str
+    html: str
+    html_sha256: str
+    input_schema: dict[str, Any]
+    sample_data: dict[str, Any]
+    change_note: str
+    created_at: float
+    csp: dict[str, list[str]]
+
+
+class LocalAppUsage(TypedDict):
+    saved_results: int
+    workflows: list[str]
+
+
+class LocalAppList(TypedDict):
+    apps: list[LocalAppSummary]
+
+
+class LocalAppDetail(TypedDict):
+    app: LocalAppSummary
+    revisions: list[LocalAppRevisionSummary]
+    revision: LocalAppRevisionDetail
+    usage: LocalAppUsage
+
+
+class LocalAppInstanceDocument(TypedDict):
+    html: str
+    input: dict[str, Any]
+    result: dict[str, Any]
+    title: str
+    app_id: str
+    revision: int
+    source: str
+    html_sha256: str
+    csp: dict[str, list[str]]
+
+
+class WorkflowAppView(TypedDict):
+    app: NotRequired[dict[str, str]]
+    app_diagnostic: NotRequired[str]
+
+
+def _summary(row: dict[str, Any]) -> LocalAppSummary:
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "description": row["description"],
+        "active_revision": row["active_revision"],
+        "archived": bool(row["archived"]),
+        "updated_at": row["updated_at"],
+    }
+
+
+def _revision(row: dict[str, Any]) -> LocalAppRevisionDetail:
+    return {
+        "app_id": row["app_id"],
+        "revision": row["revision"],
+        "title": row["title"],
+        "description": row["description"],
+        "html": row["html"],
+        "html_sha256": row["html_sha256"],
+        "input_schema": json.loads(row["input_schema"]),
+        "sample_data": json.loads(row["sample_data"]),
+        "change_note": row["change_note"],
+        "created_at": row["created_at"],
+        "csp": {key: list(domains) for key, domains in CSP.items()},
+    }
+
+
+def list_apps() -> LocalAppList:
     from .db import db
 
     return {
@@ -188,18 +263,28 @@ def list_apps() -> dict[str, Any]:
     }
 
 
-def get_app(app_id: str) -> dict[str, Any]:
+def get_app(app_id: str) -> LocalAppDetail:
     from .db import db
 
     user = owner()
     row = db.one("SELECT * FROM local_apps WHERE owner_user_id=? AND id=?", (user, app_id))
     if not row:
         raise HTTPException(404, "App not found")
-    revisions = db.query(
-        "SELECT revision,title,description,change_note,html_sha256,created_at FROM local_app_revisions "
-        "WHERE owner_user_id=? AND app_id=? ORDER BY revision DESC",
-        (user, app_id),
-    )
+    revisions: list[LocalAppRevisionSummary] = [
+        {
+            "revision": item["revision"],
+            "title": item["title"],
+            "description": item["description"],
+            "change_note": item["change_note"],
+            "html_sha256": item["html_sha256"],
+            "created_at": item["created_at"],
+        }
+        for item in db.query(
+            "SELECT revision,title,description,change_note,html_sha256,created_at FROM local_app_revisions "
+            "WHERE owner_user_id=? AND app_id=? ORDER BY revision DESC",
+            (user, app_id),
+        )
+    ]
     saved_count = db.one(
         "SELECT COUNT(*) AS n FROM app_instances WHERE owner_user_id=? AND app_id=?",
         (user, app_id),
@@ -222,7 +307,7 @@ def get_app(app_id: str) -> dict[str, Any]:
     }
 
 
-def get_revision(app_id: str, revision: int) -> dict[str, Any]:
+def get_revision(app_id: str, revision: int) -> LocalAppRevisionDetail:
     from .db import db
 
     row = db.one(
@@ -234,7 +319,7 @@ def get_revision(app_id: str, revision: int) -> dict[str, Any]:
     return _revision(row)
 
 
-def publish(payload: Any) -> dict[str, Any]:
+def publish(payload: Any) -> LocalAppDetail:
     from .db import db
 
     user = owner()
@@ -292,7 +377,7 @@ def publish(payload: Any) -> dict[str, Any]:
     return get_app(payload.id)
 
 
-def archive(app_id: str, archived: bool, expected_revision: int) -> dict[str, Any]:
+def archive(app_id: str, archived: bool, expected_revision: int) -> LocalAppDetail:
     from .db import db
 
     user = owner()
@@ -421,7 +506,7 @@ def attach_workflow(
     return body, meta
 
 
-def workflow_view(workflow_id: str, user: str) -> dict[str, Any]:
+def workflow_view(workflow_id: str, user: str) -> WorkflowAppView:
     """Return lightweight display metadata without reading executable HTML or app data."""
     from .db import db
 
@@ -439,7 +524,7 @@ def workflow_view(workflow_id: str, user: str) -> dict[str, Any]:
     return {}
 
 
-def get_workflow_instance(workflow_id: str) -> dict[str, Any]:
+def get_workflow_instance(workflow_id: str) -> LocalAppInstanceDocument:
     from .db import db
 
     row = db.one(
@@ -454,7 +539,7 @@ def get_workflow_instance(workflow_id: str) -> dict[str, Any]:
     return _instance_document(row)
 
 
-def get_instance(chat_id: str, instance_id: str) -> dict[str, Any]:
+def get_instance(chat_id: str, instance_id: str) -> LocalAppInstanceDocument | dict[str, Any]:
     from .db import db
 
     access.require_chat(chat_id)
@@ -471,7 +556,7 @@ def get_instance(chat_id: str, instance_id: str) -> dict[str, Any]:
     return _instance_document(row)
 
 
-def _instance_document(row: dict[str, Any]) -> dict[str, Any]:
+def _instance_document(row: dict[str, Any]) -> LocalAppInstanceDocument:
     return {
         "html": row["html"],
         "input": {},
@@ -484,5 +569,5 @@ def _instance_document(row: dict[str, Any]) -> dict[str, Any]:
         "revision": row["revision"],
         "source": "workflow",
         "html_sha256": row["html_sha256"],
-        "csp": CSP,
+        "csp": {key: list(domains) for key, domains in CSP.items()},
     }

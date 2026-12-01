@@ -51,6 +51,7 @@ from ..events import bus
 from ..reasoning import validate_effort
 from ..runtime import runtime
 from ..schemas import (
+    ChatActivityResponse,
     ChatAttachmentResponse,
     ChatDraftResponse,
     ChatNativeSessionEntriesResponse,
@@ -96,7 +97,7 @@ async def list_chats() -> ChatsListResponse:
         raise HTTPException(403, "User account required")
     return ChatsListResponse(
         chats=[ChatRecord.model_validate(chat) for chat in db.list_chats(owner_user_id=owner)],
-        activity=db.chat_activity(owner_user_id=owner),
+        activity=ChatActivityResponse.model_validate(db.chat_activity(owner_user_id=owner)),
         agent_usage_7d=db.recent_agent_usage(owner),
     )
 

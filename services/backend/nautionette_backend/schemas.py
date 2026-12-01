@@ -293,6 +293,36 @@ class ProjectsListResponse(BaseModel):
     projects: list[dict[str, Any]]
 
 
+class GitHubAppStatusResponse(BaseModel):
+    id: str
+    app_id: str
+    installation_id: str
+    slug: str
+    configured: bool
+    installation_status: str
+    account: str
+    automatic: bool
+    public_url: str
+    webhook: dict[str, Any] = Field(default_factory=dict)
+    mention_user_ids: list[int] = Field(default_factory=list)
+    mention_acknowledge: bool = True
+    mention_inbox: dict[str, Any] | None = None
+    install_url: str = ""
+
+
+class GitHubRepositoryResponse(BaseModel):
+    id: int | None = None
+    full_name: str | None = None
+    private: bool | None = None
+    default_branch: str | None = None
+
+
+class GitHubRepositoriesResponse(BaseModel):
+    connection_id: str
+    total_count: int
+    repositories: list[GitHubRepositoryResponse]
+
+
 # ------------------------------------------------------------------ worktrees / settings
 
 
@@ -363,9 +393,20 @@ class ChatRecord(BaseModel):
     updated_at: float
 
 
+class AgentActivityCountsResponse(BaseModel):
+    running: int
+    queued: int
+
+
+class ChatActivityResponse(BaseModel):
+    running: int
+    queued: int
+    agents: dict[str, AgentActivityCountsResponse] = Field(default_factory=dict)
+
+
 class ChatsListResponse(BaseModel):
     chats: list[ChatRecord]
-    activity: dict[str, Any]
+    activity: ChatActivityResponse
     agent_usage_7d: dict[str, int] = Field(default_factory=dict)
 
 
@@ -633,6 +674,15 @@ class OAuthCallbackResponse(BaseModel):
     status: str | None = None
 
 
+class ModelTestResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    ok: bool
+    status: int | None = None
+    model: str | None = None
+    message: str
+
+
 # ------------------------------------------------------------------ usage analytics
 
 
@@ -840,3 +890,95 @@ class ChatSessionEventsResponse(BaseModel):
     session: ChatSessionHeader
     events: list[ChatSessionEvent]
     next_after_seq: int | None = None
+
+
+# ------------------------------------------------------------------ model tiers
+
+
+class ModelTiersViewResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    ready: bool
+    stale: bool
+    fetched_at: float | None = None
+    fetched_at_iso: str | None = None
+    next_refresh_at: float | None = None
+    next_refresh_at_iso: str | None = None
+    last_attempt_at: float | None = None
+    last_error: str | None = None
+    source_url: str
+    usage: dict[str, Any] | None = None
+    method: dict[str, Any] | None = None
+    stats: dict[str, Any] | None = None
+    tiers: list[str]
+    tier_labels: dict[str, str]
+    levels: list[dict[str, Any]]
+    failover: dict[str, Any]
+    clusters: list[dict[str, Any]]
+    models: list[dict[str, Any]]
+    providers: dict[str, Any]
+
+
+# ------------------------------------------------------------------ local MCP apps
+
+
+class LocalAppSummaryResponse(BaseModel):
+    id: str
+    title: str
+    description: str
+    active_revision: int
+    archived: bool
+    updated_at: float
+
+
+class LocalAppRevisionSummaryResponse(BaseModel):
+    revision: int
+    title: str
+    description: str
+    change_note: str
+    html_sha256: str
+    created_at: float
+
+
+class LocalAppRevisionDetailResponse(BaseModel):
+    app_id: str
+    revision: int
+    title: str
+    description: str
+    html: str
+    html_sha256: str
+    input_schema: dict[str, Any]
+    sample_data: dict[str, Any]
+    change_note: str
+    created_at: float
+    csp: dict[str, list[str]]
+
+
+class LocalAppUsageResponse(BaseModel):
+    saved_results: int
+    workflows: list[str]
+
+
+class LocalAppsListResponse(BaseModel):
+    apps: list[LocalAppSummaryResponse]
+
+
+class LocalAppDetailResponse(BaseModel):
+    app: LocalAppSummaryResponse
+    revisions: list[LocalAppRevisionSummaryResponse]
+    revision: LocalAppRevisionDetailResponse
+    usage: LocalAppUsageResponse
+
+
+class LocalAppInstanceResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    html: str
+    input: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] = Field(default_factory=dict)
+    title: str | None = None
+    app_id: str | None = None
+    revision: int | None = None
+    source: str | dict[str, Any] | None = None
+    html_sha256: str | None = None
+    csp: dict[str, Any] | None = None

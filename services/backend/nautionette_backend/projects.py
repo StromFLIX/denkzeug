@@ -9,7 +9,7 @@ import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 import httpx
 import jwt
@@ -22,6 +22,47 @@ from .db import db
 
 PROJECTS_DIR = Path(os.environ.get("PROJECTS_DIR", "/projects"))
 _tokens: dict[tuple[str, int | None], tuple[str, float]] = {}
+
+
+class GitHubAppStatus(TypedDict):
+    id: str
+    app_id: str
+    installation_id: str
+    slug: str
+    configured: bool
+    installation_status: str
+    account: str
+    automatic: bool
+    public_url: str
+    webhook: dict[str, Any]
+    mention_user_ids: list[int]
+    mention_acknowledge: bool
+    mention_inbox: dict[str, Any] | None
+    install_url: str
+
+
+class GitHubRepositoryItem(TypedDict):
+    id: int | None
+    full_name: str | None
+    private: bool | None
+    default_branch: str | None
+
+
+class GitHubRepositoriesPage(TypedDict):
+    connection_id: str
+    total_count: int
+    repositories: list[GitHubRepositoryItem]
+
+
+class AgentProjectCredential(TypedDict):
+    full_name: str
+    token: str
+    expires_at: str
+
+
+class PreparedWorktrees(TypedDict):
+    project_baselines: NotRequired[dict[str, str]]
+    project_remotes: NotRequired[dict[str, str]]
 
 
 def app_configs() -> list[dict[str, Any]]:
@@ -60,18 +101,22 @@ def invalidate_tokens(connection_id: str) -> None:
             del _tokens[key]
 
 
-def app_status(connection_id: str = "") -> dict[str, Any]:
+def app_status(connection_id: str = "") -> GitHubAppStatus:
     config = app_config(connection_id)
-    return {key: config.get(key, "") for key in ("id", "app_id", "installation_id", "slug")} | {
+    return {
+        "id": str(config.get("id", "")),
+        "app_id": str(config.get("app_id", "")),
+        "installation_id": str(config.get("installation_id", "")),
+        "slug": str(config.get("slug", "")),
         "configured": bool(config.get("private_key") and config.get("installation_id"))
         and config.get("installation_status", "connected") == "connected",
-        "installation_status": config.get("installation_status", ""),
-        "account": config.get("account", ""),
+        "installation_status": str(config.get("installation_status", "")),
+        "account": str(config.get("account", "")),
         "automatic": bool(config.get("webhook_secret")),
-        "public_url": config.get("public_url", ""),
+        "public_url": str(config.get("public_url", "")),
         "webhook": config.get("webhook", {}),
         "mention_user_ids": config.get("mention_user_ids", []),
-        "mention_acknowledge": config.get("mention_acknowledge", True),
+        "mention_acknowledge": bool(config.get("mention_acknowledge", True)),
         "mention_inbox": db.one(
             "SELECT COUNT(*) AS pending, COALESCE(SUM(attempts > 0), 0) AS retrying "
             "FROM github_mentions WHERE connection_id = ? AND state IN ('pending', 'acknowledged')",
@@ -118,7 +163,7 @@ async def github(method: str, path: str, token: str, **kwargs) -> dict[str, Any]
     return response.json() if response.content else {}
 
 
-async def configure(app_id: str, installation_id: str, private_key: str) -> dict[str, Any]:
+async def configure(app_id: str, installation_id: str, private_key: str) -> GitHubAppStatus:
     existing = next(
         (
             config
@@ -177,7 +222,7 @@ async def installation_access(repository_id: int | None = None, connection_id: s
     )
 
 
-async def repositories(page: int, connection_id: str = "") -> dict[str, Any]:
+async def repositories(page: int, connection_id: str = "") -> GitHubRepositoriesPage:
     config = app_config(connection_id)
     result = await github(
         "GET",
@@ -188,7 +233,12 @@ async def repositories(page: int, connection_id: str = "") -> dict[str, Any]:
         "connection_id": config["id"],
         "total_count": result["total_count"],
         "repositories": [
-            {key: repository.get(key) for key in ("id", "full_name", "private", "default_branch")}
+            {
+                "id": repository.get("id"),
+                "full_name": repository.get("full_name"),
+                "private": repository.get("private"),
+                "default_branch": repository.get("default_branch"),
+            }
             for repository in result["repositories"]
         ],
     }
@@ -346,9 +396,9 @@ def archive(project_id: str) -> None:
     db.execute("UPDATE projects SET status = 'archived' WHERE id = ?", (project_id,))
 
 
-async def agent_credentials(project_ids: list[str]) -> list[dict[str, Any]]:
+async def agent_credentials(project_ids: list[str]) -> list[AgentProjectCredential]:
     selected = selection(project_ids)
-    credentials: dict[int, dict[str, Any]] = {}
+    credentials: dict[int, AgentProjectCredential] = {}
 
     async def issue(index: int) -> None:
         project = db.one("SELECT * FROM projects WHERE id = ?", (selected[index],))
@@ -380,7 +430,7 @@ async def agent_credentials(project_ids: list[str]) -> list[dict[str, Any]]:
         raise
 
 
-async def revoke_credentials(credentials: list[dict[str, Any]]) -> None:
+async def revoke_credentials(credentials: list[AgentProjectCredential]) -> None:
     for credential in credentials:
         try:
             await github("DELETE", "/installation/token", credential["token"])
@@ -388,13 +438,13 @@ async def revoke_credentials(credentials: list[dict[str, Any]]) -> None:
             pass
 
 
-def prepare_worktrees(chat_id: str, project_ids: list[str]) -> dict[str, Any]:
+def prepare_worktrees(chat_id: str, project_ids: list[str]) -> PreparedWorktrees:
     if not project_ids:
         return {}
     if not re.fullmatch(r"[a-f0-9]{12}", chat_id):
         raise ValueError("Invalid chat ID")
-    baselines = {}
-    remotes = {}
+    baselines: dict[str, str] = {}
+    remotes: dict[str, str] = {}
     with worktree_lock(chat_id, wait_seconds=30):
         for project_id in selection(project_ids):
             directory = PROJECTS_DIR / ".sessions" / project_id / chat_id
