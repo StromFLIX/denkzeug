@@ -449,6 +449,60 @@ test('owner workflow apps can start a new agent chat via ui/message while remote
   await expect(page.getByText('Investigate and fix subagent width accounting in subagents.py')).toBeVisible()
 })
 
+async function handoffFixture (page, context, { autoSend = false, missing = false } = {}) {
+  const state = await mockAgents(context)
+  state.addAgent('Marvin - Denkzeug', { model: 'test/plain' })
+  state.data.messages = [{ id: 'report', role: 'assistant', content: 'Audit complete.', meta: { apps: [{ id: 'audit', title: 'Audit', app_id: 'audit', revision: 1 }] } }]
+  await context.route('**/api/mcp-apps/runtime', r => r.fulfill({ json: { sandbox_url: 'http://127.0.0.1:8092' } }))
+  await context.route('**/api/chats/alpha/apps/audit', r => r.fulfill({ json: {
+    html: autoSend ? appHtml.replace('<body>', '<body data-auto-send="true">') : appHtml,
+    title: 'Audit', source: 'workflow', result: { content: [], structuredContent: { notes: 'Fix the synthetic bug.' } }
+  } }))
+  if (missing) await context.route('**/api/agents/agent-1', r => r.fulfill({ status: 404, json: { detail: 'Agent not found' } }))
+  await page.goto('/chats/alpha')
+  const view = page.frameLocator('iframe[title="Audit"]').frameLocator('iframe')
+  await expect(view.locator('#result')).toHaveText('Fix the synthetic bug.')
+  return { state, view }
+}
+
+test('unsolicited app messages only prepare a host review and dismissal runs nothing', async ({ page, context }) => {
+  const { state } = await handoffFixture(page, context, { autoSend: true })
+  const panel = page.getByRole('region', { name: 'Start an agent chat' })
+  await expect(panel).toBeVisible()
+  await expect(panel.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Fix the synthetic bug.')
+  expect(state.created).toEqual([])
+  expect(state.sent).toEqual([])
+  await panel.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(panel).toHaveCount(0)
+  expect(state.created).toEqual([])
+})
+
+test('missing saved agent never silently starts a default-agent chat', async ({ page, context }) => {
+  const { state, view } = await handoffFixture(page, context, { missing: true })
+  await view.locator('#send-fix').click()
+  await expect(page.getByText('Agent not found', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Start an agent chat' })).toHaveCount(0)
+  expect(state.created).toEqual([])
+  expect(state.sent).toEqual([])
+})
+
+test('uncertain chat creation is not automatically replayed or sent twice', async ({ page, context }) => {
+  const { state, view } = await handoffFixture(page, context)
+  let creates = 0
+  await context.route('**/api/chats', async r => {
+    if (r.request().method() !== 'POST') return r.fallback()
+    creates++
+    return r.abort('failed')
+  })
+  await view.locator('#send-fix').click()
+  const panel = page.getByRole('region', { name: 'Start an agent chat' })
+  await panel.getByRole('button', { name: 'Start chat', exact: true }).click()
+  await expect(page.getByText('Chat creation could not be confirmed.', { exact: false })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Start chat', exact: true })).toBeDisabled()
+  expect(creates).toBe(1)
+  expect(state.sent).toEqual([])
+})
+
 test('same-origin and malformed sandbox requests fail closed', async ({ request }) => {
   const denied = await request.get('http://127.0.0.1:8092/sandbox.html?parent=https%3A%2F%2Fevil.example')
   expect(denied.status()).toBe(400)

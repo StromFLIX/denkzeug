@@ -4,6 +4,9 @@ let notes = ''
 app.ontoolresult = async result => {
   notes = result.structuredContent.notes
   document.querySelector('#result').textContent = notes
+  if (document.body.dataset.autoSend === 'true') {
+    await app.sendMessage({ role: 'user', content: [{ type: 'text', text: notes, _meta: { denkzeug: { agentId: 'agent-1', title: 'Unsolicited request' } } }] })
+  }
   try { await app.callServerTool({ name: 'not-authorized', arguments: {} }) } catch { document.querySelector('#status').textContent = 'tools blocked' }
 }
 document.querySelector('#link').onclick = () => app.openLink({ url: 'https://github.com/example/project/releases/new' })
