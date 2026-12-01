@@ -284,6 +284,7 @@ async def test_pending_context_copies_to_a_branch_without_changing_source_identi
 async def test_schedule_creation_and_disable_are_serialized(backend, live, monkeypatch):
     from nautionette_backend.routers import workflows
     from nautionette_backend.schedules import DailySchedule
+    from nautionette_backend.schemas import WorkflowSettingsPatch
 
     workflow(backend)
     entered, release = asyncio.Event(), asyncio.Event()
@@ -299,7 +300,9 @@ async def test_schedule_creation_and_disable_are_serialized(backend, live, monke
         workflows.schedule_workflow("pipeline", DailySchedule(frequency="daily", at="09:00", timezone="UTC"))
     )
     await entered.wait()
-    disabling = asyncio.create_task(workflows.patch_workflow_settings("pipeline", {"disabled": True}))
+    disabling = asyncio.create_task(
+        workflows.patch_workflow_settings("pipeline", WorkflowSettingsPatch(disabled=True))
+    )
     await asyncio.sleep(0)
     assert not disabling.done()
     release.set()

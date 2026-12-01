@@ -13,7 +13,7 @@ import json
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
@@ -42,6 +42,137 @@ CHART_MISSING = {
 CHART_NAMED_SERIES = 4
 
 
+class UsageMetrics(TypedDict):
+    tokens: dict[str, int] | None
+    cost: dict[str, float] | None
+    executions: int
+    responses: int
+    reports: int
+
+
+class FacetOption(TypedDict):
+    id: str
+    label: str
+
+
+class UsageFacets(TypedDict):
+    models: list[FacetOption]
+    agents: list[FacetOption]
+    workflows: list[FacetOption]
+    users: list[FacetOption]
+
+
+class PricingSummary(TypedDict):
+    available: bool
+    source: str
+    fetched_at: float | None
+    priced_tokens: int
+    unpriced_tokens: int
+    unpriced_models: list[str]
+
+
+class UsageDay(UsageMetrics):
+    date: str
+    chats: dict[str, int] | None
+    workflows: dict[str, int] | None
+    series: NotRequired[list[int | float]]
+
+
+class ChartSeriesItem(TypedDict):
+    id: str | None
+    label: str
+    total: int | float
+    count: NotRequired[int]
+
+
+class UsageChart(TypedDict):
+    group: str
+    metric: str
+    series: list[ChartSeriesItem]
+
+
+class UsageRow(UsageMetrics):
+    id: str
+    label: str
+    created_at: float
+    model: NotRequired[str]
+    agent: NotRequired[str]
+    agent_name: NotRequired[str]
+    agent_set: NotRequired[str]
+    workflow: NotRequired[str]
+    trigger: NotRequired[str]
+    user: NotRequired[str]
+    user_name: NotRequired[str]
+    state: NotRequired[str]
+    workload: NotRequired[str]
+    href: NotRequired[str | None]
+
+
+class UsageReport(TypedDict):
+    start: str
+    end: str
+    timezone: str
+    admin: bool
+    summary: UsageMetrics
+    pricing: PricingSummary
+    daily: list[UsageDay]
+    chart: NotRequired[UsageChart]
+    facets: UsageFacets
+    group: str
+    rows: list[UsageRow]
+    count: int
+    offset: int
+    limit: int
+
+
+class UsageSelection(TypedDict):
+    who: Principal
+    start: str
+    end: str
+    timezone: str
+    group: str
+    user: str
+    model: str
+    agent: str
+    workflow: str
+    workload: str
+    sort: str
+
+
+class _UsagePart(TypedDict):
+    model: str
+    tokens: dict[str, int] | None
+    responses: int
+    reports: int
+
+
+class _UsageFact(TypedDict):
+    id: str
+    source: str
+    chat_id: str | None
+    state: str
+    created_at: float
+    user: str | None
+    user_name: str
+    model: str | None
+    agent: str | None
+    agent_name: str | None
+    agent_set: str | None
+    workflow: str
+    workflow_id: str
+    trigger: str
+    tokens: dict[str, int] | None
+    responses: int
+    reports: int
+    cost: NotRequired[dict[str, float] | None]
+
+
+class _ChatFactBuilder(_UsageFact):
+    fallback: dict[str, int] | None
+    parts: dict[str, _UsagePart]
+    fallback_model: str | None
+
+
 def window(start: str, end: str, timezone: str) -> tuple[date, date, ZoneInfo, float, float]:
     try:
         first, last, zone = date.fromisoformat(start), date.fromisoformat(end), ZoneInfo(timezone)
@@ -66,7 +197,7 @@ def _integer(value: Any) -> int:
     return value if type(value) is int and value >= 0 else 0
 
 
-def _counts(usage: Any, context: Any = None) -> dict[str, Any] | None:
+def _counts(usage: Any, context: Any = None) -> dict[str, int] | None:
     counts = token_counts(_json(usage))
     if counts is not None:
         return counts
@@ -95,7 +226,7 @@ def _workflow(origin: dict[str, Any]) -> dict[str, Any]:
 
 def _facts(
     lower: float, upper: float, owner: str | None, query: Callable[..., list[dict[str, Any]]]
-) -> list[dict[str, Any]]:
+) -> list[_UsageFact]:
     owner_sql = " AND c.owner_user_id = ?" if owner is not None else ""
     params = (lower, upper, owner) if owner is not None else (lower, upper)
     # Limit the expensive JSON event reads to executions in the selected window.
@@ -116,14 +247,22 @@ def _facts(
         "WHERE m.created_at >= ? AND m.created_at < ? AND t.state NOT IN ('queued','steered')" + owner_sql,
         params,
     )
-    facts: dict[str, dict[str, Any]] = {}
+    facts: dict[str, _ChatFactBuilder] = {}
     for turn in turns:
         origin = _workflow(_json(turn.pop("origin"))) or _workflow(_json(turn.pop("root_origin")))
         turn.pop("root_origin", None)
         facts[turn["id"]] = {
-            **turn,
             "id": f"chat:{turn['id']}",
             "source": "chat",
+            "chat_id": turn["chat_id"],
+            "state": turn["state"],
+            "created_at": turn["created_at"],
+            "user": turn["user"],
+            "user_name": turn["user_name"],
+            "model": turn["model"],
+            "agent": turn["agent"],
+            "agent_name": turn["agent_name"],
+            "agent_set": turn["agent_set"],
             "workflow": origin.get("workflow") or "",
             "workflow_id": origin.get("workflow_id") or "",
             "trigger": origin.get("trigger") or "",
@@ -163,10 +302,10 @@ def _facts(
             # Last terminal result only; a result repeats the last response.
             fact["fallback"] = counts
             fact["fallback_model"] = model
-    chat_facts = []
+    chat_facts: list[_UsageFact] = []
     for fact in facts.values():
         if fact["reports"] == 0 and fact["fallback"]:
-            model = fact["fallback_model"]
+            model = fact["fallback_model"] or ""
             part = fact["parts"].setdefault(
                 model, {"model": model, "tokens": None, "responses": 0, "reports": 0}
             )
@@ -178,10 +317,29 @@ def _facts(
                 "responses": 0,
                 "reports": 0,
             }
-        parts = fact.pop("parts")
-        fact.pop("fallback")
-        fact.pop("fallback_model")
-        chat_facts.extend({**fact, **part} for part in parts.values())
+        parts = fact["parts"]
+        for part in parts.values():
+            chat_facts.append(
+                {
+                    "id": fact["id"],
+                    "source": fact["source"],
+                    "chat_id": fact["chat_id"],
+                    "state": fact["state"],
+                    "created_at": fact["created_at"],
+                    "user": fact["user"],
+                    "user_name": fact["user_name"],
+                    "agent": fact["agent"],
+                    "agent_name": fact["agent_name"],
+                    "agent_set": fact["agent_set"],
+                    "workflow": fact["workflow"],
+                    "workflow_id": fact["workflow_id"],
+                    "trigger": fact["trigger"],
+                    "model": part["model"],
+                    "tokens": part["tokens"],
+                    "responses": part["responses"],
+                    "reports": part["reports"],
+                }
+            )
     calls = query(
         "SELECT w.call_id, w.workflow_id, w.name AS agent_set, w.model, "
         "CASE WHEN w.status = 'running' AND r.status NOT IN ('running','started') "
@@ -198,16 +356,24 @@ def _facts(
         "AND (? IS NULL OR r.owner_user_id = ?)",
         (lower, upper, owner, owner),
     )
-    result = chat_facts
+    result: list[_UsageFact] = chat_facts
     for call in calls:
         result.append(
             {
-                **call,
                 "id": f"workflow:{call['workflow_id']}:{call['call_id']}",
                 "source": "workflow",
                 "chat_id": None,
+                "state": call["state"],
+                "created_at": call["created_at"],
+                "user": call["user"],
+                "user_name": call["user_name"],
+                "model": call["model"],
                 "agent": None,
                 "agent_name": None,
+                "agent_set": call["agent_set"],
+                "workflow": call["workflow"],
+                "workflow_id": call["workflow_id"],
+                "trigger": call["trigger"],
                 "tokens": token_counts(_json(call["tokens"])),
                 "responses": _integer(call["responses"]),
                 "reports": _integer(call["reports"]),
@@ -216,19 +382,19 @@ def _facts(
     return result
 
 
-def _sum(left: dict[str, Any] | None, right: dict[str, Any] | None) -> dict[str, Any] | None:
+def _sum(left: dict[str, int] | None, right: dict[str, int] | None) -> dict[str, int] | None:
     if right is None:
         return left
     return {key: (left or {}).get(key, 0) + right.get(key, 0) for key in TOKEN_FIELDS}
 
 
-def _sum_cost(left: dict[str, Any] | None, right: dict[str, Any] | None) -> dict[str, Any] | None:
+def _sum_cost(left: dict[str, float] | None, right: dict[str, float] | None) -> dict[str, float] | None:
     if right is None:
         return left
     return {key: (left or {}).get(key, 0.0) + right.get(key, 0.0) for key in TOKEN_FIELDS}
 
 
-def _round_cost(cost: dict[str, Any] | None) -> dict[str, Any] | None:
+def _round_cost(cost: dict[str, float] | None) -> dict[str, float] | None:
     if cost is None:
         return None
     rounded = {key: round(cost.get(key, 0.0), 6) for key in TOKEN_FIELDS}
@@ -236,9 +402,9 @@ def _round_cost(cost: dict[str, Any] | None) -> dict[str, Any] | None:
     return rounded
 
 
-def _metrics(facts: list[dict[str, Any]]) -> dict[str, Any]:
-    tokens = None
-    cost = None
+def _metrics(facts: list[_UsageFact]) -> UsageMetrics:
+    tokens: dict[str, int] | None = None
+    cost: dict[str, float] | None = None
     for fact in facts:
         tokens = _sum(tokens, fact["tokens"])
         cost = _sum_cost(cost, fact.get("cost"))
@@ -251,25 +417,38 @@ def _metrics(facts: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _options(facts: list[dict[str, Any]], key: str, label: str | None = None) -> list[dict[str, Any]]:
-    options = {f.get(key) or "": f.get(label or key) or f.get(key) or "Unknown" for f in facts}
+def _options(facts: list[_UsageFact], key: str, label: str | None = None) -> list[FacetOption]:
+    options: dict[str, str] = {
+        str(f.get(key) or ""): str(f.get(label or key) or f.get(key) or "Unknown") for f in facts
+    }
     return [
-        {"id": k, "label": v}
-        for k, v in sorted(options.items(), key=lambda item: (str(item[1]).lower(), item[0]))
+        {"id": k, "label": v} for k, v in sorted(options.items(), key=lambda item: (item[1].lower(), item[0]))
     ]
 
 
-def _workload(fact: dict[str, Any]) -> str:
+def _workload(fact: _UsageFact) -> str:
     return "workflows" if fact["workflow"] or fact["source"] == "workflow" else "chats"
+
+
+def _facet_items(facets: UsageFacets, group: str) -> list[FacetOption]:
+    if group == "models":
+        return facets["models"]
+    if group == "agents":
+        return facets["agents"]
+    if group == "workflows":
+        return facets["workflows"]
+    if group == "users":
+        return facets["users"]
+    return []
 
 
 def _chart(
     group: str,
-    days: list[dict[str, Any]],
-    buckets: dict[str, Any],
-    facets: dict[str, Any],
+    days: list[UsageDay],
+    buckets: dict[str, list[_UsageFact]],
+    facets: UsageFacets,
     metric: str = "tokens",
-) -> dict[str, Any]:
+) -> UsageChart:
     """Use one range-wide series order so the colors and totals reconcile every day."""
     key = CHART_KEYS[group]
     if group == "workload":
@@ -277,24 +456,25 @@ def _chart(
         labels = {"chats": "Chats", "workflows": "Workflows"}
     else:
         missing, fallback = CHART_MISSING[group]
-        labels = {item["id"]: item["label"] for item in facets[group]}
+        labels = {item["id"]: item["label"] for item in _facet_items(facets, group)}
         labels.setdefault(missing, fallback)
 
     is_cost = metric == "cost"
-    range_totals: dict[str, Any] = defaultdict(float if is_cost else int)
-    day_totals = []
+    range_totals: dict[str, int | float] = defaultdict(float if is_cost else int)
+    day_totals: list[dict[str, int | float]] = []
     for day in days:
-        totals: dict[str, Any] = defaultdict(float if is_cost else int)
+        totals: dict[str, int | float] = defaultdict(float if is_cost else int)
         for fact in buckets[day["date"]]:
             if is_cost:
-                if fact.get("cost") is None:
+                cost = fact.get("cost")
+                if cost is None:
                     continue
-                amount = sum(fact["cost"].values())
+                amount: int | float = sum(cost.values())
             else:
                 if not fact["tokens"]:
                     continue
                 amount = sum(fact["tokens"].values())
-            identity = _workload(fact) if group == "workload" else fact.get(key) or missing
+            identity = _workload(fact) if group == "workload" else str(fact.get(key) or missing)
             totals[identity] += amount
             range_totals[identity] += amount
         day_totals.append(totals)
@@ -302,8 +482,8 @@ def _chart(
     ordered = sorted(range_totals, key=lambda identity: (-range_totals[identity], identity))
     named = ordered[:CHART_NAMED_SERIES]
     rest = ordered[CHART_NAMED_SERIES:]
-    fmt = (lambda v: round(v, 6)) if is_cost else (lambda v: v)
-    series = [
+    fmt: Callable[[int | float], int | float] = (lambda v: round(v, 6)) if is_cost else (lambda v: v)
+    series: list[ChartSeriesItem] = [
         {"id": identity, "label": labels.get(identity, identity), "total": fmt(range_totals[identity])}
         for identity in named
     ]
@@ -317,20 +497,25 @@ def _chart(
             }
         )
     for day, totals in zip(days, day_totals, strict=True):
-        day["series"] = [fmt(totals.get(identity, 0.0 if is_cost else 0)) for identity in named]
+        day_series: list[int | float] = [
+            fmt(totals.get(identity, 0.0 if is_cost else 0)) for identity in named
+        ]
         if rest:
             if is_cost:
-                day["series"].append(round(sum(totals.get(identity, 0.0) for identity in rest), 6))
+                day_series.append(round(sum(totals.get(identity, 0.0) for identity in rest), 6))
             else:
                 # The remainder is already represented by this day's overall total.
-                day["series"].append((day["tokens"] or {}).get("total", 0) - sum(day["series"]))
+                day_series.append((day["tokens"] or {}).get("total", 0) - sum(day_series))
+        day["series"] = day_series
     return {"group": group, "metric": metric, "series": series}
 
 
-def _row(fact: dict[str, Any], who: Principal) -> dict[str, Any]:
+def _row(fact: _UsageFact, who: Principal) -> UsageRow:
     own = fact["user"] == who.user_id
+    metrics = _metrics([fact])
     return {
         "id": fact["id"],
+        "label": fact.get("agent_name") or "No saved profile",
         "created_at": fact["created_at"],
         "model": fact.get("model") or "Unknown model",
         "agent": fact.get("agent") or "",
@@ -345,7 +530,11 @@ def _row(fact: dict[str, Any], who: Principal) -> dict[str, Any]:
         "href": (f"/chats/{fact['chat_id']}" if fact["source"] == "chat" else f"/runs/{fact['workflow_id']}")
         if own
         else None,
-        **_metrics([fact]),
+        "tokens": metrics["tokens"],
+        "cost": metrics["cost"],
+        "executions": metrics["executions"],
+        "responses": metrics["responses"],
+        "reports": metrics["reports"],
     }
 
 
@@ -366,7 +555,7 @@ def report(
     sort: str = "tokens",
     chart_group: str | None = None,
     chart_metric: str = "tokens",
-) -> dict[str, Any]:
+) -> UsageReport:
     first, last, zone, lower, upper = window(start, end, timezone)
     if (
         group not in GROUPS
@@ -389,10 +578,9 @@ def report(
         facts = _facts(
             lower, upper, owner, lambda sql, params: [dict(row) for row in connection.execute(sql, params)]
         )
-    facets = {
+    facets: UsageFacets = {
         "models": [
             {
-                **item,
                 "id": item["id"] or "__unknown__",
                 "label": item["label"] if item["id"] else "Unknown model",
             }
@@ -407,7 +595,8 @@ def report(
         ],
         "workflows": _options([f for f in facts if f["workflow"]], "workflow"),
         "users": [
-            {**item, "id": item["id"] or "__unknown__"} for item in _options(facts, "user", "user_name")
+            {"id": item["id"] or "__unknown__", "label": item["label"]}
+            for item in _options(facts, "user", "user_name")
         ]
         if who.role == "admin"
         else [],
@@ -440,7 +629,7 @@ def report(
             else:
                 unpriced_tokens += tok_total
                 unpriced_models.add(model_id or "Unknown model")
-    pricing = {
+    pricing: PricingSummary = {
         "available": lookup is not None,
         "source": "openrouter",
         "fetched_at": lookup["fetched_at"] if lookup else None,
@@ -448,37 +637,47 @@ def report(
         "unpriced_tokens": unpriced_tokens,
         "unpriced_models": sorted(unpriced_models),
     }
-    buckets = defaultdict(list)
+    buckets: dict[str, list[_UsageFact]] = defaultdict(list)
     for fact in selected:
         day = datetime.fromtimestamp(fact["created_at"], zone).date().isoformat()
         buckets[day].append(fact)
-    days = []
+    days: list[UsageDay] = []
     for i in range((last - first).days + 1):
         day = (first + timedelta(days=i)).isoformat()
         daily = buckets[day]
+        daily_metrics = _metrics(daily)
         days.append(
             {
                 "date": day,
-                **_metrics(daily),
+                "tokens": daily_metrics["tokens"],
+                "cost": daily_metrics["cost"],
+                "executions": daily_metrics["executions"],
+                "responses": daily_metrics["responses"],
+                "reports": daily_metrics["reports"],
                 "chats": _metrics([f for f in daily if _workload(f) == "chats"])["tokens"],
                 "workflows": _metrics([f for f in daily if _workload(f) == "workflows"])["tokens"],
             }
         )
-    rows = []
+    rows: list[UsageRow] = []
     if group in {"executions", "runs"}:
-        executions = defaultdict(list)
+        executions: dict[str, list[_UsageFact]] = defaultdict(list)
         for fact in selected:
             identity = fact["workflow_id"] if group == "runs" else fact["id"]
             if identity:
                 executions[identity].append(fact)
         for items in executions.values():
             row = _row(items[0], who)
-            row.update(_metrics(items))
+            item_metrics = _metrics(items)
+            row["tokens"] = item_metrics["tokens"]
+            row["cost"] = item_metrics["cost"]
+            row["executions"] = item_metrics["executions"]
+            row["responses"] = item_metrics["responses"]
+            row["reports"] = item_metrics["reports"]
             if any(f["state"] == "running" for f in items):
                 row["state"] = "running"
             models = sorted({f.get("model") or "Unknown model" for f in items})
             row["model"] = ", ".join(models)
-            row["label"] = row["agent_name"]
+            row["label"] = row.get("agent_name") or "No saved profile"
             if group == "runs":
                 row["id"] = items[0]["workflow_id"]
                 row["label"] = items[0]["workflow"] or row["id"]
@@ -490,25 +689,32 @@ def report(
             rows.append(row)
     else:
         key = {"models": "model", "agents": "agent", "workflows": "workflow", "users": "user"}[group]
-        grouped = defaultdict(list)
+        grouped: dict[str, list[_UsageFact]] = defaultdict(list)
         for fact in selected:
             if group == "workflows" and not fact["workflow"]:
                 continue
-            grouped[fact.get(key) or ""].append(fact)
+            grouped[str(fact.get(key) or "")].append(fact)
         for identity, items in grouped.items():
             label = identity
             if group == "agents":
-                label = next((f["agent_name"] for f in items if f.get("agent_name")), "No saved profile")
+                label = next((f["agent_name"] for f in items if f.get("agent_name")), None) or (
+                    "No saved profile"
+                )
             elif group == "users":
                 label = items[0]["user_name"]
             elif group == "models":
                 label = identity or "Unknown model"
+            group_metrics = _metrics(items)
             rows.append(
                 {
                     "id": identity or ("__none__" if group == "agents" else "__unknown__"),
                     "label": label,
                     "created_at": max(f["created_at"] for f in items),
-                    **_metrics(items),
+                    "tokens": group_metrics["tokens"],
+                    "cost": group_metrics["cost"],
+                    "executions": group_metrics["executions"],
+                    "responses": group_metrics["responses"],
+                    "reports": group_metrics["reports"],
                 }
             )
     if sort == "newest":
@@ -529,7 +735,7 @@ def report(
                 row["id"],
             )
         )
-    return {
+    result: UsageReport = {
         "start": start,
         "end": end,
         "timezone": timezone,
@@ -537,11 +743,6 @@ def report(
         "summary": _metrics(selected),
         "pricing": pricing,
         "daily": days,
-        **(
-            {"chart": _chart(chart_group, days, buckets, facets, metric=chart_metric)}
-            if chart_group is not None
-            else {}
-        ),
         "facets": facets,
         "group": group,
         "rows": rows[offset : offset + limit],
@@ -549,9 +750,12 @@ def report(
         "offset": offset,
         "limit": limit,
     }
+    if chart_group is not None:
+        result["chart"] = _chart(chart_group, days, buckets, facets, metric=chart_metric)
+    return result
 
 
-def export_csv(data: dict[str, Any]) -> str:
+def export_csv(data: UsageReport) -> str:
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     fields = [

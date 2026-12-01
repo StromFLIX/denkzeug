@@ -14,7 +14,14 @@ from ..fields import normalise
 from ..integrations import copilot_login
 from ..integrations.registry import integration_fields, integration_spec, integration_type
 from ..runtime import forget_catalog, remember_agent_result, runtime
-from ..schemas import OAuthGateResponse, OAuthToolsResponse, StatusResponse
+from ..schemas import (
+    OAuthCallbackResponse,
+    OAuthGateResponse,
+    OAuthPollResponse,
+    OAuthStartResponse,
+    OAuthToolsResponse,
+    StatusResponse,
+)
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -175,18 +182,28 @@ async def discover_mcp_oauth(payload: dict[str, Any] = Body(default={})) -> dict
 
 
 @router.post("/api/mcp-oauth/start/{name}")
-async def start_mcp_oauth(name: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    return await mcp_oauth.start(name, payload)
+async def start_mcp_oauth(name: str, payload: dict[str, Any] = Body(default={})) -> OAuthStartResponse:
+    return OAuthStartResponse.model_validate(await mcp_oauth.start(name, payload))
 
 
-@router.get("/api/mcp-oauth/login/{identifier}")
-async def poll_mcp_oauth(identifier: str) -> dict[str, Any]:
-    return await mcp_oauth.poll(identifier)
+@router.get(
+    "/api/mcp-oauth/login/{identifier}",
+    response_model=OAuthPollResponse,
+    response_model_exclude_unset=True,
+)
+async def poll_mcp_oauth(identifier: str) -> OAuthPollResponse:
+    return OAuthPollResponse.model_validate(await mcp_oauth.poll(identifier))
 
 
-@router.post("/api/mcp-oauth/callback/{identifier}")
-async def callback_mcp_oauth(identifier: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    return await mcp_oauth.callback(identifier, payload)
+@router.post(
+    "/api/mcp-oauth/callback/{identifier}",
+    response_model=OAuthCallbackResponse,
+    response_model_exclude_unset=True,
+)
+async def callback_mcp_oauth(
+    identifier: str, payload: dict[str, Any] = Body(default={})
+) -> OAuthCallbackResponse:
+    return OAuthCallbackResponse.model_validate(await mcp_oauth.callback(identifier, payload))
 
 
 @router.delete("/api/mcp-oauth/login/{identifier}", status_code=204)

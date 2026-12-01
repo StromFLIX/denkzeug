@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from . import agent_profiles, provenance
 from .db import db
 from .routers.chats import new_chat, stop_chat, submit_message
+from .schemas import ChatStopRequest
 
 
 def task_ids(key: str) -> tuple[str, str]:
@@ -104,7 +105,7 @@ async def start(
 async def stop(key: str) -> dict[str, Any]:
     result = status(key)
     if "ok" not in result:
-        await stop_chat(result["chat_id"], {"turn_id": result["turn_id"]})
+        await stop_chat(result["chat_id"], ChatStopRequest(turn_id=result["turn_id"]))
     return {"ok": True}
 
 

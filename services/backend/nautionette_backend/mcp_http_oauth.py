@@ -19,8 +19,8 @@ import secrets
 import socket
 import time
 from dataclasses import dataclass, field
-from typing import Any, cast
-from urllib.parse import parse_qs, urlencode, urlsplit
+from typing import Any, NotRequired, TypedDict, cast
+from urllib.parse import SplitResult, parse_qs, urlencode, urlsplit
 
 import httpx
 from fastapi import HTTPException
@@ -52,6 +52,60 @@ NAMESPACE = "mcp-oauth"
 _TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*")
 _sessions: dict[str, Login] = {}
 logger = logging.getLogger(__name__)
+
+
+class TokenBundle(TypedDict):
+    access_token: str
+    refresh_token: str
+    expires_at: float
+    renew_at: float
+
+
+class AuthorizationState(TypedDict):
+    id: str
+    authorization_url: str
+    state: str
+    redirect_uri: str
+    port: int | None
+    response_mode: str
+    callback_mode: NotRequired[str]
+
+
+class DeviceAuthorization(TypedDict):
+    verification_uri: str
+    user_code: str
+    expires_in: int | float
+    interval: int | float
+    verification_uri_complete: NotRequired[str]
+
+
+class OAuthStartResult(TypedDict):
+    id: str
+    status: str
+    expires_in: int
+
+
+class OAuthCallbackResult(TypedDict):
+    status: str
+
+
+class OAuthPollResult(TypedDict):
+    status: str
+    message: str
+    device: NotRequired[DeviceAuthorization | None]
+    authorization: NotRequired[AuthorizationState | dict[str, Any]]
+
+
+class SealedOAuthRecord(TypedDict):
+    profile: dict[str, Any]
+    tokens: TokenBundle
+    previous: dict[str, Any] | None
+    operation: str
+    backup: NotRequired[dict[str, Any] | None]
+    tool_names: NotRequired[list[str] | None]
+    readiness_deadline: NotRequired[float]
+    cancel_until: NotRequired[float]
+    cleanup_started: NotRequired[bool]
 
 
 def https_url(value: Any) -> str:
@@ -188,7 +242,7 @@ async def fetch(
 
 
 async def request_at(
-    parsed: Any,
+    parsed: SplitResult,
     address: str,
     data: dict[str, Any] | None,
     json_body: dict[str, Any] | None,
@@ -439,21 +493,21 @@ class Login:
     profile: dict[str, Any]
     previous: dict[str, Any] | None
     verifier: str
-    authorization: dict[str, Any]
+    authorization: AuthorizationState | dict[str, Any]
     expires: float = field(default_factory=lambda: time.monotonic() + TTL)
     used: bool = False
     digest: str = ""
-    tokens: dict[str, Any] | None = None
+    tokens: TokenBundle | None = None
     revision: str = field(default_factory=lambda: secrets.token_hex(16))
     complete: bool = False
     failed: bool = False
-    device: dict[str, Any] | None = None
+    device: DeviceAuthorization | None = None
     device_code: str = ""
     next_poll: float = 0
     owner_user_id: str | None = None
 
 
-async def start(name: str, payload: dict[str, Any]) -> dict[str, Any]:
+async def start(name: str, payload: dict[str, Any]) -> OAuthStartResult:
     if not isinstance(payload.get("discovery_fingerprint"), str) or not re.fullmatch(
         r"[a-f0-9]{64}", payload["discovery_fingerprint"]
     ):
@@ -537,7 +591,7 @@ async def start(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     params.update(provider.resource_fields(profile))
     params.update(profile.get("authorization_params", {}))
     separator = "&" if urlsplit(profile["authorization_endpoint"]).query else "?"
-    authorization = {
+    authorization: AuthorizationState = {
         "id": secrets.token_hex(16),
         "authorization_url": profile["authorization_endpoint"] + separator + urlencode(params),
         "state": state,
@@ -575,8 +629,8 @@ def authorize_login_owner(login: Login) -> None:
 
 
 async def exchange(
-    profile: dict[str, Any], data: dict[str, Any], previous: dict[str, Any] | None = None
-) -> dict[str, Any]:
+    profile: dict[str, Any], data: dict[str, Any], previous: TokenBundle | None = None
+) -> TokenBundle:
     form, headers = provider.authenticate(profile, data)
     status, _, value = (
         await fetch(profile["token_endpoint"], form, headers=headers)
@@ -653,9 +707,9 @@ async def start_device(login: Login) -> None:
     login.next_poll = time.monotonic() + interval
 
 
-async def poll_device(login: Login) -> None:
+async def poll_device(login: Login) -> TokenBundle | None:
     if time.monotonic() < login.next_poll or login.device is None:
-        return
+        return login.tokens
     # Serialize under the lifecycle lock and enforce the provider's interval on
     # the server, regardless of how often a browser polls us.
     login.next_poll = time.monotonic() + login.device["interval"]
@@ -675,20 +729,21 @@ async def poll_device(login: Login) -> None:
             if value["error"] == "slow_down":
                 login.device["interval"] += 5
                 login.next_poll = time.monotonic() + login.device["interval"]
-            return  # Only these explicit protocol responses authorize another poll.
+            return None  # Only these explicit protocol responses authorize another poll.
         if status != 200 or value.get("error"):
             raise HTTPException(400, "Device authorization was refused or expired; start again")
         login.tokens = parse_tokens(value, fallback_expiry=login.profile.get("token_expiry_seconds"))
         login.device_code = ""
         login.device = None
+        return login.tokens
     except HTTPException:
         login.failed, login.device_code, login.device = True, "", None
         raise
 
 
 def parse_tokens(
-    value: dict[str, Any], previous: dict[str, Any] | None = None, fallback_expiry: int | None = None
-) -> dict[str, Any]:
+    value: dict[str, Any], previous: TokenBundle | None = None, fallback_expiry: int | None = None
+) -> TokenBundle:
     token, refresh = (
         value.get("access_token"),
         value.get("refresh_token", (previous or {}).get("refresh_token", "")),
@@ -748,7 +803,7 @@ async def web_callback(fields: dict[str, Any], method: str) -> None:
     await callback(match, {"capture_id": login.authorization["id"], "method": method, "fields": fields})
 
 
-async def callback(identifier: str, payload: dict[str, Any]) -> dict[str, Any]:
+async def callback(identifier: str, payload: dict[str, Any]) -> OAuthCallbackResult:
     login = session(identifier)
     if login.profile.get("grant_type", "authorization_code") != "authorization_code":
         raise HTTPException(400, "This login does not accept authorization-code callbacks")
@@ -874,11 +929,11 @@ async def current_target(name: str) -> dict[str, Any] | None:
     return resource_map(targets).get(name, {}).get("value")
 
 
-def target(name: str, value: dict[str, Any]) -> dict[str, Any]:
+def target(name: str, value: SealedOAuthRecord | dict[str, Any]) -> dict[str, Any]:
     return mcp_servers.target_value(name, value["profile"]["url"], value["tokens"]["access_token"])
 
 
-async def activate(row: dict[str, Any], value: dict[str, Any]) -> bool:
+async def activate(row: dict[str, Any], value: SealedOAuthRecord | dict[str, Any]) -> bool:
     try:
         async with asyncio.timeout(10):
             return await _activate(row, value)
@@ -886,7 +941,7 @@ async def activate(row: dict[str, Any], value: dict[str, Any]) -> bool:
         return False
 
 
-async def _activate(row: dict[str, Any], value: dict[str, Any]) -> bool:
+async def _activate(row: dict[str, Any], value: SealedOAuthRecord | dict[str, Any]) -> bool:
     # Config-store acknowledgement/readback is not data-plane readiness. A
     # fresh federated MCP session must initialize and list this target's tools
     # before held calls are released. Never call a business tool here or retry
@@ -948,7 +1003,7 @@ def discard(row: dict[str, Any]) -> None:
     db.execute("DELETE FROM mcp_http_oauth WHERE name=? AND revision=?", (row["name"], row["revision"]))
 
 
-def restore(row: dict[str, Any], value: dict[str, Any]) -> None:
+def restore(row: dict[str, Any], value: SealedOAuthRecord | dict[str, Any]) -> None:
     backup = value.get("backup")
     if backup:
         db.execute(
@@ -969,30 +1024,31 @@ def restore(row: dict[str, Any], value: dict[str, Any]) -> None:
         discard(row)
 
 
-async def poll(identifier: str) -> dict[str, Any]:
+async def poll(identifier: str) -> OAuthPollResult:
     login = session(identifier)
     if login.complete:
         return {"status": "complete", "message": "HTTPS OAuth connected and MCP handshake passed."}
     if login.failed:
         return {"status": "failed", "message": "Hosted OAuth failed; start a fresh sign-in."}
-    if login.device_code and not login.tokens:
-        await poll_device(login)
-        if not login.tokens:
+    tokens = login.tokens
+    if login.device_code and tokens is None:
+        tokens = await poll_device(login)
+        if tokens is None:
             return {
                 "status": "authorizing",
                 "message": "Enter the device code in your browser.",
                 "device": login.device,
             }
-    if not login.tokens:
+    if tokens is None:
         return {
             "status": "authorizing",
             "message": "Sign in in your browser.",
             "authorization": login.authorization,
         }
-    if login.tokens["expires_at"] <= time.time():
+    if tokens["expires_at"] <= time.time():
         login.failed = True
         raise HTTPException(410, "Access token expired before connection; sign in again")
-    expected = mcp_servers.target_value(login.name, login.profile["url"], login.tokens["access_token"])
+    expected = mcp_servers.target_value(login.name, login.profile["url"], tokens["access_token"])
     current = await current_target(login.name)
     if current != login.previous and current != expected:
         raise HTTPException(409, "MCP configuration changed during login; nothing was overwritten")
@@ -1002,7 +1058,7 @@ async def poll(identifier: str) -> dict[str, Any]:
         # saved names/token/deadline instead of creating another probe session.
         await public_url(login.profile["url"])
         verdict = await mcp_servers.probe_http_gateway(
-            login.name, login.profile["url"], login.tokens["access_token"]
+            login.name, login.profile["url"], tokens["access_token"]
         )
         if not verdict["ok"]:
             raise HTTPException(400, verdict["message"])
@@ -1092,7 +1148,7 @@ def public_connections() -> dict[str, dict[str, Any]]:
     return result
 
 
-async def disable(row: dict[str, Any], value: dict[str, Any]) -> None:
+async def disable(row: dict[str, Any], value: SealedOAuthRecord | dict[str, Any]) -> None:
     # Fence cleanup before gateway I/O. If DELETE succeeds but its reply is lost,
     # maintenance must finish this cleanup, not mistake the missing target for
     # an external edit and discard the saved sign-in profile. Retain the sealed

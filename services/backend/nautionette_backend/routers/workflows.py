@@ -16,6 +16,24 @@ from ..deployment import WorkflowSource, deploy
 from ..events import bus
 from ..runs import restart_worker
 from ..schedules import ScheduleRequest, schedule_workflow_name, temporal_spec
+from ..schemas import (
+    DraftDetailResponse,
+    DraftDiscardResponse,
+    DraftPublishResponse,
+    DraftsListResponse,
+    OkResponse,
+    ScheduleSaveResponse,
+    WorkflowDeleteResponse,
+    WorkflowDeployResponse,
+    WorkflowDetailResponse,
+    WorkflowInputOptionsResponse,
+    WorkflowSettingsPatch,
+    WorkflowSettingsResponse,
+    WorkflowsListResponse,
+    WorkflowSummary,
+    WorkflowValidateRequest,
+    WorkflowValidateResponse,
+)
 from ..security import require_user
 from ..workflow_control import workflow_lock
 from ..workflow_graph import definition_graph
@@ -52,7 +70,7 @@ def _reject_system_mutation(name: str) -> None:
 
 
 @router.get("/api/workflows")
-async def list_workflows(include_system: bool | None = None) -> dict[str, Any]:
+async def list_workflows(include_system: bool | None = None) -> WorkflowsListResponse:
     workflows = access.visible("workflow", await authoring.list_workflows(), "name")
     by_workflow = defaultdict(list)
     who = access.principal()
@@ -67,13 +85,13 @@ async def list_workflows(include_system: bool | None = None) -> dict[str, Any]:
     show_system = system_workflows.show_enabled() if include_system is None else include_system
     if show_system and who is not None and who.role == "admin":
         workflows.extend(await system_workflows.list_workflows())
-    return {"workflows": workflows}
+    return WorkflowsListResponse(workflows=[WorkflowSummary.model_validate(item) for item in workflows])
 
 
 @router.get("/api/workflows/{name}")
-async def get_workflow(name: str) -> dict[str, Any]:
+async def get_workflow(name: str) -> WorkflowDetailResponse:
     if system_workflows.is_system(name):
-        return await system_workflows.get_workflow(name)
+        return WorkflowDetailResponse.model_validate(await system_workflows.get_workflow(name))
     workflow = await authoring.get_workflow(name)
     workflow["graph"] = definition_graph(workflow.get("code", ""), name)
     owner = access.human_id()
@@ -100,10 +118,14 @@ async def get_workflow(name: str) -> dict[str, Any]:
             workflow["schedule_status"] = "available"
         except Exception:  # noqa: BLE001 - leave the workflow usable if Temporal is down
             workflow["schedule_status"] = "unavailable"
-    return workflow
+    return WorkflowDetailResponse.model_validate(workflow)
 
 
-@router.get("/api/workflows/{name}/input-options")
+@router.get(
+    "/api/workflows/{name}/input-options",
+    response_model=WorkflowInputOptionsResponse,
+    response_model_exclude_unset=True,
+)
 async def workflow_input_options(
     name: str,
     field: str = Query(max_length=256),
@@ -111,26 +133,30 @@ async def workflow_input_options(
     selected: str = Query(default="", max_length=128),
     offset: int = Query(default=0, ge=0, le=10000),
     limit: int = Query(default=20, ge=1, le=50),
-) -> dict[str, Any]:
+) -> WorkflowInputOptionsResponse:
     if system_workflows.is_system(name):
-        return system_workflows.input_options(name, field, q, selected, offset, limit)
+        return WorkflowInputOptionsResponse.model_validate(
+            system_workflows.input_options(name, field, q, selected, offset, limit)
+        )
     access.require_resource("workflow", name)
     workflow = await authoring.get_workflow(name)
-    return input_options(
-        (workflow.get("manifest") or {}).get("inputs", {}), field, q, selected, offset, limit
+    return WorkflowInputOptionsResponse.model_validate(
+        input_options((workflow.get("manifest") or {}).get("inputs", {}), field, q, selected, offset, limit)
     )
 
 
 @router.patch("/api/workflows/{name}/settings")
-async def patch_workflow_settings(name: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def patch_workflow_settings(
+    name: str, payload: WorkflowSettingsPatch = Body(...)
+) -> WorkflowSettingsResponse:
     _reject_system_mutation(name)
     fields: dict[str, Any] = {}
-    if "disabled" in payload:
-        fields["disabled"] = bool(payload["disabled"])
-    if "chat_mode" in payload:
-        if payload["chat_mode"] not in CHAT_MODES:
+    if "disabled" in payload.model_fields_set and payload.disabled is not None:
+        fields["disabled"] = bool(payload.disabled)
+    if "chat_mode" in payload.model_fields_set:
+        if payload.chat_mode not in CHAT_MODES:
             raise HTTPException(status_code=400, detail="chat_mode must be 'same' or 'new'")
-        fields["chat_mode"] = payload["chat_mode"]
+        fields["chat_mode"] = payload.chat_mode
     async with workflow_lock(name):
         # Save intent first. Manual/webhook starts fail closed immediately; the
         # periodic reconciler repairs a lost Temporal reply or backend restart.
@@ -151,21 +177,29 @@ async def patch_workflow_settings(name: str, payload: dict[str, Any] = Body(...)
                         "schedule_sync_pending": True,
                     },
                 ) from exc
-        return updated
+        return WorkflowSettingsResponse.model_validate(updated)
 
 
-@router.post("/api/workflows/{name}/deploy")
-async def deploy_workflow(name: str, payload: WorkflowSource) -> dict[str, Any]:
+@router.post(
+    "/api/workflows/{name}/deploy",
+    response_model=WorkflowDeployResponse,
+    response_model_exclude_unset=True,
+)
+async def deploy_workflow(name: str, payload: WorkflowSource) -> WorkflowDeployResponse:
     """Validate and deploy a complete Python workflow, then reload workers. No approval required."""
     _reject_system_mutation(name)
-    return await deploy(name, payload.code, payload.message)
+    return WorkflowDeployResponse.model_validate(await deploy(name, payload.code, payload.message))
 
 
-@router.delete("/api/workflows/{name}")
-async def delete_workflow(name: str) -> dict[str, Any]:
+@router.delete(
+    "/api/workflows/{name}",
+    response_model=WorkflowDeleteResponse,
+    response_model_exclude_unset=True,
+)
+async def delete_workflow(name: str) -> WorkflowDeleteResponse:
     _reject_system_mutation(name)
     async with workflow_lock(name):
-        return await _delete_workflow(name)
+        return WorkflowDeleteResponse.model_validate(await _delete_workflow(name))
 
 
 async def _delete_workflow(name: str) -> dict[str, Any]:
@@ -187,22 +221,34 @@ async def _delete_workflow(name: str) -> dict[str, Any]:
     return result
 
 
-@router.post("/api/workflows/validate")
-async def validate_workflow(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    return await authoring.validate(payload.get("name", ""), payload.get("code", ""))
+@router.post(
+    "/api/workflows/validate",
+    response_model=WorkflowValidateResponse,
+    response_model_exclude_unset=True,
+)
+async def validate_workflow(payload: WorkflowValidateRequest = Body(...)) -> WorkflowValidateResponse:
+    return WorkflowValidateResponse.model_validate(await authoring.validate(payload.name, payload.code))
 
 
-@router.post("/api/workflows/{name}/schedule")
-async def schedule_workflow(name: str, payload: ScheduleRequest) -> dict[str, Any]:
+@router.post(
+    "/api/workflows/{name}/schedule",
+    response_model=ScheduleSaveResponse,
+    response_model_exclude_unset=True,
+)
+async def schedule_workflow(name: str, payload: ScheduleRequest) -> ScheduleSaveResponse:
     """Set the legacy default schedule. Use the schedules collection to add more."""
-    return await _save_schedule(name, payload)
+    return ScheduleSaveResponse.model_validate(await _save_schedule(name, payload))
 
 
-@router.post("/api/workflows/{name}/schedules")
-async def create_workflow_schedule(name: str, payload: ScheduleRequest) -> dict[str, Any]:
+@router.post(
+    "/api/workflows/{name}/schedules",
+    response_model=ScheduleSaveResponse,
+    response_model_exclude_unset=True,
+)
+async def create_workflow_schedule(name: str, payload: ScheduleRequest) -> ScheduleSaveResponse:
     """Add an independent schedule to a workflow."""
     result = await _save_schedule(name, payload, schedule_id=f"schedule-{name}--{uuid4().hex}")
-    return {**result, "id": result["schedule_id"]}
+    return ScheduleSaveResponse.model_validate({**result, "id": result["schedule_id"]})
 
 
 def _check_schedule_id(name: str, schedule_id: str) -> None:
@@ -210,12 +256,18 @@ def _check_schedule_id(name: str, schedule_id: str) -> None:
         raise HTTPException(404, "Schedule not found")
 
 
-@router.put("/api/workflows/{name}/schedules/{schedule_id}")
-async def update_workflow_schedule(name: str, schedule_id: str, payload: ScheduleRequest) -> dict[str, Any]:
+@router.put(
+    "/api/workflows/{name}/schedules/{schedule_id}",
+    response_model=ScheduleSaveResponse,
+    response_model_exclude_unset=True,
+)
+async def update_workflow_schedule(
+    name: str, schedule_id: str, payload: ScheduleRequest
+) -> ScheduleSaveResponse:
     """Change one schedule's recurrence and saved inputs."""
     _check_schedule_id(name, schedule_id)
     result = await _save_schedule(name, payload, schedule_id=schedule_id, update_only=True)
-    return {**result, "id": result["schedule_id"]}
+    return ScheduleSaveResponse.model_validate({**result, "id": result["schedule_id"]})
 
 
 async def _save_schedule(
@@ -257,35 +309,35 @@ async def _save_schedule(
 
 
 @router.delete("/api/workflows/{name}/schedule")
-async def unschedule_workflow(name: str) -> dict[str, Any]:
+async def unschedule_workflow(name: str) -> OkResponse:
     """Remove the legacy default schedule only."""
     return await _remove_schedule(name)
 
 
 @router.delete("/api/workflows/{name}/schedules/{schedule_id}")
-async def delete_workflow_schedule(name: str, schedule_id: str) -> dict[str, Any]:
+async def delete_workflow_schedule(name: str, schedule_id: str) -> OkResponse:
     _check_schedule_id(name, schedule_id)
     return await _remove_schedule(name, schedule_id=schedule_id)
 
 
-async def _remove_schedule(name: str, *, schedule_id: str | None = None) -> dict[str, Any]:
+async def _remove_schedule(name: str, *, schedule_id: str | None = None) -> OkResponse:
     _reject_system_mutation(name)
     async with workflow_lock(name):
         await temporal.delete_schedule(name, schedule_id=schedule_id)
     bus.publish("workflow.unscheduled", {"workflow": name})
-    return {"ok": True}
+    return OkResponse()
 
 
 # --------------------------------------------------------------------- drafts
 
 
 @router.get("/api/drafts")
-async def list_drafts() -> dict[str, Any]:
-    return {"drafts": await authoring.list_drafts()}
+async def list_drafts() -> DraftsListResponse:
+    return DraftsListResponse(drafts=await authoring.list_drafts())
 
 
 @router.get("/api/drafts/{name}")
-async def get_draft(name: str) -> dict[str, Any]:
+async def get_draft(name: str) -> DraftDetailResponse:
     draft = await authoring.get_draft(name)
     draft["graph"] = definition_graph(draft.get("code", ""), name)
     draft["previous_graph"] = None
@@ -294,19 +346,19 @@ async def get_draft(name: str) -> dict[str, Any]:
         if published:
             previous = await authoring.get_workflow(name)
             draft["previous_graph"] = definition_graph(previous.get("code", ""), name)
-    return draft
+    return DraftDetailResponse.model_validate(draft)
 
 
 @router.post("/api/drafts/{name}/approve")
-async def approve_draft(name: str) -> dict[str, Any]:
+async def approve_draft(name: str) -> DraftPublishResponse:
     published = await authoring.publish(name)
     bus.publish("workflow.published", {"workflow": name})
     published["worker_restart"] = await restart_worker()
-    return published
+    return DraftPublishResponse.model_validate(published)
 
 
 @router.delete("/api/drafts/{name}")
-async def discard_draft(name: str) -> dict[str, Any]:
+async def discard_draft(name: str) -> DraftDiscardResponse:
     result = await authoring.discard(name)
     bus.publish("workflow.draft_discarded", {"workflow": name})
-    return result
+    return DraftDiscardResponse.model_validate(result)

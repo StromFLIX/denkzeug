@@ -50,6 +50,18 @@ from ..db import db
 from ..events import bus
 from ..reasoning import validate_effort
 from ..runtime import runtime
+from ..schemas import (
+    ChatAttachmentResponse,
+    ChatDraftResponse,
+    ChatNativeSessionEntriesResponse,
+    ChatProjectChangesResponse,
+    ChatPromoteResponse,
+    ChatRecord,
+    ChatsListResponse,
+    ChatSnapshotResponse,
+    ChatStopRequest,
+    OkResponse,
+)
 from ..security import require_user
 from .system import SSE_HEADERS
 
@@ -78,20 +90,20 @@ def _timeout_exempt(payload: dict[str, Any]) -> bool:
 
 
 @router.get("/api/chats")
-async def list_chats() -> dict[str, Any]:
+async def list_chats() -> ChatsListResponse:
     owner = access.human_id()
     if owner is None:
         raise HTTPException(403, "User account required")
-    return {
-        "chats": db.list_chats(owner_user_id=owner),
-        "activity": db.chat_activity(owner_user_id=owner),
-        "agent_usage_7d": db.recent_agent_usage(owner),
-    }
+    return ChatsListResponse(
+        chats=[ChatRecord.model_validate(chat) for chat in db.list_chats(owner_user_id=owner)],
+        activity=db.chat_activity(owner_user_id=owner),
+        agent_usage_7d=db.recent_agent_usage(owner),
+    )
 
 
 @router.post("/api/chats")
-async def create_chat(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    return await new_chat(payload)
+async def create_chat(payload: dict[str, Any] = Body(default={})) -> ChatRecord:
+    return ChatRecord.model_validate(await new_chat(payload))
 
 
 async def new_chat(
@@ -155,7 +167,7 @@ async def new_chat(
 
 
 @router.post("/api/chats/{chat_id}/branch")
-async def branch_chat(chat_id: str) -> dict[str, Any]:
+async def branch_chat(chat_id: str) -> ChatRecord:
     _chat_or_404(chat_id)
     if db.one("SELECT id FROM chat_turns WHERE chat_id = ? AND state IN ('running', 'queued')", (chat_id,)):
         raise HTTPException(409, "Wait for the response and queued messages to finish before branching")
@@ -174,11 +186,11 @@ async def branch_chat(chat_id: str) -> dict[str, Any]:
     except (OSError, TimeoutError, subprocess.SubprocessError) as exc:
         raise HTTPException(503, "Could not copy chat state; check storage and retry") from exc
     bus.publish("chat.created", {"chat_id": chat["id"], "title": chat["title"]})
-    return chat
+    return ChatRecord.model_validate(chat)
 
 
 @router.patch("/api/chats/{chat_id}")
-async def update_chat(chat_id: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+async def update_chat(chat_id: str, payload: dict[str, Any] = Body(default={})) -> ChatRecord:
     current = _chat_or_404(chat_id)
     fields: dict[str, Any] = {}
     if "timeout_exempt" in payload:
@@ -214,11 +226,11 @@ async def update_chat(chat_id: str, payload: dict[str, Any] = Body(default={})) 
     if chat is None:
         raise HTTPException(404, f"Chat {chat_id!r} not found")
     bus.publish("chat.updated", {"chat_id": chat_id})
-    return chat
+    return ChatRecord.model_validate(chat)
 
 
 @router.post("/api/chats/{chat_id}/title/regenerate")
-async def regenerate_title(chat_id: str) -> dict[str, Any]:
+async def regenerate_title(chat_id: str) -> ChatRecord:
     chat = _chat_or_404(chat_id)
     messages = title_messages(chat_id)
     if not messages:
@@ -235,34 +247,34 @@ async def regenerate_title(chat_id: str) -> dict[str, Any]:
         raise HTTPException(502, "Could not regenerate the title; try again shortly") from exc
     if not changed:
         raise HTTPException(409, "The title changed while generating; your newer title was kept")
-    return _chat_or_404(chat_id)
+    return ChatRecord.model_validate(_chat_or_404(chat_id))
 
 
 @router.get("/api/chats/{chat_id}")
-async def get_chat(chat_id: str) -> dict[str, Any]:
+async def get_chat(chat_id: str) -> ChatSnapshotResponse:
     _chat_or_404(chat_id)
-    return db.chat_snapshot(chat_id)
+    return ChatSnapshotResponse.model_validate(db.chat_snapshot(chat_id))
 
 
 @router.get("/api/chats/{chat_id}/draft")
-def get_draft(chat_id: str) -> dict[str, Any]:
+def get_draft(chat_id: str) -> ChatDraftResponse:
     _chat_or_404(chat_id)
-    return chat_drafts.read(chat_id)
+    return ChatDraftResponse.model_validate(chat_drafts.read(chat_id))
 
 
 @router.put("/api/chats/{chat_id}/draft")
-def save_draft(chat_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+def save_draft(chat_id: str, payload: dict[str, Any] = Body(...)) -> ChatDraftResponse:
     _chat_or_404(chat_id)
-    return chat_drafts.save(chat_id, payload)
+    return ChatDraftResponse.model_validate(chat_drafts.save(chat_id, payload))
 
 
 @router.get("/api/chats/{chat_id}/project-changes")
-def get_project_changes(chat_id: str) -> dict[str, Any]:
-    return project_changes.chat_changes(_chat_or_404(chat_id))
+def get_project_changes(chat_id: str) -> ChatProjectChangesResponse:
+    return ChatProjectChangesResponse.model_validate(project_changes.chat_changes(_chat_or_404(chat_id)))
 
 
 @router.patch("/api/chats/{chat_id}/read-state")
-async def update_read_state(chat_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def update_read_state(chat_id: str, payload: dict[str, Any] = Body(...)) -> ChatRecord:
     _chat_or_404(chat_id)
     if "unread" in payload:
         if type(payload["unread"]) is not bool:
@@ -290,7 +302,7 @@ async def update_read_state(chat_id: str, payload: dict[str, Any] = Body(...)) -
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     if changed:
         bus.publish("chat.read", {"chat_id": chat_id})
-    return _chat_or_404(chat_id)
+    return ChatRecord.model_validate(_chat_or_404(chat_id))
 
 
 @router.head("/api/chats/{chat_id}/stream", include_in_schema=False)
@@ -313,7 +325,7 @@ async def subscribe_chat(chat_id: str) -> StreamingResponse:
 
 
 @router.delete("/api/chats/{chat_id}")
-async def delete_chat(chat_id: str) -> dict[str, Any]:
+async def delete_chat(chat_id: str) -> OkResponse:
     _chat_or_404(chat_id)
     if db.one("SELECT id FROM chat_turns WHERE chat_id = ? AND state = 'running'", (chat_id,)):
         raise HTTPException(409, "Stop the active response before deleting this chat")
@@ -327,31 +339,39 @@ async def delete_chat(chat_id: str) -> dict[str, Any]:
         raise HTTPException(409, "Chat session cleanup is still in progress; retry shortly") from exc
     db.delete_chat(chat_id)
     bus.publish("chat.deleted", {"chat_id": chat_id})
-    return {"ok": True}
+    return OkResponse()
 
 
 @router.get("/api/chats/{chat_id}/session/entries")
 def native_session_entries(
     chat_id: str, after: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)
-) -> dict[str, Any]:
+) -> ChatNativeSessionEntriesResponse:
     _chat_or_404(chat_id)
     try:
-        return chat_sessions.entries(chat_id, after, limit)
+        return ChatNativeSessionEntriesResponse.model_validate(chat_sessions.entries(chat_id, after, limit))
     except (ValueError, OSError) as exc:
         raise HTTPException(422, "Cannot read native session at this cursor") from exc
 
 
 @router.post("/api/chats/{chat_id}/images", include_in_schema=False)
 @router.post("/api/chats/{chat_id}/attachments")
-async def upload_attachment(chat_id: str, request: Request, name: str = "attachment") -> dict[str, Any]:
+async def upload_attachment(
+    chat_id: str, request: Request, name: str = "attachment"
+) -> ChatAttachmentResponse:
     _chat_or_404(chat_id)
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > chat_attachments.MAX_FILE_BYTES:
             raise HTTPException(413, "Files must be at most 5 MiB each")
         data.extend(chunk)
-    return await run_in_threadpool(
-        chat_attachments.store_attachment, chat_id, bytes(data), request.headers.get("content-type", ""), name
+    return ChatAttachmentResponse.model_validate(
+        await run_in_threadpool(
+            chat_attachments.store_attachment,
+            chat_id,
+            bytes(data),
+            request.headers.get("content-type", ""),
+            name,
+        )
     )
 
 
@@ -381,7 +401,7 @@ def get_attachment(chat_id: str, image_id: str) -> Response:
 
 @router.delete("/api/chats/{chat_id}/images/{image_id}", include_in_schema=False)
 @router.delete("/api/chats/{chat_id}/attachments/{image_id}")
-def discard_attachment(chat_id: str, image_id: str) -> dict[str, bool]:
+def discard_attachment(chat_id: str, image_id: str) -> OkResponse:
     _chat_or_404(chat_id)
     db.execute(
         "DELETE FROM chat_images WHERE id = ? AND chat_id = ? AND message_id IS NULL AND NOT EXISTS "
@@ -389,7 +409,7 @@ def discard_attachment(chat_id: str, image_id: str) -> dict[str, bool]:
         "WHERE d.chat_id = chat_images.chat_id AND a.value = chat_images.id)",
         (image_id, chat_id),
     )
-    return {"ok": True}
+    return OkResponse()
 
 
 @router.post("/api/chats/{chat_id}/messages", response_model=None)
@@ -661,9 +681,9 @@ async def submit_message(
 
 
 @router.post("/api/chats/{chat_id}/stop")
-async def stop_chat(chat_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def stop_chat(chat_id: str, payload: ChatStopRequest = Body(...)) -> ChatSnapshotResponse:
     _chat_or_404(chat_id)
-    turn_id = payload.get("turn_id")
+    turn_id = payload.turn_id
     if not isinstance(turn_id, str) or not turn_id:
         raise HTTPException(status_code=422, detail="turn_id is required")
     if not db.stop_chat_turn(chat_id, turn_id):
@@ -673,22 +693,22 @@ async def stop_chat(chat_id: str, payload: dict[str, Any] = Body(...)) -> dict[s
         # controller to consume stop_requested in that case. Confirm exact-agent
         # cleanup and settle the durable checkpoint instead of waiting forever.
         await recover_failed_turn(turn_id, chat_id, RuntimeError("Chat turn has no live owner"))
-    return db.chat_snapshot(chat_id)
+    return ChatSnapshotResponse.model_validate(db.chat_snapshot(chat_id))
 
 
 @router.post("/api/chats/{chat_id}/queue/resume")
-async def resume_chat_queue(chat_id: str) -> dict[str, Any]:
+async def resume_chat_queue(chat_id: str) -> ChatSnapshotResponse:
     _require_chat_admission()
     _chat_or_404(chat_id)
     if db.one("SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'running'", (chat_id,)):
         raise HTTPException(status_code=409, detail="Wait for the current turn to stop")
     db.execute("UPDATE chats SET queue_paused = 0 WHERE id = ?", (chat_id,))
     launch_next(chat_id)
-    return db.chat_snapshot(chat_id)
+    return ChatSnapshotResponse.model_validate(db.chat_snapshot(chat_id))
 
 
 @router.delete("/api/chats/{chat_id}/queue/{message_id}")
-async def discard_queued_message(chat_id: str, message_id: str) -> dict[str, Any]:
+async def discard_queued_message(chat_id: str, message_id: str) -> ChatSnapshotResponse:
     _chat_or_404(chat_id)
     removed = db.execute(
         "DELETE FROM messages WHERE id = ? AND chat_id = ? "
@@ -699,11 +719,11 @@ async def discard_queued_message(chat_id: str, message_id: str) -> dict[str, Any
     if not removed:
         raise HTTPException(status_code=409, detail="Stop the chat before removing a queued message")
     bus.publish("chat.queue.changed", {"chat_id": chat_id})
-    return db.chat_snapshot(chat_id)
+    return ChatSnapshotResponse.model_validate(db.chat_snapshot(chat_id))
 
 
 @router.post("/api/chats/{chat_id}/promote")
-async def promote(chat_id: str) -> dict[str, Any]:
+async def promote(chat_id: str) -> ChatPromoteResponse:
     chat = _chat_or_404(chat_id)
     messages = db.list_messages(chat_id)
     if not messages:
@@ -712,4 +732,4 @@ async def promote(chat_id: str) -> dict[str, Any]:
     published = await promote_chat(chat, messages)
     db.execute("UPDATE chats SET promoted_to = ? WHERE id = ?", (published["name"], chat_id))
     bus.publish("promote.completed", {"chat_id": chat_id, "workflow": published["name"]})
-    return published
+    return ChatPromoteResponse.model_validate(published)

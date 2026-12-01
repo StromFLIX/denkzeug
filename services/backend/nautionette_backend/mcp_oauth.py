@@ -203,7 +203,7 @@ def auth_status() -> dict[str, Any]:
     }
 
 
-async def start(name: str, payload: dict[str, Any]) -> dict[str, Any]:
+async def start(name: str, payload: dict[str, Any]) -> mcp_http_oauth.OAuthStartResult:
     if not settings.auth_enabled:
         raise HTTPException(403, "Configure APP_TOKEN before using CLI OAuth")
     hosted = payload.get("transport", "http") == "http"
@@ -279,7 +279,7 @@ def session(identifier: str) -> Login:
     return login
 
 
-async def poll(identifier: str) -> dict[str, Any]:
+async def poll(identifier: str) -> mcp_http_oauth.OAuthPollResult | dict[str, Any]:
     async with _lock:
         if identifier.startswith("http-"):
             return await mcp_http_oauth.poll(identifier)
@@ -312,7 +312,9 @@ async def poll(identifier: str) -> dict[str, Any]:
         return {"status": "complete", "message": "CLI login finished and the MCP handshake passed."}
 
 
-async def callback(identifier: str, payload: dict[str, Any]) -> dict[str, Any]:
+async def callback(
+    identifier: str, payload: dict[str, Any]
+) -> mcp_http_oauth.OAuthCallbackResult | dict[str, Any]:
     if identifier.startswith("http-"):
         async with _lock:
             return await mcp_http_oauth.callback(identifier, payload)

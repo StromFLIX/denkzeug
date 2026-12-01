@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ def _cipher(*, create: bool = False, namespace: str = "pi-packages") -> Fernet:
         return Fernet(key.read())
 
 
-def seal(value: dict[str, Any], *, namespace: str = "pi-packages") -> str:
+def seal(value: Mapping[str, Any], *, namespace: str = "pi-packages") -> str:
     try:
         return _cipher(create=True, namespace=namespace).encrypt(json.dumps(value).encode()).decode()
     except (OSError, ValueError) as exc:

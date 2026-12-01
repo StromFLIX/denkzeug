@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from nautionette_backend import background, conversations
 from nautionette_backend.routers.chats import stop_chat
+from nautionette_backend.schemas import ChatStopRequest
 
 
 @pytest.mark.parametrize("stage", ["clock", "revocation", "save"])
@@ -86,10 +87,10 @@ async def test_recovery_does_not_change_completed_turn_or_another_chat(backend):
 async def test_stop_recovers_ownerless_turn_without_replaying_it(backend):
     chat = backend.db.create_chat("Abandoned", "default")["id"]
     backend.db.accept_chat_message(chat, "Run", "old")
-    snapshot = await stop_chat(chat, {"turn_id": "old"})
-    assert snapshot["active_turn"] is None
-    assert snapshot["chat"]["queue_paused"] == 1
-    assert snapshot["messages"][-1]["meta"]["interrupted"] is True
+    snapshot = await stop_chat(chat, ChatStopRequest(turn_id="old"))
+    assert snapshot.active_turn is None
+    assert snapshot.chat.model_dump()["queue_paused"] == 1
+    assert snapshot.messages[-1]["meta"]["interrupted"] is True
     assert backend.broker.cleanups == [(chat, "old")]
 
 
@@ -108,8 +109,8 @@ async def test_stop_does_not_misclassify_a_live_silent_owner(backend, monkeypatc
     task = asyncio.create_task(conversations.run_turn("old", chat, {}))
     try:
         await asyncio.wait_for(started.wait(), 2)
-        snapshot = await stop_chat(chat, {"turn_id": "old"})
-        assert snapshot["active_turn"] is not None
+        snapshot = await stop_chat(chat, ChatStopRequest(turn_id="old"))
+        assert snapshot.active_turn is not None
         assert not backend.broker.cleanups
     finally:
         release.set()

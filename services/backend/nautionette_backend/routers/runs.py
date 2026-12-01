@@ -14,6 +14,17 @@ from ..clients import temporal
 from ..db import db
 from ..events import bus
 from ..execution_graph import execution_graph
+from ..schemas import (
+    OkResponse,
+    RunActionResponse,
+    RunDetailResponse,
+    RunGraphResponse,
+    RunHistoryResponse,
+    RunListItem,
+    RunsListResponse,
+    TerminateRunRequest,
+    WorkflowRunRequest,
+)
 from ..security import require_user
 from .internal import internal_run
 
@@ -22,11 +33,11 @@ router = APIRouter()
 
 @router.post("/api/workflows/{name}/run", dependencies=[Depends(require_user)])
 async def run_workflow(
-    name: str, request: Request, payload: dict[str, Any] = Body(default={})
-) -> dict[str, Any]:
-    result = await runs.start(name, payload.get("input") or {}, trigger="manual")
+    name: str, request: Request, payload: WorkflowRunRequest = Body(default_factory=WorkflowRunRequest)
+) -> RunActionResponse:
+    result = await runs.start(name, payload.input or {}, trigger="manual")
     request.state.api_run_id = result.get("workflow_id")
-    return result
+    return RunActionResponse.model_validate(result)
 
 
 @router.get("/api/runs", dependencies=[Depends(require_user)])
@@ -39,7 +50,7 @@ async def list_runs(
     q: Annotated[str, Query(max_length=120)] = "",
     compact: bool = False,
     include_system: bool | None = None,
-) -> dict[str, Any]:
+) -> RunsListResponse:
     owner = access.human_id()
     if owner is None:
         raise HTTPException(403, "User account required")
@@ -84,17 +95,19 @@ async def list_runs(
         # Persisted states are also used for filters. Do not overlay a different
         # status from Temporal after filtering, or fetch histories per table row.
         columns = {"workflow_id", "workflow", "trigger", "status", "created_at", "updated_at"}
-        return {
-            "runs": [
-                {
-                    **{key: value for key, value in row.items() if key in columns},
-                    "system": system_workflows.is_system(row["workflow"]),
-                }
+        return RunsListResponse(
+            runs=[
+                RunListItem.model_validate(
+                    {
+                        **{key: value for key, value in row.items() if key in columns},
+                        "system": system_workflows.is_system(row["workflow"]),
+                    }
+                )
                 for row in local
             ],
-            "next_cursor": next_cursor,
-            "temporal": [],
-        }
+            next_cursor=next_cursor,
+            temporal=[],
+        )
     try:
         remote = await temporal.recent(50)
     except Exception:  # noqa: BLE001
@@ -109,25 +122,36 @@ async def list_runs(
             run["status"] = live["status"].lower()
             run["start_time"] = live["start_time"]
             run["close_time"] = live["close_time"]
-    return {"runs": local, "temporal": remote, "next_cursor": next_cursor}
+    return RunsListResponse(
+        runs=[RunListItem.model_validate(run) for run in local],
+        temporal=remote,
+        next_cursor=next_cursor,
+    )
 
 
-@router.get("/api/runs/{workflow_id}", dependencies=[Depends(require_user)])
-async def get_run(workflow_id: str) -> dict[str, Any]:
+@router.get(
+    "/api/runs/{workflow_id}",
+    dependencies=[Depends(require_user)],
+    response_model=RunDetailResponse,
+    response_model_exclude_unset=True,
+)
+async def get_run(workflow_id: str) -> RunDetailResponse:
     row, info = await runs.describe_run(workflow_id)
     owner = access.human_id()
     view = local_apps.workflow_view(workflow_id, owner) if row and owner else {}
     is_system = bool(row and system_workflows.is_system(row["workflow"]))
     if info is None:
-        return {
-            **view,
-            "run": row,
-            "system": is_system,
-            "temporal": None,
-            "history_status": "expired",
-            "note": runs.HISTORY_EXPIRED_NOTE,
-            "statistics": run_statistics.statistics(workflow_id, row),
-        }
+        return RunDetailResponse.model_validate(
+            {
+                **view,
+                "run": row,
+                "system": is_system,
+                "temporal": None,
+                "history_status": "expired",
+                "note": runs.HISTORY_EXPIRED_NOTE,
+                "statistics": run_statistics.statistics(workflow_id, row),
+            }
+        )
     if info["status"] == "COMPLETED" and (not row or row.get("result") is None):
         try:
             info["result"] = await temporal.result(workflow_id, timeout=10)
@@ -141,14 +165,16 @@ async def get_run(workflow_id: str) -> dict[str, Any]:
         chat = db.one("SELECT owner_user_id FROM chats WHERE id=?", (delivery["chat_id"],))
         if not chat or chat["owner_user_id"] != access.human_id():
             delivery["chat_id"] = None
-    return {
-        **view,
-        "run": row,
-        "system": is_system,
-        "temporal": info,
-        "delivery": delivery,
-        "statistics": run_statistics.statistics(workflow_id, row),
-    }
+    return RunDetailResponse.model_validate(
+        {
+            **view,
+            "run": row,
+            "system": is_system,
+            "temporal": info,
+            "delivery": delivery,
+            "statistics": run_statistics.statistics(workflow_id, row),
+        }
+    )
 
 
 @router.get("/api/runs/{workflow_id}/app", dependencies=[Depends(require_user)])
@@ -156,8 +182,13 @@ def get_run_app(workflow_id: str) -> dict[str, Any]:
     return local_apps.get_workflow_instance(workflow_id)
 
 
-@router.get("/api/runs/{workflow_id}/graph", dependencies=[Depends(require_user)])
-async def get_run_graph(workflow_id: str) -> dict[str, Any]:
+@router.get(
+    "/api/runs/{workflow_id}/graph",
+    dependencies=[Depends(require_user)],
+    response_model=RunGraphResponse,
+    response_model_exclude_unset=True,
+)
+async def get_run_graph(workflow_id: str) -> RunGraphResponse:
     row, info = await runs.describe_run(workflow_id)
     history, history_status = await runs.retained_history(workflow_id, info, limit=2001)
     if info is None:
@@ -178,35 +209,37 @@ async def get_run_graph(workflow_id: str) -> dict[str, Any]:
         graph["warnings"] = [runs.HISTORY_EXPIRED_NOTE]
         if row:
             graph["nodes"][0].update(input=row["input"], result=row["result"])
-    return graph
+    return RunGraphResponse.model_validate(graph)
 
 
 @router.get("/api/runs/{workflow_id}/history", dependencies=[Depends(require_user)])
-async def read_run(workflow_id: str, limit: int = Query(default=200, ge=1, le=2000)) -> dict[str, Any]:
+async def read_run(workflow_id: str, limit: int = Query(default=200, ge=1, le=2000)) -> RunHistoryResponse:
     """Inspect a run's inputs, activity results, failures, and final result before repairing it."""
-    return await internal_run(workflow_id, limit)
+    return RunHistoryResponse.model_validate(await internal_run(workflow_id, limit))
 
 
 @router.post("/api/runs/{workflow_id}/cancel", dependencies=[Depends(require_user)])
-async def cancel_run(workflow_id: str) -> dict[str, Any]:
+async def cancel_run(workflow_id: str) -> OkResponse:
     await temporal.cancel(workflow_id)
-    return {"ok": True}
+    return OkResponse()
 
 
 @router.post("/api/runs/{workflow_id}/terminate", dependencies=[Depends(require_user)])
-async def terminate_run(workflow_id: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+async def terminate_run(
+    workflow_id: str, payload: TerminateRunRequest = Body(default_factory=TerminateRunRequest)
+) -> OkResponse:
     """For a run that cannot be asked nicely, because its worker cannot load it."""
-    await temporal.terminate(workflow_id, payload.get("reason") or "terminated from the app")
+    await temporal.terminate(workflow_id, payload.reason or "terminated from the app")
     row = runs.stored_run(workflow_id)
     if row:
         await runs.complete_run(
             row["workflow"],
             workflow_id,
             "terminated",
-            {"summary": payload.get("reason") or "Terminated from the app."},
+            {"summary": payload.reason or "Terminated from the app."},
         )
     bus.publish("run.terminated", {"workflow_id": workflow_id})
-    return {"ok": True}
+    return OkResponse()
 
 
 async def _get_trigger_input(name: str, request: Request) -> dict[str, Any]:
@@ -247,7 +280,7 @@ async def _get_trigger_input(name: str, request: Request) -> dict[str, Any]:
 
 @router.get("/api/triggers/{name}", dependencies=[Depends(require_user)])
 @router.post("/api/triggers/{name}", dependencies=[Depends(require_user)])
-async def trigger(name: str, request: Request, token: str | None = Query(default=None)) -> dict[str, Any]:
+async def trigger(name: str, request: Request, token: str | None = Query(default=None)) -> RunActionResponse:
     """Scoped integration triggers. GET requires an explicit API/workflow token, never just cookies."""
     if system_workflows.is_system(name):
         raise HTTPException(403, "System workflows cannot be triggered via webhooks.")
@@ -256,7 +289,7 @@ async def trigger(name: str, request: Request, token: str | None = Query(default
         payload = await _get_trigger_input(name, request)
         result = await runs.start(name, payload, trigger="webhook")
         request.state.api_run_id = result.get("workflow_id")
-        return result
+        return RunActionResponse.model_validate(result)
     try:
         body = bytearray()
         async for chunk in request.stream():
@@ -270,4 +303,4 @@ async def trigger(name: str, request: Request, token: str | None = Query(default
         payload = {"payload": payload}
     result = await runs.start(name, payload, trigger="webhook")
     request.state.api_run_id = result.get("workflow_id")
-    return result
+    return RunActionResponse.model_validate(result)

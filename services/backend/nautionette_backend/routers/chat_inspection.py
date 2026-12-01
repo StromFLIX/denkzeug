@@ -6,16 +6,38 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import access
 from ..conversations import turn_has_owner
 from ..db import db
+from ..schemas import (
+    BoundedText,
+    ChatInspectionMessage,
+    ChatInspectionMessagesResponse,
+    ChatInspectionSearchResponse,
+    ChatInspectionSummary,
+    ChatSessionEvent,
+    ChatSessionEventsResponse,
+    ChatSessionHeader,
+    ChatSessionListResponse,
+    ChatSessionSummary,
+    ChatToolsListResponse,
+    ToolUsageCount,
+)
 from ..security import require_user
 
 router = APIRouter(prefix="/api/chat-inspection", dependencies=[Depends(require_user)])
+
+
+class _ToolStats(TypedDict):
+    tool_call_count: int
+    tools_used: list[dict[str, Any]]
+    distinct_tool_count: int
+    tools_used_truncated: bool
+    tool_error_count: int
 
 
 # Deliberate SQL projection: never even load package configuration, secrets, or
@@ -45,13 +67,15 @@ def _chat(chat_id: str) -> dict[str, Any]:
     return chat
 
 
-def _page(rows: list[dict[str, Any]], offset: int, limit: int, key: str) -> dict[str, Any]:
-    return {key: rows[:limit], "next_offset": offset + limit if len(rows) > limit else None}
+def _page_slice(
+    rows: list[dict[str, Any]], offset: int, limit: int
+) -> tuple[list[dict[str, Any]], int | None]:
+    return rows[:limit], offset + limit if len(rows) > limit else None
 
 
-def _tool_stats(ids: list[str], *, by_chat: bool) -> dict[str, dict[str, Any]]:
+def _tool_stats(ids: list[str], *, by_chat: bool) -> dict[str, _ToolStats]:
     """Two indexed metadata queries for the entire authorized page, not per row."""
-    stats: dict[str, dict[str, Any]] = {
+    stats: dict[str, _ToolStats] = {
         identifier: {
             "tool_call_count": 0,
             "tools_used": [],
@@ -100,9 +124,9 @@ _ERROR = (
 )
 
 
-def _chat_summaries(chats: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _chat_summaries(chats: list[dict[str, Any]]) -> list[ChatInspectionSummary]:
     if not chats:
-        return chats
+        return []
     ids = [chat["id"] for chat in chats]
     placeholders = ", ".join("?" for _ in ids)
     by_id = {chat["id"]: chat for chat in chats}
@@ -138,7 +162,7 @@ def _chat_summaries(chats: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ids,
     ):
         by_id[row["chat_id"]]["failed_session_count"] = row["count"]
-    return chats
+    return [ChatInspectionSummary.model_validate(chat) for chat in chats]
 
 
 @router.get("/chats")
@@ -150,7 +174,7 @@ def search_chats(
     has_error: bool | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=50),
-) -> dict[str, Any]:
+) -> ChatInspectionSearchResponse:
     """Find every chat with paging. Search ID/title/message text, model, tool used, or failures.
 
     Returns compact summaries and tool counts, not transcripts. Use chat IDs with
@@ -187,13 +211,12 @@ def search_chats(
         f"SELECT {_CHAT_SELECT} FROM chats c WHERE {where} ORDER BY c.updated_at DESC, c.id LIMIT ? OFFSET ?",
         (*params, limit + 1, offset),
     )
-    page = _page(rows, offset, limit, "chats")
-    page["chats"] = _chat_summaries(page["chats"])
-    return page
+    items, next_offset = _page_slice(rows, offset, limit)
+    return ChatInspectionSearchResponse(chats=_chat_summaries(items), next_offset=next_offset)
 
 
 @router.get("/chats/{chat_id}")
-def inspect_chat(chat_id: str) -> dict[str, Any]:
+def inspect_chat(chat_id: str) -> ChatInspectionSummary:
     """Inspect one chat's configuration, session/message counts and tools used without its transcript."""
     return _chat_summaries([_chat(chat_id)])[0]
 
@@ -209,7 +232,7 @@ def list_chat_sessions(
     tool: str | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=50),
-) -> dict[str, Any]:
+) -> ChatSessionListResponse:
     """List all durable chat sessions (turns), globally or by chat ID, state, error or tool.
 
     Includes session IDs usable with inspect_chat_session_events, timestamps,
@@ -260,10 +283,10 @@ def list_chat_sessions(
         "FROM page JOIN chat_turns t ON t.id = page.id ORDER BY page.created_at DESC, page.id",
         (*params, limit + 1, offset),
     )
-    page = _page(rows, offset, limit, "sessions")
-    ids = [row["id"] for row in page["sessions"]]
+    items, next_offset = _page_slice(rows, offset, limit)
+    ids = [row["id"] for row in items]
     stats = _tool_stats(ids, by_chat=False)
-    failures = {}
+    failures: dict[str, int] = {}
     if ids:
         placeholders = ", ".join("?" for _ in ids)
         failures = {
@@ -276,12 +299,14 @@ def list_chat_sessions(
             )
             if row["seq"] is not None
         }
-    for row in page["sessions"]:
+    sessions: list[ChatSessionSummary] = []
+    for row in items:
         row["runtime_owner"] = turn_has_owner(row["id"]) if row["state"] == "running" else None
         row.update(stats[row["id"]])
         row["has_error"] = row["id"] in failures
         row["last_error_seq"] = failures.get(row["id"])
-    return page
+        sessions.append(ChatSessionSummary.model_validate(row))
+    return ChatSessionListResponse(sessions=sessions, next_offset=next_offset)
 
 
 @router.get("/tools")
@@ -290,7 +315,7 @@ def list_chat_tools(
     session_id: str | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
-) -> dict[str, Any]:
+) -> ChatToolsListResponse:
     """Page through tools used and their call counts, globally or for a chat/session.
 
     Chat/session summaries include only the top 20 tools; this tool enumerates the
@@ -316,19 +341,23 @@ def list_chat_tools(
         "GROUP BY name ORDER BY calls DESC, name LIMIT ? OFFSET ?",
         (*params, limit + 1, offset),
     )
-    return _page(rows, offset, limit, "tools")
+    items, next_offset = _page_slice(rows, offset, limit)
+    return ChatToolsListResponse(
+        tools=[ToolUsageCount.model_validate(item) for item in items],
+        next_offset=next_offset,
+    )
 
 
-def _bounded(value: Any, max_chars: int, offset: int = 0) -> dict[str, Any]:
+def _bounded(value: Any, max_chars: int, offset: int = 0) -> BoundedText:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     excerpt = text[offset : offset + max_chars]
-    return {
-        "text": excerpt,
-        "truncated": len(text) > len(excerpt),
-        "total_chars": len(text),
-        "offset": offset,
-        "next_offset": offset + len(excerpt) if max_chars and offset + len(excerpt) < len(text) else None,
-    }
+    return BoundedText(
+        text=excerpt,
+        truncated=len(text) > len(excerpt),
+        total_chars=len(text),
+        offset=offset,
+        next_offset=offset + len(excerpt) if max_chars and offset + len(excerpt) < len(text) else None,
+    )
 
 
 @router.get("/chats/{chat_id}/messages")
@@ -341,7 +370,7 @@ def inspect_chat_messages(
     limit: int = Query(10, ge=1, le=50),
     max_chars: int = Query(500, ge=0, le=4000),
     content_offset: int = Query(0, ge=0),
-) -> dict[str, Any]:
+) -> ChatInspectionMessagesResponse:
     """Read filtered, paginated message excerpts. Raise max_chars to inspect a specific answer.
 
     Metadata is deliberately projected; tool args/results are available separately
@@ -363,14 +392,25 @@ def inspect_chat_messages(
         (*params, min(limit, max(1, 20000 // max(1, max_chars))) + 1, offset),
     )
     effective_limit = min(limit, max(1, 20000 // max(1, max_chars)))
-    page = _page(rows, offset, effective_limit, "messages")
-    for row in page["messages"]:
-        row["content"] = _bounded(row["content"], max_chars, content_offset)
-        row["error"] = _bounded(row["error"], max_chars) if row["error"] else None
-    return page
+    items, next_offset = _page_slice(rows, offset, effective_limit)
+    messages = [
+        ChatInspectionMessage(
+            id=row["id"],
+            role=row["role"],
+            content=_bounded(row["content"], max_chars, content_offset),
+            created_at=row["created_at"],
+            error=_bounded(row["error"], max_chars) if row["error"] else None,
+        )
+        for row in items
+    ]
+    return ChatInspectionMessagesResponse(messages=messages, next_offset=next_offset)
 
 
-@router.get("/sessions/{session_id}/events")
+@router.get(
+    "/sessions/{session_id}/events",
+    response_model=ChatSessionEventsResponse,
+    response_model_exclude_unset=True,
+)
 def inspect_chat_session_events(
     session_id: str,
     after_seq: int = Query(0, ge=0),
@@ -380,7 +420,7 @@ def inspect_chat_session_events(
     data_offset: int = Query(0, ge=0),
     max_chars: int = Query(500, ge=0, le=4000),
     limit: int = Query(20, ge=1, le=100),
-) -> dict[str, Any]:
+) -> ChatSessionEventsResponse:
     """Inspect a session's events by sequence cursor, event types and tool name.
 
     Default: compact tool/failure summaries. Set include_data=true for bounded JSON
@@ -406,10 +446,10 @@ def inspect_chat_session_events(
         f"SELECT seq, payload FROM chat_turn_events WHERE {' AND '.join(clauses)} ORDER BY seq LIMIT ?",
         (*params, effective_limit + 1),
     )
-    events = []
+    events: list[ChatSessionEvent] = []
     for row in rows[:effective_limit]:
         payload = json.loads(row["payload"])
-        summary = {
+        summary: dict[str, Any] = {
             key: payload[key]
             for key in ("type", "id", "name", "ok", "error", "reason", "exit_code", "signal", "attempt")
             if key in payload
@@ -425,14 +465,16 @@ def inspect_chat_session_events(
         if payload.get("detail") and isinstance(payload["detail"], str):
             summary["detail"] = _bounded(payload["detail"], max_chars)
         events.append(
-            {
-                "seq": row["seq"],
-                **summary,
-                **({"data": _bounded(payload, max_chars, data_offset)} if include_data else {}),
-            }
+            ChatSessionEvent.model_validate(
+                {
+                    "seq": row["seq"],
+                    **summary,
+                    **({"data": _bounded(payload, max_chars, data_offset)} if include_data else {}),
+                }
+            )
         )
-    return {
-        "session": turn,
-        "events": events,
-        "next_after_seq": events[-1]["seq"] if len(rows) > effective_limit else None,
-    }
+    return ChatSessionEventsResponse(
+        session=ChatSessionHeader.model_validate(turn),
+        events=events,
+        next_after_seq=events[-1].seq if len(rows) > effective_limit else None,
+    )

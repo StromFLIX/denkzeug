@@ -157,16 +157,16 @@ def usage_weights(
     """Compute token mix weights and per-100-request volumes from saved usage over the last N days."""
     end_ts = time.time() if now is None else float(now)
     start_ts = end_ts - days * 86_400.0
-    facts: list[dict[str, Any]] = []
     try:
         facts = _facts(start_ts, end_ts, None, db.query)
-        metrics: dict[str, Any] = _metrics(facts)
+        metrics = _metrics(facts)
     except Exception:
         log.warning("Could not read usage observations for tier pricing; using defaults", exc_info=True)
-        metrics = {"tokens": None, "executions": 0, "responses": 0, "reports": 0}
+        facts = []
+        metrics = {"tokens": None, "cost": None, "executions": 0, "responses": 0, "reports": 0}
 
     raw_tokens = metrics.get("tokens")
-    tokens: dict[str, Any] = raw_tokens if isinstance(raw_tokens, dict) else {}
+    tokens: dict[str, int] = raw_tokens if isinstance(raw_tokens, dict) else {}
     total = int(tokens.get("total") or 0)
     if total <= 0:
         return {
