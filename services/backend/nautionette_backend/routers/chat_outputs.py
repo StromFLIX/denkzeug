@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from .. import chat_outputs, output_storage
 from ..db import db
 from ..events import bus
+from ..schemas import ChatOutputRevisionsResponse, ChatOutputsListResponse
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -105,15 +106,15 @@ async def read_chat_output(request: Request) -> dict[str, Any]:
 
 
 @router.get("/api/chats/{chat_id}/outputs")
-def list_chat_outputs(chat_id: str) -> dict[str, Any]:
+def list_chat_outputs(chat_id: str) -> ChatOutputsListResponse:
     if not db.get_chat(chat_id):
         raise HTTPException(404, "Chat not found")
-    return {"outputs": db.list_chat_outputs(chat_id)}
+    return ChatOutputsListResponse(outputs=db.list_chat_outputs(chat_id))
 
 
 @router.get("/api/chats/{chat_id}/outputs/{output_id}/revisions")
-def list_output_revisions(chat_id: str, output_id: str) -> dict[str, Any]:
-    return {"revisions": chat_outputs.revisions(chat_id, output_id)}
+def list_output_revisions(chat_id: str, output_id: str) -> ChatOutputRevisionsResponse:
+    return ChatOutputRevisionsResponse(revisions=chat_outputs.revisions(chat_id, output_id))
 
 
 @router.get("/api/chats/{chat_id}/outputs/{output_id}/revisions/{revision}/files/{file_id}")

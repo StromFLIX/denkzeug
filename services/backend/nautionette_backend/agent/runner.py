@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import Any, Literal, NotRequired, TypedDict
 
 from nautionette.agent_limits import chat_timeout_exempt
 
@@ -26,6 +26,61 @@ MAX_MESSAGE_CHARS = 16_000
 TOOL_RESULT_CHARS = 4_000
 
 
+class TextStep(TypedDict):
+    kind: Literal["text"]
+    text: str
+
+
+class ToolStep(TypedDict):
+    kind: Literal["tool"]
+    id: str
+    name: str
+    args: Any
+    ok: bool | None
+    result: str
+    started_at: NotRequired[float]
+    finished_at: NotRequired[float]
+    duration_ms: NotRequired[int]
+    interrupted: NotRequired[bool]
+    app: NotRequired[Any]
+    app_error: NotRequired[Any]
+
+
+class CompactionStep(TypedDict):
+    kind: Literal["compaction"]
+    state: NotRequired[Any]
+    tokens_before: NotRequired[Any]
+    aborted: NotRequired[Any]
+    error: NotRequired[Any]
+
+
+class RecoveryStep(TypedDict):
+    kind: Literal["recovery"]
+    attempt: Any
+    max_attempts: Any
+    message: str
+    detail: NotRequired[str]
+    fallback_model: NotRequired[str]
+
+
+TimelineStep = TextStep | ToolStep | CompactionStep | RecoveryStep
+
+
+class HistoryMessage(TypedDict):
+    role: str
+    content: str
+    attachments: NotRequired[list[dict[str, Any]]]
+
+
+class AgentCallResult(TypedDict):
+    ok: bool
+    text: str
+    output: Any
+    error: str | None
+    tools: list[str]
+    usage: NotRequired[Any]
+
+
 class Timeline:
     """The ordered story of one answer: the prose, and the tool calls between it.
 
@@ -33,7 +88,7 @@ class Timeline:
     """
 
     def __init__(self) -> None:
-        self.steps: list[dict[str, Any]] = []
+        self.steps: list[TimelineStep] = []
         self.timing = ActivityTiming()
         self._tool_started: dict[str, float] = {}
 
@@ -45,8 +100,8 @@ class Timeline:
         else:
             self.steps.append({"kind": "text", "text": text})
 
-    def start_tool(self, event: dict[str, Any]) -> dict[str, Any]:
-        step = {
+    def start_tool(self, event: dict[str, Any]) -> ToolStep:
+        step: ToolStep = {
             "kind": "tool",
             "id": event.get("id") or f"call-{len(self.steps)}",
             "name": event.get("name") or "?",
@@ -74,7 +129,7 @@ class Timeline:
         if event.get("app_error"):
             step["app_error"] = event["app_error"]
 
-    def _finish_tool_clock(self, step: dict[str, Any]) -> None:
+    def _finish_tool_clock(self, step: ToolStep) -> None:
         start = self._tool_started.pop(step["id"], None)
         step["finished_at"] = time.time()
         if start is not None:
@@ -91,7 +146,7 @@ class Timeline:
         if self.timing.stopped:
             self.stop_tools()
 
-    def _pending(self, call_id: str | None) -> dict[str, Any] | None:
+    def _pending(self, call_id: str | None) -> ToolStep | None:
         for step in reversed(self.steps):
             if step["kind"] != "tool" or step["ok"] is not None:
                 continue
@@ -110,12 +165,12 @@ class Timeline:
 
 def build_history(
     messages: list[dict[str, Any]], max_chars: int = DEFAULT_HISTORY_CHARS
-) -> list[dict[str, Any]]:
+) -> list[HistoryMessage]:
     """Trim a transcript to something a cold container can be handed."""
     trimmed = [m for m in messages if m.get("role") in {"user", "assistant"}]
     trimmed = trimmed[-MAX_HISTORY_MESSAGES:]
     total = 0
-    out: list[dict[str, Any]] = []
+    out: list[HistoryMessage] = []
     remaining_attachments = 4  # Current-turn files are separate; bound replay bytes and context.
     for message in reversed(trimmed):
         content = (message.get("content") or "")[:MAX_MESSAGE_CHARS]
@@ -128,7 +183,7 @@ def build_history(
         remaining_attachments -= len(included)
         if len(included) < len(attachments):
             content += f"\n[{len(attachments) - len(included)} older attachment(s) omitted from context]"
-        entry: dict[str, Any] = {"role": message["role"], "content": content}
+        entry: HistoryMessage = {"role": message["role"], "content": content}
         if included:
             entry["attachments"] = included
         out.append(entry)
@@ -241,7 +296,7 @@ async def stream_agent(job: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
 
 async def call_agent(
     job: dict[str, Any], *, on_event: Callable[[dict[str, Any]], None] | None = None
-) -> dict[str, Any]:
+) -> AgentCallResult:
     """Collect a whole agent run into one object. This is what an activity gets."""
     text_parts: list[str] = []
     result: dict[str, Any] | None = None

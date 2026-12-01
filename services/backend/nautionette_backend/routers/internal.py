@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from .. import provenance, run_statistics, runs, workflow_agents
 from ..agent import agent_job, call_agent
+from ..agent.runner import AgentCallResult
 from ..clients import temporal
 from ..db import db
 from ..deployment import WorkflowSource, deploy
@@ -26,7 +27,7 @@ log = logging.getLogger(__name__)
 
 
 @router.post("/internal/agent/call")
-async def internal_agent_call(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def internal_agent_call(payload: dict[str, Any] = Body(...)) -> AgentCallResult:
     """Activity mode. The worker asks, the backend runs one container, one object comes back."""
     job = agent_job(
         prompt=payload.get("prompt", ""),

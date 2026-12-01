@@ -683,6 +683,42 @@ class ModelTestResponse(BaseModel):
     message: str
 
 
+class McpProbeResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    ok: bool
+    status: int | None = None
+    message: str
+    tool_names: list[str] | None = None
+    stage: str | None = None
+    reason: str | None = None
+
+
+class McpServerItemResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    url: str
+    transport: str
+    managed: bool
+    credential: dict[str, Any]
+    tool_count: int
+    command: str | None = None
+    args: list[str] | None = None
+    env: dict[str, None] | None = None
+    startup_scoped: bool | None = None
+    oauth: dict[str, Any] | None = None
+
+
+class McpServersPayloadResponse(BaseModel):
+    servers: list[McpServerItemResponse]
+    oauth_connections: dict[str, dict[str, Any]]
+    fields: list[dict[str, Any]]
+    stdio_fields: list[dict[str, Any]]
+    storage_mode: str
+    writable: bool
+
+
 # ------------------------------------------------------------------ usage analytics
 
 
@@ -982,3 +1018,47 @@ class LocalAppInstanceResponse(BaseModel):
     source: str | dict[str, Any] | None = None
     html_sha256: str | None = None
     csp: dict[str, Any] | None = None
+
+
+# ------------------------------------------------------------------ artcraft & chat outputs
+
+
+class ArtcraftAppResponse(BaseModel):
+    id: str
+    name: str
+    description: str
+    repository: str
+    bundled_version: str
+    version: str
+    latest_version: str | None = None
+    update_available: bool
+    update_error: str
+    checked_at: float | None = None
+    bundled: bool
+    enabled: bool
+    revision: int
+    status: str
+    pending_version: str | None = None
+    error: str
+
+
+class ArtcraftAppsListResponse(BaseModel):
+    apps: list[ArtcraftAppResponse]
+    architecture: str
+    updates: dict[str, Any]
+
+
+class ArtcraftApplyUpdatesResponse(ArtcraftAppsListResponse):
+    queued: list[str]
+
+
+class ArtcraftReleasesResponse(BaseModel):
+    versions: list[str]
+
+
+class ChatOutputsListResponse(BaseModel):
+    outputs: list[dict[str, Any]]
+
+
+class ChatOutputRevisionsResponse(BaseModel):
+    revisions: list[dict[str, Any]]

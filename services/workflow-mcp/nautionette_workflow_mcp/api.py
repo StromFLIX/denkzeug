@@ -33,7 +33,7 @@ def _checked_name(name: str, status: int = 400) -> str:
         raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
-def _found(call: Callable[[str], dict[str, Any]], name: str) -> dict[str, Any]:
+def _found[T](call: Callable[[str], T], name: str) -> T:
     try:
         return call(name)
     except store.StoreError as exc:
@@ -48,17 +48,17 @@ async def api_schema() -> dict[str, Any]:
 
 
 @router.get("/workflows")
-async def list_workflows() -> dict[str, Any]:
+async def list_workflows() -> dict[str, list[store.WorkflowEntry]]:
     return {"workflows": store.list_workflows()}
 
 
 @router.get("/workflows/{name}")
-async def read_workflow(name: str) -> dict[str, Any]:
+async def read_workflow(name: str) -> store.WorkflowDetail:
     return _found(store.read_workflow, name)
 
 
 @router.delete("/workflows/{name}")
-async def delete_workflow(name: str) -> dict[str, Any]:
+async def delete_workflow(name: str) -> store.WorkflowDeleteResult:
     result = _found(store.delete_workflow, name)
     result["worker_restart"] = await backend.request_worker_restart(f"deleted {name}")
     return result
@@ -75,7 +75,7 @@ async def validate(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 
 @router.post("/workflows/{name}/deploy")
-async def deploy(name: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def deploy(name: str, payload: dict[str, Any] = Body(...)) -> store.WorkflowPublishResult:
     name = _checked_name(name)
     code = payload.get("code", "")
     if not isinstance(code, str):
@@ -89,12 +89,12 @@ async def deploy(name: str, payload: dict[str, Any] = Body(...)) -> dict[str, An
 
 
 @router.get("/drafts")
-async def list_drafts() -> dict[str, Any]:
+async def list_drafts() -> dict[str, list[store.DraftSummary]]:
     return {"drafts": store.list_drafts()}
 
 
 @router.get("/drafts/{name}")
-async def read_draft(name: str) -> dict[str, Any]:
+async def read_draft(name: str) -> store.DraftDetail:
     return _found(store.read_draft, name)
 
 
@@ -108,7 +108,7 @@ async def write_draft(payload: dict[str, Any] = Body(...)) -> JSONResponse:
 
 
 @router.post("/drafts/{name}/publish")
-async def publish(name: str) -> dict[str, Any]:
+async def publish(name: str) -> store.WorkflowPublishResult:
     draft = _found(store.read_draft, name)
     report = run_checks(name, draft["code"])
     if not report["valid"]:
@@ -119,5 +119,5 @@ async def publish(name: str) -> dict[str, Any]:
 
 
 @router.delete("/drafts/{name}")
-async def discard(name: str) -> dict[str, Any]:
+async def discard(name: str) -> store.DraftDiscardResult:
     return store.discard_draft(name)

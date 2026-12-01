@@ -11,7 +11,7 @@ import contextlib
 import ipaddress
 import logging
 import re
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -172,15 +172,47 @@ def stdio_value(name: str, config: dict[str, Any], previous: dict[str, Any]) -> 
     }
 
 
-async def probe_stdio(target: dict[str, Any]) -> dict[str, Any]:
+class McpProbeResult(TypedDict):
+    ok: bool
+    status: int | None
+    message: str
+    tool_names: NotRequired[list[str]]
+    stage: NotRequired[str]
+    reason: NotRequired[str]
+
+
+class McpServerItem(TypedDict):
+    name: str
+    url: str
+    transport: str
+    managed: bool
+    credential: dict[str, Any]
+    tool_count: int
+    command: NotRequired[str]
+    args: NotRequired[list[str]]
+    env: NotRequired[dict[str, None]]
+    startup_scoped: NotRequired[bool]
+    oauth: NotRequired[dict[str, Any]]
+
+
+class McpServersPayload(TypedDict):
+    servers: list[McpServerItem]
+    oauth_connections: dict[str, dict[str, Any]]
+    fields: list[dict[str, Any]]
+    stdio_fields: list[dict[str, Any]]
+    storage_mode: str
+    writable: bool
+
+
+async def probe_stdio(target: dict[str, Any]) -> McpProbeResult:
     return await probe_target(target)
 
 
-async def probe_http_gateway(name: str, url: str, credential: str) -> dict[str, Any]:
+async def probe_http_gateway(name: str, url: str, credential: str) -> McpProbeResult:
     return await probe_target(target_value(name, url, credential))
 
 
-async def probe_target(target: dict[str, Any]) -> dict[str, Any]:
+async def probe_target(target: dict[str, Any]) -> McpProbeResult:
     """Check only this target in the gateway; never expose it to /mcp before validation.
 
     A random temporary route cannot affect /mcp. Delete its MCP session and then
@@ -326,7 +358,7 @@ async def fetch_resources() -> tuple[str, list[dict[str, Any]]]:
     ]
 
 
-async def probe(url: str, credential: str) -> dict[str, Any]:
+async def probe(url: str, credential: str) -> McpProbeResult:
     """A handshake before anything is written: one bad target takes /mcp down with it."""
     held_by_gateway = credential.startswith("$")
     extra = {"Authorization": f"Bearer {credential}"} if credential and not held_by_gateway else {}
@@ -345,7 +377,7 @@ async def probe(url: str, credential: str) -> dict[str, Any]:
     return {"ok": True, "status": 200, "message": f"Answered with {len(tools)} tools."}
 
 
-async def payload() -> dict[str, Any]:
+async def payload() -> McpServersPayload:
     from .mcp_oauth import public_connections
 
     oauth = public_connections()
@@ -354,30 +386,28 @@ async def payload() -> dict[str, Any]:
     _, servers = await tool_catalog(config)
     counts = {server["name"]: server["count"] for server in servers}
     managed = resource_map(targets)
+    items: list[McpServerItem] = []
+    for target in config.get("targets") or []:
+        item: McpServerItem = {
+            "name": target["name"],
+            "url": target.get("host", ""),
+            "transport": target.get("transport", "http"),
+            # A file-owned target is the checked-in baseline; the app cannot touch it.
+            "managed": target["name"] in managed,
+            "credential": credential_state(stored_credential(target["name"], targets)),
+            "tool_count": counts.get(target["name"], 0),
+        }
+        if target.get("transport") == "stdio":
+            item["command"] = target.get("command", "")
+            item["args"] = target.get("args", [])
+            item["env"] = target.get("env", {})
+        if target.get("selection_scoped"):
+            item["startup_scoped"] = True
+        if target["name"] in oauth:
+            item["oauth"] = oauth[target["name"]]
+        items.append(item)
     return {
-        "servers": [
-            {
-                "name": target["name"],
-                "url": target.get("host", ""),
-                "transport": target.get("transport", "http"),
-                **(
-                    {
-                        "command": target.get("command", ""),
-                        "args": target.get("args", []),
-                        "env": target.get("env", {}),
-                    }
-                    if target.get("transport") == "stdio"
-                    else {}
-                ),
-                # A file-owned target is the checked-in baseline; the app cannot touch it.
-                "managed": target["name"] in managed,
-                **({"startup_scoped": True} if target.get("selection_scoped") else {}),
-                **({"oauth": oauth[target["name"]]} if target["name"] in oauth else {}),
-                "credential": credential_state(stored_credential(target["name"], targets)),
-                "tool_count": counts.get(target["name"], 0),
-            }
-            for target in config.get("targets") or []
-        ],
+        "servers": items,
         "oauth_connections": oauth,
         "fields": FIELDS,
         "stdio_fields": STDIO_FIELDS,
@@ -426,7 +456,7 @@ async def remove(name: str) -> None:
         raise gateway_problem(exc) from exc
 
 
-async def test(name: str) -> dict[str, Any]:
+async def test(name: str) -> McpProbeResult:
     _, targets = await fetch_resources()
     target = resource_map(targets).get(name, {}).get("value")
     if not target:

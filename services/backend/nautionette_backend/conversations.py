@@ -13,6 +13,7 @@ from typing import Any
 
 from . import chat_attachments, chat_sessions, dreams, git_authorship, model_tiers, projects, subagents
 from .agent import Timeline, stream_agent
+from .agent.runner import CompactionStep, RecoveryStep
 from .background import is_draining, run_blocking, spawn
 from .chat_startup import ChatStartup
 from .chat_titles import refine_chat_title
@@ -443,35 +444,32 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
             } or (kind == "phase" and event.get("phase") != "other"):
                 status = ""
             if kind == "compaction":
-                timeline.steps.append(
-                    {
-                        "kind": "compaction",
-                        **{
-                            key: event[key]
-                            for key in ("state", "tokens_before", "aborted", "error")
-                            if key in event
-                        },
-                    }
-                )
+                compaction_step: CompactionStep = {"kind": "compaction"}
+                if "state" in event:
+                    compaction_step["state"] = event["state"]
+                if "tokens_before" in event:
+                    compaction_step["tokens_before"] = event["tokens_before"]
+                if "aborted" in event:
+                    compaction_step["aborted"] = event["aborted"]
+                if "error" in event:
+                    compaction_step["error"] = event["error"]
+                timeline.steps.append(compaction_step)
             elif kind == "recovery":
                 fallback_model = event.get("fallback_model")
                 if isinstance(fallback_model, str) and fallback_model:
                     active_model = fallback_model
                 detail = event.get("detail")
-                timeline.steps.append(
-                    {
-                        "kind": "recovery",
-                        "attempt": event.get("attempt"),
-                        "max_attempts": event.get("max_attempts"),
-                        "message": str(event.get("message") or "Automatic recovery")[:500],
-                        **({"detail": detail[:500]} if isinstance(detail, str) and detail.strip() else {}),
-                        **(
-                            {"fallback_model": fallback_model}
-                            if isinstance(fallback_model, str) and fallback_model
-                            else {}
-                        ),
-                    }
-                )
+                recovery_step: RecoveryStep = {
+                    "kind": "recovery",
+                    "attempt": event.get("attempt"),
+                    "max_attempts": event.get("max_attempts"),
+                    "message": str(event.get("message") or "Automatic recovery")[:500],
+                }
+                if isinstance(detail, str) and detail.strip():
+                    recovery_step["detail"] = detail[:500]
+                if isinstance(fallback_model, str) and fallback_model:
+                    recovery_step["fallback_model"] = fallback_model
+                timeline.steps.append(recovery_step)
             elif kind == "delta":
                 text = event.get("text", "")
                 received_text = received_text or bool(text)

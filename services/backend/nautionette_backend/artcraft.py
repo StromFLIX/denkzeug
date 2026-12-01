@@ -7,7 +7,7 @@ import json
 import logging
 import time
 import uuid
-from typing import Any
+from typing import Any, TypedDict
 
 import httpx
 from fastapi import HTTPException
@@ -27,7 +27,33 @@ from .db import db
 from .events import bus
 
 _PREFIX = "artcraft.app."
-_releases: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_releases: dict[str, tuple[float, list[ArtcraftReleaseItem]]] = {}
+
+
+class ArtcraftReleaseItem(TypedDict):
+    version: str
+    release: dict[str, str]
+
+
+class ArtcraftAppSummary(TypedDict):
+    id: str
+    name: str
+    description: str
+    repository: str
+    bundled_version: str
+    version: str
+    latest_version: str | None
+    update_available: bool
+    update_error: str
+    checked_at: float | None
+    bundled: bool
+    enabled: bool
+    revision: int
+    status: str
+    pending_version: str | None
+    error: str
+
+
 _UPDATE_KEY = "artcraft.updates"
 CHECK_INTERVAL = 3600
 log = logging.getLogger("nautionette.artcraft")
@@ -80,8 +106,8 @@ def _write(conn: Any, app: str, state: dict[str, Any]) -> None:
     )
 
 
-def apps() -> list[dict[str, Any]]:
-    result = []
+def apps() -> list[ArtcraftAppSummary]:
+    result: list[ArtcraftAppSummary] = []
     discovery = updates()
     for app, item in catalog().items():
         state = _read(app)
@@ -141,7 +167,7 @@ def _asset(app: str, data: dict[str, Any]) -> dict[str, str]:
     return release({"app": app, "version": selected, "arch": arch, "sha256": digest[7:]})
 
 
-async def releases(app: str, refresh: bool = False) -> list[dict[str, Any]]:
+async def releases(app: str, refresh: bool = False) -> list[ArtcraftReleaseItem]:
     app_id(app)
     cached = _releases.get(app)
     if not refresh and cached and time.monotonic() - cached[0] < 300:
@@ -154,7 +180,7 @@ async def releases(app: str, refresh: bool = False) -> list[dict[str, Any]]:
             timeout=15,
         )
         response.raise_for_status()
-        items: list[dict[str, Any]] = []
+        items: list[ArtcraftReleaseItem] = []
         for data in response.json():
             if data.get("draft") or data.get("prerelease"):
                 continue

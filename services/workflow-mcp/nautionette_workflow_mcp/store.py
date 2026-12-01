@@ -8,7 +8,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 from nautionette.manifest import normalise_manifest, validate_manifest
 from nautionette.source import SourceError, find_workflow_classes, parse_manifest, unified_diff
@@ -21,6 +21,52 @@ DRAFTS_DIR = WORKFLOWS_DIR / ".drafts"
 
 class StoreError(ValueError):
     pass
+
+
+class WorkflowEntry(TypedDict):
+    name: str
+    path: str
+    bytes: int
+    updated_at: float
+    manifest: dict[str, Any] | None
+    title: str
+    description: str
+    problems: list[str]
+    classes: list[str]
+
+
+class WorkflowDetail(WorkflowEntry):
+    code: str
+
+
+class DraftSummary(WorkflowEntry):
+    meta: dict[str, Any]
+
+
+class DraftDetail(DraftSummary):
+    code: str
+    diff: str
+    is_new: bool
+    validation: NotRequired[dict[str, Any]]
+
+
+class WorkflowPublishResult(TypedDict):
+    name: str
+    published: bool
+    diff: str
+    path: str
+    validation: NotRequired[dict[str, Any]]
+
+
+class DraftDiscardResult(TypedDict):
+    name: str
+    discarded: bool
+
+
+class WorkflowDeleteResult(TypedDict):
+    name: str
+    deleted: bool
+    worker_restart: NotRequired[dict[str, Any]]
 
 
 def ensure_dirs() -> None:
@@ -47,33 +93,38 @@ def draft_meta_path(name: str) -> Path:
     return DRAFTS_DIR / f"{check_name(name)}.json"
 
 
-def describe(path: Path, name: str) -> dict[str, Any]:
+def describe(path: Path, name: str) -> WorkflowEntry:
     source = path.read_text(encoding="utf-8")
-    entry: dict[str, Any] = {
-        "name": name,
-        "path": str(path),
-        "bytes": len(source.encode("utf-8")),
-        "updated_at": path.stat().st_mtime,
-    }
     try:
         manifest = normalise_manifest(parse_manifest(source))
-        entry["manifest"] = manifest
-        entry["title"] = manifest.get("title") or name
-        entry["description"] = manifest.get("description", "")
-        entry["problems"] = validate_manifest(manifest)
-        entry["classes"] = find_workflow_classes(source)
+        return {
+            "name": name,
+            "path": str(path),
+            "bytes": len(source.encode("utf-8")),
+            "updated_at": path.stat().st_mtime,
+            "manifest": manifest,
+            "title": manifest.get("title") or name,
+            "description": manifest.get("description", ""),
+            "problems": validate_manifest(manifest),
+            "classes": find_workflow_classes(source),
+        }
     except SourceError as exc:
-        entry["manifest"] = None
-        entry["title"] = name
-        entry["description"] = ""
-        entry["problems"] = [str(exc)]
-        entry["classes"] = []
-    return entry
+        return {
+            "name": name,
+            "path": str(path),
+            "bytes": len(source.encode("utf-8")),
+            "updated_at": path.stat().st_mtime,
+            "manifest": None,
+            "title": name,
+            "description": "",
+            "problems": [str(exc)],
+            "classes": [],
+        }
 
 
-def list_workflows() -> list[dict[str, Any]]:
+def list_workflows() -> list[WorkflowEntry]:
     ensure_dirs()
-    out = []
+    out: list[WorkflowEntry] = []
     for path in sorted(WORKFLOWS_DIR.glob("*.py")):
         if path.name.startswith("_"):
             continue
@@ -81,45 +132,46 @@ def list_workflows() -> list[dict[str, Any]]:
     return out
 
 
-def read_workflow(name: str) -> dict[str, Any]:
+def read_workflow(name: str) -> WorkflowDetail:
     path = workflow_path(name)
     if not path.is_file():
         raise StoreError(f"workflow '{name}' does not exist")
     entry = describe(path, name)
-    entry["code"] = path.read_text(encoding="utf-8")
-    return entry
+    return {**entry, "code": path.read_text(encoding="utf-8")}
 
 
-def list_drafts() -> list[dict[str, Any]]:
+def list_drafts() -> list[DraftSummary]:
     ensure_dirs()
-    out = []
+    out: list[DraftSummary] = []
     for path in sorted(DRAFTS_DIR.glob("*.py")):
         entry = describe(path, path.stem)
         meta = draft_meta_path(path.stem)
-        entry["meta"] = json.loads(meta.read_text()) if meta.is_file() else {}
-        out.append(entry)
+        out.append({**entry, "meta": json.loads(meta.read_text()) if meta.is_file() else {}})
     return out
 
 
-def read_draft(name: str) -> dict[str, Any]:
+def read_draft(name: str) -> DraftDetail:
     path = draft_path(name)
     if not path.is_file():
         raise StoreError(f"draft '{name}' does not exist")
     entry = describe(path, name)
-    entry["code"] = path.read_text(encoding="utf-8")
+    code = path.read_text(encoding="utf-8")
     meta = draft_meta_path(name)
-    entry["meta"] = json.loads(meta.read_text()) if meta.is_file() else {}
     live = workflow_path(name)
-    entry["diff"] = unified_diff(
-        live.read_text(encoding="utf-8") if live.is_file() else "",
-        entry["code"],
-        f"{name}.py",
-    )
-    entry["is_new"] = not live.is_file()
-    return entry
+    return {
+        **entry,
+        "code": code,
+        "meta": json.loads(meta.read_text()) if meta.is_file() else {},
+        "diff": unified_diff(
+            live.read_text(encoding="utf-8") if live.is_file() else "",
+            code,
+            f"{name}.py",
+        ),
+        "is_new": not live.is_file(),
+    }
 
 
-def write_draft(name: str, code: str, message: str = "") -> dict[str, Any]:
+def write_draft(name: str, code: str, message: str = "") -> DraftDetail:
     ensure_dirs()
     name = check_name(name)
     path = draft_path(name)
@@ -130,7 +182,7 @@ def write_draft(name: str, code: str, message: str = "") -> dict[str, Any]:
     return read_draft(name)
 
 
-def deploy_workflow(name: str, code: str) -> dict[str, Any]:
+def deploy_workflow(name: str, code: str) -> WorkflowPublishResult:
     ensure_dirs()
     name = check_name(name)
     target = workflow_path(name)
@@ -154,7 +206,7 @@ def deploy_workflow(name: str, code: str) -> dict[str, Any]:
     }
 
 
-def publish_draft(name: str) -> dict[str, Any]:
+def publish_draft(name: str) -> WorkflowPublishResult:
     draft = draft_path(name)
     if not draft.is_file():
         raise StoreError(f"draft '{name}' does not exist")
@@ -172,13 +224,13 @@ def publish_draft(name: str) -> dict[str, Any]:
     }
 
 
-def discard_draft(name: str) -> dict[str, Any]:
+def discard_draft(name: str) -> DraftDiscardResult:
     draft_path(name).unlink(missing_ok=True)
     draft_meta_path(name).unlink(missing_ok=True)
     return {"name": name, "discarded": True}
 
 
-def delete_workflow(name: str) -> dict[str, Any]:
+def delete_workflow(name: str) -> WorkflowDeleteResult:
     path = workflow_path(name)
     if not path.is_file():
         raise StoreError(f"workflow '{name}' does not exist")

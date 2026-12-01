@@ -15,6 +15,8 @@ from ..integrations import copilot_login
 from ..integrations.registry import integration_fields, integration_spec, integration_type
 from ..runtime import forget_catalog, remember_agent_result, runtime
 from ..schemas import (
+    McpProbeResponse,
+    McpServersPayloadResponse,
     ModelTestResponse,
     OAuthCallbackResponse,
     OAuthGateResponse,
@@ -219,24 +221,36 @@ async def cancel_mcp_oauth(identifier: str) -> None:
 # ------------------------------------------------------------------ mcp servers
 
 
-@router.get("/api/mcp-servers")
-async def get_mcp_servers() -> dict[str, Any]:
-    return await mcp_servers.payload()
+@router.get(
+    "/api/mcp-servers",
+    response_model=McpServersPayloadResponse,
+    response_model_exclude_unset=True,
+)
+async def get_mcp_servers() -> McpServersPayloadResponse:
+    return McpServersPayloadResponse.model_validate(await mcp_servers.payload())
 
 
-@router.put("/api/mcp-servers/{name}")
-async def put_mcp_server(name: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+@router.put(
+    "/api/mcp-servers/{name}",
+    response_model=McpServersPayloadResponse,
+    response_model_exclude_unset=True,
+)
+async def put_mcp_server(name: str, payload: dict[str, Any] = Body(default={})) -> McpServersPayloadResponse:
     config = mcp_servers.normalise_config(name, payload)
     async with mcp_oauth._lock:
         await mcp_servers.save(name, config)
         await mcp_oauth.forget(name)
     forget_catalog()
     bus.publish("mcp.server.changed", {"server": name, "configured": True})
-    return await mcp_servers.payload()
+    return McpServersPayloadResponse.model_validate(await mcp_servers.payload())
 
 
-@router.delete("/api/mcp-servers/{name}")
-async def delete_mcp_server(name: str) -> dict[str, Any]:
+@router.delete(
+    "/api/mcp-servers/{name}",
+    response_model=McpServersPayloadResponse,
+    response_model_exclude_unset=True,
+)
+async def delete_mcp_server(name: str) -> McpServersPayloadResponse:
     async with mcp_oauth._lock:
         try:
             await mcp_servers.remove(name)
@@ -249,11 +263,15 @@ async def delete_mcp_server(name: str) -> dict[str, Any]:
         mcp_oauth_setup.forget(name)
     forget_catalog()
     bus.publish("mcp.server.changed", {"server": name, "configured": False})
-    return await mcp_servers.payload()
+    return McpServersPayloadResponse.model_validate(await mcp_servers.payload())
 
 
-@router.post("/api/mcp-servers/{name}/test")
-async def test_mcp_server(name: str) -> dict[str, Any]:
+@router.post(
+    "/api/mcp-servers/{name}/test",
+    response_model=McpProbeResponse,
+    response_model_exclude_unset=True,
+)
+async def test_mcp_server(name: str) -> McpProbeResponse:
     result = await mcp_servers.test(name)
     bus.publish("mcp.server.test", {"server": name, "ok": result["ok"]})
-    return result
+    return McpProbeResponse.model_validate(result)

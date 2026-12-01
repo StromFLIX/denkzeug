@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TypedDict
@@ -1168,7 +1168,7 @@ class Database:
         self,
         turn_id: str,
         event: dict[str, Any],
-        steps: list[dict[str, Any]],
+        steps: Sequence[Mapping[str, Any]],
         status: str,
         timing: dict[str, Any] | None = None,
     ) -> bool:
