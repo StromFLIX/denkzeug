@@ -1,11 +1,15 @@
 # Repository skills
 
-These skills are vendored for coding agents working in this repository. Compatible
+These skills are available for coding agents working in this repository. Compatible
 agents discover `.agents/skills/` automatically. In Pi, use `/skill:<name>` to
-load one explicitly (for example, `/skill:emil-design-eng` or
+load one explicitly (for example, `/skill:ship-main`, `/skill:emil-design-eng`, or
 `/skill:design-taste-frontend`). They are not application runtime dependencies.
 
-## Sources
+## First-party repository skills
+
+- `ship-main`: Run local pre-push checks (`ruff`, `ty`, lock/sync checks, targeted `pytest`) and silently watch GitHub CI + Staging Deploy via `scripts/ship_and_watch.py` without LLM polling loops.
+
+## Vendored sources
 
 | Skills | Upstream | Pinned revision | License |
 | --- | --- | --- | --- |

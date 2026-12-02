@@ -64,7 +64,7 @@ jobs:
         run: uv run ty check --output-format github
 
       - name: Deployment, snapshot, gateway buffers and agent image safety tests
-        run: uv run pytest tests/test_account_session.py tests/test_auth_deployment.py tests/test_smoke_auth.py tests/test_chat_ttft.py tests/test_dependencies.py tests/test_playwright_ci.py tests/test_coolify_release.py tests/test_usage_deployment.py tests/test_cli_oauth_deployment.py tests/test_dictation_deployment.py tests/test_publish_agent_images.py tests/test_workflow_lifecycle_smoke.py tests/test_smoke_api.py tests/test_chat_diagnostics_deployment.py tests/test_staging_refresh.py tests/test_issue_audit_deployment.py tests/agentgateway tests/runtime_helpers tests/test_image_context.py tests/test_broker_retirement.py
+        run: uv run pytest tests/test_account_session.py tests/test_auth_deployment.py tests/test_smoke_auth.py tests/test_chat_ttft.py tests/test_dependencies.py tests/test_playwright_ci.py tests/test_coolify_release.py tests/test_ship_and_watch.py tests/test_usage_deployment.py tests/test_cli_oauth_deployment.py tests/test_dictation_deployment.py tests/test_publish_agent_images.py tests/test_workflow_lifecycle_smoke.py tests/test_smoke_api.py tests/test_chat_diagnostics_deployment.py tests/test_staging_refresh.py tests/test_issue_audit_deployment.py tests/agentgateway tests/runtime_helpers tests/test_image_context.py tests/test_broker_retirement.py
 
       - name: Accounts, private ownership, scoped delegation and session lifecycle
         run: >-
