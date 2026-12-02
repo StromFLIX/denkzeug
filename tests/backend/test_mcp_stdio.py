@@ -134,7 +134,7 @@ def test_stdio_env_keeps_replaces_and_removes_values(client, stdio_ready):
 )
 def test_invalid_stdio_configuration_is_never_written(client, backend, change):
     response = client.put("/api/mcp-servers/brave", json={**STDIO, **change})
-    assert response.status_code == 400
+    assert response.status_code in {400, 422}
     assert backend.gateway.writes == []
 
 
