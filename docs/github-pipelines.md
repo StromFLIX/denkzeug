@@ -253,8 +253,13 @@ gates. Update the preparation workflow through Denkzeug's authoring tools, then
 test a complete run. Repository pushes do not install or overwrite live workflows.
 
 To manually retry/promote an **existing published stable release**, open
-**Actions → Deploy → Run workflow**, select branch **main**, and enter its exact
-`release_tag` (for example `v1.2.3`). Manual runs verify the published release using
+**Actions → Deploy → Run workflow**, select branch **main**, keep `target` set
+to `production`, and enter its exact `release_tag` (for example `v1.2.3`).
+To manually deploy and verify **staging** on the current `main` commit (for
+example if GitHub dropped a `workflow_run` trigger or a staging check needs a
+fresh run without re-running CI), select branch **main**, set `target` to
+`staging`, and leave `release_tag` empty; the script still requires a passing
+`CI` run on `main` for that exact commit. Manual runs verify the published release using
 the job's read-only `GITHUB_TOKEN`, resolve the tag rather than main's SHA, detect
 tag changes during verification, and apply the same exact-commit staging and
 health gates. Drafts, prereleases, missing releases, invalid tags, and dispatches

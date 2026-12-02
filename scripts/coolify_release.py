@@ -22,11 +22,34 @@ from urllib.parse import urlsplit
 
 STABLE_TAG = re.compile(r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 SHA = re.compile(r"[0-9a-f]{40}")
+MANUAL_STAGING_RUN_TITLE = "Deploy staging (manual)"
 
 
 def candidate(event_name: str, event: dict, repository: str) -> tuple[str, str] | None:
     if event.get("repository", {}).get("full_name") != repository:
         raise ValueError("Event repository does not match this repository")
+    if event_name == "workflow_dispatch":
+        if event.get("ref") not in {"main", "refs/heads/main"}:
+            raise ValueError("Run the manual release pipeline from main")
+        inputs = event.get("inputs") or {}
+        raw_target = inputs.get("target")
+        target_choice = "production" if raw_target in {None, ""} else raw_target
+        if target_choice not in {"production", "staging"}:
+            raise ValueError("Manual deployment target must be production or staging")
+        if target_choice == "staging":
+            if str(inputs.get("release_tag") or "").strip():
+                raise ValueError("Manual staging deployment must not specify release_tag")
+            commit = subprocess.check_output(  # noqa: S603 - fixed git arguments; no shell
+                ["/usr/bin/git", "rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+                text=True,
+            ).strip()
+            if not SHA.fullmatch(commit):
+                raise ValueError("Expected a full commit SHA")
+            if not ci_verified(repository, commit):
+                raise ValueError(
+                    "Manual staging deployment requires a successful CI run on main for this exact commit"
+                )
+            return "staging", commit
     if event_name in {"release", "workflow_dispatch"}:
         release = (
             manual_release(event, repository)
@@ -372,11 +395,31 @@ def wait_for_coolify_health(api: Coolify, app: str, commit: str, timeout: int) -
         time.sleep(min(10, deadline - now))
 
 
+def ci_verified(repository: str, commit: str) -> bool:
+    """Manual staging dispatches still require a passing CI run on main for the exact commit."""
+    base = f"https://api.github.com/repos/{repository}"
+    runs = request(
+        f"{base}/actions/workflows/ci.yml/runs?head_sha={commit}&branch=main&per_page=20",
+        required("GITHUB_TOKEN"),
+    ).get("workflow_runs", [])
+    for run in runs:
+        if (
+            run.get("head_sha") != commit
+            or run.get("head_branch") != "main"
+            or run.get("event") not in {"push", "workflow_dispatch"}
+            or (run.get("head_repository") or {}).get("full_name") != repository
+            or run.get("conclusion") == "skipped"
+        ):
+            continue
+        return run.get("status") == "completed" and run.get("conclusion") == "success"
+    return False
+
+
 def staging_verified(repository: str, commit: str) -> bool:
     """A finished Coolify deployment alone is not proof its smoke tests passed."""
     base = f"https://api.github.com/repos/{repository}"
     runs = request(
-        f"{base}/actions/workflows/deploy.yml/runs?head_sha={commit}&event=workflow_run&per_page=20",
+        f"{base}/actions/workflows/deploy.yml/runs?head_sha={commit}&per_page=20",
         required("GITHUB_TOKEN"),
     ).get("workflow_runs", [])
     required_steps = {
@@ -385,9 +428,13 @@ def staging_verified(repository: str, commit: str) -> bool:
         "Creative-app artifact readiness diagnostics (staging only)",
     }
     for run in runs:
+        event = run.get("event")
+        is_staging_run = event == "workflow_run" or (
+            event == "workflow_dispatch" and run.get("display_title") == MANUAL_STAGING_RUN_TITLE
+        )
         if (
-            run.get("head_sha") != commit
-            or run.get("event") != "workflow_run"
+            not is_staging_run
+            or run.get("head_sha") != commit
             or run.get("head_branch") != "main"
             or (run.get("head_repository") or {}).get("full_name") != repository
             or run.get("conclusion") == "skipped"
@@ -625,7 +672,7 @@ def main() -> None:
     # exact commit. Staging must always clear any previous release label.
     release_tag = (
         event["inputs"]["release_tag"]
-        if event_name == "workflow_dispatch"
+        if target == "production" and event_name == "workflow_dispatch"
         else event["release"]["tag_name"]
         if target == "production"
         else ""

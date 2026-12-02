@@ -1,4 +1,11 @@
 name: Deploy
+run-name: >-
+  ${{
+    github.event_name == 'workflow_run' && 'Deploy staging' ||
+    (github.event_name == 'workflow_dispatch' && inputs.target == 'staging' && 'Deploy staging (manual)') ||
+    (github.event_name == 'release' && format('Deploy production ({0})', github.event.release.tag_name)) ||
+    format('Deploy production ({0})', inputs.release_tag)
+  }}
 
 # No polling and no Nautionette chat calls: unrelated events do not make messages.
 # Enable only AFTER the isolated staging clone and GitHub environments exist.
@@ -11,9 +18,17 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
+      target:
+        description: 'Deployment target: production (promote release_tag) or staging (verify current main after CI)'
+        required: false
+        default: production
+        type: choice
+        options:
+          - production
+          - staging
       release_tag:
-        description: 'Existing published stable release to promote (vX.Y.Z); run from main'
-        required: true
+        description: 'Existing published stable release to promote (vX.Y.Z, required when target=production); run from main'
+        required: false
         type: string
 
 permissions:
@@ -37,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     # Up to 105m durable migration + normal deploy, health and staging smokes.
     timeout-minutes: 180
-    environment: ${{ github.event_name == 'workflow_run' && 'staging' || 'production' }}
+    environment: ${{ (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')) && 'staging' || 'production' }}
     steps:
       # Environment rules evaluate the event ref: production allows main + v* tags.
       # Manual promotion is main-only. Always load trusted control code from main.
@@ -59,7 +74,7 @@ jobs:
           EXPECTED_BROKER_IMPLEMENTATION: rust
         run: python3 -m scripts.coolify_release
       - name: Verify staging APIs, usage, diagnostics, MCP Apps and OAuth (staging only)
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')
         env:
           APP_URL: ${{ vars.APP_URL }}
           DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
@@ -78,23 +93,23 @@ jobs:
           done
           exit "$status"
       - name: Verify workflow disable and result delivery (staging only)
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')
         env:
           APP_URL: ${{ vars.APP_URL }}
           DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
           DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
         run: python3 -m scripts.check_workflow_lifecycle
       - uses: astral-sh/setup-uv@v10.4.0
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')
       - name: Verify self-hosted streaming dictation over HTTPS and WebSocket (staging only)
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')
         env:
           APP_URL: ${{ vars.APP_URL }}
           DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
           DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
         run: uv run --no-project --with websockets==17.4 python scripts/check_dictation_deployment.py
       - name: Creative-app artifact readiness diagnostics (staging only)
-        if: always() && github.event_name == 'workflow_run'
+        if: always() && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging'))
         env:
           APP_URL: ${{ vars.APP_URL }}
           INTERNAL_TOKEN: ${{ secrets.INTERNAL_TOKEN }}

@@ -794,13 +794,128 @@ def test_only_complete_successful_staging_verification_can_authorize_production(
         assert token == "test-github-token" and method == "GET" and payload is None
         assert url.startswith(f"https://api.github.com/repos/{REPO}/actions/")
         if "/workflows/" in url:
-            assert f"head_sha={COMMIT}" in url and "event=workflow_run" in url
+            assert f"head_sha={COMMIT}" in url
             return {"workflow_runs": runs}
         assert url.endswith("/runs/123/jobs?per_page=100")
         return {"jobs": [{"name": "deploy", "conclusion": "success", "steps": steps}]}
 
     monkeypatch.setattr(release, "request", get)
     assert release.staging_verified(REPO, COMMIT) is (failure is None)
+
+
+@pytest.mark.parametrize(
+    ("extra_runs", "expected"),
+    [
+        ([], True),
+        (
+            [
+                {
+                    "id": 125,
+                    "head_sha": COMMIT,
+                    "event": "workflow_dispatch",
+                    "display_title": "Deploy production (v1.2.3)",
+                    "head_branch": "main",
+                    "head_repository": {"full_name": REPO},
+                    "status": "completed",
+                    "conclusion": "failure",
+                }
+            ],
+            True,
+        ),
+        (
+            [
+                {
+                    "id": 126,
+                    "head_sha": COMMIT,
+                    "event": "workflow_dispatch",
+                    "display_title": release.MANUAL_STAGING_RUN_TITLE,
+                    "head_branch": "main",
+                    "head_repository": {"full_name": REPO},
+                    "status": "completed",
+                    "conclusion": "failure",
+                }
+            ],
+            False,
+        ),
+    ],
+)
+def test_staging_verified_accepts_manual_staging_dispatch_and_ignores_production_dispatch(
+    monkeypatch, extra_runs, expected
+):
+    monkeypatch.setenv("GITHUB_TOKEN", "test-github-token")
+    manual_staging = {
+        "id": 123,
+        "head_sha": COMMIT,
+        "event": "workflow_dispatch",
+        "display_title": release.MANUAL_STAGING_RUN_TITLE,
+        "head_branch": "main",
+        "head_repository": {"full_name": REPO},
+        "status": "completed",
+        "conclusion": "success",
+    }
+    steps = [
+        {"name": name, "conclusion": "success"}
+        for name in (
+            "Pin, deploy, and verify",
+            "Verify workflow disable and result delivery (staging only)",
+            "Creative-app artifact readiness diagnostics (staging only)",
+        )
+    ]
+
+    def get(url, token, method="GET", payload=None):
+        assert token == "test-github-token" and method == "GET" and payload is None
+        if "/workflows/" in url:
+            return {"workflow_runs": [*extra_runs, manual_staging]}
+        assert url.endswith("/runs/123/jobs?per_page=100")
+        return {"jobs": [{"name": "deploy", "conclusion": "success", "steps": steps}]}
+
+    monkeypatch.setattr(release, "request", get)
+    assert release.staging_verified(REPO, COMMIT) is expected
+
+
+def test_manual_staging_dispatch_requires_passing_ci_and_empty_release_tag(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "test-github-token")
+    monkeypatch.setattr(release.subprocess, "check_output", lambda *a, **kw: COMMIT + "\n")
+    ci_runs = [
+        {
+            "head_sha": COMMIT,
+            "head_branch": "main",
+            "event": "push",
+            "head_repository": {"full_name": REPO},
+            "status": "completed",
+            "conclusion": "success",
+        }
+    ]
+    monkeypatch.setattr(release, "request", lambda *_a, **_kw: {"workflow_runs": ci_runs})
+
+    staging_event = event(ref="refs/heads/main", inputs={"target": "staging", "release_tag": ""})
+    assert release.candidate("workflow_dispatch", staging_event, REPO) == ("staging", COMMIT)
+
+    with pytest.raises(ValueError, match="must not specify release_tag"):
+        release.candidate(
+            "workflow_dispatch",
+            event(ref="refs/heads/main", inputs={"target": "staging", "release_tag": "v1.2.3"}),
+            REPO,
+        )
+
+    with pytest.raises(ValueError, match="production or staging"):
+        release.candidate(
+            "workflow_dispatch",
+            event(ref="refs/heads/main", inputs={"target": "preview", "release_tag": ""}),
+            REPO,
+        )
+
+    ci_runs[0]["conclusion"] = "failure"
+    with pytest.raises(ValueError, match="successful CI run"):
+        release.candidate("workflow_dispatch", staging_event, REPO)
+
+
+def test_deploy_workflow_manual_staging_title_matches_verifier():
+    from pathlib import Path
+
+    workflow = (Path(__file__).parents[1] / ".github/workflows/deploy.yml").read_text()
+    assert release.MANUAL_STAGING_RUN_TITLE in workflow
+    assert "inputs.target == 'staging'" in workflow
 
 
 def test_manual_release_wires_explicit_tag_but_keeps_raw_revision(tmp_path, monkeypatch, manual_api, api):
