@@ -74,7 +74,7 @@ impl Broker {
         let images = state.images;
         let mut missing = Vec::new();
         let mut status = state.status;
-        let mut error = state.error;
+        let error = state.error;
         if status == "ready" {
             for tag in images.values().chain([&config.base_alias]) {
                 if !self.has_image(tag).await {
@@ -83,11 +83,6 @@ impl Broker {
             }
             if !missing.is_empty() {
                 status = "missing";
-            } else if !self.artcraft_ready().await {
-                status = "missing";
-                error = Some(
-                    "Default creative-app artifacts are not ready; preparing verified volumes",
-                );
             }
         }
         json!({"status":if status.is_empty(){"pending"}else{status},"images":images,"missing":missing,"error":error})
@@ -112,24 +107,38 @@ impl Broker {
                 completed: false,
             };
             let result = broker.ensure_images(force).await;
-            let mut state = broker.build_state.lock().unwrap();
-            match result {
-                Ok(images) => {
-                    state.status = "ready";
-                    state.error = None;
-                    state.images = images;
+            let default_tag = {
+                let mut state = broker.build_state.lock().unwrap();
+                match result {
+                    Ok(images) => {
+                        let tag = images.get("default").cloned();
+                        state.status = "ready";
+                        state.error = None;
+                        state.images = images;
+                        tag
+                    }
+                    Err(err) => {
+                        state.status = "failed";
+                        state.error = Some(match err {
+                            InstallerError::Invalid(error) => error,
+                            InstallerError::Daemon => {
+                                "Agent image or artifact preparation failed; see Docker status and broker configuration"
+                            }
+                        });
+                        None
+                    }
                 }
-                Err(err) => {
-                    state.status = "failed";
-                    state.error = Some(match err {
-                        InstallerError::Invalid(error) => error,
-                        InstallerError::Daemon => {
-                            "Agent image or artifact preparation failed; see Docker status and broker configuration"
-                        }
-                    });
-                }
-            }
+            };
             completed.completed = true;
+            if let Some(tag) = default_tag {
+                // Warm and verify default ArtCraft volumes asynchronously in the
+                // background; on-demand artcraft_mounts() still verifies any
+                // unverified volume before mounting it to an agent container.
+                let bg = broker.clone();
+                tokio::spawn(async move {
+                    let _ = bg.prepare_artcraft_defaults(&tag).await;
+                });
+            }
         });
         true
     }
@@ -156,8 +165,6 @@ impl Broker {
                 .await?;
             }
         }
-        self.prepare_artcraft_defaults(tags.get("default").ok_or(())?)
-            .await?;
         tags.insert("base".into(), base);
         Ok(tags)
     }
@@ -282,7 +289,7 @@ impl Broker {
             let state = self.build_state.lock().unwrap().clone();
             match state.status {
                 "ready" => {
-                    return if self.has_image(image).await && self.artcraft_ready().await {
+                    return if self.has_image(image).await {
                         Ok(())
                     } else {
                         Err(

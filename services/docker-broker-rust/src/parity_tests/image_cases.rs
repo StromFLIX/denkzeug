@@ -219,13 +219,16 @@ async fn artifact_failure_blocks_readiness_and_can_be_repaired_without_rebuildin
     fixture.seed_artcraft();
     let state = fixture.state(fixture.image_settings(false));
     fixture.daemon.lock().unwrap().helper_exit = 1;
-    // Existing invalid defaults cannot be replaced while their native verifier
-    // returns failure. Staging is a test dependency, never a request option.
+    // Image readiness must not block on background ArtCraft volume verification.
     let result = fixture.build(&state, false).await;
-    assert_eq!(result["status"], "failed");
+    assert_eq!(result["status"], "ready");
+    let tag = state.config.runtime.as_ref().unwrap().agent_sets["default"].clone();
+    assert!(state.prepare_artcraft_defaults(&tag).await.is_err());
+    assert!(!state.artcraft_ready().await);
     fixture.daemon.lock().unwrap().helper_exit = 0;
     fixture.seed_artcraft();
-    assert_eq!(fixture.build(&state, false).await["status"], "ready");
+    assert!(state.prepare_artcraft_defaults(&tag).await.is_ok());
+    assert!(state.artcraft_ready().await);
     assert_eq!(fixture.daemon.lock().unwrap().builds, 2);
     let name = fixture
         .daemon
@@ -237,5 +240,6 @@ async fn artifact_failure_blocks_readiness_and_can_be_repaired_without_rebuildin
         .unwrap()
         .clone();
     fixture.daemon.lock().unwrap().volumes.remove(&name);
-    assert_eq!(state.images_snapshot().await["status"], "missing");
+    assert!(!state.artcraft_ready().await);
+    assert_eq!(state.images_snapshot().await["status"], "ready");
 }

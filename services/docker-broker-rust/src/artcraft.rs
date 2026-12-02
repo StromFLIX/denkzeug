@@ -550,6 +550,7 @@ impl Broker {
         &self,
         image: &str,
     ) -> Result<(), InstallerError> {
+        let _warm = self.artcraft_warm.lock().await;
         let items = defaults().map_err(InstallerError::Invalid)?;
         // Drive all spawned installs to completion, including cleanup on error.
         let results = stream::iter(items)
@@ -563,7 +564,7 @@ impl Broker {
                 }
                 self.install_artcraft(&id, &spec, image).await
             })
-            .buffer_unordered(2)
+            .buffer_unordered(1)
             .collect::<Vec<_>>()
             .await;
         results.into_iter().collect()
@@ -895,10 +896,10 @@ pub(super) async fn install(
         Ok(v) => v,
         Err(e) => return fail(StatusCode::UNPROCESSABLE_ENTITY, e),
     };
-    if !broker.artcraft_ready().await && broker.image_build_configured() {
+    if broker.image_build_configured() && broker.images_snapshot().await["status"] != "ready" {
         return fail(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Default app artifacts are being prepared; queued updates will retry",
+            "Agent image is being prepared; queued updates will retry",
         );
     }
     match tokio::spawn(async move {
