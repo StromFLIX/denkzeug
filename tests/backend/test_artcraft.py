@@ -456,3 +456,79 @@ def test_release_discovery_uses_semantic_order_and_never_promotes_prerelease_tag
         200, json=[release_data("1.9.9"), release_data("1.10.0"), release_data("9.0.0-beta")]
     )
     assert client.get("/api/artcraft/apps/cadcraft/releases").json() == {"versions": ["1.10.0", "1.9.9"]}
+
+
+async def test_manual_cleanup_endpoint_retains_defaults_active_and_pending(
+    client, anonymous, resolved, monkeypatch
+):
+    assert anonymous.post("/api/artcraft/cleanup").status_code == 401
+    pending = await artcraft.configure("cadcraft", {"version": "1.0.0"})
+    seen_keep: list[list[str]] = []
+
+    async def cleanup(keep_ids):
+        seen_keep.append(list(keep_ids))
+        return {
+            "removed": 5,
+            "kept": len(keep_ids),
+            "in_use": 1,
+            "failed": 0,
+            "total_after": len(keep_ids) + 1,
+        }
+
+    monkeypatch.setattr(artcraft.broker, "cleanup_artcraft", cleanup)
+    response = client.post("/api/artcraft/cleanup")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["removed"] == 5
+    assert body["in_use"] == 1
+    assert pending["installation_id"] in seen_keep[0]
+    assert len(seen_keep[0]) == len(catalog()) + 1
+
+
+async def test_storage_limit_reclaims_automatically_and_surfaces_actionable_error_when_full(
+    db, resolved, monkeypatch
+):
+    pending = await artcraft.configure("cadcraft", {"version": "1.0.0"})
+    attempts = 0
+    cleanup_calls = 0
+
+    async def install(identifier, spec):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            request = httpx.Request("POST", "http://broker/artcraft/install")
+            limit_detail = "ArtCraft artifact storage limit reached; reclaim unused installations first"
+            response = httpx.Response(422, json={"detail": limit_detail}, request=request)
+            raise httpx.HTTPStatusError("limit", request=request, response=response)
+        return spec
+
+    async def cleanup(keep_ids):
+        nonlocal cleanup_calls
+        cleanup_calls += 1
+        return {"removed": 3, "kept": len(keep_ids), "in_use": 0, "failed": 0, "total_after": len(keep_ids)}
+
+    monkeypatch.setattr(artcraft.broker, "install_artcraft", install)
+    monkeypatch.setattr(artcraft.broker, "cleanup_artcraft", cleanup)
+    await artcraft.finish_install(pending)
+    assert attempts == 2 and cleanup_calls == 1
+    assert app()["version"] == "1.0.0" and not app()["error"]
+
+    pending2 = await artcraft.configure("cadcraft", {"version": "2.0.0"})
+
+    async def always_full(identifier, spec):
+        request = httpx.Request("POST", "http://broker/artcraft/install")
+        response = httpx.Response(
+            422,
+            json={"detail": "ArtCraft artifact storage limit reached; reclaim unused installations first"},
+            request=request,
+        )
+        raise httpx.HTTPStatusError("limit", request=request, response=response)
+
+    async def nothing_removed(keep_ids):
+        return {"removed": 0, "kept": len(keep_ids), "in_use": 2, "failed": 0, "total_after": 128}
+
+    monkeypatch.setattr(artcraft.broker, "install_artcraft", always_full)
+    monkeypatch.setattr(artcraft.broker, "cleanup_artcraft", nothing_removed)
+    await artcraft.finish_install(pending2)
+    assert "Remove unused versions" in app()["error"]
+    assert app()["status"] == "ready"

@@ -641,6 +641,88 @@ impl Broker {
         result
     }
 
+    pub(crate) async fn cleanup_artcraft(
+        &self,
+        keep_ids: &BTreeSet<String>,
+    ) -> Result<Value, InstallerError> {
+        let deployment = &self.config.workflows_volume;
+        let mut keep = keep_ids.clone();
+        for spec in defaults().map_err(InstallerError::Invalid)? {
+            keep.insert(spec.id());
+        }
+        let filter = json!({"label":[format!("{DEPLOY}={deployment}"),LABEL]}).to_string();
+        let query = form_urlencoded::Serializer::new(String::new())
+            .append_pair("filters", &filter)
+            .finish();
+        let (status, result) = self
+            .docker_json(
+                Method::GET,
+                &format!("{API}/volumes?{query}"),
+                Value::Null,
+                self.config.deadline,
+            )
+            .await?;
+        if status != StatusCode::OK {
+            return Err(InstallerError::Daemon);
+        }
+        let installing = self.installing_artcraft.lock().unwrap().clone();
+        let (mut removed, mut kept, mut in_use, mut failed) = (0usize, 0usize, 0usize, 0usize);
+        for row in result["Volumes"].as_array().into_iter().flatten() {
+            if row["Labels"][DEPLOY] != *deployment {
+                continue;
+            }
+            let Some(id) = row["Labels"][LABEL]
+                .as_str()
+                .filter(|id| valid_revision(id))
+            else {
+                continue;
+            };
+            let expected_name = volume(deployment, id);
+            if row["Name"].as_str() != Some(expected_name.as_str()) {
+                continue;
+            }
+            if keep.contains(id) || installing.contains(&expected_name) {
+                kept += 1;
+                continue;
+            }
+            match self
+                .docker_request(
+                    Method::DELETE,
+                    &format!("{API}/volumes/{expected_name}"),
+                    1024,
+                )
+                .await
+            {
+                Ok((StatusCode::NO_CONTENT, _)) => {
+                    removed += 1;
+                    self.verified_artcraft
+                        .lock()
+                        .unwrap()
+                        .remove(&expected_name);
+                }
+                Ok((StatusCode::NOT_FOUND, _)) => {
+                    self.verified_artcraft
+                        .lock()
+                        .unwrap()
+                        .remove(&expected_name);
+                }
+                Ok((StatusCode::CONFLICT, _)) => {
+                    in_use += 1;
+                }
+                _ => {
+                    failed += 1;
+                }
+            }
+        }
+        Ok(json!({
+            "removed": removed,
+            "kept": kept,
+            "in_use": in_use,
+            "failed": failed,
+            "total_after": kept + in_use + failed,
+        }))
+    }
+
     pub(crate) async fn reap_artcraft(&self) {
         let deployment = &self.config.workflows_volume;
         let Ok(rows) = self
@@ -831,6 +913,49 @@ pub(super) async fn install(
         _ => fail(
             StatusCode::SERVICE_UNAVAILABLE,
             "ArtCraft installer unavailable or timed out; previous version unchanged",
+        ),
+    }
+}
+
+pub(super) async fn cleanup(
+    State(broker): State<Arc<Broker>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let fail = |status, message| (status, Json(json!({"detail":message}))).into_response();
+    if !body
+        .as_object()
+        .is_some_and(|v| v.len() == 1 && v.contains_key("keep_installation_ids"))
+    {
+        return fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Provide keep_installation_ids",
+        );
+    }
+    let Some(items) = body["keep_installation_ids"]
+        .as_array()
+        .filter(|v| v.len() <= 256)
+    else {
+        return fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Invalid ArtCraft installation ID list",
+        );
+    };
+    let mut keep = BTreeSet::new();
+    for item in items {
+        let Some(id) = item.as_str().filter(|v| valid_revision(v)) else {
+            return fail(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Invalid ArtCraft installation ID",
+            );
+        };
+        keep.insert(id.to_owned());
+    }
+    match broker.cleanup_artcraft(&keep).await {
+        Ok(reply) => Json(reply).into_response(),
+        Err(InstallerError::Invalid(msg)) => fail(StatusCode::UNPROCESSABLE_ENTITY, msg),
+        Err(InstallerError::Daemon) => fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "ArtCraft cleanup unavailable; try again shortly",
         ),
     }
 }

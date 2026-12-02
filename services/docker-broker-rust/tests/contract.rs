@@ -138,6 +138,7 @@ async fn only_health_is_exempt_and_auth_precedes_dispatch() {
         ("POST", "/agent/run"),
         ("POST", "/packages/install"),
         ("POST", "/artcraft/install"),
+        ("POST", "/artcraft/cleanup"),
         ("POST", "/worker/restart"),
         ("GET", "/agent/chats"),
         ("POST", "/agent/cleanup"),

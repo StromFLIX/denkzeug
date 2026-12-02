@@ -145,6 +145,7 @@ export const api = {
   creativeApps: () => request('/api/artcraft/apps'),
   checkCreativeAppUpdates: () => request('/api/artcraft/updates/check', { method: 'POST' }),
   updateAllCreativeApps: () => request('/api/artcraft/updates/apply', { method: 'POST' }),
+  cleanupCreativeApps: () => request('/api/artcraft/cleanup', { method: 'POST' }),
   configureCreativeAppUpdates: (payload) => request('/api/artcraft/updates', { method: 'PUT', ...json(payload) }),
   creativeAppReleases: (app) => request(`/api/artcraft/apps/${encodeURIComponent(app)}/releases?refresh=true`),
   configureCreativeApp: (app, payload) => request(`/api/artcraft/apps/${encodeURIComponent(app)}`, { method: 'PUT', ...json(payload) }),

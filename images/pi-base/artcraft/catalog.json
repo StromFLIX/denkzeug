@@ -4,51 +4,51 @@
     "sha256": {"x86_64": "4383aef67a07cc370ad250a6ed60015205d3e6c463faf3ff4b0f67b8178ccfc8", "aarch64": "fcc81c38ae62c72fa9f4fd1ec3d18396493ba261662792d6995cc35905ce71d2"}
   },
   "vectorcraft": {
-    "name": "VectorCraft", "description": "Vector illustration, paths, typography and SVG/PDF export", "version": "0.24.1", "mcp_args": ["--headless"],
-    "sha256": {"x86_64": "a090514252fde145495ac6fc65d6ff1311d698998e57ba434d5d0896c3d1fbfa", "aarch64": "4b9735489789d336c1ca4344689eb4a1d4a3f0b6e8db7f8c0659c24d10653455"}
+    "name": "VectorCraft", "description": "Vector illustration, paths, typography and SVG/PDF export", "version": "0.25.1", "mcp_args": ["--headless"],
+    "sha256": {"x86_64": "cb648713829a93ba2052110603d9e96f1f61041c39e21c555e3c18b60efe2df4", "aarch64": "18f5d6533fa141bc18eba69b7005a9ca6e3535e14f14469bd4271317d1814000"}
   },
   "filmcraft": {
-    "name": "FilmCraft", "description": "Video editing, timelines, grading and media export", "version": "0.20.1",
-    "sha256": {"x86_64": "3e4fea3cb8d473e68f189a0a8792ba46160fab507adab3ab8920073fd41f24fa", "aarch64": "cdce3d832620c7cf7150e6609fd98ad9702e7d4c57f827aab562e87d816ea13f"}
+    "name": "FilmCraft", "description": "Video editing, timelines, grading and media export", "version": "0.21.0",
+    "sha256": {"x86_64": "4023f8c864ee2bf9b66319cd5b6e719e66c5f49b892720ae78bf62253af8d39d", "aarch64": "4ecac95cf69162bcf1d6e1b4742ff971754255a2b4ead7754eac2228df20da7e"}
   },
   "lightcraft": {
-    "name": "LightCraft", "description": "Photography, raw development, image libraries and contact sheets", "version": "0.21.1",
-    "sha256": {"x86_64": "b123de16915809a79e64ba4ee3aee9e1cded6ef23b737c06f81cdc7e2f286d62", "aarch64": "ae8c557ef7028cbfaefe105c27c30cef9490d25c199803c3f1cbe072bc39d7b6"}
+    "name": "LightCraft", "description": "Photography, raw development, image libraries and contact sheets", "version": "0.22.0",
+    "sha256": {"x86_64": "103b3178047be768d29f88616308604a3474c305575bd42f922103939f15246c", "aarch64": "41a871f04f274eb06c215f91af01efc93b6246b03cf78df6bd5617d735250368"}
   },
   "pdfcraft": {
-    "name": "PdfCraft", "description": "PDF reading, rendering, organization, forms and document processing", "version": "0.21.1", "cli_archive": true,
-    "sha256": {"x86_64": "a97b2e789d214360424f19814bc66f3eaf6d04ef5e42e472b46f7b9ddceea5c8", "aarch64": "e41fc6d757eb6e0b4b6f6d9115a3efa530785c092fc9a5be914893416da6c9f3"}
+    "name": "PdfCraft", "description": "PDF reading, rendering, organization, forms and document processing", "version": "0.23.1", "cli_archive": true,
+    "sha256": {"x86_64": "3e64fea393c1cc9023ac330a723ee5b2a8a416544b362326b47fb17bd3ed4ba6", "aarch64": "31acb42c864898067d6b6f3b1733ba97d7933e517bcc248a5be7e9aa9f106dbd"}
   },
   "effectcraft": {
-    "name": "EffectCraft", "description": "Motion graphics, compositions, animation and visual effects", "version": "0.24.1",
-    "sha256": {"x86_64": "5ce0393690144227fa9186e82308ad638a6ef6d9f976c996e6d03b5b51b65a7b", "aarch64": "ad10c445065681760de9353117c6e2c45167eabcccf0ed19bde2f5c5ac908695"}
+    "name": "EffectCraft", "description": "Motion graphics, compositions, animation and visual effects", "version": "0.26.0",
+    "sha256": {"x86_64": "d176035efd5abb0a8b55e387504aa9cf71d00b4fbd562d20f68fadf6fec73757", "aarch64": "4a91cf28ab393173e5fee65db7d83b35ca0bf7ac2fa9d1294217603d12973fce"}
   },
   "designcraft": {
-    "name": "DesignCraft", "description": "Page layout, publishing, text frames and print documents", "version": "0.20.1",
-    "sha256": {"x86_64": "e91630d4cdf578ccb1e2f39f88e24e8520f1482d51ae4714657ee471e2237f44", "aarch64": "208c3cf73565fa765c47eeb601f94fec425e817d15cc2131dfa1c1ebe2d06620"}
+    "name": "DesignCraft", "description": "Page layout, publishing, text frames and print documents", "version": "0.22.0",
+    "sha256": {"x86_64": "cef3956cbbd4df1087bc845200e59e5c478666a40b1829d4b96592e007fd9ba6", "aarch64": "a560d4197e153dbcccc2ed69ac448db7f54a2f615aa31ef0ae4a5b2ce9b03a04"}
   },
   "figcraft": {
-    "name": "FigCraft", "description": "Interface design, layouts, components and prototyping", "version": "0.18.1",
-    "sha256": {"x86_64": "8276d2ac55c6f77f7af3a411a9b00415d3feb0b59607a54523311340e653fc19", "aarch64": "b27dee10be5db50def03dee3be470bc2f9ce508be1690e75b4765354d2b89c88"}
+    "name": "FigCraft", "description": "Interface design, layouts, components and prototyping", "version": "0.19.0",
+    "sha256": {"x86_64": "fd640e7b3af81a5a8661c808f353ce4f0902d2e05af111f61af9e8d603433b60", "aarch64": "72bc333c62bfd53997e82a4e6ce01bbc309549b24c3da2345f48e6960eaac2e8"}
   },
   "wordcraft": {
-    "name": "WordCraft", "description": "Word processing and DOCX/PDF/ODT document generation", "version": "0.18.1",
-    "sha256": {"x86_64": "312a057d46dd80597c12dccfd1097ce25edea40baaaeb50bcb6f01ac1aebadb5", "aarch64": "3f4afc0598357378ad8af9b2e37a2c171f6dd474c9206c9cf0cf56ea686259ed"}
+    "name": "WordCraft", "description": "Word processing and DOCX/PDF/ODT document generation", "version": "0.19.1",
+    "sha256": {"x86_64": "ec8d8cc2b9204ac03d1380cec910defdf2e8850d93e9b87d6184eafef61968b4", "aarch64": "63d8b2e020d241000b565b386cd05bba22d0b97c484b5f11c09cc631e51749ca"}
   },
   "soundcraft": {
-    "name": "SoundCraft", "description": "Audio editing, recording sessions, mixing and offline bounce", "version": "0.20.1",
-    "sha256": {"x86_64": "caefcf85c4f1138717d592d31ce5be07f2fca616ec36d63fac6760cdefbe28a9", "aarch64": "93c6c6e5e37c0e57acea76201faacc777ed0f7b8fb8b86baaa71bb55cfd33dfd"}
+    "name": "SoundCraft", "description": "Audio editing, recording sessions, mixing and offline bounce", "version": "0.21.0",
+    "sha256": {"x86_64": "865c004305f8704fc5568b94a28db6f6ce5c2809a0a3ce34a02f62c07fdacf98", "aarch64": "82959ccc812deb78e841d362047f18cd67318a54b3984c7aeb66508e52b6a9e5"}
   },
   "deckcraft": {
-    "name": "DeckCraft", "description": "Slide presentations, PPTX/PDF export and slide previews", "version": "0.18.1",
-    "sha256": {"x86_64": "5bae7d5566638624411ef968f2532ab3358dc280884144583e497c5631db8a26", "aarch64": "3fbd005ce382c853ad056dca7b937802fc0ef6b8564eca5a99a52b670c159e94"}
+    "name": "DeckCraft", "description": "Slide presentations, PPTX/PDF export and slide previews", "version": "0.20.0",
+    "sha256": {"x86_64": "3ba276cb994b598aa20dfc3d32aaa39a025deeac59aeaba2c55c120b07d920c8", "aarch64": "f0a66c96490484d99cdcd1c2079ee378551e45171f12e1e54beb3b8387b8fea4"}
   },
   "cadcraft": {
-    "name": "CADCraft", "description": "Computer-aided design, drafting, dimensions and DXF drawings", "version": "0.20.1",
-    "sha256": {"x86_64": "57b6f1b41b4f3c542a82f103202ed1a779440e5ff8d25c08ef66abda1a8cb1b9", "aarch64": "b149db4bdf61d135fcb40ce7361828c75b18d6f3f710e165ca17f30819d23212"}
+    "name": "CADCraft", "description": "Computer-aided design, drafting, dimensions and DXF drawings", "version": "0.21.0",
+    "sha256": {"x86_64": "b636a7e7e5a417f3f3425167013b848a9829b961f21372603654a5523524dff4", "aarch64": "30bef41575004048383aaa0c41009aadc2413dc34ae816d288262d5fb3a515f7"}
   },
   "gridcraft": {
-    "name": "GridCraft", "description": "Spreadsheets, formulas, charts, data analysis and XLSX/CSV export", "version": "0.19.1",
-    "sha256": {"x86_64": "8d97bba2d5bb00fd69ed55064852c1fd914de40d5ecd55ca01c8df81b828946d", "aarch64": "c05373a366e6dded3201380cb82b3a0a137569a1b122d37c1b0ecf01cbd46b75"}
+    "name": "GridCraft", "description": "Spreadsheets, formulas, charts, data analysis and XLSX/CSV export", "version": "0.20.0",
+    "sha256": {"x86_64": "c990bb81168d50382ac5194b09cb93db4cd37a21ccd517c190f5557f57233165", "aarch64": "34afda8d11522185d13c54e2ca9d6d7d28d54be5c1e1894ab90fd928c36bcf53"}
   }
 }

@@ -35,6 +35,14 @@ class ArtcraftReleaseItem(TypedDict):
     release: dict[str, str]
 
 
+class ArtcraftCleanupResult(TypedDict):
+    removed: int
+    kept: int
+    in_use: int
+    failed: int
+    total_after: int
+
+
 class ArtcraftAppSummary(TypedDict):
     id: str
     name: str
@@ -270,36 +278,103 @@ async def configure(app: str, payload: dict[str, Any]) -> dict[str, Any] | None:
     return state["pending"]
 
 
+def retained_installation_ids() -> list[str]:
+    """Return every bundled, active and pending installation ID to preserve."""
+    keep: set[str] = set()
+    with db.transaction() as conn:
+        for app in catalog():
+            keep.add(str(bundled_selection(app)["installation_id"]))
+            state = _read(app, conn)
+            for key in ("active", "pending"):
+                entry = state.get(key)
+                if isinstance(entry, dict) and entry.get("installation_id"):
+                    keep.add(str(entry["installation_id"]))
+    return sorted(keep)
+
+
+async def cleanup_unused() -> ArtcraftCleanupResult:
+    """Remove unused ArtCraft volumes while keeping defaults, active, pending and in-use turns."""
+    try:
+        raw = await broker.cleanup_artcraft(retained_installation_ids())
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            503, "Unused version cleanup is temporarily unavailable; try again shortly."
+        ) from exc
+    result: ArtcraftCleanupResult = {
+        "removed": int(raw.get("removed", 0)),
+        "kept": int(raw.get("kept", 0)),
+        "in_use": int(raw.get("in_use", 0)),
+        "failed": int(raw.get("failed", 0)),
+        "total_after": int(raw.get("total_after", 0)),
+    }
+    if result["removed"]:
+        bus.publish("artcraft.changed", {})
+    return result
+
+
+def _broker_detail(exc: httpx.HTTPStatusError) -> str:
+    try:
+        return str(exc.response.json().get("detail", ""))
+    except (ValueError, AttributeError):
+        return ""
+
+
 async def finish_install(pending: dict[str, Any]) -> bool:
     error, retry = "", False
-    try:
-        result = await broker.install_artcraft(pending["installation_id"], pending["release"])
-        if result != pending["release"]:
-            raise ValueError("Installer returned a different release")
-    except Exception as exc:
-        retry = isinstance(exc, httpx.TransportError)
-        if isinstance(exc, httpx.HTTPStatusError):
-            retry = exc.response.status_code == 503
-            if exc.response.status_code == 422:
-                # Fixed broker messages only; never expose arbitrary upstream logs.
-                try:
-                    detail = str(exc.response.json().get("detail", ""))
-                except (ValueError, AttributeError):
-                    detail = ""
-                retry = any(
-                    message in detail
-                    for message in (
-                        "already being prepared",
-                        "Two ArtCraft installations",
-                        "Agent image is not ready",
+    cleaned = False
+    while True:
+        try:
+            result = await broker.install_artcraft(pending["installation_id"], pending["release"])
+            if result != pending["release"]:
+                raise ValueError("Installer returned a different release")
+            break
+        except Exception as exc:
+            detail = ""
+            retry = isinstance(exc, httpx.TransportError)
+            if isinstance(exc, httpx.HTTPStatusError):
+                retry = exc.response.status_code == 503
+                if exc.response.status_code == 422:
+                    # Fixed broker messages only; never expose arbitrary upstream logs.
+                    detail = _broker_detail(exc)
+                    if "ArtCraft artifact storage limit reached" in detail and not cleaned:
+                        cleaned = True
+                        try:
+                            reclaimed = await cleanup_unused()
+                            if reclaimed["removed"] > 0:
+                                continue
+                        except HTTPException:
+                            pass
+                    retry = any(
+                        message in detail
+                        for message in (
+                            "already being prepared",
+                            "Two ArtCraft installations",
+                            "Agent image is not ready",
+                        )
                     )
+            if not retry:
+                log.warning(
+                    "ArtCraft install failed for %s %s: %s",
+                    pending["app"],
+                    pending["release"].get("version", ""),
+                    detail or type(exc).__name__,
                 )
-        error = (
-            "Waiting for the app installer. The working version is unchanged; this queued update will retry."
-            if retry
-            else "Update failed verification. The previous version is unchanged. "
-            "Check image readiness, release compatibility and available disk space, then retry."
-        )
+            if retry:
+                error = (
+                    "Waiting for the app installer. The working version is unchanged; "
+                    "this queued update will retry."
+                )
+            elif "ArtCraft artifact storage limit reached" in detail:
+                error = (
+                    "Storage limit reached (128 installed versions). "
+                    "Use Remove unused versions to free space, then retry."
+                )
+            else:
+                error = (
+                    "Update failed verification. The previous version is unchanged. "
+                    "Check image readiness, release compatibility and available disk space, then retry."
+                )
+            break
     with db.transaction() as conn:
         state = _read(pending["app"], conn)
         if state["pending"] != pending:
@@ -378,6 +453,10 @@ async def check_updates() -> None:
     # must not enqueue new updates. Already queued work intentionally continues.
     enqueue_updates(automatic_only=True)
     await process_queue()
+    try:
+        await cleanup_unused()
+    except HTTPException:
+        log.warning("Automatic ArtCraft unused-version cleanup failed; will retry on next check")
 
 
 def configure_updates(payload: dict[str, Any]) -> None:

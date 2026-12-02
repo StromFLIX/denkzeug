@@ -57,6 +57,10 @@ Every app defaults to **enabled** and the pinned deployment version.
   installs newer stable versions hourly, without an open Settings page. It includes
   disabled apps and replaces manual pins, but never downgrades newer versions.
   Switching it off stops future automatic enqueueing, not already queued work.
+- **Remove unused versions** deletes old non-active, non-pending, non-default
+  ArtCraft volumes to free storage. Volumes currently mounted by running turns
+  are left untouched. Unused versions are also reclaimed automatically during
+  hourly update checks and whenever an install hits the 128-volume cap.
 - **Version options & documentation** contains exact version entry, release lists,
   and **Restore default**. Older exact pins are resolved through their release tag.
   The API retains `version: "bundled"` for default restoration compatibility.

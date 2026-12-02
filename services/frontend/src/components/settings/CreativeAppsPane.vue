@@ -8,11 +8,13 @@
         <p class="caption dim">{{ summary }} <span v-if="updates.checked_at">Last checked {{ checkedAt }}.</span></p>
       </div>
       <button type="button" class="btn btn--sm" :disabled="loading || action || updates.checking" @click="checkUpdates">{{ updates.checking ? 'Checking…' : 'Check for updates' }}</button>
+      <button type="button" class="btn btn--sm" :disabled="loading || action" @click="cleanupUnused">{{ cleaning ? 'Removing…' : 'Remove unused versions' }}</button>
       <button type="button" class="btn btn--sm btn--primary" :disabled="loading || action || !outdated.some(item => item.status === 'ready')" @click="updateAll">Update all{{ outdated.length ? ` (${outdated.length})` : '' }}</button>
     </div>
     <label class="craft-auto"><input type="checkbox" :checked="updates.automatic" :disabled="loading || action" @change="setAutomatic($event)" /><span><strong>Automatically update all apps</strong><span class="caption dim">Hourly stable updates, even with Settings closed. Includes disabled apps and replaces version pins.</span></span></label>
-    <details class="craft-policy"><summary class="caption">How updates work</summary><p class="caption dim">Downloads are checksum-verified and tested before activation. Failed updates keep the working version; running turns retain their exact versions. Already queued updates continue if automatic updates are switched off. Apps are prepared in read-only tool volumes, not inside the Pi image.</p></details>
+    <details class="craft-policy"><summary class="caption">How updates work</summary><p class="caption dim">Downloads are checksum-verified and tested before activation. Failed updates keep the working version; running turns retain their exact versions. Already queued updates continue if automatic updates are switched off. Unused older versions are cleaned up automatically during update checks and can also be removed manually without affecting active turns. Apps are prepared in read-only tool volumes, not inside the Pi image.</p></details>
     <p v-if="queued" class="caption" role="status">{{ queued }} Updates run two at a time. You can leave this page.</p>
+    <p v-if="cleanupMessage" class="caption" role="status">{{ cleanupMessage }}</p>
   </section>
   <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }} <button type="button" class="btn btn--sm" @click="load">Retry loading</button></p>
   <p v-if="loading" class="caption dim" role="status">Loading creative apps…</p>
@@ -53,7 +55,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
 import { onLiveEvent } from '../../store'
-const apps = ref([]), updates = ref({ automatic: false, revision: 0, checking: false }), draft = ref({}), releases = ref({}), busy = ref({}), errors = ref({}), loading = ref(true), error = ref(''), action = ref(false), filter = ref('all'), queued = ref('')
+const apps = ref([]), updates = ref({ automatic: false, revision: 0, checking: false }), draft = ref({}), releases = ref({}), busy = ref({}), errors = ref({}), loading = ref(true), error = ref(''), action = ref(false), cleaning = ref(false), filter = ref('all'), queued = ref(''), cleanupMessage = ref('')
 let timer, disposed = false
 const unsubscribe = onLiveEvent(event => {
   if (['artcraft.changed', 'connected', 'client.reconnect'].includes(event.kind) && !disposed) {
@@ -101,6 +103,19 @@ async function perform (call) {
   finally { action.value = false }
 }
 async function checkUpdates () { await perform(() => api.checkCreativeAppUpdates()) }
+async function cleanupUnused () {
+  cleaning.value = true; cleanupMessage.value = ''
+  try {
+    const data = await perform(() => api.cleanupCreativeApps())
+    if (!data || disposed) return
+    const parts = []
+    if (data.removed) parts.push(`Removed ${data.removed} unused version${data.removed === 1 ? '' : 's'}.`)
+    else parts.push(data.in_use || data.failed ? 'No unused versions removed.' : 'No unused versions to remove.')
+    if (data.in_use) parts.push(`${data.in_use} still in use by running turns ${data.in_use === 1 ? 'was' : 'were'} kept.`)
+    if (data.failed) parts.push(`${data.failed} could not be removed.`)
+    cleanupMessage.value = parts.join(' ')
+  } finally { cleaning.value = false }
+}
 async function updateAll () {
   const data = await perform(() => api.updateAllCreativeApps())
   if (data && !disposed) queued.value = data.queued.length ? `${data.queued.length} app updates queued.` : 'No additional updates to queue.'

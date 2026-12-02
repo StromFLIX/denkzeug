@@ -1052,6 +1052,14 @@ class ArtcraftApplyUpdatesResponse(ArtcraftAppsListResponse):
     queued: list[str]
 
 
+class ArtcraftCleanupResponse(ArtcraftAppsListResponse):
+    removed: int
+    kept: int
+    in_use: int
+    failed: int
+    total_after: int
+
+
 class ArtcraftReleasesResponse(BaseModel):
     versions: list[str]
 

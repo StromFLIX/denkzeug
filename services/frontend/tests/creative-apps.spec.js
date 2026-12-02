@@ -20,6 +20,12 @@ async function mockApps (context) {
   await context.route('**/api/artcraft/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname
     if (path === '/api/artcraft/apps') return state.outage ? route.fulfill({ status: 503, json: { detail: 'Apps unavailable' } }) : route.fulfill({ json: response() })
+    if (path === '/api/artcraft/cleanup') {
+      state.actions.push({ path })
+      if (state.fail) return route.fulfill({ status: 503, json: { detail: 'Unused version cleanup is temporarily unavailable; try again shortly.' } })
+      const cleanup = state.cleanup || { removed: 4, kept: 13, in_use: 1, failed: 0, total_after: 14 }
+      return route.fulfill({ json: { ...response(), ...cleanup } })
+    }
     if (path.startsWith('/api/artcraft/updates')) {
       state.actions.push({ path, body: request.postDataJSON() })
       if (path.endsWith('/check')) {
@@ -193,4 +199,14 @@ test('settings search discovers native apps without visiting the pane first', as
   await workspaceSearch(page).getByRole('option', { name: 'ArtCraft applications', exact: true }).click()
   await expect(page).toHaveURL(/\/settings\/creative-apps#creative-apps/)
   await expect(page.getByRole('article', { name: 'CADCraft', exact: true })).toBeVisible()
+})
+
+test('remove unused versions reclaims old installations and reports in-use counts', async ({ page, context }) => {
+  const state = await mockApps(context)
+  await page.goto('/settings/creative-apps')
+  await page.getByRole('button', { name: 'Remove unused versions', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'App updates' })).toContainText('Removed 4 unused versions. 1 still in use by running turns was kept.')
+  state.cleanup = { removed: 0, kept: 13, in_use: 0, failed: 0, total_after: 13 }
+  await page.getByRole('button', { name: 'Remove unused versions', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'App updates' })).toContainText('No unused versions to remove.')
 })

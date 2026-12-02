@@ -74,6 +74,19 @@ class BrokerClient:
         data = response.json()
         return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
+    async def cleanup_artcraft(self, keep_installation_ids: Sequence[str]) -> dict[str, int]:
+        response = await shared().post(
+            f"{self.base_url}/artcraft/cleanup",
+            headers=internal_headers(),
+            json={"keep_installation_ids": list(keep_installation_ids)},
+            timeout=120,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict):
+            return {"removed": 0, "kept": 0, "in_use": 0, "failed": 0, "total_after": 0}
+        return {key: int(data.get(key, 0)) for key in ("removed", "kept", "in_use", "failed", "total_after")}
+
     async def restart_worker(self) -> dict[str, Any]:
         response = await shared().post(
             f"{self.base_url}/worker/restart", headers=internal_headers(), timeout=120

@@ -471,6 +471,67 @@ async fn stale_helpers_and_unused_legacy_networks_are_reaped_without_artifact_de
 }
 
 #[tokio::test]
+async fn artcraft_cleanup_removes_unused_volumes_and_keeps_active_defaults() {
+    let fixture = Fixture::new().await;
+    let ns_hash = packages::short_hash(b"fixture-workflows", 12);
+    let keep_id = "1".repeat(32);
+    let unused_id = "2".repeat(32);
+    let other_id = "3".repeat(32);
+    let keep_vol = format!("nautionette-artcraft-{ns_hash}-{keep_id}");
+    let unused_vol = format!("nautionette-artcraft-{ns_hash}-{unused_id}");
+    let other_vol = format!(
+        "nautionette-artcraft-{}-{other_id}",
+        packages::short_hash(b"other-workflows", 12)
+    );
+    let (_, _, default_vol) = artifact(&fixture, 0);
+    {
+        let mut d = fixture.daemon.lock().unwrap();
+        d.volumes.insert(
+            keep_vol.clone(),
+            json!({"Name":keep_vol,"Labels":{"nautionette.deployment":"fixture-workflows","nautionette.artcraft":keep_id}}),
+        );
+        d.volumes.insert(
+            unused_vol.clone(),
+            json!({"Name":unused_vol,"Labels":{"nautionette.deployment":"fixture-workflows","nautionette.artcraft":unused_id}}),
+        );
+        d.volumes.insert(
+            other_vol.clone(),
+            json!({"Name":other_vol,"Labels":{"nautionette.deployment":"other-workflows","nautionette.artcraft":other_id}}),
+        );
+    }
+    let state = fixture.state(fixture.settings());
+    state.verified_artcraft.lock().unwrap().insert(unused_vol.clone());
+    let app = router_for_state(state.clone());
+
+    for invalid in [
+        json!({}),
+        json!({"keep_installation_ids": ["not-hex"]}),
+        json!({"keep_installation_ids": [], "extra": true}),
+    ] {
+        let (status, _) = fixture.request(app.clone(), "/artcraft/cleanup", invalid).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    let (status, body) = fixture
+        .request(
+            app,
+            "/artcraft/cleanup",
+            json!({"keep_installation_ids": [keep_id]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["removed"], 1);
+    assert_eq!(body["in_use"], 0);
+    assert_eq!(body["failed"], 0);
+    let d = fixture.daemon.lock().unwrap();
+    assert!(!d.volumes.contains_key(&unused_vol));
+    assert!(d.volumes.contains_key(&keep_vol));
+    assert!(d.volumes.contains_key(&default_vol));
+    assert!(d.volumes.contains_key(&other_vol));
+    assert!(!state.verified_artcraft.lock().unwrap().contains(&unused_vol));
+}
+
+#[tokio::test]
 async fn package_runtime_mounts_are_read_only_scoped_and_never_implicitly_created() {
     let fixture = Fixture::new().await;
     let state = fixture.state(fixture.settings());

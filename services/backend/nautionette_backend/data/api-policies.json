@@ -671,6 +671,11 @@
     "authentication": "session",
     "resource": "agent:agent_id"
   },
+  "POST /api/artcraft/cleanup": {
+    "scope": "artcraft:manage",
+    "authentication": "account",
+    "resource": null
+  },
   "POST /api/artcraft/updates/apply": {
     "scope": "artcraft:manage",
     "authentication": "account",

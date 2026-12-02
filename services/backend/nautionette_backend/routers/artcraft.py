@@ -13,6 +13,7 @@ from ..schemas import (
     ArtcraftApplyUpdatesResponse,
     ArtcraftAppResponse,
     ArtcraftAppsListResponse,
+    ArtcraftCleanupResponse,
     ArtcraftReleasesResponse,
 )
 from ..security import require_user
@@ -77,6 +78,23 @@ async def update_all_creative_apps() -> ArtcraftApplyUpdatesResponse:
         architecture=listing.architecture,
         updates=listing.updates,
         queued=queued,
+    )
+
+
+@router.post("/api/artcraft/cleanup")
+async def cleanup_creative_apps() -> ArtcraftCleanupResponse:
+    """Remove unused ArtCraft versions while keeping active, pending, default and in-use volumes."""
+    result = await artcraft.cleanup_unused()
+    listing = await list_creative_apps()
+    return ArtcraftCleanupResponse(
+        apps=listing.apps,
+        architecture=listing.architecture,
+        updates=listing.updates,
+        removed=result["removed"],
+        kept=result["kept"],
+        in_use=result["in_use"],
+        failed=result["failed"],
+        total_after=result["total_after"],
     )
 
 
