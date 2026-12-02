@@ -181,3 +181,50 @@ for (const empty of [false, true]) {
     }
   })
 }
+
+test('prepareProjects accepts prefixed prj_ and ch_ identities and rejects invalid prefixes', () => {
+  const root = mkdtempSync(join(tmpdir(), 'nautionette-prefixed-id-'))
+  const environment = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.test',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.test',
+  }
+  const git = (...args) =>
+    execFileSync('git', args, { env: environment, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+  try {
+    const projectId = `prj_${'a'.repeat(32)}`
+    const chatId = `ch_${'c'.repeat(12)}`
+    const remote = join(root, 'remote.git')
+    const seed = join(root, 'seed')
+    const metadataRoot = join(root, 'repositories')
+    const metadata = join(metadataRoot, projectId)
+    const projectsRoot = join(root, 'projects')
+    mkdirSync(metadataRoot)
+    git('init', '--bare', '-b', 'main', remote)
+    git('clone', remote, seed)
+    writeFileSync(join(seed, 'README.md'), 'prefixed\n')
+    git('-C', seed, 'add', 'README.md')
+    git('-C', seed, 'commit', '-m', 'Initial')
+    git('-C', seed, 'push', 'origin', 'main')
+    git('clone', '--bare', remote, metadata)
+
+    prepareProjects(
+      { chat_id: chatId, project_ids: [projectId], project_remotes: {}, project_baselines: { [projectId]: 'main' } },
+      { projectsRoot, repositoriesRoot: metadataRoot },
+    )
+    assert.equal(readFileSync(join(projectsRoot, projectId, 'README.md'), 'utf8'), 'prefixed\n')
+
+    assert.throws(
+      () => prepareProjects({ chat_id: `bad_${'c'.repeat(12)}`, project_ids: [projectId] }, { projectsRoot, repositoriesRoot: metadataRoot }),
+      /Invalid project worktree identity/,
+    )
+    assert.throws(
+      () => prepareProjects({ chat_id: chatId, project_ids: [`bad_${'a'.repeat(32)}`] }, { projectsRoot, repositoriesRoot: metadataRoot }),
+      /Invalid project worktree identity/,
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

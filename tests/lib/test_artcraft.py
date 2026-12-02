@@ -230,3 +230,14 @@ def test_persisted_artifacts_require_matching_manifest_and_a_real_cli_before_reu
     assert calls == [(target, "cadcraft")]
     with pytest.raises(ValueError, match="manifest"):
         installer.verify({**spec, "version": "9.0.0"}, target)
+
+
+def test_installation_id_accepts_prefixed_and_legacy_hex():
+    from nautionette.artcraft import installation_id
+
+    legacy = "a" * 32
+    prefixed = f"art_{legacy}"
+    assert installation_id(legacy) == legacy
+    assert installation_id(prefixed) == prefixed
+    with pytest.raises(ValueError, match="Invalid ArtCraft installation ID"):
+        installation_id(f"bad_{legacy}")

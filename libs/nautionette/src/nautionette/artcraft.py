@@ -56,7 +56,7 @@ def release(value: Any) -> dict[str, str]:
 
 
 def installation_id(value: Any) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{32}", value):
+    if not isinstance(value, str) or not re.fullmatch(r"(?:art_)?[a-f0-9]{32}", value):
         raise ValueError("Invalid ArtCraft installation ID")
     return value
 

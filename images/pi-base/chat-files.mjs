@@ -12,7 +12,7 @@ export function prepareFiles(job, workspace, attachmentDirectory = `${workspace}
   if (files.length > MAX_FILES) throw new Error("Too many attached files");
   const ids = new Set();
   for (const file of files) {
-    if (!/^[a-f0-9]{32}$/.test(file.id) || ids.has(file.id) ||
+    if (!/^(?:img_)?[a-f0-9]{32}$/.test(file.id) || ids.has(file.id) ||
         typeof file.name !== "string" || Array.from(file.name).length > 200 ||
         typeof file.data !== "string" || file.data.length > Math.ceil(MAX_FILE_BYTES / 3) * 4 ||
         file.data.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(file.data)) {

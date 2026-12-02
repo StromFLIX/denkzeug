@@ -96,7 +96,8 @@ function transferUrl(url: unknown): string {
 }
 
 const textResult = (value: Record<string, any>) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], details: value });
-const id = { type: "string", pattern: "^[a-f0-9]{32}$" };
+const outputId = { type: "string", pattern: "^(?:out_)?[a-f0-9]{32}$" };
+const fileId = { type: "string", pattern: "^(?:ouf_)?[a-f0-9]{32}$" };
 
 export function registerOutputTools(pi: ExtensionAPI, rpc: Rpc, grant: Grant | null) {
   if (!grant) return;
@@ -115,7 +116,7 @@ export function registerOutputTools(pi: ExtensionAPI, rpc: Rpc, grant: Grant | n
         title: { type: "string", minLength: 1, maxLength: 120 }, summary: { type: "string", maxLength: 2000 },
         source_app: { type: "string", maxLength: 64 },
         ...(updating ? {
-          output_id: { ...id, description: "Existing ID returned by read_output in this chat; never invent an ID." },
+          output_id: { ...outputId, description: "Existing ID returned by read_output in this chat; never invent an ID." },
           expected_revision: { type: "integer", minimum: 1, maximum: 64, description: "Current revision returned by read_output for this output_id." },
         } : {}),
         files: { type: "array", minItems: 1, maxItems: 8, items: {
@@ -130,7 +131,7 @@ export function registerOutputTools(pi: ExtensionAPI, rpc: Rpc, grant: Grant | n
       // Also guard direct/nested callers and resumed calls from older transcripts.
       if (!updating && ("output_id" in params || "expected_revision" in params))
         throw new Error("publish_output only creates new outputs and takes no revision fields. Use update_output after read_output to revise an existing output.");
-      if (updating && (!/^[a-f0-9]{32}$/.test(params.output_id || "") || !Number.isInteger(params.expected_revision) || params.expected_revision < 1 || params.expected_revision > 64))
+      if (updating && (!/^(?:out_)?[a-f0-9]{32}$/.test(params.output_id || "") || !Number.isInteger(params.expected_revision) || params.expected_revision < 1 || params.expected_revision > 64))
         throw new Error("update_output requires an existing output_id and current expected_revision from read_output. To create a new output, use publish_output.");
       const files: Awaited<ReturnType<typeof sandboxFile>>[] = [];
       const request_id = publicationRequestId(toolCallId);
@@ -141,7 +142,7 @@ export function registerOutputTools(pi: ExtensionAPI, rpc: Rpc, grant: Grant | n
         }, signal);
         let output = prepared.output;
         if (!output) {
-          if (!Array.isArray(prepared.files) || prepared.files.length !== files.length || !/^[a-f0-9]{32}$/.test(prepared.upload_id))
+          if (!Array.isArray(prepared.files) || prepared.files.length !== files.length || !/^(?:upl_)?[a-f0-9]{32}$/.test(prepared.upload_id))
             throw new Error("Invalid private binary upload response");
           for (let index = 0; index < files.length; index++) {
             const file = files[index], target = prepared.files[index];
@@ -175,9 +176,9 @@ export function registerOutputTools(pi: ExtensionAPI, rpc: Rpc, grant: Grant | n
     name: "read_output", label: "Read output",
     description: "List this chat's published outputs (no arguments, or all fields null) to discover existing output IDs and current revisions before update_output; never invent IDs. Inspect an output/revision (output_id, optional revision), or restore one file to this sandbox (also file_id). Omit unused fields or set them to null. Use this on a later turn to continue working from saved source, or after an uncertain publication. Restored files return a local path, not bytes or private URLs. Use read on a restored image for visual inspection. Access is limited to this chat.",
     parameters: { type: "object", additionalProperties: false, properties: {
-      output_id: { anyOf: [id, { type: "null" }] },
+      output_id: { anyOf: [outputId, { type: "null" }] },
       revision: { anyOf: [{ type: "integer", minimum: 1, maximum: 64 }, { type: "null" }] },
-      file_id: { anyOf: [id, { type: "null" }] },
+      file_id: { anyOf: [fileId, { type: "null" }] },
     } } as any,
     async execute(_toolCallId, params: any, signal, _onUpdate, ctx) {
       const selection = Object.fromEntries(Object.entries(params).filter(([, value]) => value != null));

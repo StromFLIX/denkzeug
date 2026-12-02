@@ -81,7 +81,7 @@ export function prepareProjects(job, {
   // Discover repository hooks without our per-turn overlay, even on a repeated preparation.
   const environment = { ...process.env, ...projectEnvironment(job, { repositoriesRoot, includeHooks: false }) }
   for (const id of job.project_ids || []) {
-    if (!/^[a-f0-9]{32}$/.test(id) || !/^[a-f0-9]{12}$/.test(job.chat_id || '')) {
+    if (!/^(?:prj_)?[a-f0-9]{32}$/.test(id) || !/^(?:ch_)?[a-f0-9]{12}$/.test(job.chat_id || '')) {
       throw new Error('Invalid project worktree identity')
     }
     const metadata = join(repositoriesRoot, id)

@@ -15,7 +15,7 @@ export function preparePackages({ file = '/tmp/nautionette-packages.json', agent
   const env = {};
   const paths = new Set();
   for (const item of items) {
-    if (!/^[a-f0-9]{32}$/.test(item.installation_id)) throw new Error('Invalid package installation');
+    if (!/^(?:(?:pkg|pkgr)_)?[a-f0-9]{32}$/.test(item.installation_id)) throw new Error('Invalid package installation');
     const mount = resolve(artifactDir, item.installation_id);
     const root = realpathSync(join(mount, item.root));
     if (!root.startsWith(`${mount}/`)) throw new Error('Package root escaped its mount');
