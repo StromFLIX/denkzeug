@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 
 class OkResponse(BaseModel):
@@ -327,8 +327,92 @@ class GitHubRepositoriesResponse(BaseModel):
 
 
 class WorktreeCleanupRequest(BaseModel):
-    dry_run: bool = True
-    confirm: bool = False
+    dry_run: StrictBool = True
+    confirm: StrictBool = False
+
+
+class SettingsUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    default_model: str | None = None
+    default_agent_set: str | None = None
+    default_agent_id: str | None = None
+    default_reasoning_effort: str | None = None
+    default_tools: list[str] | None = None
+    default_project_ids: list[str] | None = None
+    subagent_max_depth: StrictInt | None = None
+    subagent_max_width: StrictInt | None = None
+    subagent_max_parallel: StrictInt | None = None
+    model_failover_sticky_enabled: StrictBool | None = None
+    model_failover_sticky_minutes: StrictInt | None = None
+    history_chars: int | str | None = None
+    show_system_workflows: StrictBool | None = None
+    git_authorship_mode: str | None = None
+    git_human_name: str | None = None
+    git_human_email: str | None = None
+    git_automation_name: str | None = None
+    git_automation_email: str | None = None
+    worktree_cleanup_enabled: StrictBool | None = None
+    worktree_cleanup_clean_enabled: StrictBool | None = None
+    worktree_cleanup_clean_days: StrictInt | None = None
+    worktree_cleanup_changed_enabled: StrictBool | None = None
+    worktree_cleanup_changed_days: StrictInt | None = None
+    worktree_cleanup_interval_hours: StrictInt | None = None
+    worktree_cleanup_batch_size: StrictInt | None = None
+
+
+class SettingsResponse(BaseModel):
+    settings: dict[str, Any]
+    defaults: dict[str, Any]
+
+
+class OutputStoragePolicyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    global_limit_bytes: int | None = None
+    chat_limit_bytes: int | None = None
+    max_file_bytes: int | None = None
+    max_publication_bytes: int | None = None
+    minimum_free_bytes: int | None = None
+    retention_days: int | None = None
+    retention_keep_latest: bool | None = None
+
+
+class OutputStoragePolicyResponse(BaseModel):
+    policy: dict[str, Any]
+
+
+class CopilotLoginStartRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str | None = None
+    instance: str | None = None
+    enterprise_domain: str | None = None
+
+
+class ModelIntegrationRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str | None = None
+    api_key: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    region: str | None = None
+
+
+class OAuthToolsRequest(BaseModel):
+    targets: list[str] | None = None
+
+
+class McpServerRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    transport: str | None = None
+    url: str | None = None
+    token: str | None = None
+    command: str | None = None
+    args: list[str] | None = None
+    env: dict[str, str | None] | None = None
 
 
 class WorktreeStatusResponse(BaseModel):

@@ -15,13 +15,17 @@ from ..integrations import copilot_login
 from ..integrations.registry import integration_fields, integration_spec, integration_type
 from ..runtime import forget_catalog, remember_agent_result, runtime
 from ..schemas import (
+    CopilotLoginStartRequest,
     McpProbeResponse,
+    McpServerRequest,
     McpServersPayloadResponse,
+    ModelIntegrationRequest,
     ModelTestResponse,
     OAuthCallbackResponse,
     OAuthGateResponse,
     OAuthPollResponse,
     OAuthStartResponse,
+    OAuthToolsRequest,
     OAuthToolsResponse,
     StatusResponse,
 )
@@ -34,8 +38,10 @@ router = APIRouter(dependencies=[Depends(require_user)])
 
 
 @router.post("/api/model-integrations/copilot/login")
-async def start_copilot_login(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    return await copilot_login.start(payload)
+async def start_copilot_login(
+    payload: CopilotLoginStartRequest = Body(default_factory=CopilotLoginStartRequest),
+) -> dict[str, Any]:
+    return await copilot_login.start(payload.model_dump(exclude_unset=True))
 
 
 @router.post("/api/model-integrations/copilot/login/{identifier}")
@@ -55,11 +61,14 @@ async def get_model_integrations() -> dict[str, Any]:
 
 
 @router.put("/api/model-integrations/{target}")
-async def put_model_integration(target: str, payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+async def put_model_integration(
+    target: str, payload: ModelIntegrationRequest = Body(default_factory=ModelIntegrationRequest)
+) -> dict[str, Any]:
     """`target` is a type when adding, or an existing instance when reconfiguring."""
+    raw = payload.model_dump(exclude_unset=True)
     spec = integration_spec(integration_type(target) or target)
-    config = normalise(integration_fields(spec), payload)
-    instance = await integrations.save(target, payload, config)
+    config = normalise(integration_fields(spec), raw)
+    instance = await integrations.save(target, raw, config)
     bus.publish("model.integration.changed", {"integration": instance, "configured": True})
     return await integrations.payload()
 
@@ -120,7 +129,9 @@ async def mcp_oauth_gate(body: OAuthGate) -> OAuthGateResponse:
 
 
 @router.post("/api/mcp-oauth/tools")
-async def mcp_oauth_tools(body: dict[str, Any] = Body(default={})) -> OAuthToolsResponse:
+async def mcp_oauth_tools(
+    body: OAuthToolsRequest = Body(default_factory=OAuthToolsRequest),
+) -> OAuthToolsResponse:
     """Private bridge discovery, including saved tools awaiting authentication."""
     from ..catalog import EMPTY_CONFIG, tool_catalog
     from ..clients import gateway
@@ -128,7 +139,7 @@ async def mcp_oauth_tools(body: dict[str, Any] = Body(default={})) -> OAuthTools
     from ..gateway_config import attempt
     from ..mcp_selection import target_headers
 
-    selected_targets = body.get("targets")
+    selected_targets = body.targets
     try:
         target_headers(selected_targets)
     except ValueError as exc:
@@ -235,8 +246,10 @@ async def get_mcp_servers() -> McpServersPayloadResponse:
     response_model=McpServersPayloadResponse,
     response_model_exclude_unset=True,
 )
-async def put_mcp_server(name: str, payload: dict[str, Any] = Body(default={})) -> McpServersPayloadResponse:
-    config = mcp_servers.normalise_config(name, payload)
+async def put_mcp_server(
+    name: str, payload: McpServerRequest = Body(default_factory=McpServerRequest)
+) -> McpServersPayloadResponse:
+    config = mcp_servers.normalise_config(name, payload.model_dump(exclude_unset=True))
     async with mcp_oauth._lock:
         await mcp_servers.save(name, config)
         await mcp_oauth.forget(name)

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from .. import agent_profiles, worktree_maintenance, worktree_policy
@@ -14,7 +12,13 @@ from ..git_authorship import DEFAULTS as GIT_AUTHORSHIP_DEFAULTS
 from ..git_authorship import validate as validate_git_authorship
 from ..reasoning import validate_effort
 from ..runtime import defaults, forget_catalog, runtime
-from ..schemas import CatalogResponse
+from ..schemas import (
+    CatalogResponse,
+    SettingsResponse,
+    SettingsUpdateRequest,
+    WorktreeCleanupRequest,
+    WorktreeStatusResponse,
+)
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -23,21 +27,20 @@ HISTORY_FLOOR = 2_000
 HISTORY_CEILING = 2_000_000
 
 
-def _current() -> dict[str, Any]:
-    return {"settings": {key: runtime(key) for key in defaults()}, "defaults": defaults()}
+def _current() -> SettingsResponse:
+    return SettingsResponse(settings={key: runtime(key) for key in defaults()}, defaults=defaults())
 
 
 @router.get("/api/settings")
-async def get_settings() -> dict[str, Any]:
+async def get_settings() -> SettingsResponse:
     return _current()
 
 
 @router.put("/api/settings")
-async def put_settings(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def put_settings(payload: SettingsUpdateRequest = Body(...)) -> SettingsResponse:
+    raw = payload.model_dump(exclude_unset=True)
     baseline = defaults()
-    values = {
-        key: None if value in (None, "") else value for key, value in payload.items() if key in baseline
-    }
+    values = {key: None if value in (None, "") else value for key, value in raw.items() if key in baseline}
     try:
         worktree_policy.validate(values)
     except ValueError as exc:
@@ -117,17 +120,20 @@ async def put_settings(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 
 @router.get("/api/settings/worktrees")
-async def worktree_status() -> dict[str, Any]:
-    return worktree_maintenance.status()
+async def worktree_status() -> WorktreeStatusResponse:
+    return WorktreeStatusResponse.model_validate(worktree_maintenance.status())
 
 
 @router.post("/api/settings/worktrees/cleanup")
-async def cleanup_worktrees(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    dry_run = payload.get("dry_run", True)
-    if type(dry_run) is not bool or (not dry_run and payload.get("confirm") is not True):
+async def cleanup_worktrees(
+    payload: WorktreeCleanupRequest = Body(default_factory=WorktreeCleanupRequest),
+) -> WorktreeStatusResponse:
+    if not payload.dry_run and not payload.confirm:
         raise HTTPException(422, "Use a boolean dry_run and confirm=true to delete eligible worktrees")
     try:
-        return await worktree_maintenance.sweep(dry_run=dry_run)
+        return WorktreeStatusResponse.model_validate(
+            await worktree_maintenance.sweep(dry_run=payload.dry_run)
+        )
     except Exception as exc:
         raise HTTPException(503, "Worktree cleanup unavailable; no idle state was assumed") from exc
 

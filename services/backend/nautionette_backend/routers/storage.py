@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import output_maintenance, output_storage
 from ..events import bus
+from ..schemas import OutputStoragePolicyRequest, OutputStoragePolicyResponse
 from ..security import require_user
 
 router = APIRouter(prefix="/api/settings/storage", dependencies=[Depends(require_user)])
@@ -43,11 +44,13 @@ def output_storage_status() -> dict[str, Any]:
 
 
 @router.put("")
-async def configure_output_storage(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def configure_output_storage(
+    payload: OutputStoragePolicyRequest = Body(...),
+) -> OutputStoragePolicyResponse:
     """Set output quotas and opt-in retention. Increasing a quota does not create physical disk space."""
-    policy = await run_in_threadpool(output_storage.save_policy, payload)
+    policy = await run_in_threadpool(output_storage.save_policy, payload.model_dump(exclude_unset=True))
     bus.publish("settings.changed", {})
-    return {"policy": policy}
+    return OutputStoragePolicyResponse(policy=policy)
 
 
 @router.get("/outputs")

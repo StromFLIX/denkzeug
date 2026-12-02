@@ -194,3 +194,22 @@ def test_real_mcp_transport_handshake_and_tool_call(backend):
         finally:
             release_delegation(actor)
         assert backend.broker.restarts == 1
+
+
+def test_every_backend_mcp_tool_body_has_structured_schema(backend):
+    from nautionette_backend.main import backend_mcp
+
+    untyped = []
+    for tool in backend_mcp.tools:
+        body = tool.input_schema.get("properties", {}).get("body")
+        if body is None:
+            continue
+        structured = (
+            "$ref" in body
+            or "anyOf" in body
+            or "oneOf" in body
+            or (body.get("type") == "object" and "properties" in body)
+        )
+        if not structured:
+            untyped.append(tool.name)
+    assert untyped == []

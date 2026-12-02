@@ -15,7 +15,7 @@ from ..db import db
 from ..events import bus
 from ..reasoning import validate_effort
 from ..runtime import forget_catalog
-from ..schemas import AgentProfileResponse, AgentsListResponse, OkResponse
+from ..schemas import AgentConfigPayload, AgentProfileResponse, AgentsListResponse, OkResponse
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -87,8 +87,8 @@ async def list_agents() -> AgentsListResponse:
 
 
 @router.post("/api/agents", status_code=201)
-async def create_agent(payload: dict[str, Any] = Body(...)) -> AgentProfileResponse:
-    values = await _validated(payload)
+async def create_agent(payload: AgentConfigPayload = Body(...)) -> AgentProfileResponse:
+    values = await _validated(payload.model_dump(exclude_unset=True))
     agent_id = uuid.uuid4().hex[:12]
     now = time.time()
     try:
@@ -119,9 +119,9 @@ async def get_agent(agent_id: str) -> AgentProfileResponse:
 
 
 @router.patch("/api/agents/{agent_id}")
-async def update_agent(agent_id: str, payload: dict[str, Any] = Body(...)) -> AgentProfileResponse:
+async def update_agent(agent_id: str, payload: AgentConfigPayload = Body(...)) -> AgentProfileResponse:
     """Update metadata or replace config. Omitted config keys inherit global defaults."""
-    values = await _validated(payload, agent_profiles.get_agent(agent_id))
+    values = await _validated(payload.model_dump(exclude_unset=True), agent_profiles.get_agent(agent_id))
     try:
         changed = db.execute(
             "UPDATE agent_profiles SET name = ?, description = ?, config = ?, image = ?, "
