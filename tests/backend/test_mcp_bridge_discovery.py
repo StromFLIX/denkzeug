@@ -12,6 +12,7 @@ import time
 import pytest
 from nautionette_backend import chat_outputs, mcp_auth_wait
 from nautionette_backend.routers import gateway as routes
+from nautionette_backend.schemas import OAuthToolsRequest
 
 
 @pytest.fixture
@@ -208,7 +209,7 @@ async def test_changes_during_config_io_take_fresh_config_and_conservative_disco
         return snapshot
 
     monkeypatch.setattr(live.gateway, "config", blocked_config)
-    task = asyncio.create_task(routes.mcp_oauth_tools({}))
+    task = asyncio.create_task(routes.mcp_oauth_tools(OAuthToolsRequest()))
     try:
         await entered.wait()
         if change == "remove":
@@ -256,7 +257,7 @@ async def test_cancelling_config_lookup_never_starts_an_extra_discovery(bridge, 
         await asyncio.Event().wait()
 
     monkeypatch.setattr(live.gateway, "config", blocked)
-    task = asyncio.create_task(routes.mcp_oauth_tools({}))
+    task = asyncio.create_task(routes.mcp_oauth_tools(OAuthToolsRequest()))
     await entered.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
