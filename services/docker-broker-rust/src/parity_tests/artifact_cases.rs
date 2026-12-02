@@ -500,7 +500,11 @@ async fn artcraft_cleanup_removes_unused_volumes_and_keeps_active_defaults() {
         );
     }
     let state = fixture.state(fixture.settings());
-    state.verified_artcraft.lock().unwrap().insert(unused_vol.clone());
+    state
+        .verified_artcraft
+        .lock()
+        .unwrap()
+        .insert(unused_vol.clone());
     let app = router_for_state(state.clone());
 
     for invalid in [
@@ -508,7 +512,9 @@ async fn artcraft_cleanup_removes_unused_volumes_and_keeps_active_defaults() {
         json!({"keep_installation_ids": ["not-hex"]}),
         json!({"keep_installation_ids": [], "extra": true}),
     ] {
-        let (status, _) = fixture.request(app.clone(), "/artcraft/cleanup", invalid).await;
+        let (status, _) = fixture
+            .request(app.clone(), "/artcraft/cleanup", invalid)
+            .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
@@ -528,7 +534,13 @@ async fn artcraft_cleanup_removes_unused_volumes_and_keeps_active_defaults() {
     assert!(d.volumes.contains_key(&keep_vol));
     assert!(d.volumes.contains_key(&default_vol));
     assert!(d.volumes.contains_key(&other_vol));
-    assert!(!state.verified_artcraft.lock().unwrap().contains(&unused_vol));
+    assert!(
+        !state
+            .verified_artcraft
+            .lock()
+            .unwrap()
+            .contains(&unused_vol)
+    );
 }
 
 #[tokio::test]
