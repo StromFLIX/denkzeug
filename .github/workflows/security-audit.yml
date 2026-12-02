@@ -1,0 +1,208 @@
+name: Security Audit
+
+# Container SBOM inventories and informational vulnerability reports run
+# asynchronously outside the CI -> Deploy critical path, plus nightly so
+# newly disclosed CVEs surface even without code changes.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: security-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    name: Audit (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: backend, context: ., file: services/backend/Dockerfile }
+          - { name: app-sandbox, context: ., file: services/app-sandbox/Dockerfile }
+          - { name: worker, context: ., file: services/worker/Dockerfile }
+          - { name: workflow-mcp, context: ., file: services/workflow-mcp/Dockerfile }
+          - { name: docker-broker-rust-staging, context: ., file: services/docker-broker-rust/Dockerfile.staging }
+          - { name: docker-broker-rust-scratch, context: ., file: services/docker-broker-rust/Dockerfile.spike }
+          - { name: frontend, context: services/frontend, file: services/frontend/Dockerfile }
+          - { name: website, context: services/website, file: services/website/Dockerfile }
+          - { name: agentgateway, context: services/agentgateway, file: services/agentgateway/Dockerfile }
+          - { name: stt, context: services/stt, file: services/stt/Dockerfile }
+          - { name: temporal, context: infra/temporal, file: infra/temporal/Dockerfile }
+          - { name: temporal-tools, context: infra/temporal, file: infra/temporal/Dockerfile.tools }
+          - { name: temporal-legacy, context: infra/temporal, file: infra/temporal/Dockerfile.legacy }
+          - { name: temporal-tools-legacy, context: infra/temporal, file: infra/temporal/Dockerfile.tools-legacy }
+          - { name: temporal-controller, context: .dependency-controller, file: .dependency-controller/context/Dockerfile.controller }
+          - { name: maxio, context: infra/maxio, file: infra/maxio/Dockerfile }
+          - { name: postgres, context: infra/postgres, file: infra/postgres/Dockerfile }
+          - { name: otel-collector, context: infra/otel-collector, file: infra/otel-collector/Dockerfile }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Materialize the exact deployment controller build context
+        if: matrix.name == 'temporal-controller'
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.temporal_deploy import candidate_files
+          for name, content in candidate_files(os.environ['GITHUB_SHA']).items():
+              path = Path('.dependency-controller') / name
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text(content)
+          PY
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: false
+          pull: true
+          load: true
+          tags: nautionette/audit-${{ matrix.name }}:ci
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }},ignore-error=true
+
+      - name: Inventory every installed OS and language package
+        uses: anchore/sbom-action@v0.24.3
+        with:
+          image: nautionette/audit-${{ matrix.name }}:ci
+          artifact-name: sbom-${{ matrix.name }}.spdx.json
+          output-file: sbom.spdx.json
+          upload-release-assets: false
+
+      - name: Report container vulnerabilities (including upstream unfixed issues)
+        uses: ./.github/actions/report-vulnerabilities
+        with:
+          sbom: sbom.spdx.json
+          output-file: vulnerabilities.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vulnerabilities-${{ matrix.name }}
+          path: vulnerabilities.json
+
+  agent-images:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    name: Audit (agent sets & fixtures)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build cached Pi base and agent set together
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: images/agent-images.hcl
+          load: true
+          set: |
+            *.pull=true
+            *.labels.org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Build broker conformance fixture overlays
+        run: |
+          docker build --target node-fixture -f services/docker-broker-rust/tests/Dockerfile.fixture -t nautionette/broker-node-fixture:ci .
+          docker build --build-arg PI_BASE_IMAGE=nautionette/pi-base:dev -f services/docker-broker-rust/tests/Dockerfile.pi-fixture -t nautionette/broker-pi-fixture:ci .
+
+      - name: Inventory broker Node fixture packages
+        uses: anchore/sbom-action@v0.24.3
+        with:
+          image: nautionette/broker-node-fixture:ci
+          artifact-name: sbom-broker-node-fixture.spdx.json
+          output-file: sbom-broker-node-fixture.spdx.json
+          upload-release-assets: false
+
+      - uses: ./.github/actions/report-vulnerabilities
+        with:
+          sbom: sbom-broker-node-fixture.spdx.json
+          output-file: vulnerabilities-broker-node-fixture.json
+
+      - name: Inventory broker Pi fixture packages
+        uses: anchore/sbom-action@v0.24.3
+        with:
+          image: nautionette/broker-pi-fixture:ci
+          artifact-name: sbom-broker-pi-fixture.spdx.json
+          output-file: sbom-broker-pi-fixture.spdx.json
+          upload-release-assets: false
+
+      - uses: ./.github/actions/report-vulnerabilities
+        with:
+          sbom: sbom-broker-pi-fixture.spdx.json
+          output-file: vulnerabilities-broker-pi-fixture.json
+
+      - name: Inventory Pi base packages
+        uses: anchore/sbom-action@v0.24.3
+        with:
+          image: nautionette/pi-base:dev
+          artifact-name: sbom-pi-base.spdx.json
+          output-file: sbom-pi-base.spdx.json
+          upload-release-assets: false
+
+      - uses: ./.github/actions/report-vulnerabilities
+        with:
+          sbom: sbom-pi-base.spdx.json
+          output-file: vulnerabilities-pi-base.json
+
+      - name: Inventory default agent packages
+        uses: anchore/sbom-action@v0.24.3
+        with:
+          image: nautionette/pi-agent-default:dev
+          artifact-name: sbom-pi-agent-default.spdx.json
+          output-file: sbom-pi-agent-default.spdx.json
+          upload-release-assets: false
+
+      - uses: ./.github/actions/report-vulnerabilities
+        with:
+          sbom: sbom-pi-agent-default.spdx.json
+          output-file: vulnerabilities-pi-agent-default.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vulnerabilities-agent-images
+          path: vulnerabilities-*.json
+
+  dependency-images:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    name: Audit (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: temporal-ui, image: 'temporalio/ui:2.58.1' }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Pull current upstream image
+        run: docker pull '${{ matrix.image }}'
+      - uses: anchore/sbom-action@v0.24.3
+        with:
+          image: ${{ matrix.image }}
+          artifact-name: sbom-${{ matrix.name }}.spdx.json
+          output-file: sbom.spdx.json
+          upload-release-assets: false
+      - uses: ./.github/actions/report-vulnerabilities
+        with:
+          sbom: sbom.spdx.json
+          output-file: vulnerabilities.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vulnerabilities-${{ matrix.name }}
+          path: vulnerabilities.json

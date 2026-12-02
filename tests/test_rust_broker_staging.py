@@ -44,10 +44,9 @@ def test_release_deployment_requires_rust_in_both_environments():
     assert deploy["env"]["EXPECTED_BROKER_IMPLEMENTATION"] == "rust"
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     assert "rust-broker" in ci["jobs"]
-    assert any(
-        item["file"] == "services/docker-broker-rust/Dockerfile.staging"
-        for item in ci["jobs"]["images"]["strategy"]["matrix"]["include"]
-    )
+    from scripts.ci_changes import ALL_IMAGES
+
+    assert any(item["file"] == "services/docker-broker-rust/Dockerfile.staging" for item in ALL_IMAGES)
 
 
 @pytest.mark.parametrize("implementation", [None, "python", "rust"])

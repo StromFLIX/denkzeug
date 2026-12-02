@@ -82,11 +82,10 @@ def test_conformance_requires_execution_of_every_historical_scenario(monkeypatch
 
 
 def test_ci_prepares_native_artifacts_and_has_no_python_broker_jobs():
+    from scripts.ci_changes import ALL_IMAGES
+
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    assert all(
-        item["file"] != "services/docker-broker/Dockerfile"
-        for item in ci["jobs"]["images"]["strategy"]["matrix"]["include"]
-    )
+    assert all(item["file"] != "services/docker-broker/Dockerfile" for item in ALL_IMAGES)
     steps = ci["jobs"]["agent-images"]["steps"]
     install = next(
         i for i, step in enumerate(steps) if "Install pinned Rust toolchain" in step.get("name", "")

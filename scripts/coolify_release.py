@@ -456,6 +456,15 @@ def preserve_temporal_shards(api: Coolify, app: str, shards: str) -> None:
             raise RuntimeError("Coolify did not persist the existing Temporal shard count")
 
 
+def verify_coolify_revision_running(api: Coolify, app: str, commit: str) -> None:
+    details = api.call(f"/applications/{app}")
+    if details.get("git_commit_sha") != commit:
+        raise RuntimeError("Coolify application revision changed during health verification")
+    status = str(details.get("status") or "")
+    if status in {"exited", "restarting:unknown", "paused:unknown"}:
+        raise RuntimeError(f"Coolify reported unhealthy container state: {status}")
+
+
 def deploy(target: str, commit: str, release_tag: str = "") -> str | None:
     # Metadata describes this deployment's intent, not any tag on the source.
     if release_tag and (
@@ -471,7 +480,10 @@ def deploy(target: str, commit: str, release_tag: str = "") -> str | None:
     if api.deployed(app, commit) and build_metadata_matches(api, app, commit, release_tag):
         maintenance = temporal_maintenance(api, app, target, commit)
         maintenance.prepare()
-        wait_for_coolify_health(api, app, commit, timeout)
+        if target == "production":
+            wait_for_coolify_health(api, app, commit, timeout)
+        else:
+            verify_coolify_revision_running(api, app, commit)
         wait_for_health(target, timeout)
         maintenance.finish()
         return None
@@ -571,7 +583,7 @@ def deploy(target: str, commit: str, release_tag: str = "") -> str | None:
             break
         if status not in {"queued", "in_progress"}:
             raise RuntimeError("Coolify deployment unsuccessful; inspect its deployment history")
-        time.sleep(10)
+        time.sleep(3)
     else:
         raise RuntimeError("Deployment timed out; it may still be active in Coolify")
     # Worker images can still be initializing after Compose reports finished.
@@ -579,7 +591,10 @@ def deploy(target: str, commit: str, release_tag: str = "") -> str | None:
         f"Coolify deployment {deployment} finished; verifying {target} health (budget {timeout}s).",
         flush=True,
     )
-    wait_for_coolify_health(api, app, commit, timeout)
+    if target == "production":
+        wait_for_coolify_health(api, app, commit, timeout)
+    else:
+        verify_coolify_revision_running(api, app, commit)
     wait_for_health(target, timeout)
     maintenance.finish()
     return deployment

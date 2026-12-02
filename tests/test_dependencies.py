@@ -112,8 +112,11 @@ def test_image_smokes_install_workspace_packages_and_dev_test_tools():
 
 
 def test_image_inventory_covers_maintenance_and_recovery_dockerfiles_too():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    from scripts.ci_changes import ALL_IMAGES
+
+    workflow = yaml.safe_load((ROOT / ".github/workflows/security-audit.yml").read_text())
     matrix = workflow["jobs"]["images"]["strategy"]["matrix"]["include"]
+    assert matrix == ALL_IMAGES
     covered = {item["file"] for item in matrix}
     # The controller must inventory the same bundled source as the deployment
     # hook, not a convenient directory containing a different Dockerfile/context.

@@ -96,7 +96,11 @@ def test_expiry_revocation_and_rotation_are_immediate(client, db):
     assert external(another["secret"]).get("/api/system").status_code == 401
 
 
-@pytest.mark.parametrize("expiry", [0, -1, float("inf"), time.time() + 400 * 86400])
+@pytest.mark.parametrize(
+    "expiry",
+    [0, -1, float("inf"), time.time() + 400 * 86400],
+    ids=["zero", "negative", "inf", "too-far"],
+)
 def test_invalid_expiry_rejected(client, expiry):
     if not __import__("math").isfinite(expiry):
         with pytest.raises(HTTPException):

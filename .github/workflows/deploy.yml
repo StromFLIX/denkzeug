@@ -58,20 +58,25 @@ jobs:
           DEPLOY_HEALTH_TIMEOUT_SECONDS: ${{ vars.DEPLOY_HEALTH_TIMEOUT_SECONDS }}
           EXPECTED_BROKER_IMPLEMENTATION: rust
         run: python3 -m scripts.coolify_release
-      - name: Verify token usage analytics (staging only)
+      - name: Verify staging APIs, usage, diagnostics, MCP Apps and OAuth (staging only)
         if: github.event_name == 'workflow_run'
         env:
           APP_URL: ${{ vars.APP_URL }}
           DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
           DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
-        run: python3 -m scripts.check_usage_deployment
-      - name: Verify local chat diagnostic latency (staging only)
-        if: github.event_name == 'workflow_run'
-        env:
-          APP_URL: ${{ vars.APP_URL }}
-          DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
-          DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
-        run: python3 -m scripts.check_chat_diagnostics_deployment
+        run: |
+          set -euo pipefail
+          python3 -m scripts.check_usage_deployment & p1=$!
+          python3 -m scripts.check_chat_diagnostics_deployment & p2=$!
+          python3 -m scripts.check_mcp_apps_deployment & p3=$!
+          python3 scripts/check_cli_oauth_deployment.py & p4=$!
+          status=0
+          for pid in "$p1" "$p2" "$p3" "$p4"; do
+            if ! wait "$pid"; then
+              status=1
+            fi
+          done
+          exit "$status"
       - name: Verify workflow disable and result delivery (staging only)
         if: github.event_name == 'workflow_run'
         env:
@@ -79,20 +84,6 @@ jobs:
           DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
           DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
         run: python3 -m scripts.check_workflow_lifecycle
-      - name: Verify MCP Apps registry, workflow results and isolated sandbox (staging only)
-        if: github.event_name == 'workflow_run'
-        env:
-          APP_URL: ${{ vars.APP_URL }}
-          DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
-          DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
-        run: python3 -m scripts.check_mcp_apps_deployment
-      - name: Verify CLI and HTTPS MCP OAuth compatibility (staging only)
-        if: github.event_name == 'workflow_run'
-        env:
-          APP_URL: ${{ vars.APP_URL }}
-          DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
-          DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
-        run: python3 scripts/check_cli_oauth_deployment.py
       - uses: astral-sh/setup-uv@v10.4.0
         if: github.event_name == 'workflow_run'
       - name: Verify self-hosted streaming dictation over HTTPS and WebSocket (staging only)
@@ -101,7 +92,7 @@ jobs:
           APP_URL: ${{ vars.APP_URL }}
           DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
           DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
-        run: uv run --locked --package nautionette-backend python scripts/check_dictation_deployment.py
+        run: uv run --no-project --with websockets==17.4 python scripts/check_dictation_deployment.py
       - name: Creative-app artifact readiness diagnostics (staging only)
         if: always() && github.event_name == 'workflow_run'
         env:

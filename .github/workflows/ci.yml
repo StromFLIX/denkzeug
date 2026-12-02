@@ -1,13 +1,22 @@
 name: CI
 
-# Every push to main and every pull request: lint, build the app, and run the
-# one check that needs no running stack. Anything needing a model key lives in
-# smoke.yml, because it costs money and cannot run on a fork.
+# Every push to main and every pull request: path-filtered fast checks, plus a
+# nightly full run. Container SBOM/Grype reports run asynchronously in
+# security-audit.yml so they never block Deploy. Anything needing a model key
+# lives in smoke.yml, because it costs money and cannot run on a fork.
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
+    inputs:
+      full:
+        description: 'Run every job regardless of changed paths'
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -17,8 +26,35 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.classify.outputs.python }}
+      rust_broker: ${{ steps.classify.outputs.rust_broker }}
+      frontend: ${{ steps.classify.outputs.frontend }}
+      speech: ${{ steps.classify.outputs.speech }}
+      temporal_upgrade: ${{ steps.classify.outputs.temporal_upgrade }}
+      agent_images: ${{ steps.classify.outputs.agent_images }}
+      compose: ${{ steps.classify.outputs.compose }}
+      has_images: ${{ steps.classify.outputs.has_images }}
+      images: ${{ steps.classify.outputs.images }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed paths
+        id: classify
+        env:
+          CI_DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          CI_FULL_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.full || false }}
+        run: python3 scripts/ci_changes.py
+
   python:
     name: Python
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     services:
       maxio:
@@ -52,7 +88,7 @@ jobs:
       - name: Shared display branding matches every build context
         run: |
           python3 scripts/sync_brand.py --check
-          uv run pytest tests/test_branding.py tests/test_readme.py tests/test_import_aliases.py tests/backend/test_display_brand.py tests/backend/test_build_metadata.py
+          uv run pytest -n auto tests/test_branding.py tests/test_readme.py tests/test_import_aliases.py tests/backend/test_display_brand.py tests/backend/test_build_metadata.py
 
       - name: Lint
         run: uv run ruff check --output-format github .
@@ -64,27 +100,28 @@ jobs:
         run: uv run ty check --output-format github
 
       - name: Deployment, snapshot, gateway buffers and agent image safety tests
-        run: uv run pytest tests/test_account_session.py tests/test_auth_deployment.py tests/test_smoke_auth.py tests/test_chat_ttft.py tests/test_dependencies.py tests/test_playwright_ci.py tests/test_coolify_release.py tests/test_ship_and_watch.py tests/test_usage_deployment.py tests/test_cli_oauth_deployment.py tests/test_dictation_deployment.py tests/test_publish_agent_images.py tests/test_workflow_lifecycle_smoke.py tests/test_smoke_api.py tests/test_chat_diagnostics_deployment.py tests/test_staging_refresh.py tests/test_issue_audit_deployment.py tests/agentgateway tests/runtime_helpers tests/test_image_context.py tests/test_broker_retirement.py
+        run: uv run pytest -n auto tests/test_account_session.py tests/test_auth_deployment.py tests/test_smoke_auth.py tests/test_chat_ttft.py tests/test_dependencies.py tests/test_playwright_ci.py tests/test_ci_changes.py tests/test_coolify_release.py tests/test_ship_and_watch.py tests/test_usage_deployment.py tests/test_cli_oauth_deployment.py tests/test_dictation_deployment.py tests/test_publish_agent_images.py tests/test_workflow_lifecycle_smoke.py tests/test_smoke_api.py tests/test_chat_diagnostics_deployment.py tests/test_staging_refresh.py tests/test_issue_audit_deployment.py tests/agentgateway tests/runtime_helpers tests/test_image_context.py tests/test_broker_retirement.py
 
-      - name: Accounts, private ownership, scoped delegation and session lifecycle
+      - name: Backend, worker, library and workflow-mcp suites (parallel)
         run: >-
-          uv run pytest tests/backend/test_accounts.py tests/backend/test_account_devices.py tests/backend/test_email_optional_accounts.py tests/backend/test_account_identities.py
+          uv run pytest -n auto
+          tests/backend/test_accounts.py tests/backend/test_account_devices.py tests/backend/test_email_optional_accounts.py tests/backend/test_account_identities.py
           tests/backend/test_account_privacy_integration.py tests/backend/test_scoped_authoring.py tests/backend/test_private_access.py
           tests/backend/test_api_keys.py tests/backend/test_permanent_tokens.py
           tests/backend/test_operational.py tests/backend/test_system.py tests/backend/test_account_session.py tests/backend/test_smoke_auth.py
           tests/worker/test_activity_authority.py
-
-      - name: Native creative app release contracts, installer isolation and Settings
-        run: uv run pytest tests/lib/test_artcraft.py tests/backend/test_artcraft.py tests/test_artcraft_deployment.py
-
-      - name: OpenTelemetry privacy boundary
-        run: uv run pytest tests/lib/test_telemetry.py tests/lib/test_telemetry_http.py
-
-      - name: Model capability, images and durable chat output guards
-        run: uv run pytest tests/backend/test_catalog.py tests/backend/test_model_tiers.py tests/backend/test_model_levels.py tests/backend/test_model_limits.py tests/backend/test_model_capabilities.py tests/backend/test_chat_images.py tests/backend/test_chat_drafts.py tests/backend/test_chat_outputs.py tests/backend/test_output_storage.py
-
-      - name: Private MCP Apps registry, workflow snapshots and isolated sandbox
-        run: uv run pytest tests/backend/test_local_apps.py tests/backend/test_mcp_app_results.py tests/lib/test_mcp_apps.py tests/test_mcp_apps_deployment.py
+          tests/lib/test_artcraft.py tests/backend/test_artcraft.py tests/test_artcraft_deployment.py
+          tests/lib/test_telemetry.py tests/lib/test_telemetry_http.py
+          tests/backend/test_catalog.py tests/backend/test_model_tiers.py tests/backend/test_model_levels.py tests/backend/test_model_limits.py tests/backend/test_model_capabilities.py tests/backend/test_chat_images.py tests/backend/test_chat_drafts.py tests/backend/test_chat_outputs.py tests/backend/test_output_storage.py
+          tests/backend/test_local_apps.py tests/backend/test_mcp_app_results.py tests/lib/test_mcp_apps.py tests/test_mcp_apps_deployment.py
+          tests/backend/test_copilot_login.py tests/backend/test_mcp_oauth.py tests/backend/test_mcp_auth_wait.py tests/backend/test_mcp_bridge_discovery.py tests/backend/test_mcp_selection.py tests/backend/test_mcp_oauth_setup.py tests/backend/test_mcp_http_oauth.py tests/backend/test_mcp_oauth_providers.py tests/backend/test_mcp_stdio.py tests/backend/test_mcp_servers.py tests/backend/test_integrations.py tests/backend/test_events_and_clients.py tests/backend/test_live_connections.py tests/backend/test_speech.py
+          tests/backend/test_auth.py tests/backend/test_agent_profiles.py tests/backend/test_dreams.py tests/backend/test_agent_grouping.py tests/backend/test_subagents.py tests/backend/test_delegated_chat_tree.py tests/backend/test_reasoning.py tests/backend/test_settings.py tests/backend/test_chats.py tests/backend/test_backend_mcp.py tests/backend/test_chat_inspection.py tests/backend/test_activity_timing.py tests/backend/test_usage.py
+          tests/backend/test_db.py tests/backend/test_retired_features.py tests/backend/test_retired_state.py tests/workflow_mcp/test_tools.py tests/backend/test_gateway_mcp.py tests/backend/test_temporal_schedules.py
+          tests/backend/test_run_retention.py tests/backend/test_runs.py tests/backend/test_workflow_inputs.py tests/backend/test_workflow_graph.py tests/backend/test_execution_graph.py tests/backend/test_internal.py tests/backend/test_workflow_agents.py tests/backend/test_provenance.py tests/backend/test_schedule_recovery.py tests/backend/test_silent_runs.py tests/backend/test_workflow_lifecycle.py tests/backend/test_run_statistics.py tests/worker/test_activities.py
+          tests/backend/test_chat_search.py
+          tests/backend/test_chat_draining.py tests/backend/test_chat_restart_process.py tests/backend/test_chat_recovery.py tests/backend/test_chat_finalization.py tests/backend/test_chat_queue.py tests/backend/test_chat_activity.py tests/backend/test_chat_sessions.py tests/backend/test_chat_branches.py tests/backend/test_chat_branch_projects.py
+          tests/backend/test_github_connections.py tests/backend/test_github_setup.py tests/backend/test_github_origin_migration.py tests/backend/test_projects.py tests/backend/test_worktree_retention.py tests/backend/test_project_changes.py tests/backend/test_project_credentials.py
+          tests/workflow_mcp/test_validate.py tests/workflow_mcp/test_api.py
 
       - name: Real MaxIO binary uploads, large-file restore, integrity and migration
         env:
@@ -94,31 +131,32 @@ jobs:
           MAXIO_TEST_BUCKET: nautionette-test-outputs
         run: uv run pytest tests/backend/test_output_maxio.py
 
-      - name: Model integrations, dictation and OAuth sign-in
-        run: uv run pytest tests/backend/test_copilot_login.py tests/backend/test_mcp_oauth.py tests/backend/test_mcp_auth_wait.py tests/backend/test_mcp_bridge_discovery.py tests/backend/test_mcp_selection.py tests/backend/test_mcp_oauth_setup.py tests/backend/test_mcp_http_oauth.py tests/backend/test_mcp_oauth_providers.py tests/backend/test_mcp_stdio.py tests/backend/test_mcp_servers.py tests/backend/test_integrations.py tests/backend/test_events_and_clients.py tests/backend/test_live_connections.py tests/backend/test_speech.py
+      - name: Cache pinned agentgateway binary
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/agentgateway-bin
+          key: agentgateway-v1.7.0-1b2fc01a
 
       - name: CLI OAuth end-to-end with pinned real agentgateway (no provider account)
         run: |
-          if ! curl --fail --location --retry 2 -o "$RUNNER_TEMP/agentgateway" https://github.com/agentgateway/agentgateway/releases/download/v1.7.0/agentgateway-linux-amd64; then
-            # GitHub's release page can return 504 while the public asset API
-            # remains available. The same pinned SHA-256 guards either path.
-            curl --fail --location --retry 2 -H 'Accept: application/octet-stream' -o "$RUNNER_TEMP/agentgateway" https://api.github.com/repos/agentgateway/agentgateway/releases/assets/682303232
+          mkdir -p "$RUNNER_TEMP/agentgateway-bin"
+          BIN="$RUNNER_TEMP/agentgateway-bin/agentgateway"
+          if [ ! -x "$BIN" ]; then
+            if ! curl --fail --location --retry 2 -o "$BIN" https://github.com/agentgateway/agentgateway/releases/download/v1.7.0/agentgateway-linux-amd64; then
+              # GitHub's release page can return 504 while the public asset API
+              # remains available. The same pinned SHA-256 guards either path.
+              curl --fail --location --retry 2 -H 'Accept: application/octet-stream' -o "$BIN" https://api.github.com/repos/agentgateway/agentgateway/releases/assets/682303232
+            fi
           fi
-          echo "1b2fc01a2de29ca113bbb6258b5cae7b1eb3c724071c09d687a449132f2f42f8  $RUNNER_TEMP/agentgateway" | sha256sum --check
-          chmod +x "$RUNNER_TEMP/agentgateway"
-          NAUTIONETTE_TEST_GATEWAY_BINARY="$RUNNER_TEMP/agentgateway" uv run pytest tests/backend/test_mcp_oauth_e2e.py tests/backend/test_mcp_http_oauth_e2e.py tests/agentgateway/test_stdio_runtime.py tests/agentgateway/test_failure_isolation.py tests/agentgateway/test_workflow_mcp_lifecycle.py tests/agentgateway/test_actor_passthrough.py tests/agentgateway/test_timeouts.py
+          echo "1b2fc01a2de29ca113bbb6258b5cae7b1eb3c724071c09d687a449132f2f42f8  $BIN" | sha256sum --check
+          chmod +x "$BIN"
+          NAUTIONETTE_TEST_GATEWAY_BINARY="$BIN" uv run pytest -n auto tests/backend/test_mcp_oauth_e2e.py tests/backend/test_mcp_http_oauth_e2e.py tests/agentgateway/test_stdio_runtime.py tests/agentgateway/test_failure_isolation.py tests/agentgateway/test_workflow_mcp_lifecycle.py tests/agentgateway/test_actor_passthrough.py tests/agentgateway/test_timeouts.py
 
-      - name: Agent defaults, profiles and durable chat configuration
-        run: uv run pytest tests/backend/test_auth.py tests/backend/test_agent_profiles.py tests/backend/test_dreams.py tests/backend/test_agent_grouping.py tests/backend/test_subagents.py tests/backend/test_delegated_chat_tree.py tests/backend/test_reasoning.py tests/backend/test_settings.py tests/backend/test_chats.py tests/backend/test_backend_mcp.py tests/backend/test_chat_inspection.py tests/backend/test_activity_timing.py tests/backend/test_usage.py
-
-      - name: Database upgrades, API retirement and workflow transports
-        run: uv run pytest tests/backend/test_db.py tests/backend/test_retired_features.py tests/backend/test_retired_state.py tests/workflow_mcp/test_tools.py tests/backend/test_gateway_mcp.py tests/backend/test_temporal_schedules.py
-
-      - name: Workflow history expiry, retention and run recovery
-        run: uv run pytest tests/backend/test_run_retention.py tests/backend/test_runs.py tests/backend/test_workflow_inputs.py tests/backend/test_workflow_graph.py tests/backend/test_execution_graph.py tests/backend/test_internal.py tests/backend/test_workflow_agents.py tests/backend/test_provenance.py tests/backend/test_schedule_recovery.py tests/backend/test_silent_runs.py tests/backend/test_workflow_lifecycle.py tests/backend/test_run_statistics.py tests/worker/test_activities.py
-
-      - name: Indexed conversation search, synchronization and fallback
-        run: uv run pytest tests/backend/test_chat_search.py
+      - name: Cache pinned local semantic search model
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/search-model
+          key: search-model-${{ hashFiles('services/backend/nautionette_backend/search_model.py') }}
 
       - name: Pinned local model and real semantic retrieval (offline inference)
         env:
@@ -128,17 +166,10 @@ jobs:
           uv run python -c "import os; from nautionette_backend.search_model import load_encoder; load_encoder(os.environ['SEARCH_TEST_MODEL_CACHE'])"
           uv run pytest tests/backend/test_chat_search_model.py
 
-      - name: Backend restart draining and safe crash recovery
-        run: uv run pytest tests/backend/test_chat_draining.py tests/backend/test_chat_restart_process.py tests/backend/test_chat_recovery.py tests/backend/test_chat_finalization.py tests/backend/test_chat_queue.py tests/backend/test_chat_activity.py tests/backend/test_chat_sessions.py tests/backend/test_chat_branches.py tests/backend/test_chat_branch_projects.py
-
-      - name: GitHub connections, migrations and project credentials
-        run: uv run pytest tests/backend/test_github_connections.py tests/backend/test_github_setup.py tests/backend/test_github_origin_migration.py tests/backend/test_projects.py tests/backend/test_worktree_retention.py tests/backend/test_project_changes.py tests/backend/test_project_credentials.py
-
-      - name: Workflow source validation and authoring
-        run: uv run pytest tests/workflow_mcp/test_validate.py tests/workflow_mcp/test_api.py
-
   rust-broker:
     name: Rust broker
+    needs: changes
+    if: needs.changes.outputs.rust_broker == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -153,8 +184,14 @@ jobs:
           python3 tests/check_parity.py
 
   frontend:
-    name: Frontend
+    name: Frontend (${{ matrix.shard }}/4)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # Keep browsers, fonts and system libraries together instead of installing
     # hundreds of packages from a live Ubuntu mirror on every test run.
     # tests/test_playwright_ci.py guards this pin against package-lock.json.
@@ -184,18 +221,21 @@ jobs:
         run: npm ci
 
       - name: Dependency security audit (including desktop build tools)
+        if: matrix.shard == 1
         run: npm run audit:ci
 
       - name: Frontend unit tests
+        if: matrix.shard == 1
         run: npm test
 
       - name: Website release download contracts
+        if: matrix.shard == 1
         run: npm run test:website
 
       - name: Build
         run: npm run build
 
-      - name: Chat, settings, extensions and theme controls
+      - name: Chat, settings, extensions and theme controls (Chromium shard ${{ matrix.shard }}/4)
         run: >-
           npx playwright test
           tests/account-auth.spec.js tests/speech.spec.js tests/chat.spec.js tests/chat-branch.spec.js tests/chat-row.spec.js tests/chat-tree.spec.js tests/chat-ordering.spec.js tests/live-connection.spec.js tests/appearance.spec.js tests/workspace.spec.js
@@ -207,34 +247,28 @@ jobs:
           tests/packages.spec.js tests/new-chat-settings.spec.js tests/new-chat.spec.js
           tests/copilot-login.spec.js tests/mcp-oauth.spec.js tests/mcp-http-oauth.spec.js tests/mcp-stdio.spec.js tests/tool-calls.spec.js tests/activity-timing.spec.js tests/clipboard.spec.js
           tests/workflow-inputs.spec.js tests/workflow-workspace.spec.js tests/schedule.spec.js tests/flow.spec.js tests/run-retention.spec.js tests/run-statistics.spec.js tests/outputs.spec.js tests/creative-apps.spec.js tests/storage.spec.js tests/navigation.spec.js tests/back-navigation.spec.js
-          --workers=1 --reporter=dot,github
+          --workers=4 --shard=${{ matrix.shard }}/4 --reporter=dot,github
 
-      - name: Settings drafts, device labels and focused navigation (WebKit)
-        run: npx playwright test tests/settings-clarity.spec.js tests/account-devices.spec.js tests/management-activity.spec.js --browser=webkit --workers=1 --reporter=dot,github
-
-      - name: Chat list tiles, tree controls and stable action slots (WebKit)
-        run: npx playwright test tests/chat-row.spec.js tests/chat-tree.spec.js --browser=webkit --workers=1 --reporter=dot,github
-
-      - name: MCP sign-in, reminder layout and snoozing (WebKit)
-        run: npx playwright test tests/mcp-http-oauth.spec.js --browser=webkit --workers=1 --reporter=dot,github
-
-      - name: Captured screenshot navigation (WebKit)
-        run: npx playwright test tests/website.spec.js --browser=webkit --grep 'actual screenshot targets|missing tour screenshot' --workers=1 --reporter=dot,github
-
-      - name: Live stream recovery and navigation (WebKit)
-        run: npx playwright test tests/live-connection.spec.js tests/navigation.spec.js tests/back-navigation.spec.js tests/workflow-workspace.spec.js tests/mobile-design.spec.js --browser=webkit --workers=1 --reporter=dot,github
-
-      - name: Streaming text selection and copying (WebKit)
-        run: npx playwright test tests/clipboard.spec.js --browser=webkit --grep 'selection survives|a drag is protected' --workers=1 --reporter=dot,github
-
-      - name: Mobile reconnect layout, reading position and send focus (WebKit)
+      - name: WebKit compatibility suite (shard ${{ matrix.shard }}/4)
         run: >-
-          npx playwright test tests/chat.spec.js --browser=webkit
-          --grep 'mobile composer activation|send preserves mouse focus|reconnection is|live-only snapshots|permanent chat-stream failure|workspace connection indicator'
-          --workers=1 --reporter=dot,github
+          npx playwright test
+          tests/settings-clarity.spec.js tests/account-devices.spec.js tests/management-activity.spec.js
+          tests/chat-row.spec.js tests/chat-tree.spec.js tests/mcp-http-oauth.spec.js
+          tests/live-connection.spec.js tests/navigation.spec.js tests/back-navigation.spec.js
+          tests/workflow-workspace.spec.js tests/mobile-design.spec.js
+          --browser=webkit --workers=4 --shard=${{ matrix.shard }}/4 --reporter=dot,github
+
+      - name: Targeted WebKit checks (screenshot, selection, mobile reconnect)
+        if: matrix.shard == 1
+        run: |
+          npx playwright test tests/website.spec.js --browser=webkit --grep 'actual screenshot targets|missing tour screenshot' --workers=4 --reporter=dot,github
+          npx playwright test tests/clipboard.spec.js --browser=webkit --grep 'selection survives|a drag is protected' --workers=4 --reporter=dot,github
+          npx playwright test tests/chat.spec.js --browser=webkit --grep 'mobile composer activation|send preserves mouse focus|reconnection is|live-only snapshots|permanent chat-stream failure|workspace connection indicator' --workers=4 --reporter=dot,github
 
   speech:
     name: CPU speech appliance
+    needs: changes
+    if: needs.changes.outputs.speech == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -249,6 +283,8 @@ jobs:
 
   temporal-upgrade:
     name: Temporal PostgreSQL upgrade and restore
+    needs: changes
+    if: needs.changes.outputs.temporal_upgrade == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -264,29 +300,13 @@ jobs:
 
   images:
     name: Image (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.has_images == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: backend, context: ., file: services/backend/Dockerfile }
-          - { name: app-sandbox, context: ., file: services/app-sandbox/Dockerfile }
-          - { name: worker, context: ., file: services/worker/Dockerfile }
-          - { name: workflow-mcp, context: ., file: services/workflow-mcp/Dockerfile }
-          - { name: docker-broker-rust-staging, context: ., file: services/docker-broker-rust/Dockerfile.staging }
-          - { name: docker-broker-rust-scratch, context: ., file: services/docker-broker-rust/Dockerfile.spike }
-          - { name: frontend, context: services/frontend, file: services/frontend/Dockerfile }
-          - { name: website, context: services/website, file: services/website/Dockerfile }
-          - { name: agentgateway, context: services/agentgateway, file: services/agentgateway/Dockerfile }
-          - { name: stt, context: services/stt, file: services/stt/Dockerfile }
-          - { name: temporal, context: infra/temporal, file: infra/temporal/Dockerfile }
-          - { name: temporal-tools, context: infra/temporal, file: infra/temporal/Dockerfile.tools }
-          - { name: temporal-legacy, context: infra/temporal, file: infra/temporal/Dockerfile.legacy }
-          - { name: temporal-tools-legacy, context: infra/temporal, file: infra/temporal/Dockerfile.tools-legacy }
-          - { name: temporal-controller, context: .dependency-controller, file: .dependency-controller/context/Dockerfile.controller }
-          - { name: maxio, context: infra/maxio, file: infra/maxio/Dockerfile }
-          - { name: postgres, context: infra/postgres, file: infra/postgres/Dockerfile }
-          - { name: otel-collector, context: infra/otel-collector, file: infra/otel-collector/Dockerfile }
+        include: ${{ fromJson(needs.changes.outputs.images) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -381,27 +401,10 @@ jobs:
           uv sync --locked --all-packages
           uv run --locked pytest tests/backend/test_output_maxio.py
 
-      - name: Inventory every installed OS and language package
-        uses: anchore/sbom-action@v0.24.3
-        with:
-          image: nautionette/audit-${{ matrix.name }}:ci
-          artifact-name: sbom-${{ matrix.name }}.spdx.json
-          output-file: sbom.spdx.json
-          upload-release-assets: false
-
-      - name: Report container vulnerabilities (including upstream unfixed issues)
-        uses: ./.github/actions/report-vulnerabilities
-        with:
-          sbom: sbom.spdx.json
-          output-file: vulnerabilities.json
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: vulnerabilities-${{ matrix.name }}
-          path: vulnerabilities.json
-
   agent-images:
     name: Image (agent sets)
+    needs: changes
+    if: needs.changes.outputs.agent_images == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -494,63 +497,6 @@ jobs:
           name: rust-broker-conformance
           path: ${{ runner.temp }}/rust-broker-conformance
 
-      - name: Inventory broker Node fixture packages
-        uses: anchore/sbom-action@v0.24.3
-        with:
-          image: nautionette/broker-node-fixture:ci
-          artifact-name: sbom-broker-node-fixture.spdx.json
-          output-file: sbom-broker-node-fixture.spdx.json
-          upload-release-assets: false
-
-      - uses: ./.github/actions/report-vulnerabilities
-        with:
-          sbom: sbom-broker-node-fixture.spdx.json
-          output-file: vulnerabilities-broker-node-fixture.json
-
-      - name: Inventory broker Pi fixture packages
-        uses: anchore/sbom-action@v0.24.3
-        with:
-          image: nautionette/broker-pi-fixture:ci
-          artifact-name: sbom-broker-pi-fixture.spdx.json
-          output-file: sbom-broker-pi-fixture.spdx.json
-          upload-release-assets: false
-
-      - uses: ./.github/actions/report-vulnerabilities
-        with:
-          sbom: sbom-broker-pi-fixture.spdx.json
-          output-file: vulnerabilities-broker-pi-fixture.json
-
-      - name: Inventory Pi base packages
-        uses: anchore/sbom-action@v0.24.3
-        with:
-          image: nautionette/pi-base:dev
-          artifact-name: sbom-pi-base.spdx.json
-          output-file: sbom-pi-base.spdx.json
-          upload-release-assets: false
-
-      - uses: ./.github/actions/report-vulnerabilities
-        with:
-          sbom: sbom-pi-base.spdx.json
-          output-file: vulnerabilities-pi-base.json
-
-      - name: Inventory default agent packages
-        uses: anchore/sbom-action@v0.24.3
-        with:
-          image: nautionette/pi-agent-default:dev
-          artifact-name: sbom-pi-agent-default.spdx.json
-          output-file: sbom-pi-agent-default.spdx.json
-          upload-release-assets: false
-
-      - uses: ./.github/actions/report-vulnerabilities
-        with:
-          sbom: sbom-pi-agent-default.spdx.json
-          output-file: vulnerabilities-pi-agent-default.json
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: vulnerabilities-agent-images
-          path: vulnerabilities-*.json
-
       # Publishing is part of CI, so Deploy cannot start before these images
       # exist. PR code never logs in or pushes (including same-repository PRs).
       - name: Log in to GHCR
@@ -577,37 +523,10 @@ jobs:
           DEFAULT_HASH: ${{ steps.images.outputs.default }}
         run: python3 scripts/publish_agent_images.py
 
-  dependency-images:
-    name: Inventory (${{ matrix.name }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: temporal-ui, image: 'temporalio/ui:2.58.1' }
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Pull current upstream image
-        run: docker pull '${{ matrix.image }}'
-      - uses: anchore/sbom-action@v0.24.3
-        with:
-          image: ${{ matrix.image }}
-          artifact-name: sbom-${{ matrix.name }}.spdx.json
-          output-file: sbom.spdx.json
-          upload-release-assets: false
-      - uses: ./.github/actions/report-vulnerabilities
-        with:
-          sbom: sbom.spdx.json
-          output-file: vulnerabilities.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: vulnerabilities-${{ matrix.name }}
-          path: vulnerabilities.json
-
   compose:
     name: Compose file
+    needs: changes
+    if: needs.changes.outputs.compose == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
