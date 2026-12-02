@@ -79,7 +79,7 @@ test('model wait starts before provider output; content boundaries distinguish t
   ])
   assert.deepEqual(events.map(event => event.type === 'phase' ? event.phase : event.type), [
     'model', 'model', 'model', 'thinking', 'model', 'reply', 'model',
-    'tool_input', 'model', 'usage', 'tool', 'tool_done', 'other', 'model', 'result'
+    'tool_input', 'model', 'model_outcome', 'usage', 'tool', 'tool_done', 'other', 'model', 'result'
   ])
 })
 
