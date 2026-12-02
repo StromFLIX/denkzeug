@@ -473,8 +473,7 @@ def _resolve_audit(audit_id: str, prefix: str | None) -> dict[str, Any] | None:
         entity_id=row["id"],
         title=row["action"],
         subtitle=(
-            f"actor {row.get('actor_user_id') or 'system'}"
-            f" · subject {row.get('subject_user_id') or '—'}"
+            f"actor {row.get('actor_user_id') or 'system'} · subject {row.get('subject_user_id') or '—'}"
         ),
         route="/settings/users",
         owner_user_id=row.get("subject_user_id") or row.get("actor_user_id"),
