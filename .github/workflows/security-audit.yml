@@ -5,7 +5,7 @@ name: Security Audit
 # newly disclosed CVEs surface even without code changes.
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [Deploy]
     types: [completed]
     branches: [main]
   schedule:
