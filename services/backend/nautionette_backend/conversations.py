@@ -13,7 +13,16 @@ from typing import Any
 
 from nautionette.telemetry import scoped_context
 
-from . import chat_attachments, chat_sessions, dreams, git_authorship, model_tiers, projects, subagents
+from . import (
+    chat_attachments,
+    chat_sessions,
+    dreams,
+    git_authorship,
+    model_health,
+    model_tiers,
+    projects,
+    subagents,
+)
 from .agent import Timeline, stream_agent
 from .agent.runner import CompactionStep, RecoveryStep
 from .background import is_draining, run_blocking, spawn
@@ -368,6 +377,7 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
         # Only the transient model job gets the note. Never store a dream in a
         # turn job, chat transcript, profile, or subsequent workflow input.
         outgoing = {key: value for key, value in job.items() if key != "dream_owner_id"}
+        model_health.apply_adaptive_fallback_to_job(outgoing)
         if dream:
             outgoing["system_prompt"] = job.get("system_prompt", "") + dream.context()
         async for event in stream_agent(outgoing):
@@ -479,6 +489,17 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                 if isinstance(fallback_model, str) and fallback_model:
                     recovery_step["fallback_model"] = fallback_model
                 timeline.steps.append(recovery_step)
+            elif kind == "model_outcome":
+                outcome_model = event.get("model")
+                if isinstance(outcome_model, str) and outcome_model:
+                    if event.get("ok") is True:
+                        model_health.record_success(outcome_model)
+                    elif event.get("ok") is False:
+                        reason = event.get("reason")
+                        model_health.record_failure(
+                            outcome_model,
+                            reason=reason if isinstance(reason, str) else None,
+                        )
             elif kind == "delta":
                 text = event.get("text", "")
                 received_text = received_text or bool(text)

@@ -385,6 +385,13 @@ CREATE TABLE IF NOT EXISTS github_webhook_deliveries (
     id TEXT PRIMARY KEY,
     received_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS model_health (
+    model TEXT PRIMARY KEY,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    last_failed_at REAL,
+    last_reason TEXT,
+    updated_at REAL NOT NULL
+);
 """
 
 # Applied on every start; each one fails harmlessly once it is already in place.

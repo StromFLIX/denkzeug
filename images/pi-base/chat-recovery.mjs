@@ -39,6 +39,13 @@ export function recoveryReason(error, { allowModelFallback = false } = {}) {
   return null;
 }
 
+export function modelFailureReason(error) {
+  const reason = recoveryReason(error, { allowModelFallback: true });
+  // Per-model image caps depend on the chat's prompt, not on provider health.
+  if (!reason || reason === "model image limit") return null;
+  return reason;
+}
+
 function continuationPrompt() {
   // Never interpolate the provider's raw error or fallback model metadata:
   // raw errors are untrusted diagnostic data, and the agent should simply
@@ -56,8 +63,11 @@ export function createChatRecovery({
   finish,
   schedule = setTimeout,
   cancel = clearTimeout,
+  model = "",
   fallbackModels = [],
+  fastFailModels = [],
   switchModel = null,
+  setAutoRetry = null,
 }) {
   let modelError = "";
   let compactionError = "";
@@ -74,8 +84,24 @@ export function createChatRecovery({
   let fallbackIndex = 0;
   let timer = null;
   let closed = false;
+  let currentModel = typeof model === "string" ? model : "";
+  const degradedModels = new Set(
+    Array.isArray(fastFailModels)
+      ? fastFailModels.filter((id) => typeof id === "string" && id)
+      : [],
+  );
+  let autoRetryEnabled = true;
   const tools = new Set();
   const maxAttempts = Math.max(RECOVERY_DELAYS_MS.length, fallbackModels.length);
+
+  function syncAutoRetry(targetModel, hasNextFallback) {
+    if (typeof setAutoRetry !== "function") return;
+    const desired = !(Boolean(hasNextFallback) && Boolean(targetModel) && degradedModels.has(targetModel));
+    if (desired !== autoRetryEnabled) {
+      autoRetryEnabled = desired;
+      setAutoRetry(desired);
+    }
+  }
 
   function observe(event) {
     if (event.type === "agent_start") lastStopReason = null;
@@ -117,14 +143,26 @@ export function createChatRecovery({
     if (event.type === "tool_execution_end") tools.delete(event.toolCallId);
     if (event.type === "message_end" && event.message?.role === "assistant") {
       const message = event.message;
+      const outcomeModel = currentModel || message.model || "";
       lastStopReason = message.stopReason || "stop";
-      if (message.stopReason === "error") modelError = message.errorMessage || "Unknown model error";
-      else if (message.stopReason === "aborted") {
+      if (message.stopReason === "error") {
+        modelError = message.errorMessage || "Unknown model error";
+        const failureReason = modelFailureReason(modelError);
+        if (outcomeModel && failureReason) {
+          emit({ type: "model_outcome", model: outcomeModel, ok: false, reason: failureReason });
+        }
+      } else if (message.stopReason === "aborted") {
         cancelled = true;
         modelError = message.errorMessage || "The model response was aborted.";
       } else {
         // Also clears errors recovered by compaction/steering, not just auto_retry.
         modelError = compactionError = "";
+        if (outcomeModel) {
+          if (degradedModels.delete(outcomeModel)) {
+            syncAutoRetry(outcomeModel, fallbackIndex < fallbackModels.length);
+          }
+          emit({ type: "model_outcome", model: outcomeModel, ok: true });
+        }
       }
     }
     if (event.type === "auto_retry_end") {
@@ -202,6 +240,8 @@ export function createChatRecovery({
         if (nextFallback) {
           switchId = `nautionette-fallback-${randomUUID()}`;
           pendingFallback = nextFallback;
+          currentModel = nextFallback;
+          syncAutoRetry(nextFallback, fallbackIndex < fallbackModels.length);
           if (cancelled || fatalError || !switchModel(switchId, nextFallback)) {
             settled = true;
             finish();
@@ -224,6 +264,9 @@ export function createChatRecovery({
 
   return {
     observe, settle,
+    configureInitialRetry() {
+      syncAutoRetry(currentModel, fallbackIndex < fallbackModels.length);
+    },
     fail(error) { fatalError = String(error); if (timer !== null) cancel(timer); timer = null; },
     close() { closed = true; if (timer !== null) cancel(timer); timer = null; },
     get error() { return fatalError || compactionError || modelError || (cancelled ? "The agent operation was aborted." : ""); },

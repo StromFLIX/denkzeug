@@ -262,3 +262,146 @@ test('real RPC Copilot stream error + tier fallback: replays reasoning_opaque, r
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('real RPC adaptive fallback: healthy primary retries 3 times, degraded primary tries once then falls back, recovered primary succeeds on probe', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nautionette-adaptive-fallback-'))
+  const source = (await readFile(new URL('../../images/pi-base/agent-run.mjs', import.meta.url), 'utf8'))
+    .replace(/^#!.*\n/, '')
+    .replace(/^import\s+[\s\S]*?from\s+["'][^"']+["'](?:\s+with\s+\{[^}]+\})?;\s*$/gm, '')
+  let primaryShouldFail = true
+  let requests = []
+  const server = createServer(async (req, res) => {
+    const body = await new Promise(resolve => {
+      let data = ''; req.on('data', chunk => { data += chunk }); req.on('end', () => resolve(data))
+    })
+    const parsed = JSON.parse(body)
+    requests.push(parsed.model)
+    if (parsed.model === 'copilot/primary-model' && primaryShouldFail) {
+      res.writeHead(503, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: '503 Service Unavailable' } }))
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const chunk = (delta, finish = null) => res.write(`data: ${JSON.stringify({
+      id: 'chatcmpl-adaptive', object: 'chat.completion.chunk', created: 1, model: parsed.model,
+      choices: [{ index: 0, delta, finish_reason: finish }]
+    })}\n\n`)
+    chunk({ role: 'assistant', content: `Answered by ${parsed.model}` })
+    chunk({}, 'stop')
+    res.end('data: [DONE]\n\n')
+  })
+
+  async function runOne(job) {
+    requests = []
+    const output = []
+    let stderr = ''
+    let child
+    const config = join(dir, 'agent')
+    await mkdir(config, { recursive: true })
+    await writeFile(join(config, 'settings.json'), JSON.stringify({
+      retry: { enabled: true, maxRetries: 3, baseDelayMs: 50, provider: { maxRetries: 0 } }
+    }))
+    const provider = join(dir, 'provider.ts')
+    await writeFile(provider, `export default function (pi) {
+      pi.registerProvider('nautionette', {
+        baseUrl: 'http://127.0.0.1:${server.address().port}/v1', apiKey: 'test', api: 'openai-completions',
+        models: [
+          { id: 'copilot/primary-model', name: 'Primary', reasoning: false, input: ['text'],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 },
+          { id: 'copilot/fallback-model', name: 'Fallback', reasoning: false, input: ['text'],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }
+        ]
+      })
+    }`)
+    try {
+      await runInNewContext(source, {
+        Buffer, console, appEventFields, createChatControl, createChatRecovery, prepareFiles, fileReferences,
+        createTelemetry () { return { start () {}, end () {}, finish () {}, async flush () {} } },
+        mkdirSync () {}, existsSync () { return false }, writeFileSync () {},
+        preparePackages () { return {} }, projectEnvironment () { return {} }, contextUsage () { return null },
+        listenForChatControl () { return { close () {} } },
+        process: {
+          env: { AGENT_JOB: Buffer.from(JSON.stringify(job)).toString('base64') },
+          stdout: { write (line) { output.push(JSON.parse(line)) } }
+        },
+        spawn (command, args, options) {
+          args = args.map(arg => arg.endsWith('/chat-compaction-extension.mjs')
+            ? fileURLToPath(new URL('../../images/pi-base/chat-compaction-extension.mjs', import.meta.url)) : arg)
+          child = spawnChild(command, [...args, '--no-extensions', '-e', provider,
+            '--no-context-files', '--no-skills', '--no-prompt-templates'], {
+            ...options, cwd: dir,
+            env: { ...options.env, PATH: process.env.PATH, HOME: dir, PI_CODING_AGENT_DIR: config, PI_OFFLINE: '1' }
+          })
+          child.stderr.on('data', chunk => { stderr += chunk })
+          return child
+        }
+      })
+      return { output, requests: [...requests], stderr }
+    } finally {
+      if (child && child.exitCode === null && child.signalCode === null) {
+        const closed = once(child, 'close'); child.kill(); await closed
+      }
+    }
+  }
+
+  try {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+
+    // 1. Healthy primary fails initial attempt + 3 Pi retries (4 requests), then falls back.
+    const run1 = await runOne({
+      chat_id: 'adaptive-chat-1',
+      prompt: 'Say hi.',
+      model: 'copilot/primary-model',
+      model_fallbacks: [{ id: 'copilot/fallback-model', name: 'Fallback', api: 'openai-completions' }],
+    })
+    assert.equal(run1.output.at(-1).ok, true, run1.stderr)
+    assert.equal(run1.output.at(-1).text, 'Answered by copilot/fallback-model')
+    assert.deepEqual(run1.requests, [
+      'copilot/primary-model',
+      'copilot/primary-model',
+      'copilot/primary-model',
+      'copilot/primary-model',
+      'copilot/fallback-model',
+    ])
+    assert.equal(run1.output.filter(e => e.type === 'status' && e.state === 'retrying').length, 3)
+    assert.equal(run1.output.filter(e => e.type === 'model_outcome' && e.model === 'copilot/primary-model' && e.ok === false).length, 4)
+    assert.equal(run1.output.filter(e => e.type === 'model_outcome' && e.model === 'copilot/fallback-model' && e.ok === true).length, 1)
+
+    // 2. Another chat knows primary already failed: tries primary ONCE (0 retries), then falls back.
+    const run2 = await runOne({
+      chat_id: 'adaptive-chat-2',
+      prompt: 'Say hi again.',
+      model: 'copilot/primary-model',
+      model_fallbacks: [{ id: 'copilot/fallback-model', name: 'Fallback', api: 'openai-completions' }],
+      fast_fail_models: ['copilot/primary-model'],
+    })
+    assert.equal(run2.output.at(-1).ok, true, run2.stderr)
+    assert.equal(run2.output.at(-1).text, 'Answered by copilot/fallback-model')
+    assert.deepEqual(run2.requests, [
+      'copilot/primary-model',
+      'copilot/fallback-model',
+    ])
+    assert.equal(run2.output.filter(e => e.type === 'status' && e.state === 'retrying').length, 0)
+    assert.equal(run2.output.filter(e => e.type === 'model_outcome' && e.model === 'copilot/primary-model' && e.ok === false).length, 1)
+    assert.equal(run2.output.filter(e => e.type === 'model_outcome' && e.model === 'copilot/fallback-model' && e.ok === true).length, 1)
+
+    // 3. Primary recovers: probe succeeds on the first try and emits ok outcome without falling back.
+    primaryShouldFail = false
+    const run3 = await runOne({
+      chat_id: 'adaptive-chat-3',
+      prompt: 'Say hi once more.',
+      model: 'copilot/primary-model',
+      model_fallbacks: [{ id: 'copilot/fallback-model', name: 'Fallback', api: 'openai-completions' }],
+      fast_fail_models: ['copilot/primary-model'],
+    })
+    assert.equal(run3.output.at(-1).ok, true, run3.stderr)
+    assert.equal(run3.output.at(-1).text, 'Answered by copilot/primary-model')
+    assert.deepEqual(run3.requests, ['copilot/primary-model'])
+    assert.equal(run3.output.filter(e => e.type === 'model_outcome' && e.model === 'copilot/primary-model' && e.ok === true).length, 1)
+  } finally {
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+    await rm(dir, { recursive: true, force: true })
+  }
+})

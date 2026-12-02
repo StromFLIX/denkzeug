@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { createChatControl } from '../../images/pi-base/chat-control.mjs'
 import { prepareFiles, fileReferences } from '../../images/pi-base/chat-files.mjs'
-import { createChatRecovery, recoveryReason, sanitizeRecoveryDetail, RECOVERY_DELAYS_MS } from '../../images/pi-base/chat-recovery.mjs'
+import { createChatRecovery, modelFailureReason, recoveryReason, sanitizeRecoveryDetail, RECOVERY_DELAYS_MS } from '../../images/pi-base/chat-recovery.mjs'
 import compactionGuard from '../../images/pi-base/chat-compaction-extension.mjs'
 
 const failed = (error = '503 service unavailable') => ({ type: 'message_end', message: {
@@ -502,4 +502,145 @@ test('too many images only recovers when a tier fallback model is available', ()
   const err = '400: {"message":"too many images: maximum allowed for model strict/one-image is 1, got 3","code":"invalid_request_body"}'
   assert.equal(recoveryReason(err), null)
   assert.equal(recoveryReason(err, { allowModelFallback: true }), 'model image limit')
+  assert.equal(modelFailureReason(err), null)
+})
+
+test('modelFailureReason classifies provider outages and ignores prompt/account errors', () => {
+  assert.equal(modelFailureReason('503 service unavailable'), 'temporary model service failure')
+  assert.equal(modelFailureReason('429 rate limit exceeded'), 'model rate limit')
+  assert.equal(modelFailureReason('404 model not found'), 'model unavailable')
+  assert.equal(modelFailureReason('ECONNRESET'), 'interrupted model connection')
+  assert.equal(modelFailureReason('400 invalid request'), null)
+  assert.equal(modelFailureReason('401 authentication failed'), null)
+  assert.equal(modelFailureReason('context length exceeded'), null)
+  assert.equal(modelFailureReason('content_filter'), null)
+  assert.equal(modelFailureReason('Aborted'), null)
+})
+
+test('adaptive fast-fail disables auto-retry on degraded primary, restores on healthy fallback, and tracks outcomes', () => {
+  const sent = []
+  const events = []
+  const timers = []
+  const switched = []
+  const retryToggles = []
+  let finishes = 0
+  const control = createChatControl({ send: (cmd) => sent.push(cmd), emit: (ev) => events.push(ev) })
+  const recovery = createChatRecovery({
+    control,
+    emit: (ev) => events.push(ev),
+    finish: () => finishes++,
+    schedule: (fn, delay) => { const entry = { fn, delay, cancelled: false }; timers.push(entry); return entry },
+    cancel: (entry) => { entry.cancelled = true },
+    model: 'copilot/m1',
+    fallbackModels: ['copilot/m2', 'copilot/m3'],
+    fastFailModels: ['copilot/m1'],
+    setAutoRetry: (enabled) => retryToggles.push(enabled),
+    switchModel: (id, modelId) => { switched.push({ id, modelId }); return true },
+  })
+  const receive = (ev) => { control.receive(ev); recovery.observe(ev); if (ev.type === 'agent_settled') recovery.settle() }
+
+  recovery.configureInitialRetry()
+  assert.deepEqual(retryToggles, [false])
+
+  receive(failed('503 service unavailable'))
+  receive(settled)
+  assert.equal(finishes, 0)
+  timers[0].fn()
+  assert.equal(switched[0].modelId, 'copilot/m2')
+  // Healthy fallback restores normal auto-retry budget.
+  assert.deepEqual(retryToggles, [false, true])
+  receive({ type: 'response', id: switched[0].id, command: 'set_model', success: true })
+  receive({ type: 'agent_start' })
+  receive(answered('Done on m2'))
+  receive(settled)
+  assert.equal(finishes, 1)
+
+  const outcomes = events.filter(e => e.type === 'model_outcome')
+  assert.deepEqual(outcomes, [
+    { type: 'model_outcome', model: 'copilot/m1', ok: false, reason: 'temporary model service failure' },
+    { type: 'model_outcome', model: 'copilot/m2', ok: true },
+  ])
+})
+
+test('adaptive fast-fail chains across multiple degraded models and restores auto-retry on the last fallback', () => {
+  const sent = []
+  const events = []
+  const timers = []
+  const retryToggles = []
+  const switched = []
+  const control = createChatControl({ send: (cmd) => sent.push(cmd), emit: (ev) => events.push(ev) })
+  const recovery = createChatRecovery({
+    control,
+    emit: (ev) => events.push(ev),
+    finish: () => {},
+    schedule: (fn, delay) => { const entry = { fn, delay, cancelled: false }; timers.push(entry); return entry },
+    cancel: (entry) => { entry.cancelled = true },
+    model: 'copilot/m1',
+    fallbackModels: ['copilot/m2', 'copilot/m3'],
+    fastFailModels: ['copilot/m1', 'copilot/m2', 'copilot/m3'],
+    setAutoRetry: (enabled) => retryToggles.push(enabled),
+    switchModel: (id, modelId) => { switched.push({ id, modelId }); return true },
+  })
+  const receive = (ev) => { control.receive(ev); recovery.observe(ev); if (ev.type === 'agent_settled') recovery.settle() }
+
+  recovery.configureInitialRetry()
+  assert.deepEqual(retryToggles, [false])
+
+  // m1 fails -> switch to m2 (still degraded AND m3 remains -> auto-retry stays false)
+  receive(failed('503 service unavailable'))
+  receive(settled)
+  timers[0].fn()
+  assert.equal(switched[0].modelId, 'copilot/m2')
+  assert.deepEqual(retryToggles, [false])
+  receive({ type: 'response', id: switched[0].id, command: 'set_model', success: true })
+  receive({ type: 'response', id: sent.at(-1).id, command: 'prompt', success: true })
+
+  // m2 fails -> switch to m3 (last fallback, no further fallback -> restore auto-retry to true)
+  receive({ type: 'agent_start' })
+  receive({ type: 'message_start', message: { role: 'user' } })
+  receive(failed('503 service unavailable'))
+  receive(settled)
+  timers[1].fn()
+  assert.equal(switched[1].modelId, 'copilot/m3')
+  assert.deepEqual(retryToggles, [false, true])
+})
+
+test('degraded primary that succeeds on its probe attempt re-enables auto-retry and emits ok outcome', () => {
+  const events = []
+  const retryToggles = []
+  const control = createChatControl({ send: () => {}, emit: (ev) => events.push(ev) })
+  const recovery = createChatRecovery({
+    control,
+    emit: (ev) => events.push(ev),
+    finish: () => {},
+    model: 'copilot/m1',
+    fallbackModels: ['copilot/m2'],
+    fastFailModels: ['copilot/m1'],
+    setAutoRetry: (enabled) => retryToggles.push(enabled),
+    switchModel: () => true,
+  })
+  recovery.configureInitialRetry()
+  assert.deepEqual(retryToggles, [false])
+
+  recovery.observe(answered('Primary is back'))
+  assert.deepEqual(retryToggles, [false, true])
+  assert.deepEqual(events.filter(e => e.type === 'model_outcome'), [
+    { type: 'model_outcome', model: 'copilot/m1', ok: true },
+  ])
+})
+
+test('degraded model without fallbacks keeps auto-retry enabled', () => {
+  const retryToggles = []
+  const control = createChatControl({ send: () => {}, emit: () => {} })
+  const recovery = createChatRecovery({
+    control,
+    emit: () => {},
+    finish: () => {},
+    model: 'copilot/m1',
+    fallbackModels: [],
+    fastFailModels: ['copilot/m1'],
+    setAutoRetry: (enabled) => retryToggles.push(enabled),
+  })
+  recovery.configureInitialRetry()
+  assert.deepEqual(retryToggles, [])
 })

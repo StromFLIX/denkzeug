@@ -822,3 +822,141 @@ def test_sticky_failover_skips_errored_message_and_updates_queued_job(client, mo
     }
     assert model_tiers.apply_sticky_failover_to_job(chat_id, image_job) is False
     assert image_job["model"] == primary
+
+
+def test_model_health_tracks_consecutive_failures_and_resets_on_success(client):
+    from nautionette_backend import model_health
+
+    m1 = "copilot/adaptive-a"
+    m2 = "copilot/adaptive-b"
+    assert model_health.consecutive_failures(m1) == 0
+    assert model_health.is_degraded(m1) is False
+    assert model_health.fast_fail_models([m1, m2]) == []
+
+    assert model_health.record_failure(m1, reason="temporary model service failure") == 1
+    assert model_health.record_failure(m1, reason="temporary model service failure") == 2
+    assert model_health.is_degraded(m1) is False
+
+    assert model_health.record_failure(m1, reason="model rate limit") == 3
+    assert model_health.is_degraded(m1) is True
+    assert model_health.fast_fail_models([m1, m2]) == [m1]
+    degraded = model_health.list_degraded()
+    assert len(degraded) == 1
+    assert degraded[0]["model"] == m1
+    assert degraded[0]["consecutive_failures"] == 3
+    assert degraded[0]["last_reason"] == "model rate limit"
+
+    # Without fallbacks, adaptive fast-fail is not attached to the job.
+    standalone_job: dict[str, Any] = {"model": m1}
+    assert model_health.apply_adaptive_fallback_to_job(standalone_job) == []
+    assert "fast_fail_models" not in standalone_job
+
+    # With fallbacks, degraded models are attached.
+    tier_job: dict[str, Any] = {"model": m1, "model_fallbacks": [{"id": m2}]}
+    assert model_health.apply_adaptive_fallback_to_job(tier_job) == [m1]
+    assert tier_job["fast_fail_models"] == [m1]
+
+    # A single successful call resets the model's failure counter.
+    model_health.record_success(m1)
+    assert model_health.consecutive_failures(m1) == 0
+    assert model_health.is_degraded(m1) is False
+    assert model_health.fast_fail_models([m1, m2]) == []
+    assert model_health.apply_adaptive_fallback_to_job(tier_job) == []
+    assert "fast_fail_models" not in tier_job
+
+
+def test_cross_chat_adaptive_fallback_and_recovery_reset(client, monkeypatch):
+    from nautionette_backend import conversations, model_health, model_tiers
+
+    async def fake_payload(url: str) -> dict[str, Any]:
+        return _sample_openrouter_payload()
+
+    async def fake_catalog_models() -> list[dict[str, Any]]:
+        return _sample_copilot_catalog()
+
+    monkeypatch.setattr(model_tiers.model_catalog, "payload", fake_payload)
+    monkeypatch.setattr(model_tiers, "_load_catalog_models", fake_catalog_models)
+    assert client.post("/api/model-tiers/refresh").status_code == 200
+
+    tier_info = client.get("/api/model-tiers").json()["providers"]["copilot"]["tiers"]["smart"]
+    chain = [m["id"] for m in tier_info["models"]]
+    assert len(chain) >= 3
+    primary, second = chain[0], chain[1]
+
+    captured_jobs: list[dict[str, Any]] = []
+    call_index = 0
+
+    async def fake_stream_agent(job: dict[str, Any]):
+        nonlocal call_index
+        call_index += 1
+        captured_jobs.append(dict(job))
+        if call_index == 1:
+            # Chat 1: primary fails initial attempt + 3 retries, then falls back to second.
+            for _ in range(4):
+                yield {
+                    "type": "model_outcome",
+                    "model": primary,
+                    "ok": False,
+                    "reason": "temporary model service failure",
+                }
+            yield {
+                "type": "recovery",
+                "attempt": 1,
+                "max_attempts": 2,
+                "reason": "temporary model service failure",
+                "fallback_model": second,
+                "message": f"Automatic fallback 1/2 to {second}",
+            }
+            yield {"type": "model_outcome", "model": second, "ok": True}
+        elif call_index == 2:
+            # Chat 2: probes primary once, primary is still failing, falls back to second.
+            yield {
+                "type": "model_outcome",
+                "model": primary,
+                "ok": False,
+                "reason": "temporary model service failure",
+            }
+            yield {
+                "type": "recovery",
+                "attempt": 1,
+                "max_attempts": 2,
+                "reason": "temporary model service failure",
+                "fallback_model": second,
+                "message": f"Automatic fallback 1/2 to {second}",
+            }
+            yield {"type": "model_outcome", "model": second, "ok": True}
+        elif call_index == 3:
+            # Chat 3: probes primary once, primary succeeds -> table resets!
+            yield {"type": "model_outcome", "model": primary, "ok": True}
+        else:
+            # Chat 4: primary is healthy again.
+            yield {"type": "model_outcome", "model": primary, "ok": True}
+        yield {"type": "delta", "text": f"Reply {call_index}"}
+        yield {"type": "result", "ok": True, "text": f"Reply {call_index}"}
+
+    monkeypatch.setattr(conversations, "stream_agent", fake_stream_agent)
+
+    # Chat 1: primary is healthy initially, fails 4 times and falls back.
+    c1 = client.post("/api/chats", json={"title": "Adaptive 1", "model": "tier:copilot:smart"}).json()["id"]
+    assert client.post(f"/api/chats/{c1}/messages", json={"text": "First chat"}).status_code == 200
+    assert "fast_fail_models" not in captured_jobs[0]
+    assert model_health.consecutive_failures(primary) == 4
+    assert model_health.consecutive_failures(second) == 0
+
+    # Chat 2 (a separate chat!): knows primary already failed -> fast_fail_models includes primary.
+    c2 = client.post("/api/chats", json={"title": "Adaptive 2", "model": "tier:copilot:smart"}).json()["id"]
+    assert client.post(f"/api/chats/{c2}/messages", json={"text": "Second chat"}).status_code == 200
+    assert captured_jobs[1]["model"] == primary
+    assert captured_jobs[1].get("fast_fail_models") == [primary]
+    assert model_health.consecutive_failures(primary) == 5
+
+    # Chat 3 (a separate chat!): still probes primary once; this time primary succeeds and resets.
+    c3 = client.post("/api/chats", json={"title": "Adaptive 3", "model": "tier:copilot:smart"}).json()["id"]
+    assert client.post(f"/api/chats/{c3}/messages", json={"text": "Third chat"}).status_code == 200
+    assert captured_jobs[2].get("fast_fail_models") == [primary]
+    assert model_health.consecutive_failures(primary) == 0
+
+    # Chat 4: primary is healthy again -> no fast_fail_models, gets full normal retry budget.
+    c4 = client.post("/api/chats", json={"title": "Adaptive 4", "model": "tier:copilot:smart"}).json()["id"]
+    assert client.post(f"/api/chats/{c4}/messages", json={"text": "Fourth chat"}).status_code == 200
+    assert "fast_fail_models" not in captured_jobs[3]

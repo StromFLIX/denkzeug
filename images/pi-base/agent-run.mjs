@@ -273,13 +273,21 @@ async function main() {
   const fallbackModels = Array.isArray(job.model_fallbacks)
     ? job.model_fallbacks.map((item) => item?.id).filter((id) => typeof id === "string" && id)
     : [];
+  const fastFailModels = Array.isArray(job.fast_fail_models)
+    ? job.fast_fail_models.filter((id) => typeof id === "string" && id)
+    : [];
   let activeModel = model;
   const controlServer = control ? listenForChatControl(control) : null;
   const recovery = createChatRecovery({
     control,
     emit,
     finish: () => child.kill(),
+    model,
     fallbackModels,
+    fastFailModels,
+    setAutoRetry: interactive
+      ? (enabled) => send({ type: "set_auto_retry", enabled })
+      : null,
     switchModel: fallbackModels.length
       ? (id, nextModel) => {
           activeModel = nextModel;
@@ -489,6 +497,7 @@ async function main() {
   if (interactive) {
     send({ type: "set_steering_mode", mode: "one-at-a-time" });
     send({ id: "commands", type: "get_commands" });
+    recovery.configureInitialRetry();
     const images = job.images || [];
     if (continuity && /^\/compact(?:\s|$)/.test(prompt)) {
       send({ id: "compact-initial", type: "compact", customInstructions: prompt.slice(8).trim() });

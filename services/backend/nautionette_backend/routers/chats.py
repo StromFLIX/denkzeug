@@ -23,6 +23,7 @@ from .. import (
     chat_branches,
     chat_drafts,
     chat_sessions,
+    model_health,
     model_tiers,
     project_changes,
     projects,
@@ -629,6 +630,7 @@ async def submit_message(
             else {}
         ),
     )
+    model_health.apply_adaptive_fallback_to_job(job)
     if dream_owner_id and chat.get("agent_id"):
         job["dream_owner_id"] = dream_owner_id
     if project_ids:
