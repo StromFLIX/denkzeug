@@ -4,7 +4,7 @@ import { mockDesign } from './design-fixture.js'
 import { clientBuildInfo } from '../scripts/client-build-info.js'
 import { formatBuildInfo } from '../src/build-info.js'
 
-const clientMetadata = clientBuildInfo(process.env.CI ? 'build' : 'serve')
+const clientMetadata = clientBuildInfo('serve')
 const client = formatBuildInfo(clientMetadata)
 const commit = '68c4590f45388cc3d9270c459a5cd30985aba4e4'
 
