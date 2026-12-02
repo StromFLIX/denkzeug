@@ -403,14 +403,14 @@ def test_pins_before_queueing_and_waits_for_verified_result(api):
                     {
                         "key": "APP_VERSION",
                         "value": COMMIT,
-                        "is_buildtime": True,
+                        "is_buildtime": False,
                         "is_runtime": True,
                         "is_literal": True,
                     },
                     {
                         "key": "APP_RELEASE_TAG",
                         "value": "",
-                        "is_buildtime": True,
+                        "is_buildtime": False,
                         "is_runtime": True,
                         "is_literal": True,
                     },

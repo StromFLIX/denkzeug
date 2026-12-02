@@ -531,6 +531,9 @@ def deploy(target: str, commit: str, release_tag: str = "") -> str | None:
     if api.call(f"/applications/{app}").get("git_commit_sha") != commit:
         raise RuntimeError("Coolify did not accept the commit pin; nothing was deployed")
     # Resource labels must identify the actual tested source, not a stale manual version.
+    # Keep is_buildtime=False so Coolify does not inject APP_VERSION into every stage of
+    # every Compose Dockerfile and bust layer caches across all 16 services on each commit.
+    # frontend-web still receives both explicitly via docker-compose.yaml build.args.
     api.call(
         f"/applications/{app}/envs/bulk",
         "PATCH",
@@ -539,14 +542,14 @@ def deploy(target: str, commit: str, release_tag: str = "") -> str | None:
                 {
                     "key": "APP_VERSION",
                     "value": commit,
-                    "is_buildtime": True,
+                    "is_buildtime": False,
                     "is_runtime": True,
                     "is_literal": True,
                 },
                 {
                     "key": "APP_RELEASE_TAG",
                     "value": release_tag,
-                    "is_buildtime": True,
+                    "is_buildtime": False,
                     "is_runtime": True,
                     "is_literal": True,
                 },
