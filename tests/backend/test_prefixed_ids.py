@@ -190,6 +190,18 @@ def test_log_and_otel_context_include_prefixed_ids_without_leaking_payload():
         assert f"chat_id={chat_id}" in str(record.msg)
         assert f"run_id={run_id}" in str(record.msg)
 
+        access_record = logging.LogRecord(
+            name="uvicorn.access",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg='%s - "%s %s HTTP/%s" %d',
+            args=("127.0.0.1:1234", "GET", "/api/system", "1.1", 200),
+            exc_info=None,
+        )
+        log_filter.filter(access_record)
+        assert isinstance(access_record.args, tuple) and len(access_record.args) == 5
+
         with tracer.start_as_current_span("op") as span:
             span.set_attribute("denkzeug.user_id", user_id)
             span.set_attribute("denkzeug.chat_id", chat_id)

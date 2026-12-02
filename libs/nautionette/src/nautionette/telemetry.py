@@ -139,6 +139,8 @@ class ContextLogFilter(logging.Filter):
     """Attach bound entity IDs to Python log records for stdout and structured sinks."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if record.name == "uvicorn.access":
+            return True
         ctx = _log_context.get()
         if not ctx:
             return True
@@ -154,8 +156,8 @@ class ContextLogFilter(logging.Filter):
 
 
 def install_log_context() -> None:
-    """Ensure stdout logs under nautionette.*/worker/uvicorn.access carry active prefixed entity IDs."""
-    for name in ("nautionette", "worker", "uvicorn.access"):
+    """Ensure stdout logs under nautionette.* and worker carry active prefixed entity IDs."""
+    for name in ("nautionette", "worker"):
         logger = logging.getLogger(name)
         if not any(isinstance(item, ContextLogFilter) for item in logger.filters):
             logger.addFilter(ContextLogFilter())
