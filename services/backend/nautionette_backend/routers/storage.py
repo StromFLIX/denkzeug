@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Query
+from nautionette.ids import CLEANUP_PLAN_ID_PATTERN, OUTPUT_ID_PATTERN
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -14,7 +15,8 @@ from ..schemas import OutputStoragePolicyRequest, OutputStoragePolicyResponse
 from ..security import require_user
 
 router = APIRouter(prefix="/api/settings/storage", dependencies=[Depends(require_user)])
-OutputID = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
+OutputID = Annotated[str, Field(pattern=OUTPUT_ID_PATTERN)]
+CleanupPlanID = Annotated[str, Field(pattern=CLEANUP_PLAN_ID_PATTERN)]
 
 
 class Revision(BaseModel):
@@ -33,7 +35,7 @@ class CleanupSelection(BaseModel):
 
 class CleanupApply(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    plan_id: OutputID
+    plan_id: CleanupPlanID
     confirm: bool = Field(description="Must be true after reviewing the cleanup preview")
 
 

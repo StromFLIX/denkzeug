@@ -394,7 +394,7 @@ class TemporalGateway:
             action=ScheduleActionStartWorkflow(
                 workflow,
                 payload,
-                id=f"{workflow}-scheduled" if legacy else schedule_id,
+                id=f"wfr_{workflow}-scheduled" if legacy else f"wfr_{schedule_id}",
                 task_queue=settings.temporal_task_queue,
                 execution_timeout=timedelta(minutes=timeout_minutes),
             ),

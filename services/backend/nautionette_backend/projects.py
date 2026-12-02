@@ -7,7 +7,6 @@ import os
 import re
 import shutil
 import time
-import uuid
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
@@ -15,6 +14,7 @@ import httpx
 import jwt
 from fastapi import HTTPException
 from nautionette.chat_sessions import worktree_lock
+from nautionette.ids import is_chat_id, is_project_id, new_id
 
 from .background import spawn
 from .clients.http import shared
@@ -245,7 +245,7 @@ async def repositories(page: int, connection_id: str = "") -> GitHubRepositories
 
 
 def checkout(project_id: str) -> Path:
-    if not re.fullmatch(r"[a-f0-9]{32}", project_id):
+    if not is_project_id(project_id):
         raise HTTPException(422, "Invalid project ID")
     path = PROJECTS_DIR / project_id
     if path.is_symlink():
@@ -303,7 +303,7 @@ async def add_repository(full_name: str, connection_id: str = "") -> dict[str, A
             spawn(clone(existing), name=f"clone-{existing['id']}")
         return db.one("SELECT * FROM projects WHERE id = ?", (existing["id"],)) or existing
     project = {
-        "id": uuid.uuid4().hex,
+        "id": new_id("prj"),
         "repository_id": repository["id"],
         "connection_id": connection_id,
         "full_name": repository["full_name"],
@@ -441,7 +441,7 @@ async def revoke_credentials(credentials: list[AgentProjectCredential]) -> None:
 def prepare_worktrees(chat_id: str, project_ids: list[str]) -> PreparedWorktrees:
     if not project_ids:
         return {}
-    if not re.fullmatch(r"[a-f0-9]{12}", chat_id):
+    if not is_chat_id(chat_id):
         raise ValueError("Invalid chat ID")
     baselines: dict[str, str] = {}
     remotes: dict[str, str] = {}

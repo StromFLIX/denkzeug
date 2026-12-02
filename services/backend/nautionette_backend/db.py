@@ -10,11 +10,12 @@ import os
 import sqlite3
 import threading
 import time
-import uuid
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TypedDict
+
+from nautionette.ids import new_id
 
 from .auth_store import install as install_auth_schema
 from .config import settings
@@ -705,7 +706,7 @@ class Database:
         owner_user_id: str | None = None,
     ) -> dict[str, Any]:
         now = time.time()
-        chat_id = chat_id or uuid.uuid4().hex[:12]
+        chat_id = chat_id or new_id("ch")
         self.execute(
             "INSERT INTO chats (id, title, agent_set, model, tools, reasoning_effort,"
             " created_at, updated_at, title_state, project_ids, agent_id, agent_name, packages,"
@@ -947,7 +948,7 @@ class Database:
         self, chat_id: str, role: str, content: str, meta: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         now = time.time()
-        message_id = uuid.uuid4().hex[:12]
+        message_id = new_id("msg")
         self.execute(
             "INSERT INTO messages (id, chat_id, role, content, meta, created_at) VALUES (?,?,?,?,?,?)",
             (message_id, chat_id, role, content, json.dumps(meta or {}), now),
@@ -1272,7 +1273,7 @@ class Database:
             # Recovery retains the last measured checkpoint, never backend downtime.
             meta["timing"] = {**json.loads(turn["timing"]), "active": None, "partial": True}
         message = {
-            "id": uuid.uuid4().hex[:12],
+            "id": new_id("msg"),
             "chat_id": turn["chat_id"],
             "role": "assistant",
             "content": content,
@@ -1301,7 +1302,7 @@ class Database:
         owner_user_id: str | None = None,
     ) -> dict[str, Any]:
         now = time.time()
-        row_id = uuid.uuid4().hex[:12]
+        row_id = new_id("wfr")
         self.execute(
             "INSERT INTO runs (id, workflow, workflow_id, run_id, trigger, input, status, created_at,"
             " updated_at, statistics_version, owner_user_id) SELECT ?,?,?,?,?,?,?,?,?,1,?"

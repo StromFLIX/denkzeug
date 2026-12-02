@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import HTTPException
+from nautionette.ids import new_id
 
 PASSWORDS = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=1)
 # Bound memory under parallel sign-in/registration attacks (2 x 64 MiB).
@@ -140,8 +141,8 @@ def secret() -> str:
     return secrets.token_urlsafe(32)
 
 
-def identifier() -> str:
-    return uuid.uuid4().hex
+def identifier(prefix: str | None = None) -> str:
+    return new_id(prefix) if prefix else uuid.uuid4().hex
 
 
 def fail(status: int, code: str, message: str) -> NoReturn:
@@ -226,7 +227,7 @@ def audit(
     conn.execute(
         "INSERT INTO auth_audit_events(id,actor_user_id,subject_user_id,action,detail,created_at) "
         "VALUES(?,?,?,?,?,?)",
-        (identifier(), actor, subject, action, detail, time.time()),
+        (identifier("aud"), actor, subject, action, detail, time.time()),
     )
 
 
@@ -240,7 +241,7 @@ def issue_token(
     creator: str | None = None,
     ttl: int = 1800,
 ) -> tuple[str, str]:
-    token, token_id, now = secret(), identifier(), time.time()
+    token, token_id, now = secret(), identifier("tok"), time.time()
     conn.execute(
         "INSERT INTO auth_tokens(id,token_hash,purpose,user_id,email,role,created_by,created_at,expires_at) "
         "VALUES(?,?,?,?,?,?,?,?,?)",

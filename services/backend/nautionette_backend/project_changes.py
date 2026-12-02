@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from nautionette.ids import is_chat_id, is_project_id
+
 from . import projects
 from .db import db
 
@@ -214,7 +216,7 @@ def _summary(project_id: str, chat_id: str, deadline: float) -> dict[str, Any]:
 
 def chat_changes(chat: dict[str, Any]) -> dict[str, Any]:
     chat_id = chat["id"]
-    if not re.fullmatch(r"[a-f0-9]{12}", chat_id):
+    if not is_chat_id(chat_id):
         raise ValueError("Invalid chat ID")
     results = []
     deadline = time.monotonic() + 12
@@ -223,7 +225,7 @@ def chat_changes(chat: dict[str, Any]) -> dict[str, Any]:
         if not project:
             continue
         try:
-            if not re.fullmatch(r"[a-f0-9]{32}", project_id):
+            if not is_project_id(project_id):
                 raise ValueError("Invalid project ID")
             summary = _summary(project_id, chat_id, deadline)
             results.append(project | summary | {"error": None})

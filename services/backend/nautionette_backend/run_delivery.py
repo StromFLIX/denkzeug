@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-import uuid
 from typing import Any
+
+from nautionette.ids import new_id
 
 from .db import db
 
@@ -118,7 +119,7 @@ def commit(
             ):
                 chat_id = None
             if not chat_id:
-                chat_id = uuid.uuid4().hex[:12]
+                chat_id = new_id("ch")
                 suffix = "" if same else time.strftime(" %d %b %H:%M")
                 conn.execute(
                     "INSERT INTO chats (id, title, agent_set, model, created_at, updated_at, "

@@ -11,13 +11,14 @@ import contextlib
 import json
 import logging
 import time
-import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
 from fastapi import HTTPException
+from nautionette.ids import new_workflow_run_id
+from nautionette.telemetry import scoped_context
 from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
@@ -159,7 +160,7 @@ async def _start(name: str, payload: dict[str, Any], trigger: str) -> dict[str, 
     from .workflow_inputs import validate_inputs
 
     validate_inputs(name, manifest.get("inputs"), payload)
-    workflow_id = f"{name}-{int(time.time())}-{uuid.uuid4().hex[:6]}"
+    workflow_id = new_workflow_run_id(name)
     started = await temporal.start(
         name, workflow_id, payload, timeout_minutes=manifest.get("timeout_minutes", 30)
     )
@@ -311,6 +312,12 @@ async def complete_run(name: str, workflow_id: str, status: str, result: Any) ->
 
 
 async def watch(name: str, workflow_id: str) -> None:
+    run_row = db.one("SELECT owner_user_id FROM runs WHERE workflow_id = ?", (workflow_id,)) or {}
+    with scoped_context(run_id=workflow_id, user_id=run_row.get("owner_user_id")):
+        await _watch_run(name, workflow_id)
+
+
+async def _watch_run(name: str, workflow_id: str) -> None:
     """Follow a run so the UI sees an end state without polling Temporal."""
     deadline = time.monotonic() + WATCH_CEILING_SECONDS
     delay = POLL_FLOOR_SECONDS

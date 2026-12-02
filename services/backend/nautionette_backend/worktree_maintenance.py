@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from nautionette.chat_sessions import session_lock, worktree_lock
+from nautionette.ids import is_chat_id, is_project_id
 
 from . import project_changes, projects, worktree_policy
 from .background import run_blocking
@@ -43,9 +44,9 @@ def candidates() -> list[tuple[str, str]]:
     result = []
     # Exactly two directory levels. Do not recurse into repositories or caches.
     for project in sessions.iterdir():
-        if re.fullmatch(r"[a-f0-9]{32}", project.name) and not project.is_symlink() and project.is_dir():
+        if is_project_id(project.name) and not project.is_symlink() and project.is_dir():
             for chat in project.iterdir():
-                if re.fullmatch(r"[a-f0-9]{12}", chat.name) and not chat.is_symlink() and chat.is_dir():
+                if is_chat_id(chat.name) and not chat.is_symlink() and chat.is_dir():
                     if (chat / ".git").exists() or (chat / ".git").is_symlink():
                         result.append((project.name, chat.name))
     return sorted(result)

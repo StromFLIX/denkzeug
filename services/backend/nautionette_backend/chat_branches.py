@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import shutil
 import stat
 import subprocess
@@ -20,6 +19,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from nautionette.chat_sessions import SESSION_FILE, chat_directory, session_lock
+from nautionette.ids import is_project_id, new_id
 
 from . import project_changes, projects
 from .db import db
@@ -62,7 +62,7 @@ def _copy_tree(
 
 
 def branch(chat_id: str) -> dict[str, Any]:
-    target_id = uuid.uuid4().hex[:12]
+    target_id = new_id("ch")
     target = chat_directory(target_id)
     target_created = False
     worktrees: list[tuple[Path, Path, Path | None]] = []
@@ -120,7 +120,7 @@ def branch(chat_id: str) -> dict[str, Any]:
             # current selection. Each target has its own HEAD, index and working files.
             for row in connection.execute("SELECT id FROM projects").fetchall():
                 project_id = row["id"]
-                if not re.fullmatch(r"[a-f0-9]{32}", project_id):
+                if not is_project_id(project_id):
                     raise ValueError("Invalid project ID")
                 resolved = project_changes.worktree_metadata(project_id, chat_id)
                 if resolved is None:
@@ -204,21 +204,21 @@ def branch(chat_id: str) -> dict[str, Any]:
                 "SELECT * FROM messages WHERE chat_id = ? ORDER BY rowid", (chat_id,)
             ).fetchall()
             for message in messages:
-                message_id = uuid.uuid4().hex[:12]
+                message_id = new_id("msg")
                 meta = json.loads(message["meta"] or "{}")
                 for attachment in meta.get("attachments", []):
                     old_id = attachment["id"]
-                    new_id = uuid.uuid4().hex
+                    new_att_id = new_id("img")
                     copied = connection.execute(
                         "INSERT INTO chat_images "
                         "(id, chat_id, name, mime_type, size, data, created_at) "
                         "SELECT ?, ?, name, mime_type, size, data, created_at "
                         "FROM chat_images WHERE id = ? AND chat_id = ?",
-                        (new_id, target_id, old_id, chat_id),
+                        (new_att_id, target_id, old_id, chat_id),
                     )
                     if copied.rowcount != 1:
                         raise ValueError("An original attachment is missing; cannot branch this chat")
-                    attachment["id"] = new_id
+                    attachment["id"] = new_att_id
                 # Published outputs remain owned by the original chat (linked in the UI).
                 # Do not advertise mutable output IDs as belonging to this branch.
                 meta.pop("outputs", None)

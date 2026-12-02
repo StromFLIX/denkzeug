@@ -65,7 +65,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { store } from '../store'
-import { commandSearchGroups } from '../command-search'
+import { commandSearchGroups, looksLikeEntityId } from '../command-search'
 import { api } from '../api'
 import { account } from '../auth-session.js'
 import { memberSettingKeys } from '../account.js'
@@ -93,16 +93,18 @@ const runFilters = ref(null)
 const runFilterLabel = computed(() => [runFilters.value?.workflow && (store.workflows.find(item => item.name === runFilters.value.workflow)?.title || runFilters.value.workflow), runFilters.value?.status, runFilters.value?.trigger].filter(Boolean).join(' · '))
 const text = computed(() => query.value.trim())
 const chatQuery = computed(() => open.value && ['all', 'chats'].includes(scope.value) ? text.value : '')
+const resolveQuery = computed(() => open.value && scope.value !== 'packages' && looksLikeEntityId(text.value) ? text.value : '')
 const runQuery = computed(() => open.value && (scope.value === 'runs' || (scope.value === 'all' && text.value)) ? JSON.stringify([text.value, scope.value === 'runs' ? runFilters.value : null]) : '')
 const packageQuery = computed(() => open.value && scope.value === 'packages' && isAdmin.value ? text.value : '')
-const remoteChats = ref(null), remoteRuns = ref(null), packages = ref([]), nextOffset = ref(null)
-const chatLoading = ref(false), runLoading = ref(false), packageLoading = ref(false)
+const remoteChats = ref(null), resolvedId = ref(null), remoteRuns = ref(null), packages = ref([]), nextOffset = ref(null)
+const chatLoading = ref(false), resolveLoading = ref(false), runLoading = ref(false), packageLoading = ref(false)
 const chatError = ref(''), runError = ref(''), packageError = ref(''), semanticState = ref('')
 const retry = ref(0)
-const pending = computed(() => chatLoading.value || runLoading.value || packageLoading.value)
-const pendingLabel = computed(() => scope.value === 'packages' ? 'npm' : chatLoading.value && !runLoading.value ? 'full conversations' : runLoading.value && !chatLoading.value ? 'run history' : 'workspace')
+const pending = computed(() => chatLoading.value || resolveLoading.value || runLoading.value || packageLoading.value)
+const pendingLabel = computed(() => scope.value === 'packages' ? 'npm' : resolveLoading.value && !chatLoading.value && !runLoading.value ? 'ID lookup' : chatLoading.value && !runLoading.value ? 'full conversations' : runLoading.value && !chatLoading.value ? 'run history' : 'workspace')
 const failures = computed(() => [chatError.value, runError.value, packageError.value].filter(Boolean))
 const searchHint = computed(() => {
+  if (resolvedId.value?.match) return `Direct ID match · ${resolvedId.value.match.kind.replaceAll('_', ' ')}`
   if (!chatQuery.value) return ''
   if (semanticState.value === 'ready') return 'Keyword + semantic chat search'
   if (semanticState.value === 'indexing') return 'Hybrid search · indexing history'
@@ -111,9 +113,10 @@ const searchHint = computed(() => {
 })
 const groups = computed(() => commandSearchGroups(store.chats, query.value, scope.value, remoteChats.value, {
   workflows: store.workflows, drafts: isAdmin.value ? store.drafts : [],
-  runs: remoteRuns.value ?? (runQuery.value ? [] : store.runs), packages: packages.value, settingSections: settingSections.value
+  runs: remoteRuns.value ?? (runQuery.value ? [] : store.runs), packages: packages.value,
+  settingSections: settingSections.value, resolved: resolvedId.value
 }))
-const firstSecondary = computed(() => scope.value === 'all' && text.value ? groups.value.find(group => group.key !== 'chats')?.key : undefined)
+const firstSecondary = computed(() => scope.value === 'all' && text.value ? groups.value.find(group => !['exact', 'chats'].includes(group.key))?.key : undefined)
 const results = computed(() => groups.value.flatMap(group => group.results))
 const selected = computed(() => results.value.find(result => result.key === activeKey.value) || results.value[0])
 const optionId = result => `command-option-${result.key}`
@@ -140,6 +143,11 @@ function searchJob (source, loading, error, reset, fetchResults, apply, failure)
     cleanup(() => { clearTimeout(timer); controller.abort() })
   })
 }
+const resolveError = ref('')
+searchJob(resolveQuery, resolveLoading, resolveError, () => { resolvedId.value = null },
+  (query, signal) => api.resolveId(query, signal), data => {
+    resolvedId.value = data
+  }, '')
 searchJob(chatQuery, chatLoading, chatError, () => { remoteChats.value = null; semanticState.value = '' },
   (query, signal) => api.searchChats(query, signal), data => {
     if (!Array.isArray(data.results) || !data.semantic?.state) throw new Error('Invalid chat search response')

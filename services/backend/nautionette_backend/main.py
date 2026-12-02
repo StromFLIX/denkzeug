@@ -17,7 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from nautionette.brand import NAME
-from nautionette.telemetry import instrument_app
+from nautionette.telemetry import install_log_context, instrument_app
 
 from . import (
     access,
@@ -50,6 +50,7 @@ from .runtime_telemetry import ResponseStartTiming, observe_event_loop
 from .security import AccountBoundaryMiddleware
 
 install_access_logging()
+install_log_context()
 
 
 def initialize_workflow_storage() -> None:

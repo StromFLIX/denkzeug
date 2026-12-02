@@ -85,6 +85,24 @@ class ChatSearchResponse(BaseModel):
     semantic: SemanticSearchStatus
 
 
+class ResolvedEntity(BaseModel):
+    kind: str
+    prefix: str | None = None
+    id: str
+    title: str
+    subtitle: str
+    route: str
+    owner_user_id: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ResolveIdResponse(BaseModel):
+    query: str
+    recognized_prefix: str | None = None
+    recognized_kind: str | None = None
+    match: ResolvedEntity | None = None
+
+
 class SpeechCapabilitiesResponse(BaseModel):
     languages: list[str]
     max_seconds: int

@@ -61,7 +61,7 @@ def _create_admin(
 ) -> str:
     if conn.execute("SELECT 1 FROM auth_users WHERE role='admin'").fetchone():
         fail(409, "already_initialized", "This instance already has an administrator.")
-    user_id, now = identifier(), time.time()
+    user_id, now = identifier("usr"), time.time()
     conn.execute(
         "INSERT INTO auth_users(id,username,email,display_name,role,email_verified,must_change_password,"
         "password_hash,created_at,updated_at) VALUES(?,?,?,?,'admin',?,?,?, ?,?)",
@@ -186,7 +186,7 @@ def create_session(
 ) -> dict[str, Any]:
     now, token, csrf = time.time(), secret(), secret()
     refresh = secret() if native else None
-    session_id = identifier()
+    session_id = identifier("ses")
     device = request.headers.get("user-agent", "Unknown device")[:250]
     with store().transaction() as conn:
         # Recheck after password verification; suspension/password changes can race Argon2.
@@ -297,7 +297,7 @@ def register(code: str, name: str, password: str, address: str | None = None) ->
             # verification is only for optional email recovery, never a sign-in gate.
             # An invitation's recipient is delivery metadata, not a mandatory
             # account identifier. The invitee may omit email entirely.
-            user_id, now = identifier(), time.time()
+            user_id, now = identifier("usr"), time.time()
             conn.execute(
                 "INSERT INTO auth_users(id,username,email,display_name,role,status,password_hash,created_at,"
                 "updated_at) VALUES(?,?,?,?,?,'active',?,?,?)",

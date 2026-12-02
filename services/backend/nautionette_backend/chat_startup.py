@@ -57,6 +57,8 @@ class ChatStartup:
             attributes={
                 "nautionette.chat_id": chat_id,
                 "nautionette.turn_id": turn_id,
+                "denkzeug.chat_id": chat_id,
+                "denkzeug.turn_id": turn_id,
                 "gen_ai.request.model": job.get("model") or "default",
             },
         )

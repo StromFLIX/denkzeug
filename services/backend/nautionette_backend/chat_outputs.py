@@ -24,6 +24,12 @@ from tempfile import TemporaryFile
 from typing import Any, BinaryIO
 
 from fastapi import HTTPException
+from nautionette.ids import (
+    OUTPUT_FILE_ID_PATTERN,
+    OUTPUT_ID_PATTERN,
+    OUTPUT_UPLOAD_ID_PATTERN,
+    new_id,
+)
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from . import chat_attachments
@@ -60,7 +66,9 @@ RESERVED_TOOL_NAMES = frozenset(
     }
 )
 _TOKEN = {"type": "string", "minLength": 1, "maxLength": 128}
-_ID = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
+_OUTPUT_ID = {"type": "string", "pattern": OUTPUT_ID_PATTERN}
+_UPLOAD_ID = {"type": "string", "pattern": OUTPUT_UPLOAD_ID_PATTERN}
+_FILE_ID = {"type": "string", "pattern": OUTPUT_FILE_ID_PATTERN}
 _REQUEST_ID = {"type": "string", "minLength": 1, "maxLength": 256}
 _FILE = {
     "name": {"type": "string", "minLength": 1, "maxLength": 200},
@@ -70,7 +78,7 @@ _FILE = {
 _METADATA = {
     "grant": _TOKEN,
     "request_id": _REQUEST_ID,
-    "output_id": _ID,
+    "output_id": _OUTPUT_ID,
     "expected_revision": {"type": "integer", "minimum": 1, "maximum": MAX_REVISIONS},
     "title": {"type": "string", "minLength": 1, "maxLength": 120},
     "summary": {"type": "string", "maxLength": 2000},
@@ -105,7 +113,7 @@ PUBLISH_SCHEMA = {
             "type": "object",
             "additionalProperties": False,
             "required": ["grant", "request_id", "upload_id"],
-            "properties": {"grant": _TOKEN, "request_id": _REQUEST_ID, "upload_id": _ID},
+            "properties": {"grant": _TOKEN, "request_id": _REQUEST_ID, "upload_id": _UPLOAD_ID},
         },
         {
             "type": "object",
@@ -141,9 +149,9 @@ READ_SCHEMA = {
     "required": ["grant"],
     "properties": {
         "grant": _TOKEN,
-        "output_id": _ID,
+        "output_id": _OUTPUT_ID,
         "revision": {"type": "integer", "minimum": 1, "maximum": MAX_REVISIONS},
-        "file_id": _ID,
+        "file_id": _FILE_ID,
         "binary": {"type": "boolean"},
     },
 }
@@ -331,7 +339,7 @@ def _revision(conn: Any, chat_id: str, payload: dict[str, Any]) -> tuple[str, in
             "This chat has reached its 50-output limit. Remove outputs in Settings → Storage.",
             409,
         )
-    return uuid.uuid4().hex, 1
+    return new_id("out"), 1
 
 
 def _register(key: str, size: int, kind: str, *, staging: bool = False) -> None:
@@ -414,10 +422,10 @@ def prepare(payload: dict[str, Any]) -> dict[str, Any]:
                 upload_id, document = old["id"], json.loads(old["payload"])
                 expires_at = old["expires_at"]
             else:
-                upload_id = uuid.uuid4().hex
+                upload_id = new_id("upl")
                 expires_at = now + storage.TRANSFER_SECONDS
                 for item in files:
-                    item["id"] = uuid.uuid4().hex
+                    item["id"] = new_id("ouf")
                     item["object_key"] = f"uploads/{upload_id}/{item['id']}"
                 conn.execute(
                     "INSERT INTO chat_output_uploads VALUES (?,?,?,?,?,?,?,?)",

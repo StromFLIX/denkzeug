@@ -337,6 +337,9 @@ class FakeTemporal:
             "paused": paused,
             "timeout_minutes": timeout_minutes,
         }
+        if not hasattr(self, "_schedule_ids"):
+            self._schedule_ids: dict[str, tuple[str, str]] = {}
+        self._schedule_ids[key] = (schedule_id, workflow)
         return {
             "schedule_id": schedule_id,
             "input": payload,
@@ -407,10 +410,11 @@ class FakeTemporal:
     async def schedules(self) -> list[dict[str, Any]]:
         from nautionette_backend.schedules import schedule_summary
 
+        ids = getattr(self, "_schedule_ids", {})
         return [
             {
-                "id": f"schedule-{name}",
-                "workflow": name.split("--", 1)[0],
+                "id": ids[name][0] if name in ids else f"schedule-{name}",
+                "workflow": ids[name][1] if name in ids else name.split("--", 1)[0],
                 **schedule_summary(spec["spec"], paused=spec["paused"]),
             }
             for name, spec in self.schedule_specs.items()

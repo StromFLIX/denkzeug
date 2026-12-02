@@ -46,6 +46,7 @@ _EXACT = {
     "/api/mcp-oauth/gate",
     "/api/mcp-oauth/tools",
     "/api/events/recent",
+    "/api/search/resolve",
     "/api/chat-outputs/prepare",
     "/api/chat-outputs/publish",
     "/api/chat-outputs/read",
@@ -56,7 +57,9 @@ INSTRUCTIONS = (
     "Deploy validated workflows, run them with relevant inputs, inspect run history and results, "
     "and repair and redeploy failures. Use system_status and events_recent to diagnose services; "
     "inspect settings and integration schemas before changing their configuration. "
-    "Find chats with search_chats and list_chat_sessions; use inspect_chat for tool counts, "
+    "Find chats with search_chats and list_chat_sessions; use resolve_id to jump directly from any "
+    "prefixed ID (ch_, wfr_, wf_, usr_, agt_, prj_, trn_, msg_, out_, key_, etc.) to its entity; "
+    "use inspect_chat for tool counts, "
     "inspect_chat_messages for bounded excerpts and inspect_chat_session_events for filtered failures "
     "and tool args/results. Chat IDs and session IDs are not workflow run IDs. Follow pagination cursors. "
     "The body argument is the HTTP request body. Tools enforce the same validation as the app. "

@@ -12,6 +12,7 @@ from tempfile import TemporaryFile
 from typing import Any
 
 from fastapi import HTTPException
+from nautionette.ids import new_id
 from starlette.concurrency import run_in_threadpool
 
 from . import output_storage as storage
@@ -125,7 +126,7 @@ def preview_cleanup(selector: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(
                 422, "More than 1000 revisions match. Narrow the selection or clean up in batches."
             )
-        plan_id = uuid.uuid4().hex
+        plan_id = new_id("cln")
         expires = time.time() + 900
         db.execute("INSERT INTO output_cleanup_plans VALUES (?,?,?)", (plan_id, json.dumps(rows), expires))
     return {

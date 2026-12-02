@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 RESOURCE_TYPES = ("extensions", "skills", "prompts", "themes")
-ID_PATTERN = r"[a-f0-9]{32}"
+ID_PATTERN = r"(?:(?:pkg|pkgr)_)?[a-f0-9]{32}"
 _NPM = re.compile(
     r"npm:(@?[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)?)(?:@([a-zA-Z0-9.*^~+_-][a-zA-Z0-9.*^~+_-]*))?"
 )

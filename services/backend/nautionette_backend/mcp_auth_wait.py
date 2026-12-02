@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import json
 import time
-import uuid
 from typing import Any
 
 from fastapi import HTTPException
+from nautionette.ids import new_id
 
 from . import chat_outputs, mcp_http_oauth
 from .db import db
@@ -88,7 +88,7 @@ def gate(payload: dict[str, Any]) -> dict[str, Any]:
             bus.publish("mcp.oauth.resolved", {"server": server})
         return {"status": "ready"}
     if not wait:
-        identifier = uuid.uuid4().hex
+        identifier = new_id("mwait")
         db.execute(
             "INSERT INTO mcp_oauth_waits VALUES (?,?,?,?,?,?,?)",
             (identifier, turn_id, call_id, tool, server, time.time() + WAIT_SECONDS, "waiting"),

@@ -10,10 +10,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import uuid
 from typing import Any
 
 from fastapi import HTTPException
+from nautionette.ids import new_id
 
 from . import agent_profiles, chat_outputs, provenance
 from .db import db
@@ -190,7 +190,7 @@ async def start(
                 "SELECT id FROM chat_turns WHERE chat_id=? AND state IN ('running','queued')", (chat_id,)
             ):
                 raise HTTPException(409, "Target chat is busy or paused; wait or use a new chat")
-        call_id, child_turn = uuid.uuid4().hex, uuid.uuid4().hex
+        call_id, child_turn = new_id("call"), new_id("trn", 32)
         # Reserve durably BEFORE any await/mutation. An interrupted admission is
         # reported as uncertain, never silently resubmitted with the same ID.
         db.execute(

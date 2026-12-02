@@ -125,7 +125,12 @@ pub fn installation_source(source: &str) -> Result<Value, &'static str> {
 }
 
 pub(crate) fn valid_revision(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
+    let raw = id
+        .strip_prefix("pkgr_")
+        .or_else(|| id.strip_prefix("pkg_"))
+        .or_else(|| id.strip_prefix("art_"))
+        .unwrap_or(id);
+    raw.len() == 32 && raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 pub(crate) fn short_hash(bytes: &[u8], chars: usize) -> String {
     let hex: String = Sha256::digest(bytes)

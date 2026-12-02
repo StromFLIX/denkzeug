@@ -17,7 +17,7 @@ from datetime import timedelta
 from typing import Any
 
 import httpx
-from nautionette.telemetry import configure, flush, temporal_interceptors
+from nautionette.telemetry import configure, flush, install_log_context, temporal_interceptors
 from temporalio.client import Client
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
@@ -26,6 +26,7 @@ from .activities import ALL as ACTIVITIES
 from .loader import install_dependencies, load_workflows
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s worker %(levelname)s %(message)s")
+install_log_context()
 log = logging.getLogger("worker")
 
 TEMPORAL_ADDRESS = os.environ.get("TEMPORAL_ADDRESS", "temporal:7233")

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import time
-import uuid
 from typing import Any
 
 from fastapi import HTTPException
+from nautionette.ids import new_id
 from nautionette.pi_packages import configuration, filters, revision_id
 
 from .clients import broker
@@ -128,7 +128,7 @@ def create_revision(payload: dict[str, Any]) -> dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    revision = uuid.uuid4().hex
+    revision = new_id("pkgr")
     db.execute(
         "INSERT INTO pi_package_revisions (id, installation_id, filters, configuration, created_at) "
         "VALUES (?,?,?,?,?)",

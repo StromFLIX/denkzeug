@@ -11,11 +11,11 @@ import base64
 import io
 import re
 import time
-import uuid
 import warnings
 from typing import Any
 
 from fastapi import HTTPException
+from nautionette.ids import new_id
 from PIL import Image, UnidentifiedImageError
 
 from .db import db
@@ -52,7 +52,7 @@ def store_attachment(chat_id: str, data: bytes, mime_type: str, name: str) -> di
         raise HTTPException(409, "Too many unsent files in this chat; remove unused attachments first")
     basename = name.replace("\\", "/").split("/")[-1]
     metadata = {
-        "id": uuid.uuid4().hex,
+        "id": new_id("img"),
         "name": "".join(char for char in basename if char.isprintable())[:200] or "attachment",
         "mime_type": mime_type,
         "size": len(data),

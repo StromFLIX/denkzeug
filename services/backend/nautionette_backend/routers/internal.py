@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import logging
-import uuid
 from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends
+from nautionette.ids import new_id
 from pydantic import BaseModel, Field
 
 from .. import provenance, run_statistics, runs, workflow_agents
@@ -44,7 +44,7 @@ async def internal_agent_call(payload: dict[str, Any] = Body(...)) -> AgentCallR
         job["origin"] = await provenance.workflow_call(payload["source"])
         job["prompt"] = provenance.context(job["origin"]) + job["prompt"]
     bus.publish("agent.activity", {"run_id": job["run_id"], "agent_set": job["agent_set"]})
-    call_id = uuid.uuid4().hex
+    call_id = new_id("call")
     accounting = run_statistics.AgentStatistics()
 
     def save(status: str = "running") -> None:

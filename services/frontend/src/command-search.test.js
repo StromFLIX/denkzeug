@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { commandSearchGroups, searchChats } from './command-search.js'
+import { commandSearchGroups, looksLikeEntityId, searchChats } from './command-search.js'
 import { SETTINGS_SECTIONS } from './settings-registry.js'
 
 const chats = [
@@ -66,4 +66,36 @@ test('remote full-history and semantic ranks replace local filtering and link to
   assert.deepEqual(group.results[1].to, { path: '/chats/title' })
   assert.deepEqual(commandSearchGroups(chats, 'Design', 'chats', []), [])
   assert.equal(commandSearchGroups(chats, 'Design', 'chats', null)[0].results.length, 2)
+})
+
+test('detects prefixed and legacy entity IDs and pins direct matches at top of search', () => {
+  assert.equal(looksLikeEntityId('ch_a1b2c3d4e5f6'), true)
+  assert.equal(looksLikeEntityId('wfr_daily_brief-1700000000-abcdef'), true)
+  assert.equal(looksLikeEntityId('usr_' + 'a'.repeat(32)), true)
+  assert.equal(looksLikeEntityId('a1b2c3d4e5f6'), true)
+  assert.equal(looksLikeEntityId('hello world'), false)
+  assert.equal(looksLikeEntityId('unknown_123456'), false)
+
+  const groups = commandSearchGroups([], 'msg_a1b2c3d4e5f6', 'all', [], {
+    resolved: {
+      query: 'msg_a1b2c3d4e5f6',
+      recognized_prefix: 'msg',
+      recognized_kind: 'message',
+      match: {
+        kind: 'message',
+        prefix: 'msg',
+        id: 'msg_a1b2c3d4e5f6',
+        title: 'Incident Triage',
+        subtitle: 'assistant message in Incident Triage',
+        route: '/chats/ch_112233445566#message-msg_a1b2c3d4e5f6'
+      }
+    }
+  })
+  assert.equal(groups[0].key, 'exact')
+  assert.equal(groups[0].label, 'Direct match')
+  assert.equal(groups[0].results[0].label, 'Incident Triage')
+  assert.deepEqual(groups[0].results[0].to, {
+    path: '/chats/ch_112233445566',
+    hash: '#message-msg_a1b2c3d4e5f6'
+  })
 })

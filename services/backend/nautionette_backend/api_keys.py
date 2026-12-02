@@ -108,7 +108,7 @@ def workflow_identity(name: str) -> str:
     with store().transaction() as conn:
         conn.execute(
             "INSERT OR IGNORE INTO api_resource_ids(kind,name,id) VALUES('workflow',?,?)",
-            (name, identifier()),
+            (name, identifier("wf")),
         )
         row = conn.execute(
             "SELECT id FROM api_resource_ids WHERE kind='workflow' AND name=?", (name,)
@@ -226,7 +226,7 @@ def issue(
         grants = validate_grants(grants, who)
     raw = "dz_wht_" + secret() if kind == "webhook" else "dz_key_" + secret()
     row = {
-        "id": identifier(),
+        "id": identifier("key"),
         "owner_user_id": who.user_id,
         "name": name.strip(),
         "prefix": raw[:15],

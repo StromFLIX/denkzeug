@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-import uuid
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException
+from nautionette.ids import new_id
 
 from .. import agent_images, agent_profiles, catalog, dream_workflow, dreams
 from ..db import db
@@ -89,7 +89,7 @@ async def list_agents() -> AgentsListResponse:
 @router.post("/api/agents", status_code=201)
 async def create_agent(payload: AgentConfigPayload = Body(...)) -> AgentProfileResponse:
     values = await _validated(payload.model_dump(exclude_unset=True))
-    agent_id = uuid.uuid4().hex[:12]
+    agent_id = new_id("agt")
     now = time.time()
     try:
         db.execute(

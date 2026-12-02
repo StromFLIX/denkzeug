@@ -456,6 +456,11 @@
     "authentication": "account",
     "resource": null
   },
+  "GET /api/search/resolve": {
+    "scope": "chats:read",
+    "authentication": "account",
+    "resource": null
+  },
   "GET /api/settings": {
     "scope": "settings:read",
     "authentication": "account",

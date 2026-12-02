@@ -96,7 +96,7 @@ def enqueue(
     conn.execute(
         "INSERT INTO auth_mail_outbox(id,recipient,encrypted_message,created_at,expires_at) "
         "VALUES(?,?,?,?,?)",
-        (identifier(), address, encrypted, now, now + ttl),
+        (identifier("eml"), address, encrypted, now, now + ttl),
     )
 
 

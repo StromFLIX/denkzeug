@@ -7,6 +7,41 @@ const wordsIn = query => normalize(query).split(/\s+/).filter(Boolean)
 const matchesWords = (text, words) => words.every(word => normalize(text).includes(word))
 const resultGroup = (key, label, results, limit = 30) => ({ key, label, count: results.length, results: results.slice(0, limit) })
 
+const PREFIXED_ID_RE = /^(?:usr|ws|ses|idn|tok|aud|eml|key|wf|wfr|sch|ch|msg|trn|img|out|ouf|upl|cln|agt|call|prj|pkg|pkgr|app|art|mwait|mcpo|ghm)_[A-Za-z0-9][A-Za-z0-9_.:-]{3,160}$/
+const LEGACY_HEX_ID_RE = /^(?:[a-f0-9]{12}|[a-f0-9]{32})$/
+const RESOLVED_ICONS = {
+  chat: 'chat_bubble_outline',
+  message: 'chat_bubble_outline',
+  turn: 'chat_bubble_outline',
+  image: 'attachment',
+  output: 'inventory_2',
+  output_file: 'description',
+  workflow: 'account_tree',
+  run: 'history',
+  schedule: 'schedule',
+  agent: 'smart_toy',
+  agent_call: 'smart_toy',
+  project: 'folder',
+  api_key: 'vpn_key',
+  user: 'person',
+  session: 'devices',
+  package: 'extension',
+  package_revision: 'extension',
+  app_instance: 'apps',
+  audit_event: 'policy',
+  mcp_auth_wait: 'lock_open'
+}
+
+export function looksLikeEntityId (query) {
+  const trimmed = String(query ?? '').trim()
+  return PREFIXED_ID_RE.test(trimmed) || LEGACY_HEX_ID_RE.test(trimmed)
+}
+
+function resolvedRoute (route) {
+  const [path, hash] = String(route || '/').split('#', 2)
+  return hash ? { path, hash: `#${hash}` } : { path }
+}
+
 // Search the full chat list, independently of sidebar grouping/activity filters.
 export function searchChats (chats, query) {
   const words = wordsIn(query)
@@ -16,7 +51,7 @@ export function searchChats (chats, query) {
 }
 
 export function commandSearchGroups (chats, query, scope = 'all', remoteResults = null,
-  { workflows = [], drafts = [], runs = [], packages = [], settingSections = SETTINGS_SECTIONS } = {}) {
+  { workflows = [], drafts = [], runs = [], packages = [], settingSections = SETTINGS_SECTIONS, resolved = null } = {}) {
   const text = query.trim()
   // null means no server result yet (or offline): retain the local fallback.
   const chatResults = remoteResults === null ? searchChats(chats, text) : remoteResults.map(result => ({
@@ -31,7 +66,15 @@ export function commandSearchGroups (chats, query, scope = 'all', remoteResults 
   // The list and the detail route both prefer a draft over a deployed revision.
   const workflowsByName = new Map([...workflows, ...drafts.map(item => ({ ...item, draft: true }))].map(item => [item.name, item]))
   const workflowResults = [...workflowsByName.values()].filter(item => matchesWords(`${item.name} ${item.title || ''} ${item.description || ''}`, words))
+  const exactResults = resolved?.match && scope !== 'packages' ? [{
+    key: `exact-${resolved.match.kind}-${resolved.match.id}`,
+    label: resolved.match.title || resolved.match.id,
+    description: [resolved.match.kind.replaceAll('_', ' '), resolved.match.subtitle].filter(Boolean).join(' · '),
+    icon: RESOLVED_ICONS[resolved.match.kind] || 'tag',
+    to: resolvedRoute(resolved.match.route)
+  }] : []
   const groups = [
+    resultGroup('exact', 'Direct match', exactResults, 1),
     resultGroup('chats', text ? 'Chats' : 'Recent chats', chatResults.map(chat => ({
       key: `chat-${chat.id}`, label: chat.title || 'Untitled chat',
       description: chat.last_message?.preview || 'Open conversation', icon: 'chat_bubble_outline',
@@ -58,7 +101,7 @@ export function commandSearchGroups (chats, query, scope = 'all', remoteResults 
       description: [item.version, item.description].filter(Boolean).join(' · '),
       icon: 'extension', to: { path: '/settings/packages', query: { source: `npm:${item.name}@${item.version}` } }
     })), 100)
-  ].filter(group => (scope === group.key || (scope === 'all' && group.key !== 'packages')) && group.results.length)
+  ].filter(group => (group.key === 'exact' || scope === group.key || (scope === 'all' && group.key !== 'packages')) && group.results.length)
   // Leave room for secondary matches. The Chats filter shows the deeper list.
   return scope === 'all' && text && groups.length > 1 ? groups.map(group => group.key === 'chats'
     ? { ...group, results: group.results.slice(0, 5) } : group) : groups

@@ -15,13 +15,13 @@ import sqlite3
 import subprocess
 import sys
 import time
-import uuid
 from html.parser import HTMLParser
 from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Any, NotRequired, TypedDict
 
 from fastapi import HTTPException
+from nautionette.ids import new_id
 
 from . import access
 
@@ -464,7 +464,7 @@ def snapshot_workflow(conn: sqlite3.Connection, run: dict[str, Any], prepared: d
         conn.execute(
             "INSERT INTO app_instances VALUES(?,?,NULL,?,?,?,?,?,?,?,?)",
             (
-                uuid.uuid4().hex,
+                new_id("app"),
                 run["owner_user_id"],
                 run["id"],
                 app["id"],

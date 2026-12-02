@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import sqlite3
 import subprocess
-import uuid
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from nautionette.ids import new_id
 from opentelemetry import trace
 from starlette.concurrency import run_in_threadpool
 
@@ -500,7 +500,7 @@ async def submit_message(
         raise HTTPException(422, f"{reason} Choose an image-capable model/API route to send images.")
 
     has_history = bool(db.one("SELECT id FROM messages WHERE chat_id = ? LIMIT 1", (chat_id,)))
-    message_id = payload.get("message_id") or uuid.uuid4().hex
+    message_id = payload.get("message_id") or new_id("trn", 32)
     if not isinstance(message_id, str) or len(message_id) > 128:
         raise HTTPException(status_code=400, detail="message_id must be a string of at most 128 characters")
     existing = db.one("SELECT meta FROM messages WHERE id = ?", (message_id,))

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from typing import Any
-from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from nautionette.ids import new_schedule_id
 from temporalio.service import RPCError, RPCStatusCode
 
 from .. import access, local_apps, system_workflows
@@ -247,7 +247,7 @@ async def schedule_workflow(name: str, payload: ScheduleRequest) -> ScheduleSave
 )
 async def create_workflow_schedule(name: str, payload: ScheduleRequest) -> ScheduleSaveResponse:
     """Add an independent schedule to a workflow."""
-    result = await _save_schedule(name, payload, schedule_id=f"schedule-{name}--{uuid4().hex}")
+    result = await _save_schedule(name, payload, schedule_id=new_schedule_id(name))
     return ScheduleSaveResponse.model_validate({**result, "id": result["schedule_id"]})
 
 

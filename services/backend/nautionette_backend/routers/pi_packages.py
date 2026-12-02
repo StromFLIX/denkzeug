@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import time
-import uuid
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from nautionette.ids import new_id
 from nautionette.pi_packages import installation_source
 
 from .. import pi_packages
@@ -85,7 +85,7 @@ async def install_package(payload: dict[str, Any] = Body(...)) -> dict[str, Any]
     running_count = db.one("SELECT COUNT(*) AS n FROM pi_package_installations WHERE status = 'installing'")
     if running_count is not None and running_count["n"] >= 2:
         raise HTTPException(409, "Two package installations are already running; retry shortly")
-    installation_id = uuid.uuid4().hex
+    installation_id = new_id("pkg")
     db.execute(
         "INSERT INTO pi_package_installations (id, source, allow_scripts, status, created_at) "
         "VALUES (?,?,?,?,?)",

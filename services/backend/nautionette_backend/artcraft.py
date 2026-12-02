@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 import time
-import uuid
 from typing import Any, TypedDict
 
 import httpx
@@ -20,6 +19,7 @@ from nautionette.artcraft import (
     release,
     version,
 )
+from nautionette.ids import new_id
 
 from .clients import broker
 from .clients.http import shared
@@ -266,7 +266,7 @@ async def configure(app: str, payload: dict[str, Any]) -> dict[str, Any] | None:
         if state["pending"]:
             raise HTTPException(409, "This app update is still being verified; wait before changing it")
         if spec:
-            state["pending"] = {"app": app, "release": spec, "installation_id": uuid.uuid4().hex}
+            state["pending"] = {"app": app, "release": spec, "installation_id": new_id("art")}
             state["installing"] = False
         if selected == "bundled":
             state["active"] = None
@@ -491,7 +491,7 @@ def enqueue_updates(*, automatic_only: bool = False) -> list[str]:
             if state["pending"] or _version_key(spec["version"]) <= _version_key(current):
                 continue
             state.update(
-                pending={"app": app, "release": spec, "installation_id": uuid.uuid4().hex},
+                pending={"app": app, "release": spec, "installation_id": new_id("art")},
                 installing=False,
                 error="",
                 revision=state["revision"] + 1,

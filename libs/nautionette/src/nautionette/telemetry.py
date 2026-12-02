@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar, Token
 from importlib.util import find_spec
 from typing import Any
 
@@ -56,6 +58,15 @@ _ALLOWED = {
     "temporalAttempt",
     "nautionette.chat_id",
     "nautionette.turn_id",
+    "denkzeug.user_id",
+    "denkzeug.session_id",
+    "denkzeug.api_key_id",
+    "denkzeug.chat_id",
+    "denkzeug.turn_id",
+    "denkzeug.workflow_id",
+    "denkzeug.run_id",
+    "denkzeug.agent_id",
+    "denkzeug.project_id",
     "gen_ai.request.model",
     "gen_ai.usage.input_tokens",
     "gen_ai.usage.output_tokens",
@@ -63,8 +74,91 @@ _ALLOWED = {
     "gen_ai.tool.name",
     "nautionette.agent_set",
 }
+_CONTEXT_KEYS = frozenset(
+    {
+        "user_id",
+        "session_id",
+        "api_key_id",
+        "chat_id",
+        "turn_id",
+        "workflow_id",
+        "run_id",
+        "agent_id",
+        "project_id",
+    }
+)
+_log_context: ContextVar[dict[str, str] | None] = ContextVar("denkzeug_log_context", default=None)
 _providers: list[Any] = []
 _initialized = False
+
+
+def current_context() -> dict[str, str]:
+    """Return the active allowlisted entity IDs for the current execution context."""
+    return dict(_log_context.get() or {})
+
+
+def bind_context(**ids: str | None) -> Token[dict[str, str] | None]:
+    """Bind allowlisted entity IDs to the current context and active OTel span."""
+    merged = dict(_log_context.get() or {})
+    span = trace.get_current_span()
+    recording = span.is_recording()
+    for key, value in ids.items():
+        if key not in _CONTEXT_KEYS or not value:
+            continue
+        cleaned = str(value).strip()[:160]
+        if not cleaned:
+            continue
+        merged[key] = cleaned
+        if recording:
+            span.set_attribute(f"denkzeug.{key}", cleaned)
+    return _log_context.set(merged)
+
+
+def reset_context(token: Token[dict[str, str] | None]) -> None:
+    _log_context.reset(token)
+
+
+@contextmanager
+def scoped_context(**ids: str | None) -> Generator[None]:
+    """Bind allowlisted entity IDs for the duration of a block."""
+    token = bind_context(**ids)
+    try:
+        yield
+    finally:
+        reset_context(token)
+
+
+def format_context(context: dict[str, str] | None = None) -> str:
+    items = (_log_context.get() or {}) if context is None else context
+    if not items:
+        return ""
+    return " ".join(f"{key}={items[key]}" for key in sorted(items))
+
+
+class ContextLogFilter(logging.Filter):
+    """Attach bound entity IDs to Python log records for stdout and structured sinks."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        ctx = _log_context.get()
+        if not ctx:
+            return True
+        suffix = format_context(ctx)
+        if suffix and f"[{suffix}]" not in str(record.msg):
+            if record.args:
+                with suppress(Exception):
+                    record.msg = f"{record.getMessage()} [{suffix}]"
+                    record.args = None
+            else:
+                record.msg = f"{record.msg} [{suffix}]"
+        return True
+
+
+def install_log_context() -> None:
+    """Ensure stdout logs under nautionette.*/worker/uvicorn.access carry active prefixed entity IDs."""
+    for name in ("nautionette", "worker", "uvicorn.access"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(item, ContextLogFilter) for item in logger.filters):
+            logger.addFilter(ContextLogFilter())
 
 
 def safe_span(span: ReadableSpan) -> ReadableSpan:
@@ -133,14 +227,23 @@ class SafeLoggingHandler(logging.Handler):
             ),
             SeverityNumber.INFO,
         )
-        attrs = {"code.function.name": record.funcName or "", "code.line.number": record.lineno}
+        attrs: dict[str, Any] = {
+            "code.function.name": record.funcName or "",
+            "code.line.number": record.lineno,
+        }
+        ctx = _log_context.get() or {}
+        for key, value in ctx.items():
+            attrs[f"denkzeug.{key}"] = value
         if record.exc_info and record.exc_info[0]:
             attrs["exception.type"] = record.exc_info[0].__name__
+        suffix = format_context(ctx)
+        base = f"{record.name} {record.levelname}"
+        body = f"{base} [{suffix}]" if suffix else base
         self.provider.get_logger(record.name).emit(
             timestamp=int(record.created * 1_000_000_000),
             severity_number=severity,
             severity_text=record.levelname,
-            body=f"{record.name} {record.levelname}",
+            body=body,
             attributes=attrs,
         )
 

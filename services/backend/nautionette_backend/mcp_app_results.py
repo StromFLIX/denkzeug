@@ -84,7 +84,8 @@ def capture_result(job: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]
         }
         encoded = local_apps.encoded(payload, 2 * 1024 * 1024, "MCP App snapshot")
         size = len(encoded.encode())
-        instance_id = hashlib.sha256(f"mcp-app:{job['turn_id']}:{event['id']}".encode()).hexdigest()
+        digest = hashlib.sha256(f"mcp-app:{job['turn_id']}:{event['id']}".encode()).hexdigest()[:32]
+        instance_id = f"app_{digest}"
         with db.transaction() as conn:
             existing = conn.execute("SELECT id FROM mcp_app_instances WHERE id=?", (instance_id,)).fetchone()
             if not existing:

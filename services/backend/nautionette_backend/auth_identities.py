@@ -97,7 +97,7 @@ def link_identity(principal: Principal, identity: VerifiedIdentity) -> None:
         conn.execute(
             "INSERT INTO auth_identities VALUES(?,?,?,?,?,?)",
             (
-                identifier(),
+                identifier("idn"),
                 principal.user_id,
                 identity.provider,
                 identity.issuer,

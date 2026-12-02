@@ -11,6 +11,8 @@ from pathlib import Path
 from time import monotonic
 from typing import Any
 
+from nautionette.telemetry import scoped_context
+
 from . import chat_attachments, chat_sessions, dreams, git_authorship, model_tiers, projects, subagents
 from .agent import Timeline, stream_agent
 from .agent.runner import CompactionStep, RecoveryStep
@@ -253,21 +255,28 @@ async def run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
     owner = asyncio.current_task()
     if owner is not None:
         _turn_owners[turn_id] = owner
-    try:
-        from .access import require_owner_execution
+    chat_row = db.one("SELECT owner_user_id, agent_id FROM chats WHERE id = ?", (chat_id,)) or {}
+    with scoped_context(
+        chat_id=chat_id,
+        turn_id=turn_id,
+        user_id=chat_row.get("owner_user_id"),
+        agent_id=chat_row.get("agent_id"),
+    ):
+        try:
+            from .access import require_owner_execution
 
-        require_owner_execution("chats", chat_id)
-        await _run_turn(turn_id, chat_id, job)
-    except BaseException as error:
-        # The regular finalizer itself can fail (or be cancelled a second time).
-        # Keep recovery independently owned so cancellation of this task cannot
-        # strand SQL state or release a worktree while its agent is still alive.
-        recovery = spawn(recover_failed_turn(turn_id, chat_id, error), name=f"chat-recovery-{turn_id}")
-        await asyncio.shield(recovery)
-        raise
-    finally:
-        if _turn_owners.get(turn_id) is owner:
-            _turn_owners.pop(turn_id, None)
+            require_owner_execution("chats", chat_id)
+            await _run_turn(turn_id, chat_id, job)
+        except BaseException as error:
+            # The regular finalizer itself can fail (or be cancelled a second time).
+            # Keep recovery independently owned so cancellation of this task cannot
+            # strand SQL state or release a worktree while its agent is still alive.
+            recovery = spawn(recover_failed_turn(turn_id, chat_id, error), name=f"chat-recovery-{turn_id}")
+            await asyncio.shield(recovery)
+            raise
+        finally:
+            if _turn_owners.get(turn_id) is owner:
+                _turn_owners.pop(turn_id, None)
 
 
 async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:

@@ -1,4 +1,4 @@
-export function createOutbox ({ storage, prefix, send, changed = () => {}, accepted = () => {}, now = Date.now, uuid = () => crypto.randomUUID() }) {
+export function createOutbox ({ storage, prefix, send, changed = () => {}, accepted = () => {}, now = Date.now, uuid = () => `trn_${crypto.randomUUID().replaceAll('-', '')}` }) {
   const sending = new Set()
 
   function items () {

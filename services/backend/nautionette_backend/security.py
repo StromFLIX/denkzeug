@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import Header, HTTPException, Request
+from nautionette.telemetry import bind_context, reset_context
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .auth_store import digest, fail, store
@@ -289,6 +290,7 @@ class AccountBoundaryMiddleware:
 
         reset = current_principal.set(None)
         execution_reset = execution_scope.set(None)
+        ctx_reset = bind_context()
         from . import api_keys
         from .api_policy import admit
 
@@ -372,6 +374,17 @@ class AccountBoundaryMiddleware:
                 if raw.startswith(("dz_key_", "dz_wht_")):
                     api_keys.identify(raw, request)
                 await admit(request, root_app)
+                who = getattr(request.state, "principal", None)
+                path_params = getattr(request.state, "api_params", None) or scope.get("path_params") or {}
+                bind_context(
+                    user_id=who.user_id if isinstance(who, Principal) else None,
+                    session_id=who.session_id if isinstance(who, Principal) else None,
+                    api_key_id=who.token_id if isinstance(who, Principal) else None,
+                    chat_id=path_params.get("chat_id"),
+                    run_id=path_params.get("workflow_id") or path_params.get("run_id"),
+                    agent_id=path_params.get("agent_id"),
+                    project_id=path_params.get("project_id"),
+                )
                 if request.url.path in {"/api/docs", "/api/docs/oauth2-redirect", "/api/openapi.json"}:
                     await require_admin(request)
             except HTTPException as exc:
@@ -424,6 +437,7 @@ class AccountBoundaryMiddleware:
                 if row and row["outcome"] == "started":
                     api_keys.finish_request(audit_id, 500, time.monotonic() - started, request)
             api_keys.transport_secret.reset(transport_reset)
+            reset_context(ctx_reset)
             current_principal.reset(reset)
             execution_scope.reset(execution_reset)
 

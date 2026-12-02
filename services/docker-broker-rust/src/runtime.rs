@@ -237,6 +237,9 @@ fn lowercase_hex(value: &str, len: usize) -> bool {
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
+fn prefixed_hex(value: &str, prefix: &str, len: usize) -> bool {
+    lowercase_hex(value.strip_prefix(prefix).unwrap_or(value), len)
+}
 fn selected_projects(job: &Value, turn: Option<&TurnKey>) -> Result<Vec<String>, &'static str> {
     let Some(value) = job.get("project_ids") else {
         return Ok(Vec::new());
@@ -245,14 +248,14 @@ fn selected_projects(job: &Value, turn: Option<&TurnKey>) -> Result<Vec<String>,
         .as_array()
         .filter(|v| v.len() <= 20)
         .ok_or("Select at most 20 projects")?;
-    if !ids.is_empty() && !turn.is_some_and(|key| lowercase_hex(key.chat_id(), 12)) {
+    if !ids.is_empty() && !turn.is_some_and(|key| prefixed_hex(key.chat_id(), "ch_", 12)) {
         return Err("Project worktrees require a valid chat ID");
     }
     ids.iter()
         .map(|value| {
             value
                 .as_str()
-                .filter(|id| lowercase_hex(id, 32))
+                .filter(|id| prefixed_hex(id, "prj_", 32))
                 .map(str::to_owned)
                 .ok_or("Invalid project ID")
         })
