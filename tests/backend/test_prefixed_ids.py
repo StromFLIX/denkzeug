@@ -23,7 +23,7 @@ from nautionette.telemetry import (
     current_context,
     scoped_context,
 )
-from nautionette_backend import access, api_keys
+from nautionette_backend import api_keys
 from nautionette_backend.main import backend_mcp
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
