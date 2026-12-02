@@ -28,8 +28,8 @@
     "sha256": {"x86_64": "cef3956cbbd4df1087bc845200e59e5c478666a40b1829d4b96592e007fd9ba6", "aarch64": "a560d4197e153dbcccc2ed69ac448db7f54a2f615aa31ef0ae4a5b2ce9b03a04"}
   },
   "figcraft": {
-    "name": "FigCraft", "description": "Interface design, layouts, components and prototyping", "version": "0.19.0",
-    "sha256": {"x86_64": "fd640e7b3af81a5a8661c808f353ce4f0902d2e05af111f61af9e8d603433b60", "aarch64": "72bc333c62bfd53997e82a4e6ce01bbc309549b24c3da2345f48e6960eaac2e8"}
+    "name": "FigCraft", "description": "Interface design, layouts, components and prototyping", "version": "0.18.1",
+    "sha256": {"x86_64": "8276d2ac55c6f77f7af3a411a9b00415d3feb0b59607a54523311340e653fc19", "aarch64": "b27dee10be5db50def03dee3be470bc2f9ce508be1690e75b4765354d2b89c88"}
   },
   "wordcraft": {
     "name": "WordCraft", "description": "Word processing and DOCX/PDF/ODT document generation", "version": "0.19.1",
