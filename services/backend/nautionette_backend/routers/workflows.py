@@ -9,7 +9,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from nautionette.ids import new_schedule_id
 from temporalio.service import RPCError, RPCStatusCode
 
-from .. import access, local_apps, system_workflows
+from .. import access, local_apps, self_healing, system_workflows
 from ..clients import authoring, temporal
 from ..db import db
 from ..deployment import WorkflowSource, deploy
@@ -157,6 +157,11 @@ async def patch_workflow_settings(
         if payload.chat_mode not in CHAT_MODES:
             raise HTTPException(status_code=400, detail="chat_mode must be 'same' or 'new'")
         fields["chat_mode"] = payload.chat_mode
+    if "self_healing" in payload.model_fields_set and payload.self_healing is not None:
+        current_sh = dict(db.workflow_settings(name)["self_healing"])
+        validated_sh = await self_healing.validate_patch(payload.self_healing, current_sh)
+        if validated_sh:
+            fields["self_healing"] = validated_sh
     async with workflow_lock(name):
         # Save intent first. Manual/webhook starts fail closed immediately; the
         # periodic reconciler repairs a lost Temporal reply or backend restart.

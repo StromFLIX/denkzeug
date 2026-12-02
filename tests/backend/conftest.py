@@ -73,6 +73,7 @@ _TABLES = (
     "pi_package_revisions",
     "pi_package_installations",
     "workflow_settings",
+    "workflow_self_heal_attempts",
     "chat_output_uploads",
     "output_storage_objects",
     "output_cleanup_plans",

@@ -9,7 +9,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
-from .. import access, local_apps, run_statistics, runs, system_workflows
+from .. import access, local_apps, run_statistics, runs, self_healing, system_workflows
 from ..clients import temporal
 from ..db import db
 from ..events import bus
@@ -141,6 +141,7 @@ async def get_run(workflow_id: str) -> RunDetailResponse:
     owner = access.human_id()
     view = local_apps.workflow_view(workflow_id, owner) if row and owner else {}
     is_system = bool(row and system_workflows.is_system(row["workflow"]))
+    sh_view = self_healing.for_run(workflow_id, viewer_user_id=owner)
     if info is None:
         return RunDetailResponse.model_validate(
             {
@@ -151,6 +152,7 @@ async def get_run(workflow_id: str) -> RunDetailResponse:
                 "history_status": "expired",
                 "note": runs.HISTORY_EXPIRED_NOTE,
                 "statistics": run_statistics.statistics(workflow_id, row),
+                **({"self_healing": sh_view} if sh_view else {}),
             }
         )
     if info["status"] == "COMPLETED" and (not row or row.get("result") is None):
@@ -174,6 +176,7 @@ async def get_run(workflow_id: str) -> RunDetailResponse:
             "temporal": info,
             "delivery": delivery,
             "statistics": run_statistics.statistics(workflow_id, row),
+            **({"self_healing": sh_view} if sh_view else {}),
         }
     )
 

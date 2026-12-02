@@ -23,7 +23,7 @@ from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
-from . import provenance, run_delivery, system_workflows
+from . import provenance, run_delivery, self_healing, system_workflows
 from .background import run_blocking, spawn
 from .clients import authoring, broker, temporal
 from .clients.temporal_server import TemporalExecutionDescription
@@ -142,14 +142,26 @@ async def restart_worker() -> dict[str, Any]:
         return {"ok": False, "error": str(exc)[:200]}
 
 
-async def start(name: str, payload: dict[str, Any], trigger: str) -> dict[str, Any]:
+async def start(
+    name: str,
+    payload: dict[str, Any],
+    trigger: str,
+    *,
+    owner_user_id: str | None = None,
+) -> dict[str, Any]:
     if system_workflows.is_system(name):
         return await system_workflows.start(name, payload, trigger)
     async with workflow_lock(name):
-        return await _start(name, payload, trigger)
+        return await _start(name, payload, trigger, owner_user_id=owner_user_id)
 
 
-async def _start(name: str, payload: dict[str, Any], trigger: str) -> dict[str, Any]:
+async def _start(
+    name: str,
+    payload: dict[str, Any],
+    trigger: str,
+    *,
+    owner_user_id: str | None = None,
+) -> dict[str, Any]:
     from .access import require_execution
 
     require_execution()
@@ -164,7 +176,14 @@ async def _start(name: str, payload: dict[str, Any], trigger: str) -> dict[str, 
     started = await temporal.start(
         name, workflow_id, payload, timeout_minutes=manifest.get("timeout_minutes", 30)
     )
-    row = db.record_run(name, started["workflow_id"], started.get("run_id"), trigger, payload)
+    row = db.record_run(
+        name,
+        started["workflow_id"],
+        started.get("run_id"),
+        trigger,
+        payload,
+        owner_user_id=owner_user_id,
+    )
     bus.publish("run.started", {"workflow": name, "workflow_id": workflow_id, "trigger": trigger})
     if row["status"] == "running":
         follow(name, workflow_id)
@@ -309,6 +328,7 @@ async def complete_run(name: str, workflow_id: str, status: str, result: Any) ->
     bus.publish(
         "run.finished", {"workflow": name, "workflow_id": workflow_id, "status": sealed["status"].upper()}
     )
+    self_healing.maybe_trigger(name, workflow_id, sealed["status"])
 
 
 async def watch(name: str, workflow_id: str) -> None:

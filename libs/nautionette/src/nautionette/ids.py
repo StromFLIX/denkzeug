@@ -45,6 +45,7 @@ PREFIX_SPECS: dict[str, tuple[str, int]] = {
     "mwait": ("mcp_auth_wait", 32),
     "mcpo": ("mcp_oauth", 32),
     "ghm": ("github_mention", 32),
+    "shl": ("self_heal", 16),
 }
 
 PREFIX_KINDS: dict[str, str] = {prefix: kind for prefix, (kind, _) in PREFIX_SPECS.items()}

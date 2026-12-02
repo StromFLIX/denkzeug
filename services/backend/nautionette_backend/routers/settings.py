@@ -108,8 +108,13 @@ async def put_settings(payload: SettingsUpdateRequest = Body(...)) -> SettingsRe
     if "show_system_workflows" in values and values["show_system_workflows"] is not None:
         if type(values["show_system_workflows"]) is not bool:
             raise HTTPException(422, "show_system_workflows must be a boolean")
+    if "show_system_agents" in values and values["show_system_agents"] is not None:
+        if type(values["show_system_agents"]) is not bool:
+            raise HTTPException(422, "show_system_agents must be a boolean")
     if values.get("default_agent_id") is not None:
-        agent_profiles.get_agent(values["default_agent_id"])
+        selected_agent = agent_profiles.get_agent(values["default_agent_id"])
+        if selected_agent.get("system"):
+            raise HTTPException(422, "System agents cannot be set as the default chat agent")
     # No setting is written until the entire edit is valid. Arrays stay arrays.
     db.save_settings(values)
     forget_catalog()

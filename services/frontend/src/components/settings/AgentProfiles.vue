@@ -47,7 +47,8 @@
       </section>
       <section v-show="editorSection === 'delegation'" id="agent-editor-panel-delegation" role="tabpanel" aria-labelledby="agent-editor-delegation">
       <h3>Delegation &amp; memory</h3>
-      <fieldset id="profile-subagents" :disabled="busy" class="profile-subagents" aria-describedby="profile-subagents-help">
+      <p v-if="draft.system" class="caption muted">System agents cannot delegate to subagents.</p>
+      <fieldset v-else id="profile-subagents" :disabled="busy" class="profile-subagents" aria-describedby="profile-subagents-help">
         <legend class="setting__label">Allowed subagents</legend>
         <p id="profile-subagents-help" class="caption muted">None by default. Choose which agents this agent may delegate to. Changes apply to its next delegation, including existing chats; instance-wide depth, width and parallel limits still apply.</p>
         <div v-if="agents.length" class="profile-subagents__choices">
@@ -65,13 +66,18 @@
         <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['model', 'reasoning_effort']" inheritable :disabled="busy" />
       </section>
       <section v-show="editorSection === 'access'" id="agent-editor-panel-access" role="tabpanel" aria-labelledby="agent-editor-access">
-        <h3>Tools &amp; projects</h3><p class="caption dim">Review the external tools and writable projects this agent can use.</p>
-        <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['tools', 'project_ids']" inheritable :disabled="busy" />
+        <h3>Tools &amp; projects</h3>
+        <p v-if="draft.system" class="caption muted">This system agent is restricted to workflow tools only and cannot access writable projects.</p>
+        <template v-else>
+          <p class="caption dim">Review the external tools and writable projects this agent can use.</p>
+          <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['tools', 'project_ids']" inheritable :disabled="busy" />
+        </template>
       </section>
       <section v-show="editorSection === 'advanced'" id="agent-editor-panel-advanced" role="tabpanel" aria-labelledby="agent-editor-advanced">
         <h3>Environment &amp; extensions</h3>
         <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['agent_set']" inheritable :disabled="busy" />
-        <div id="agent-extensions"><AgentPackages :key="draft.id" :model-value="draft.config.packages || []" :disabled="busy" @update:model-value="draft.config.packages = $event" @busy="packageBusy = $event" /></div>
+        <div v-if="!draft.system" id="agent-extensions"><AgentPackages :key="draft.id" :model-value="draft.config.packages || []" :disabled="busy" @update:model-value="draft.config.packages = $event" @busy="packageBusy = $event" /></div>
+        <p v-else class="caption muted">System agents do not load custom extensions.</p>
       </section>
       </form>
       <section v-show="editorSection === 'delegation'" aria-label="Private memory">
@@ -101,6 +107,14 @@
     </template>
 
     <div v-else-if="store.catalogLoaded" class="profiles__list">
+      <section v-if="account.user?.role === 'admin'" id="system-agent-settings" class="profiles__system">
+        <label class="profiles__toggle">
+          <input v-model="showSystemAgents" type="checkbox" :disabled="systemLoading || systemSaving" aria-describedby="system-agents-help" @change="toggleSystemAgents" />
+          <span>Show system agents</span>
+        </label>
+        <p id="system-agents-help" class="caption muted">Show Denkzeug’s built-in system agents (such as Workflow Self-Healer) in Saved agents to inspect or customize their defaults. Hidden by default.</p>
+        <p v-if="systemError" class="caption field-hint--bad" role="alert">{{ systemError }}</p>
+      </section>
       <label class="profiles__search">Find an agent<input v-model="query" type="search" class="field" placeholder="Name or description" /></label>
       <p v-if="!filteredAgents.length && agents.length" class="caption dim" role="status">No agents match this search.</p>
       <article class="profile-card">
@@ -115,14 +129,14 @@
       <article v-for="agent in filteredAgents" :key="agent.id" class="profile-card">
         <AgentAvatar :agent="agent" />
         <button class="profile-card__info profile-card__open grow" type="button" :aria-label="`Edit ${agent.name}`" :disabled="busy" @click="open(agent)">
-          <strong>{{ agent.name }}</strong><span v-if="agent.description" class="caption dim">{{ agent.description }}</span>
+          <span class="profile-card__title"><strong>{{ agent.name }}</strong><span v-if="agent.system" class="chip">System</span></span><span v-if="agent.description" class="caption dim">{{ agent.description }}</span>
           <span class="caption dim">{{ summary(agent.resolved || resolveAgentConfig(agent.config, globalConfig)) }}</span>
         </button>
         <span v-if="defaultId === agent.id" class="chip chip--accent">Default</span>
         <div class="profile-card__actions">
-          <button class="btn btn--icon btn--sm" type="button" :aria-label="`Make ${agent.name} the default agent`" :disabled="busy || defaultId === agent.id" @click="makeDefault(agent.id)"><span class="material-icons" aria-hidden="true">star_outline</span><q-tooltip>Use for new chats</q-tooltip></button>
+          <button v-if="!agent.system" class="btn btn--icon btn--sm" type="button" :aria-label="`Make ${agent.name} the default agent`" :disabled="busy || defaultId === agent.id" @click="makeDefault(agent.id)"><span class="material-icons" aria-hidden="true">star_outline</span><q-tooltip>Use for new chats</q-tooltip></button>
           <button class="btn btn--icon btn--sm" type="button" :aria-label="`Duplicate ${agent.name}`" :disabled="busy" @click="open(agent, true)"><span class="material-icons" aria-hidden="true">content_copy</span><q-tooltip>Duplicate agent</q-tooltip></button>
-          <button class="btn btn--icon btn--sm" type="button" :aria-label="`Delete ${agent.name}`" :disabled="busy" @click="remove(agent)"><span class="material-icons" aria-hidden="true">delete_outline</span><q-tooltip>Delete agent</q-tooltip></button>
+          <button v-if="!agent.system" class="btn btn--icon btn--sm" type="button" :aria-label="`Delete ${agent.name}`" :disabled="busy" @click="remove(agent)"><span class="material-icons" aria-hidden="true">delete_outline</span><q-tooltip>Delete agent</q-tooltip></button>
         </div>
       </article>
     </div>
@@ -130,9 +144,10 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
+import { account } from '../../auth-session.js'
 import SettingsSectionNav from './SettingsSectionNav.vue'
 import { AGENT_EDITOR_SECTIONS, agentDraftChanges, agentEditorSection } from '../../settings-edit'
 import { useSettingsLeaveGuard } from '../../settings-leave-guard'
@@ -168,8 +183,42 @@ watch(editing, value => emit('editing', value))
 watch(() => route.hash, hash => { if (editing.value && hash) revealSetting(hash.slice(1)) })
 const busy = ref(false), packageBusy = ref(false), dreamBusy = ref(false)
 const error = ref('')
+const showSystemAgents = ref(false), systemLoading = ref(false), systemSaving = ref(false), systemError = ref('')
 const nameInput = ref(null)
-const draft = reactive({ id: null, name: '', description: '', image: '', config: {}, allowed_subagents: [] })
+const draft = reactive({ id: null, system: false, name: '', description: '', image: '', config: {}, allowed_subagents: [] })
+
+async function loadSystemAgentsSetting () {
+  if (account.user?.role !== 'admin') return
+  systemLoading.value = true
+  systemError.value = ''
+  try {
+    const data = await api.settings()
+    showSystemAgents.value = Boolean(data?.settings?.show_system_agents)
+  } catch (failure) {
+    systemError.value = failure.message
+  } finally {
+    systemLoading.value = false
+  }
+}
+
+async function toggleSystemAgents () {
+  if (systemSaving.value) return
+  const next = showSystemAgents.value
+  systemSaving.value = true
+  systemError.value = ''
+  try {
+    const saved = await api.saveSettings({ show_system_agents: next })
+    showSystemAgents.value = Boolean(saved?.settings?.show_system_agents)
+    await actions.loadCatalog(true)
+  } catch (failure) {
+    showSystemAgents.value = !next
+    systemError.value = failure.message
+  } finally {
+    systemSaving.value = false
+  }
+}
+
+onMounted(loadSystemAgentsSetting)
 const imageInput = ref(null), imageBusy = ref(false), imageError = ref('')
 let imageGeneration = 0
 function clearImage () { imageGeneration++; draft.image = ''; imageError.value = ''; if (imageInput.value) imageInput.value.value = '' }
@@ -212,6 +261,7 @@ function open (agent = null, duplicate = false) {
   error.value = notice.value = ''
   Object.assign(draft, {
     id: duplicate ? null : agent?.id ?? null,
+    system: duplicate ? false : Boolean(agent?.system),
     name: agent ? `${agent.name}${duplicate ? ' copy' : ''}`.slice(0, 80) : '',
     description: agent?.description || '', image: agent?.image || '', config: copyConfig(agent?.config || {}),
     allowed_subagents: [...(agent?.allowed_subagents || [])].filter(id => agents.value.some(item => item.id === id))
@@ -307,6 +357,11 @@ function remove (agent) {
 
 <style scoped>
 .profiles__head { gap: 12px; margin-bottom: 16px; }
+.profiles__system { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.profiles__toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-size: 0.875rem; font-weight: 500; cursor: pointer; }
+.profiles__toggle input { margin: 0; }
+.profiles__system p { margin: 4px 0 0; }
+.profile-card__title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .profiles__search { display: grid; gap: 8px; margin: 4px 0 14px; font-size: .75rem; }
 .profiles__search .field { width: 100%; }
 .profile-editor__grid { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 28px; margin-top: 24px; }

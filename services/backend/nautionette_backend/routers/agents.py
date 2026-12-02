@@ -45,6 +45,17 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
     config = values["config"]
     if current is None or "config" in payload:
         config = agent_profiles.normalize(config)
+        if current and current.get("system"):
+            allowed_tools = set(agent_profiles.WORKFLOW_TOOL_NAMES)
+            if "tools" in config:
+                if config["tools"] is None or not set(config["tools"]).issubset(allowed_tools):
+                    raise HTTPException(422, "System workflow self-healer may only use workflow tools")
+            else:
+                config["tools"] = list(agent_profiles.WORKFLOW_TOOL_NAMES)
+            if config.get("project_ids"):
+                raise HTTPException(422, "System workflow self-healer cannot access writable projects")
+            if config.get("packages"):
+                raise HTTPException(422, "System workflow self-healer cannot load extensions")
         resolved = agent_profiles.resolve(config)
         if resolved["reasoning_effort"] is not None:
             try:
@@ -53,6 +64,8 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
                 raise HTTPException(422, str(exc)) from exc
     image = agent_images.normalize_image(values["image"]) if "image" in payload else values["image"]
     allowed = values.get("allowed_subagents", [])
+    if current and current.get("system") and allowed:
+        raise HTTPException(422, "System workflow self-healer cannot delegate to subagents")
     if (
         not isinstance(allowed, list)
         or len(allowed) > 100
@@ -71,11 +84,13 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
 
 
 @router.get("/api/agents")
-async def list_agents() -> AgentsListResponse:
+async def list_agents(include_system: bool | None = None) -> AgentsListResponse:
     from .. import access
 
-    result = agent_profiles.catalog_entries()
     who = access.principal()
+    is_admin = who is None or who.role == "admin"
+    effective_include = include_system if is_admin else False
+    result = agent_profiles.catalog_entries(include_system=effective_include)
     if who is not None and who.role != "admin":
         result["agents"] = access.visible("agent", result["agents"])
         ids = {agent["id"] for agent in result["agents"]}
@@ -165,7 +180,9 @@ async def run_agent_dream(agent_id: str) -> dict[str, Any]:
 
 @router.delete("/api/agents/{agent_id}")
 async def delete_agent(agent_id: str) -> OkResponse:
-    agent_profiles.get_agent(agent_id)
+    agent = agent_profiles.get_agent(agent_id)
+    if agent.get("system"):
+        raise HTTPException(403, "System agents are managed by Denkzeug.")
     db.delete_agent(agent_id)
     _changed(agent_id)
     return OkResponse()

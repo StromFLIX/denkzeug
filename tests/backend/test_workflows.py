@@ -41,6 +41,12 @@ def test_listing_merges_schedules_and_local_settings(client, digest):
         "disabled": False,
         "chat_mode": "same",
         "chat_id": None,
+        "self_healing": {
+            "enabled": False,
+            "max_attempts": 1,
+            "model": None,
+            "reasoning_effort": None,
+        },
     }
 
 

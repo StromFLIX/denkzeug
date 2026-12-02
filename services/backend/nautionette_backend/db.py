@@ -334,8 +334,30 @@ CREATE TABLE IF NOT EXISTS workflow_settings (
     name TEXT PRIMARY KEY,
     disabled INTEGER NOT NULL DEFAULT 0,
     chat_mode TEXT NOT NULL DEFAULT 'same',
-    chat_id TEXT
+    chat_id TEXT,
+    self_healing_enabled INTEGER NOT NULL DEFAULT 0,
+    self_healing_max_attempts INTEGER NOT NULL DEFAULT 1,
+    self_healing_model TEXT,
+    self_healing_reasoning_effort TEXT
 );
+CREATE TABLE IF NOT EXISTS workflow_self_heal_attempts (
+    id TEXT PRIMARY KEY,
+    workflow TEXT NOT NULL,
+    root_workflow_id TEXT NOT NULL,
+    failed_workflow_id TEXT NOT NULL UNIQUE,
+    attempt INTEGER NOT NULL,
+    max_attempts INTEGER NOT NULL,
+    chat_id TEXT,
+    turn_id TEXT,
+    retry_workflow_id TEXT,
+    status TEXT NOT NULL,
+    error TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS workflow_self_heal_workflow ON workflow_self_heal_attempts(workflow, created_at);
+CREATE INDEX IF NOT EXISTS workflow_self_heal_retry ON workflow_self_heal_attempts(retry_workflow_id);
+CREATE INDEX IF NOT EXISTS workflow_self_heal_status ON workflow_self_heal_attempts(status);
 CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY,
     repository_id INTEGER NOT NULL UNIQUE,
@@ -436,6 +458,11 @@ _MIGRATIONS = (
     "ALTER TABLE chat_output_files ADD COLUMN preview_key TEXT",
     "ALTER TABLE chat_output_files ADD COLUMN preview_size INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE chat_output_files ADD COLUMN sha256 TEXT",
+    "ALTER TABLE agent_profiles ADD COLUMN system INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE workflow_settings ADD COLUMN self_healing_enabled INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE workflow_settings ADD COLUMN self_healing_max_attempts INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE workflow_settings ADD COLUMN self_healing_model TEXT",
+    "ALTER TABLE workflow_settings ADD COLUMN self_healing_reasoning_effort TEXT",
 )
 
 _EDITABLE_CHAT_COLUMNS = (
@@ -452,9 +479,25 @@ _EDITABLE_CHAT_COLUMNS = (
     "packages",
     "timeout_exempt",
 )
-_EDITABLE_WORKFLOW_COLUMNS = ("disabled", "chat_mode", "chat_id")
+_EDITABLE_WORKFLOW_COLUMNS = (
+    "disabled",
+    "chat_mode",
+    "chat_id",
+    "self_healing_enabled",
+    "self_healing_max_attempts",
+    "self_healing_model",
+    "self_healing_reasoning_effort",
+)
 
-WORKFLOW_DEFAULTS = {"disabled": False, "chat_mode": "same", "chat_id": None}
+WORKFLOW_DEFAULTS = {
+    "disabled": False,
+    "chat_mode": "same",
+    "chat_id": None,
+    "self_healing_enabled": False,
+    "self_healing_max_attempts": 1,
+    "self_healing_model": None,
+    "self_healing_reasoning_effort": None,
+}
 
 # Only incoming, saved replies count as unread; queue edits and user messages do not.
 _CHAT_UNREAD = """(marked_unread = 1 OR EXISTS (
@@ -479,11 +522,19 @@ class ChatActivity(TypedDict):
     agents: dict[str, AgentActivityCounts]
 
 
+class WorkflowSelfHealingRecord(TypedDict):
+    enabled: bool
+    max_attempts: int
+    model: str | None
+    reasoning_effort: str | None
+
+
 class WorkflowSettingsRecord(TypedDict):
     name: str
     disabled: bool
     chat_mode: str
     chat_id: str | None
+    self_healing: WorkflowSelfHealingRecord
 
 
 class ChatSnapshot(TypedDict):
@@ -1354,18 +1405,45 @@ class Database:
                 "disabled": bool(WORKFLOW_DEFAULTS["disabled"]),
                 "chat_mode": str(WORKFLOW_DEFAULTS["chat_mode"]),
                 "chat_id": default_chat_id if isinstance(default_chat_id, str) else None,
+                "self_healing": {
+                    "enabled": False,
+                    "max_attempts": 1,
+                    "model": None,
+                    "reasoning_effort": None,
+                },
             }
+        raw_max = row.get("self_healing_max_attempts")
+        max_attempts = int(raw_max) if isinstance(raw_max, int) and raw_max >= 1 else 1
         return {
             "name": row["name"],
             "disabled": bool(row["disabled"]),
             "chat_mode": row["chat_mode"],
             "chat_id": row["chat_id"],
+            "self_healing": {
+                "enabled": bool(row.get("self_healing_enabled", 0)),
+                "max_attempts": max_attempts,
+                "model": row.get("self_healing_model"),
+                "reasoning_effort": row.get("self_healing_reasoning_effort"),
+            },
         }
 
     def set_workflow_settings(self, name: str, fields: Mapping[str, Any]) -> WorkflowSettingsRecord:
-        allowed = {k: v for k, v in fields.items() if k in _EDITABLE_WORKFLOW_COLUMNS}
+        flat: dict[str, Any] = dict(fields)
+        if isinstance(flat.get("self_healing"), Mapping):
+            sh = flat.pop("self_healing")
+            if "enabled" in sh:
+                flat["self_healing_enabled"] = sh["enabled"]
+            if "max_attempts" in sh:
+                flat["self_healing_max_attempts"] = sh["max_attempts"]
+            if "model" in sh:
+                flat["self_healing_model"] = sh["model"]
+            if "reasoning_effort" in sh:
+                flat["self_healing_reasoning_effort"] = sh["reasoning_effort"]
+        allowed = {k: v for k, v in flat.items() if k in _EDITABLE_WORKFLOW_COLUMNS}
         if "disabled" in allowed:
             allowed["disabled"] = int(bool(allowed["disabled"]))
+        if "self_healing_enabled" in allowed:
+            allowed["self_healing_enabled"] = int(bool(allowed["self_healing_enabled"]))
         if allowed:
             # Column names come from the tuple above, never from the caller.
             assignments = ", ".join(f"{key} = excluded.{key}" for key in allowed)

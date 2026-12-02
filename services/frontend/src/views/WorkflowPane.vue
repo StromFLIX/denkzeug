@@ -278,6 +278,55 @@
             >{{ option.label }}</button>
           </div>
         </section>
+
+        <section v-if="account.user?.role === 'admin' && !isSystem" id="workflow-self-healing" class="block">
+          <h2 class="section-label">Self-healing</h2>
+          <p class="block__intro">Automatically diagnose failed runs with the built-in Workflow Self-Healer agent (workflow tools only), fix the workflow definition, and retry with the original inputs.</p>
+          <label class="self-heal__toggle">
+            <input v-model="selfHealDraft.enabled" type="checkbox" :disabled="selfHealSaving" />
+            <span>Enable self-healing on failure</span>
+          </label>
+          <div v-if="selfHealDraft.enabled" class="self-heal__grid">
+            <label class="schedule-field">
+              <span>Max self-healing attempts</span>
+              <input v-model.number="selfHealDraft.max_attempts" class="field" type="number" min="1" max="10" step="1" :disabled="selfHealSaving" />
+              <span class="caption dim">How many times self-healing triggers per failure chain. Defaults to 1.</span>
+            </label>
+            <div class="schedule-field">
+              <div class="self-heal__field-head">
+                <span>Model &amp; level</span>
+                <button v-if="selfHealDraft.model" type="button" class="self-heal__reset" :disabled="selfHealSaving" @click="resetSelfHealModel">
+                  <span class="material-icons" aria-hidden="true">restart_alt</span>Use agent default
+                </button>
+              </div>
+              <button type="button" class="field field--button" :disabled="selfHealSaving">
+                <span class="grow truncate">{{ selfHealModelLabel }}</span>
+                <span class="material-icons" aria-hidden="true">expand_more</span>
+                <ModelPicker :model-value="selfHealEffectiveModel" @update:model-value="setSelfHealModel" />
+              </button>
+              <span class="caption dim">Choose a model level (Basic, General, Smart, Genius) or a specific model.</span>
+            </div>
+            <div class="schedule-field">
+              <span>Reasoning level</span>
+              <ReasoningPicker
+                class="field field--button self-heal__reasoning"
+                aria-label="Self-healing reasoning level"
+                :model-value="selfHealDraft.reasoning_effort"
+                :capabilities="selfHealSelectedModel"
+                :busy="selfHealSaving"
+                @update:model-value="selfHealDraft.reasoning_effort = $event"
+              />
+              <span class="caption dim">Thinking depth for the selected model, when advertised.</span>
+            </div>
+          </div>
+          <p v-if="selfHealError" class="notice" role="alert">{{ selfHealError }}</p>
+          <div class="self-heal__actions">
+            <button type="button" class="btn btn--primary" :disabled="selfHealSaving || !selfHealDirty" @click="saveSelfHealing">
+              {{ selfHealSaving ? 'Saving…' : 'Save self-healing' }}
+            </button>
+            <span v-if="selfHealNotice" class="caption dim" role="status">{{ selfHealNotice }}</span>
+          </div>
+        </section>
       </template>
 
       <section v-else-if="tab === 'Definition' && definitionTab === 'Code'" class="block block--wide">
@@ -335,6 +384,9 @@ import ExecutionFlow from '../components/ExecutionFlow.vue'
 import ExecutionOutput from '../components/ExecutionOutput.vue'
 import WorkflowInputForm from '../components/WorkflowInputForm.vue'
 import WorkflowRuns from '../components/WorkflowRuns.vue'
+import ModelPicker from '../components/ModelPicker.vue'
+import ReasoningPicker from '../components/ReasoningPicker.vue'
+import { tierLabelForId } from '../model-tiers'
 import { initialInputs, inputKey, runLocation } from '../workflow-inputs'
 import { nextWorkflowSchedule, workflowSchedules } from '../workflow-schedules'
 import { compareGraphs } from '../flow'
@@ -415,6 +467,93 @@ const hasResourceInputs = computed(() => Object.values(inputSchema.value.propert
 const latestRun = computed(() => workflow.value?.runs?.[0])
 const disabled = computed(() => Boolean(workflow.value?.settings?.disabled))
 const chatMode = computed(() => workflow.value?.settings?.chat_mode || 'same')
+const selfHealDraft = ref({ enabled: false, max_attempts: 1, model: null, reasoning_effort: null })
+const selfHealSaving = ref(false)
+const selfHealError = ref('')
+const selfHealNotice = ref('')
+
+function syncSelfHealDraft (wf) {
+  const sh = wf?.settings?.self_healing || {}
+  selfHealDraft.value = {
+    enabled: Boolean(sh.enabled),
+    max_attempts: Number.isInteger(sh.max_attempts) && sh.max_attempts >= 1 ? sh.max_attempts : 1,
+    model: sh.model || null,
+    reasoning_effort: sh.reasoning_effort ?? null,
+  }
+  selfHealError.value = ''
+  selfHealNotice.value = ''
+}
+
+watch(workflow, wf => { syncSelfHealDraft(wf) }, { immediate: true })
+watch(tab, value => {
+  if (value === 'Settings' && !store.catalogLoaded) actions.loadCatalog().catch(() => {})
+}, { immediate: true })
+
+const selfHealSaved = computed(() => {
+  const sh = workflow.value?.settings?.self_healing || {}
+  return {
+    enabled: Boolean(sh.enabled),
+    max_attempts: Number.isInteger(sh.max_attempts) && sh.max_attempts >= 1 ? sh.max_attempts : 1,
+    model: sh.model || null,
+    reasoning_effort: sh.reasoning_effort ?? null,
+  }
+})
+const selfHealDirty = computed(() => (
+  selfHealDraft.value.enabled !== selfHealSaved.value.enabled
+  || Number(selfHealDraft.value.max_attempts) !== selfHealSaved.value.max_attempts
+  || (selfHealDraft.value.model || null) !== selfHealSaved.value.model
+  || (selfHealDraft.value.reasoning_effort ?? null) !== selfHealSaved.value.reasoning_effort
+))
+const selfHealEffectiveModel = computed(() => selfHealDraft.value.model || store.catalog.global_chat_defaults?.model || '')
+const selfHealSelectedTier = computed(() => (store.catalog.model_tiers || []).find(t => t.id === selfHealEffectiveModel.value) || null)
+const selfHealSelectedModel = computed(() => selfHealSelectedTier.value || store.catalog.models?.find(m => m.id === selfHealEffectiveModel.value) || null)
+const selfHealModelLabel = computed(() => {
+  if (!selfHealDraft.value.model) {
+    const fallback = tierLabelForId(selfHealEffectiveModel.value, store.catalog.model_tiers)
+      || selfHealSelectedModel.value?.name || selfHealEffectiveModel.value || 'Default'
+    return `Agent default (${fallback})`
+  }
+  if (selfHealSelectedTier.value) return `${selfHealSelectedTier.value.name} · ${selfHealSelectedTier.value.primary_name}`
+  const fallbackTier = tierLabelForId(selfHealDraft.value.model, store.catalog.model_tiers)
+  if (fallbackTier) return fallbackTier
+  return selfHealSelectedModel.value?.name || selfHealDraft.value.model
+})
+function setSelfHealModel (model) {
+  if (model !== selfHealDraft.value.model) selfHealDraft.value.reasoning_effort = null
+  selfHealDraft.value.model = model
+}
+function resetSelfHealModel () {
+  selfHealDraft.value.model = null
+  selfHealDraft.value.reasoning_effort = null
+}
+async function saveSelfHealing () {
+  if (selfHealSaving.value || !workflow.value) return
+  const attempts = Math.round(Number(selfHealDraft.value.max_attempts))
+  if (!Number.isInteger(attempts) || attempts < 1 || attempts > 10) {
+    selfHealError.value = 'Max self-healing attempts must be a whole number between 1 and 10.'
+    return
+  }
+  selfHealSaving.value = true
+  selfHealError.value = ''
+  selfHealNotice.value = ''
+  try {
+    workflow.value.settings = await api.workflowSettings(workflow.value.name, {
+      self_healing: {
+        enabled: Boolean(selfHealDraft.value.enabled),
+        max_attempts: attempts,
+        model: selfHealDraft.value.model || null,
+        reasoning_effort: selfHealDraft.value.reasoning_effort ?? null,
+      },
+    })
+    syncSelfHealDraft(workflow.value)
+    selfHealNotice.value = 'Self-healing settings saved.'
+    actions.loadWorkflows().catch(() => {})
+  } catch (error) {
+    selfHealError.value = error.message
+  } finally {
+    selfHealSaving.value = false
+  }
+}
 const canEditSchedules = computed(() => !disabled.value && !togglingDisabled.value && !hasResourceInputs.value && workflow.value?.schedule_status !== 'unavailable')
 const schedules = computed(() => workflowSchedules(workflow.value))
 const nextSchedule = computed(() => nextWorkflowSchedule(schedules.value))
@@ -988,4 +1127,13 @@ onUnmounted(() => { loadVersion++; refreshVersion++; off() })
   .flow-picker, .pane-body .field, .schedule-field .field { font-size: 1rem; }
   .segment { min-height: 44px; }
 }
+.self-heal__toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; margin-top: 8px; font-size: 0.875rem; font-weight: 500; cursor: pointer; }
+.self-heal__toggle input { margin: 0; }
+.self-heal__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; margin-top: 14px; }
+.self-heal__field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.self-heal__reset { display: inline-flex; align-items: center; gap: 2px; border: none; background: none; color: var(--accent); font: inherit; font-size: 0.6875rem; padding: 2px; cursor: pointer; }
+.self-heal__reset .material-icons { font-size: 0.9375rem; }
+.self-heal__reasoning :deep(.truncate) { flex: 1; text-align: left; }
+.self-heal__actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+@media (max-width: 720px) { .self-heal__grid { grid-template-columns: minmax(0, 1fr); } }
 </style>

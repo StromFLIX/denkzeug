@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any
 
 from fastapi import HTTPException
@@ -19,6 +20,71 @@ from .runtime import runtime
 
 CONFIG_KEYS = ("agent_set", "model", "reasoning_effort", "tools", "project_ids", "packages", "system_prompt")
 SETTING_KEYS = {key: f"default_{key}" for key in CONFIG_KEYS if key not in {"packages", "system_prompt"}}
+
+SYSTEM_WORKFLOW_HEALER_ID = "agt_system_workflow_healer"
+WORKFLOW_TOOL_NAMES: tuple[str, ...] = (
+    "workflows_delete_workflow",
+    "workflows_list_runs",
+    "workflows_list_workflows",
+    "workflows_read_run",
+    "workflows_read_workflow",
+    "workflows_run_workflow",
+    "workflows_validate_workflow",
+    "workflows_write_workflow",
+)
+SYSTEM_WORKFLOW_HEALER_PROMPT = (
+    "You are Denkzeug's built-in Workflow Self-Healer system agent.\n"
+    "Your job is to diagnose failed workflow runs, identify the root cause, and repair the workflow "
+    "definition using only the workflow tools.\n\n"
+    "Procedure:\n"
+    "1. Call workflows_read_run on the failed run ID to inspect inputs, activity errors, and history.\n"
+    "2. Call workflows_read_workflow to inspect the current workflow definition and manifest.\n"
+    "3. Identify the root cause precisely.\n"
+    "4. If the failure is fixable in the workflow definition, make a surgical fix, verify it with "
+    "workflows_validate_workflow, and deploy it with workflows_write_workflow.\n"
+    "5. Never delete the workflow, and do not manually call workflows_run_workflow to retry it — "
+    "Denkzeug automatically retries the workflow with its original inputs once you finish.\n"
+    "6. Conclude with a concise summary of the root cause and the exact change you made (or explain "
+    "clearly if the failure is external and cannot be fixed in workflow code)."
+)
+
+
+def show_system_enabled() -> bool:
+    return bool(runtime("show_system_agents"))
+
+
+def is_system_agent(agent_id: str | None) -> bool:
+    return agent_id == SYSTEM_WORKFLOW_HEALER_ID
+
+
+def ensure_system_agents() -> None:
+    """Seed built-in system agents idempotently without overwriting user edits."""
+    existing = db.one("SELECT id FROM agent_profiles WHERE id = ?", (SYSTEM_WORKFLOW_HEALER_ID,))
+    if existing:
+        return
+    now = time.time()
+    config = {
+        "tools": list(WORKFLOW_TOOL_NAMES),
+        "project_ids": [],
+        "packages": [],
+        "system_prompt": SYSTEM_WORKFLOW_HEALER_PROMPT,
+    }
+    db.execute(
+        "INSERT OR IGNORE INTO agent_profiles "
+        "(id, name, description, config, image, created_at, updated_at, allowed_subagents, system) "
+        "VALUES (?,?,?,?,?,?,?,?,1)",
+        (
+            SYSTEM_WORKFLOW_HEALER_ID,
+            "Workflow Self-Healer",
+            "Built-in system agent that diagnoses failed workflow runs, fixes workflow code, "
+            "and prepares automatic retries.",
+            json.dumps(config),
+            "",
+            now,
+            now,
+            "[]",
+        ),
+    )
 
 
 def global_config() -> dict[str, Any]:
@@ -90,28 +156,34 @@ def same_config(left: dict[str, Any], right: dict[str, Any]) -> bool:
     return True
 
 
-def list_agents() -> list[dict[str, Any]]:
-    return [
-        {
-            **row,
-            "config": json.loads(row["config"]),
-            "allowed_subagents": json.loads(row["allowed_subagents"]),
-        }
-        for row in db.query("SELECT * FROM agent_profiles ORDER BY name COLLATE NOCASE, id")
-    ]
+def _hydrate_agent(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **row,
+        "system": bool(row.get("system", 0)),
+        "config": json.loads(row["config"]),
+        "allowed_subagents": json.loads(row["allowed_subagents"]),
+    }
+
+
+def list_agents(*, include_system: bool | None = None) -> list[dict[str, Any]]:
+    ensure_system_agents()
+    show_system = show_system_enabled() if include_system is None else include_system
+    if show_system:
+        rows = db.query("SELECT * FROM agent_profiles ORDER BY system ASC, name COLLATE NOCASE, id")
+    else:
+        rows = db.query("SELECT * FROM agent_profiles WHERE system = 0 ORDER BY name COLLATE NOCASE, id")
+    return [_hydrate_agent(row) for row in rows]
 
 
 def get_agent(agent_id: Any) -> dict[str, Any]:
     if not isinstance(agent_id, str) or not agent_id:
         raise HTTPException(422, "agent_id must identify a saved agent or be null for global defaults")
+    if is_system_agent(agent_id):
+        ensure_system_agents()
     row = db.one("SELECT * FROM agent_profiles WHERE id = ?", (agent_id,))
     if not row:
         raise HTTPException(404, "Agent not found; choose another agent or global defaults")
-    return {
-        **row,
-        "config": json.loads(row["config"]),
-        "allowed_subagents": json.loads(row["allowed_subagents"]),
-    }
+    return _hydrate_agent(row)
 
 
 def for_chat(agent_id: Any) -> dict[str, Any]:
@@ -123,9 +195,12 @@ def for_chat(agent_id: Any) -> dict[str, Any]:
     }
 
 
-def catalog_entries() -> dict[str, Any]:
+def catalog_entries(*, include_system: bool | None = None) -> dict[str, Any]:
     base = global_config()
-    agents = [{**agent, "resolved": resolve(agent["config"], base)} for agent in list_agents()]
+    agents = [
+        {**agent, "resolved": resolve(agent["config"], base)}
+        for agent in list_agents(include_system=include_system)
+    ]
     default_id = runtime("default_agent_id")
     selected = next((agent for agent in agents if agent["id"] == default_id), None)
     return {

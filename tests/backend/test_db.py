@@ -62,6 +62,12 @@ def test_workflow_settings_default_without_a_row(db):
         "disabled": False,
         "chat_mode": "same",
         "chat_id": None,
+        "self_healing": {
+            "enabled": False,
+            "max_attempts": 1,
+            "model": None,
+            "reasoning_effort": None,
+        },
     }
 
 

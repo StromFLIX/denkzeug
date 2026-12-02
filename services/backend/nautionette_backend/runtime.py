@@ -55,6 +55,7 @@ def defaults() -> dict[str, Any]:
         # 0 means "work it out from the model", which is what you want by default.
         "history_chars": 0,
         "show_system_workflows": False,
+        "show_system_agents": False,
         **GIT_AUTHORSHIP_DEFAULTS,
         **WORKTREE_DEFAULTS,
     }

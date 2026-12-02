@@ -21,6 +21,7 @@ from nautionette.telemetry import install_log_context, instrument_app
 
 from . import (
     access,
+    agent_profiles,
     api_keys,
     artcraft,
     auth,
@@ -33,6 +34,7 @@ from . import (
     output_maintenance,
     pi_packages,
     runs,
+    self_healing,
     worktree_maintenance,
 )
 from .access_logging import install as install_access_logging
@@ -64,6 +66,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         raise ValueError("INTERNAL_TOKEN is required for authenticated internal services")
     validate_routes(app)
     auth.initialize()
+    agent_profiles.ensure_system_agents()
     spawn(api_keys.maintenance(), name="api-key-audit-retention")
     spawn(auth_mail.maintenance(), name="account-mail-maintenance")
     spawn(access.account_maintenance(), name="account-access-maintenance")
@@ -85,6 +88,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     spawn(bootstrap(), name="integration-bootstrap")
     spawn(model_tiers.maintenance(), name="model-tiers-maintenance")
     runs.resume_unfinished()
+    self_healing.resume_pending()
     spawn(runs.reconcile_schedules(), name="schedule-reconciliation")
     spawn(dream_workflow.serve(), name="dream-system-worker")
     spawn(runs.reconcile_deliveries(), name="workflow-result-delivery")

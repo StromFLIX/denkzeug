@@ -36,7 +36,7 @@ function selectView (key) { view.value = key; if (key === 'providers') providers
 function revealSetting (id) {
   if (['model-integrations', 'available-models'].includes(id)) selectView('providers')
   else if (id === 'agent-sets') selectView('runtime')
-  else if (id === 'agent-profiles' || /^(profile-|agent-config-|agent-dream|agent-extensions)/.test(id)) { selectView('agents'); profiles.value?.revealSetting?.(id) }
+  else if (['agent-profiles', 'system-agent-settings'].includes(id) || /^(profile-|agent-config-|agent-dream|agent-extensions)/.test(id)) { selectView('agents'); profiles.value?.revealSetting?.(id) }
 }
 watch([() => route.hash, () => route.query.edit], ([hash, id]) => { if (typeof id === 'string') selectView('agents'); if (hash) revealSetting(hash.slice(1)) }, { immediate: true })
 defineExpose({ revealSetting })

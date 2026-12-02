@@ -20,6 +20,7 @@ DEFAULTS = {
     "model_failover_sticky_minutes": 60,
     "history_chars": 0,
     "show_system_workflows": False,
+    "show_system_agents": False,
     "git_authorship_mode": "automation",
     "git_human_name": "",
     "git_human_email": "",

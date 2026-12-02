@@ -8,7 +8,7 @@
         <option value="">All outcomes</option><option v-for="status in ['running', 'completed', 'failed', 'canceled', 'terminated', 'timed_out']" :key="status">{{ status }}</option>
       </select>
       <select class="field" aria-label="Run trigger" :value="route.query.runTrigger || ''" @change="filter('runTrigger', $event.target.value)">
-        <option value="">Any trigger</option><option value="manual">Manual</option><option value="schedule">Scheduled</option><option value="webhook">Webhook</option>
+        <option value="">Any trigger</option><option value="manual">Manual</option><option value="schedule">Scheduled</option><option value="webhook">Webhook</option><option value="self_heal">Self-heal</option>
       </select>
     </div>
     <p v-if="error" class="runs-error" role="alert">{{ error }} <button class="btn btn--sm" @click="load(false)">Retry</button></p>

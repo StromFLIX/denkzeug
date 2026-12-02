@@ -365,6 +365,7 @@ class SettingsUpdateRequest(BaseModel):
     model_failover_sticky_minutes: StrictInt | None = None
     history_chars: int | str | None = None
     show_system_workflows: StrictBool | None = None
+    show_system_agents: StrictBool | None = None
     git_authorship_mode: str | None = None
     git_human_name: str | None = None
     git_human_email: str | None = None
@@ -462,6 +463,7 @@ class AgentProfileResponse(BaseModel):
     description: str
     config: dict[str, Any]
     image: str = ""
+    system: bool = False
     allowed_subagents: list[str] = Field(default_factory=list)
     resolved: dict[str, Any] | None = None
     created_at: float
@@ -636,9 +638,40 @@ class WorkflowDeleteResponse(BaseModel):
     worker_restart: dict[str, Any] | None = None
 
 
+class WorkflowSelfHealingSettings(BaseModel):
+    enabled: bool = False
+    max_attempts: int = Field(default=1, ge=1, le=10)
+    model: str | None = None
+    reasoning_effort: str | None = None
+
+
+class WorkflowSelfHealingPatch(BaseModel):
+    enabled: StrictBool | None = None
+    max_attempts: StrictInt | None = Field(default=None, ge=1, le=10)
+    model: str | None = None
+    reasoning_effort: str | None = None
+
+
+class WorkflowSelfHealAttemptResponse(BaseModel):
+    id: str
+    workflow: str
+    root_workflow_id: str
+    failed_workflow_id: str
+    attempt: int
+    max_attempts: int
+    chat_id: str | None = None
+    turn_id: str | None = None
+    retry_workflow_id: str | None = None
+    status: str
+    error: str = ""
+    created_at: float
+    updated_at: float
+
+
 class WorkflowSettingsPatch(BaseModel):
     disabled: bool | None = None
     chat_mode: str | None = None
+    self_healing: WorkflowSelfHealingPatch | None = None
 
 
 class WorkflowSettingsResponse(BaseModel):
@@ -647,6 +680,7 @@ class WorkflowSettingsResponse(BaseModel):
     disabled: bool = False
     chat_mode: str = "same"
     chat_id: str | None = None
+    self_healing: WorkflowSelfHealingSettings = Field(default_factory=WorkflowSelfHealingSettings)
 
 
 class WorkflowSummary(BaseModel):

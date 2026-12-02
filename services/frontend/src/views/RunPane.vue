@@ -33,6 +33,24 @@
     </div>
     <div v-else class="pane-body scroll-y grow">
       <section v-if="['failed', 'terminated', 'timed_out'].includes(status)" class="run-failure" role="status"><strong>This execution {{ status.replaceAll('_', ' ') }}.</strong></section>
+      <section v-if="detail.self_healing?.triggered || detail.self_healing?.retried_from" class="block">
+        <h2 class="section-label">Self-healing</h2>
+        <div v-if="detail.self_healing?.triggered" class="self-heal-banner">
+          <span>Attempt {{ detail.self_healing.triggered.attempt }}/{{ detail.self_healing.triggered.max_attempts }} · <strong>{{ detail.self_healing.triggered.status }}</strong></span>
+          <span v-if="detail.self_healing.triggered.error" class="caption dim">{{ detail.self_healing.triggered.error }}</span>
+          <div class="row self-heal-banner__links">
+            <RouterLink v-if="detail.self_healing.triggered.chat_id" class="btn btn--sm btn--outline" :to="`/chats/${detail.self_healing.triggered.chat_id}`">Open self-healing chat</RouterLink>
+            <RouterLink v-if="detail.self_healing.triggered.retry_workflow_id" class="btn btn--sm btn--outline" :to="`/runs/${detail.self_healing.triggered.retry_workflow_id}`">Open retry run</RouterLink>
+          </div>
+        </div>
+        <div v-if="detail.self_healing?.retried_from" class="self-heal-banner">
+          <span>Automatic retry after self-healing attempt {{ detail.self_healing.retried_from.attempt }}/{{ detail.self_healing.retried_from.max_attempts }}.</span>
+          <div class="row self-heal-banner__links">
+            <RouterLink class="btn btn--sm btn--outline" :to="`/runs/${detail.self_healing.retried_from.failed_workflow_id}`">Open failed run</RouterLink>
+            <RouterLink v-if="detail.self_healing.retried_from.chat_id" class="btn btn--sm btn--outline" :to="`/chats/${detail.self_healing.retried_from.chat_id}`">Open self-healing chat</RouterLink>
+          </div>
+        </div>
+      </section>
       <section class="block">
         <div class="facts">
           <div class="fact-cell">
@@ -239,4 +257,7 @@ onUnmounted(() => { off(); clearInterval(refreshTimer); loadVersion++ })
     padding: 0 8px;
   }
 }
+
+.self-heal-banner { display: grid; gap: 8px; margin-top: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-panel); font-size: 0.875rem; }
+.self-heal-banner__links { gap: 8px; flex-wrap: wrap; }
 </style>
