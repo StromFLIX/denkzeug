@@ -9,7 +9,7 @@ target "pi-base" {
   context = "images/pi-base"
   tags = ["nautionette/pi-base:dev"]
   cache-from = ["type=gha,scope=pi-base"]
-  cache-to = ["type=gha,mode=max,scope=pi-base"]
+  cache-to = ["type=gha,mode=max,scope=pi-base,ignore-error=true"]
 }
 
 target "pi-agent-default" {
@@ -18,5 +18,5 @@ target "pi-agent-default" {
   args = { BASE_IMAGE = "pi-base" }
   tags = ["nautionette/pi-agent-default:dev"]
   cache-from = ["type=gha,scope=pi-agent-default"]
-  cache-to = ["type=gha,mode=max,scope=pi-agent-default"]
+  cache-to = ["type=gha,mode=max,scope=pi-agent-default,ignore-error=true"]
 }

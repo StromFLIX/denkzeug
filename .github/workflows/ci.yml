@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # setup-uv publishes no floating major tag, so this is pinned exactly.
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -132,28 +132,28 @@ jobs:
         run: uv run pytest tests/backend/test_output_maxio.py
 
       - name: Cache pinned agentgateway binary
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/agentgateway-bin
-          key: agentgateway-v1.7.0-1b2fc01a
+          key: agentgateway-v1.8.1-69ed119d
 
       - name: CLI OAuth end-to-end with pinned real agentgateway (no provider account)
         run: |
           mkdir -p "$RUNNER_TEMP/agentgateway-bin"
           BIN="$RUNNER_TEMP/agentgateway-bin/agentgateway"
           if [ ! -x "$BIN" ]; then
-            if ! curl --fail --location --retry 2 -o "$BIN" https://github.com/agentgateway/agentgateway/releases/download/v1.7.0/agentgateway-linux-amd64; then
+            if ! curl --fail --location --retry 2 -o "$BIN" https://github.com/agentgateway/agentgateway/releases/download/v1.8.1/agentgateway-linux-amd64; then
               # GitHub's release page can return 504 while the public asset API
               # remains available. The same pinned SHA-256 guards either path.
-              curl --fail --location --retry 2 -H 'Accept: application/octet-stream' -o "$BIN" https://api.github.com/repos/agentgateway/agentgateway/releases/assets/682303232
+              curl --fail --location --retry 2 -H 'Accept: application/octet-stream' -o "$BIN" https://api.github.com/repos/agentgateway/agentgateway/releases/assets/818248890
             fi
           fi
-          echo "1b2fc01a2de29ca113bbb6258b5cae7b1eb3c724071c09d687a449132f2f42f8  $BIN" | sha256sum --check
+          echo "69ed119d794b772eaeab84e7384043a8557c3b336c7a1988284ad682549bb191  $BIN" | sha256sum --check
           chmod +x "$BIN"
           NAUTIONETTE_TEST_GATEWAY_BINARY="$BIN" uv run pytest -n auto tests/backend/test_mcp_oauth_e2e.py tests/backend/test_mcp_http_oauth_e2e.py tests/agentgateway/test_stdio_runtime.py tests/agentgateway/test_failure_isolation.py tests/agentgateway/test_workflow_mcp_lifecycle.py tests/agentgateway/test_actor_passthrough.py tests/agentgateway/test_timeouts.py
 
       - name: Cache pinned local semantic search model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/search-model
           key: search-model-${{ hashFiles('services/backend/nautionette_backend/search_model.py') }}
@@ -174,13 +174,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
       - name: Format, native contracts, and Clippy
         working-directory: services/docker-broker-rust
         run: |
-          cargo +1.100.0 fmt --check
-          cargo +1.100.0 test --locked
-          cargo +1.100.0 clippy --locked --all-targets -- -D warnings
+          cargo +1.100.1 fmt --check
+          cargo +1.100.1 test --locked
+          cargo +1.100.1 clippy --locked --all-targets -- -D warnings
           python3 tests/check_parity.py
 
   frontend:
@@ -196,7 +196,7 @@ jobs:
     # hundreds of packages from a live Ubuntu mirror on every test run.
     # tests/test_playwright_ci.py guards this pin against package-lock.json.
     container:
-      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
       options: --ipc=host
     defaults:
       run:
@@ -272,7 +272,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.1
       - name: Install locked appliance dependencies
         run: |
           uv venv --python 3.13 /tmp/stt-venv
@@ -289,7 +289,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.1
       - run: uv sync --locked --all-packages
       - name: Migration safety and stopped-controller receipt contracts
         run: uv run --locked pytest tests/test_temporal_upgrade.py tests/test_temporal_deployment.py tests/test_temporal_state.py
@@ -378,7 +378,7 @@ jobs:
           test "$(docker exec dependency-postgres psql -U postgres -Atc 'SELECT value FROM upgrade_probe')" = preserved
           test "$(docker exec dependency-postgres stat -c %u /proc/1)" != 0
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.1
         if: matrix.name == 'maxio'
       - name: Real patched MaxIO storage compatibility
         if: matrix.name == 'maxio'
@@ -426,19 +426,19 @@ jobs:
             *.pull=true
             *.labels.org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
       - name: Install pinned Rust toolchain for broker fixtures and conformance
-        run: rustup toolchain install 1.100.0 --profile minimal --component clippy
+        run: rustup toolchain install 1.100.1 --profile minimal --component clippy
 
       - name: Prepare and offline-reverify creative-app artifact volumes
         env:
           BROKER_DOCKER_SOCKET: /var/run/docker.sock
           WORKFLOWS_VOLUME: nautionette-ci-artifacts
-          RUSTUP_TOOLCHAIN: 1.100.0
+          RUSTUP_TOOLCHAIN: 1.100.1
         run: |
           docker run --rm --network none --cap-drop ALL --entrypoint sh nautionette/pi-agent-default:dev -c 'test ! -e /opt/artcraft/cadcraft/bin/cadcraft-cli'
           docker image inspect nautionette/pi-agent-default:dev --format 'Pi image bytes (without creative-app binaries): {{.Size}}'
@@ -477,7 +477,7 @@ jobs:
           # Install the same Pi CLI as the image for the offline reference JS tests.
           npm install --prefix "$RUNNER_TEMP/broker-pi-cli" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.7.0
           export PATH="$RUNNER_TEMP/broker-pi-cli/node_modules/.bin:$PATH"
-          export RUSTUP_TOOLCHAIN=1.100.0
+          export RUSTUP_TOOLCHAIN=1.100.1
           export BROKER_DOCKER_SOCKET=/var/run/docker.sock
           export BROKER_FIXTURE_IMAGE=nautionette/broker-busybox-fixture:ci
           export BROKER_NODE_FIXTURE_IMAGE=nautionette/broker-node-fixture:ci

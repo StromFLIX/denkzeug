@@ -3,7 +3,7 @@ FROM node:24-bookworm-slim
 
 # Tooling shared by every agent set. Keep Python and browser installations outside
 # /root: the broker runs project agents as an unprivileged user with HOME=/workspace.
-COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /uvx /usr/local/bin/
 # Node's bundled npm lags behind security fixes in the supported npm 11 line.
 RUN npm install -g --ignore-scripts npm@11.21.3 && npm cache clean --force
 ENV UV_PYTHON_INSTALL_DIR=/opt/python \
@@ -22,7 +22,7 @@ RUN uv python install --default 3.13 \
 
 # Match services/frontend/package-lock.json. Preinstall both Chromium and its OS
 # libraries/fonts so browser tests need no privileged apt install at runtime.
-ARG PLAYWRIGHT_VERSION=1.65.1
+ARG PLAYWRIGHT_VERSION=1.65.2
 RUN npm install -g --ignore-scripts playwright@${PLAYWRIGHT_VERSION} \
   && playwright install --with-deps chromium \
   && chmod -R a+rX /opt/python /opt/playwright-browsers \

@@ -16,8 +16,8 @@
     "sha256": {"x86_64": "103b3178047be768d29f88616308604a3474c305575bd42f922103939f15246c", "aarch64": "41a871f04f274eb06c215f91af01efc93b6246b03cf78df6bd5617d735250368"}
   },
   "pdfcraft": {
-    "name": "PdfCraft", "description": "PDF reading, rendering, organization, forms and document processing", "version": "0.23.1", "cli_archive": true,
-    "sha256": {"x86_64": "3e64fea393c1cc9023ac330a723ee5b2a8a416544b362326b47fb17bd3ed4ba6", "aarch64": "31acb42c864898067d6b6f3b1733ba97d7933e517bcc248a5be7e9aa9f106dbd"}
+    "name": "PdfCraft", "description": "PDF reading, rendering, organization, forms and document processing", "version": "0.23.2", "cli_archive": true,
+    "sha256": {"x86_64": "39a39bffa0509b3579639c6588024a7bc3b5e749d7701a41ec41ddcc95b7e4d1", "aarch64": "ded1d375cf279804524f76d2f1b5f5efd9303d5829231a01e54e5e57517d6ed6"}
   },
   "effectcraft": {
     "name": "EffectCraft", "description": "Motion graphics, compositions, animation and visual effects", "version": "0.26.0",

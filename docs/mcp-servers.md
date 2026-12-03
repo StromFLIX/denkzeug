@@ -224,7 +224,7 @@ In **Settings > MCP servers > Add server**:
 | Name | `brave-search` |
 | Transport | `stdio` |
 | Command | `npx` |
-| Arguments | `["-y", "@brave/brave-search-mcp-server@2.1.3", "--transport", "stdio"]` |
+| Arguments | `["-y", "@brave/brave-search-mcp-server@2.2.0", "--transport", "stdio"]` |
 | Environment variable name | `BRAVE_API_KEY` |
 | Environment variable value | Your Brave Search API key |
 

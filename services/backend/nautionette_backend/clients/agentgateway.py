@@ -298,7 +298,9 @@ class GatewayClient:
     async def config_resources(self, kind: str) -> list[dict[str, Any]]:
         response = await shared().get(f"{self.base_url}/api/config/resources/{kind}", timeout=10)
         response.raise_for_status()
-        return response.json().get("resources", [])
+        # Agentgateway v1.8+ also lists read-only file-owned resources on this
+        # endpoint; callers here manage database-owned hybrid records only.
+        return [item for item in response.json().get("resources", []) if item.get("source") != "file"]
 
     async def put_config_resources(self, kind: str, values: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if kind == "mcp.target":

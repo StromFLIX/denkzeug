@@ -20,7 +20,7 @@ import sys
 import time
 
 OUTCOME_SOCKET = "/tmp/denkzeug-stdio-events.sock"  # noqa: S108 - container-private, 0600
-BRAVE_ARGS = ["-y", "@brave/brave-search-mcp-server@2.1.3", "--transport", "stdio"]
+BRAVE_ARGS = ["-y", "@brave/brave-search-mcp-server@2.2.0", "--transport", "stdio"]
 BRAVE_ENTRY = "/opt/brave/node_modules/@brave/brave-search-mcp-server/dist/index.js"
 BRAVE_PACKAGE = "@brave/brave-search-mcp-server"
 STARTUP_SECONDS = 20

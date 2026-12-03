@@ -76,7 +76,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }},ignore-error=true
 
       - name: Inventory every installed OS and language package
-        uses: anchore/sbom-action@v0.24.3
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: nautionette/audit-${{ matrix.name }}:ci
           artifact-name: sbom-${{ matrix.name }}.spdx.json
@@ -121,7 +121,7 @@ jobs:
           docker build --build-arg PI_BASE_IMAGE=nautionette/pi-base:dev -f services/docker-broker-rust/tests/Dockerfile.pi-fixture -t nautionette/broker-pi-fixture:ci .
 
       - name: Inventory broker Node fixture packages
-        uses: anchore/sbom-action@v0.24.3
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: nautionette/broker-node-fixture:ci
           artifact-name: sbom-broker-node-fixture.spdx.json
@@ -134,7 +134,7 @@ jobs:
           output-file: vulnerabilities-broker-node-fixture.json
 
       - name: Inventory broker Pi fixture packages
-        uses: anchore/sbom-action@v0.24.3
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: nautionette/broker-pi-fixture:ci
           artifact-name: sbom-broker-pi-fixture.spdx.json
@@ -147,7 +147,7 @@ jobs:
           output-file: vulnerabilities-broker-pi-fixture.json
 
       - name: Inventory Pi base packages
-        uses: anchore/sbom-action@v0.24.3
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: nautionette/pi-base:dev
           artifact-name: sbom-pi-base.spdx.json
@@ -160,7 +160,7 @@ jobs:
           output-file: vulnerabilities-pi-base.json
 
       - name: Inventory default agent packages
-        uses: anchore/sbom-action@v0.24.3
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: nautionette/pi-agent-default:dev
           artifact-name: sbom-pi-agent-default.spdx.json
@@ -192,7 +192,7 @@ jobs:
           persist-credentials: false
       - name: Pull current upstream image
         run: docker pull '${{ matrix.image }}'
-      - uses: anchore/sbom-action@v0.24.3
+      - uses: anchore/sbom-action@v0.24.4
         with:
           image: ${{ matrix.image }}
           artifact-name: sbom-${{ matrix.name }}.spdx.json

@@ -221,3 +221,19 @@ async def test_deletion_removes_our_condition_before_gateway_becomes_singleton(h
         ("rewrite", with_http_timeout(scope.logical_target(remaining))),
         ("delete", "/api/config/resources/mcp.target/deleting"),
     ]
+
+
+async def test_config_resources_excludes_file_owned_entries(http):
+    base = "http://scope.test"
+    http[base + "/api/config/resources/mcp.target"] = lambda _: httpx.Response(
+        200,
+        json={
+            "resources": [
+                {"id": "workflows", "source": "file", "value": {"name": "workflows"}},
+                {"id": "backend", "source": "database", "value": {"name": "backend"}},
+                {"id": "legacy", "value": {"name": "legacy"}},
+            ]
+        },
+    )
+    items = await GatewayClient(base).config_resources("mcp.target")
+    assert [item["id"] for item in items] == ["backend", "legacy"]
