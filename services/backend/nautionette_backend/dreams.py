@@ -118,7 +118,7 @@ def _classify_error(exc: Exception, model: str | None) -> DreamError:
         )
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
-        retryable = code in (408, 429) or code >= 500
+        retryable = code in (408, 429, 499) or code >= 500
         return DreamError(
             "gateway_http_error", f"Model gateway returned HTTP {code}{label}.", retryable=retryable
         )
@@ -129,7 +129,7 @@ def _classify_error(exc: Exception, model: str | None) -> DreamError:
             retryable=True,
         )
     if isinstance(exc, HTTPException):
-        retryable = exc.status_code in (408, 429) or exc.status_code >= 500
+        retryable = exc.status_code in (408, 429, 499) or exc.status_code >= 500
         detail = (
             exc.detail if isinstance(exc.detail, str) and exc.detail.strip() else f"HTTP {exc.status_code}"
         )

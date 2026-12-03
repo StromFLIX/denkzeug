@@ -68,7 +68,8 @@ function harness (interactive = true) {
 }
 
 for (const error of [
-  '429 too many requests', 'rate limit exceeded', '503 service unavailable', '529 overloaded',
+  '408 Request Timeout', '429 too many requests', '499 status code (no body)', '499 Client Closed Request',
+  'rate limit exceeded', '503 service unavailable', '529 overloaded',
   'Internal server error', 'temporary model failure', 'Provider finish_reason: error',
   'Provider finish_reason: error (native_finish_reason: MALFORMED_FUNCTION_CALL)',
   'Provider stopped with: error', 'Provider finish_reason: network_error',
