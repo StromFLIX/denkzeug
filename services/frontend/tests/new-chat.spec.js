@@ -249,6 +249,7 @@ for (const width of [1440, 390]) {
     await expect(panel).toBeVisible()
     await expect(header).toHaveAttribute('aria-expanded', 'true')
     await page.getByRole('button', { name: 'Select model', exact: true }).click()
+    await expect(page.getByPlaceholder('Search models')).toBeFocused()
     await page.getByPlaceholder('Search models').fill('Plain')
     await page.getByRole('button', { name: /Plain Images unverified/ }).click()
     await expect.poll(() => state.data.chat.model).toBe('test/plain')

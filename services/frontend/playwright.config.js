@@ -6,7 +6,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   use: { baseURL: 'http://127.0.0.1:9012', viewport: { width: 1440, height: 1000 } },
   webServer: [{
-    command: 'npm run dev -- --host 127.0.0.1 --port 9012 --strictPort',
+    command: 'npm run dev -- --host 127.0.0.1 --port 9012 --strictPort --bypass-lock',
     url: 'http://127.0.0.1:9012',
     reuseExistingServer: !process.env.CI
   }, {

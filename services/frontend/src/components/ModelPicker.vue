@@ -1,5 +1,5 @@
 <template>
-  <q-menu anchor="top left" self="bottom left" class="picker" @show="onShow">
+  <q-menu ref="menu" anchor="top left" self="bottom left" class="picker" @show="onShow" @keydown.esc.stop.prevent="menu?.hide($event)">
     <div class="picker__search">
       <span class="material-icons">search</span>
       <input
@@ -87,6 +87,7 @@ const props = defineProps({ modelValue: { type: String, default: '' } })
 const emit = defineEmits(['update:modelValue'])
 
 const query = ref('')
+const menu = ref(null)
 const search = ref(null)
 const opened = ref(new Set())
 const recent = ref(JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'))
