@@ -57,6 +57,11 @@ for (const [model, api, images] of [
       assert.equal(registration.models[0].contextWindow, 922000);
       assert.equal(registration.models[0].maxTokens, 128000);
       assert.equal(registration.models[0].thinkingLevelMap.off, null, 'provider default must also be safe for native summaries');
+      assert.equal(
+        registration.models[0].compat.supportsStrictMode,
+        api === "openai-responses" ? true : undefined,
+        'openai-responses models must opt into explicit strict: false so /v1/responses does not default tools to strict: true',
+      );
       assert.deepEqual(registration.models[0].input, images === "false" ? ["text"] : ["text", "image"]);
       assert.equal(registration.baseUrl.endsWith("/v1"), true);
       assert.equal(registration.apiKey, "gateway");
@@ -158,3 +163,46 @@ for (const raw of ['null', '[]', 'true', 'invalid-json']) {
     assert.throws(() => modelLimits({ NAUTIONETTE_MODEL_LIMITS: raw }));
   });
 }
+
+test('fallback models enable supportsStrictMode only on openai-responses', async () => {
+  const saved = {
+    AGENT_MODEL: process.env.AGENT_MODEL,
+    NAUTIONETTE_MODEL_API: process.env.NAUTIONETTE_MODEL_API,
+    NAUTIONETTE_MODEL_FALLBACKS: process.env.NAUTIONETTE_MODEL_FALLBACKS,
+    NAUTIONETTE_MODEL_LIMITS: process.env.NAUTIONETTE_MODEL_LIMITS,
+    NAUTIONETTE_MODEL_REASONING: process.env.NAUTIONETTE_MODEL_REASONING,
+    NAUTIONETTE_REASONING_EFFORT: process.env.NAUTIONETTE_REASONING_EFFORT,
+  };
+  const originalFetch = globalThis.fetch;
+  process.env.AGENT_MODEL = "copilot/gpt-6.2-sol";
+  process.env.NAUTIONETTE_MODEL_API = "openai-responses";
+  process.env.NAUTIONETTE_MODEL_LIMITS = JSON.stringify({ context_window: 1050000, max_output_tokens: 128000 });
+  delete process.env.NAUTIONETTE_MODEL_REASONING;
+  delete process.env.NAUTIONETTE_REASONING_EFFORT;
+  process.env.NAUTIONETTE_MODEL_FALLBACKS = JSON.stringify([
+    { id: "copilot/gemini-4-neon", api: "openai-completions", limits: { context_window: 1048576, max_output_tokens: 65536 } },
+    { id: "copilot/gpt-6.2-astra", api: "openai-responses", limits: { context_window: 1050000, max_output_tokens: 128000 } },
+  ]);
+  globalThis.fetch = async () => Response.json({ result: { tools: [] } });
+  try {
+    const url = new URL("../../images/agent-sets/default/extensions/nautionette/index.ts", import.meta.url);
+    url.searchParams.set("test", "fallback-strict-mode");
+    const { default: extension } = await import(url.href);
+    let registration;
+    await extension({
+      registerProvider(_name, config) { registration = config; },
+      on() {},
+      registerTool() {},
+    });
+    const byId = Object.fromEntries(registration.models.map((m) => [m.id, m]));
+    assert.equal(byId["copilot/gpt-6.2-sol"].compat.supportsStrictMode, true);
+    assert.equal(byId["copilot/gemini-4-neon"].compat.supportsStrictMode, undefined);
+    assert.equal(byId["copilot/gpt-6.2-astra"].compat.supportsStrictMode, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

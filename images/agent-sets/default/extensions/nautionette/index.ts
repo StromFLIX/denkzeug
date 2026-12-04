@@ -80,6 +80,9 @@ export default async function (pi: ExtensionAPI) {
         supportsDeveloperRole: false,
         supportsReasoningEffort: reasoning.reasoning,
         thinkingFormat: reasoning.format,
+        // Responses API defaults omitted `strict` to true, which makes large non-strict
+        // MCP tool sets stall and 503 on Copilot GPT models; opt into explicit strict: false.
+        ...(api === "openai-responses" ? { supportsStrictMode: true } : {}),
       },
       // Unknown catalogs must not cause Pi to silently strip image blocks.
       input: process.env.NAUTIONETTE_MODEL_IMAGES === "false" ? ["text"] : ["text", "image"],
@@ -108,6 +111,7 @@ export default async function (pi: ExtensionAPI) {
         supportsDeveloperRole: false,
         supportsReasoningEffort: fbReasoning.reasoning,
         thinkingFormat: fbReasoning.format,
+        ...(fbApi === "openai-responses" ? { supportsStrictMode: true } : {}),
       },
       input: fb.supports_images === false ? ["text"] : ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
