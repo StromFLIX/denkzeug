@@ -367,6 +367,27 @@ def test_missing_context_clears_a_previous_measurement(client, db):
     assert db.chat_snapshot(chat_id)["messages"][-1]["meta"]["context"] is None
 
 
+def test_active_turn_exposes_model_tier_selection(client, db):
+    chat_id = client.post("/api/chats", json={}).json()["id"]
+    db.accept_chat_message(chat_id, "hello", "tier-turn")
+    db.execute(
+        "UPDATE chat_turns SET job = ? WHERE id = ?",
+        (
+            json.dumps(
+                {
+                    "model": "copilot/gemini-4-neon",
+                    "model_tier": {
+                        "selection": "tier:copilot:genius",
+                        "primary_model": "copilot/gpt-6.2-sol",
+                    },
+                }
+            ),
+            "tier-turn",
+        ),
+    )
+    assert db.chat_snapshot(chat_id)["active_turn"]["model_tier"] == {"selection": "tier:copilot:genius"}
+
+
 # --------------------------------------------------------------------- promote
 
 
