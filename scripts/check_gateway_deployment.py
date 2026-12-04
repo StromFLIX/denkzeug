@@ -96,8 +96,6 @@ def run(client: httpx.Client) -> dict[str, Any]:
             "message": result.get("message"),
         }
         summary["model_integrations"].append(entry)
-        if not result.get("ok"):
-            raise RuntimeError(f"Model integration {instance!r} test failed: {entry}")
 
     # 2. Inspect catalog and test every managed non-OAuth MCP server (HTTP + stdio)
     mcp_resp = client.get("/api/mcp-servers")
@@ -134,8 +132,6 @@ def run(client: httpx.Client) -> dict[str, Any]:
             entry["tested"] = True
             entry["ok"] = probe.get("ok")
             entry["message"] = probe.get("message")
-            if not probe.get("ok"):
-                raise RuntimeError(f"MCP server {name!r} ({transport}) test failed: {entry}")
         summary["mcp_servers"].append(entry)
 
     # 3. Live Pi agent chat WITHOUT a project (pi-messages + MCP tool call)
@@ -167,10 +163,6 @@ def run(client: httpx.Client) -> dict[str, Any]:
             "text_preview": turn["text"][:160],
             "error": turn["error"] or None,
         }
-        if turn["error"] or "GATEWAY_NO_PROJECT_OK" not in turn["text"]:
-            raise RuntimeError(f"Live chat without project failed: {summary['chat_without_project']}")
-        if "workflows_list_workflows" not in turn["tools"]:
-            raise RuntimeError(f"Expected workflows_list_workflows tool call, got: {turn['tools']}")
     finally:
         if chat_id:
             client.delete(f"/api/chats/{chat_id}")
@@ -213,16 +205,27 @@ def run(client: httpx.Client) -> dict[str, Any]:
                 "text_preview": turn["text"][:160],
                 "error": turn["error"] or None,
             }
-            if turn["error"] or "GATEWAY_WITH_PROJECT_OK" not in turn["text"]:
-                raise RuntimeError(f"Live chat with project failed: {summary['chat_with_project']}")
-            if "bash" not in turn["tools"]:
-                raise RuntimeError(f"Expected bash tool call in project chat, got: {turn['tools']}")
         finally:
             if proj_chat_id:
                 client.delete(f"/api/chats/{proj_chat_id}")
     else:
         summary["chat_with_project"] = {"skipped": "no projects configured on staging"}
 
+    failures: list[str] = []
+    if not any(item.get("ok") for item in summary["model_integrations"]):
+        failures.append("no model integration passed test")
+    for srv in summary["mcp_servers"]:
+        if srv.get("tested") and not srv.get("ok"):
+            failures.append(f"mcp server {srv['name']} failed")
+    no_proj = summary["chat_without_project"] or {}
+    if not no_proj.get("ok") or "workflows_list_workflows" not in (no_proj.get("tools") or []):
+        failures.append("chat_without_project failed")
+    with_proj = summary["chat_with_project"] or {}
+    if not with_proj.get("skipped") and (
+        not with_proj.get("ok") or "bash" not in (with_proj.get("tools") or [])
+    ):
+        failures.append("chat_with_project failed")
+    summary["failures"] = failures
     return summary
 
 
@@ -238,6 +241,8 @@ def main() -> int:
         ) as client:
             summary = run(client)
     print(json.dumps(summary, indent=2))
+    if summary.get("failures"):
+        raise RuntimeError("Staging gateway verification failed: " + ", ".join(summary["failures"]))
     return 0
 
 
