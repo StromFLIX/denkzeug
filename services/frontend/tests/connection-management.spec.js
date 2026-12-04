@@ -129,6 +129,7 @@ for (const models of [false, true]) {
     await page.goto(`/settings/${category}`)
     const row = page.locator('.integration-card')
     state.testFailure = true
+    if (await row.locator('summary[aria-label^="Actions for"]').count()) await row.locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
     await row.getByRole('button', { name: 'Test', exact: true }).click()
     await expect(row.getByRole('alert')).toContainText('Probe unavailable')
     await expect(row).toContainText(models ? 'Test failed' : 'Check failed')
@@ -153,6 +154,7 @@ for (const models of [false, true]) {
     const state = await fixture(context, models)
     state.saveFailure = true
     await page.goto(`/settings/${category}`)
+    if (models) await page.locator('.integration-card').locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
     await page.locator('.integration-card').getByRole('button', { name: models ? 'Configure' : 'Connection settings', exact: true }).click()
     const form = page.locator('.integration-add')
     if (!models) {
@@ -192,6 +194,7 @@ for (const models of [false, true]) {
         expect(box.x).toBeGreaterThanOrEqual(0)
         expect(box.x + box.width).toBeLessThanOrEqual(width)
       }
+      if (models) await row.locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
       await row.getByRole('button', { name: 'Test', exact: true }).scrollIntoViewIfNeeded()
       await page.screenshot({ path: testInfo.outputPath(`connections-${noun}-${width}.png`) })
     })
@@ -203,7 +206,7 @@ test('schema-driven model add saves once, clears secrets, and keeps authoritativ
   state.integrations = []
   state.available = [{ ...structuredClone(integration), instance: undefined, configured: false, config: { slug: 'example', base_url: 'https://models.example.test' } }]
   await page.goto('/settings/agents#model-integrations')
-  await page.getByRole('button', { name: 'Add integration', exact: true }).click()
+  await page.getByRole('button', { name: 'Add provider', exact: true }).click()
   await page.getByRole('button', { name: /Example provider.*configured model provider/ }).click()
   const form = page.locator('.integration-add')
   await page.getByLabel('API key (optional)').fill('new-provider-test-secret')
@@ -219,6 +222,7 @@ test('schema-driven model add saves once, clears secrets, and keeps authoritativ
   expect(state.writes).toEqual([{ method: 'PUT', body: { slug: 'example', base_url: 'https://models.example.test', api_key: 'new-provider-test-secret' } }])
   await page.locator('#available-models > summary').click()
   await expect(page.locator('#available-models').getByRole('alert')).toContainText('Catalog unavailable')
+  await page.locator('.integration-card').locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
   await page.locator('.integration-card').getByRole('button', { name: 'Configure' }).click()
   await expect(page.getByLabel('API key (optional)')).toHaveValue('')
   await expect(page.getByLabel('Provider ID')).toBeDisabled()
@@ -227,6 +231,7 @@ test('schema-driven model add saves once, clears secrets, and keeps authoritativ
 test('refresh does not replace an unsaved model configuration or its declared schema', async ({ page, context }) => {
   const state = await fixture(context, true)
   await page.goto('/settings/agents#model-integrations')
+  await page.locator('.integration-card').locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
   await page.locator('.integration-card').getByRole('button', { name: 'Configure' }).click()
   await page.getByLabel('Base URL').fill('https://unsaved.example.test')
   state.integrations = []
@@ -276,6 +281,7 @@ test('changed and recreated MCP connections never reuse old test evidence', asyn
   await page.goto('/settings/mcp')
   const row = page.locator('.integration-card')
   state.testFailure = true
+  if (await row.locator('summary[aria-label^="Actions for"]').count()) await row.locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
   await row.getByRole('button', { name: 'Test', exact: true }).click()
   await expect(row).toContainText('Check failed')
   await row.getByRole('button', { name: 'Connection settings' }).click()
@@ -285,6 +291,7 @@ test('changed and recreated MCP connections never reuse old test evidence', asyn
   await expect(row).not.toContainText('Probe unavailable')
   await expect(row).toContainText('Ready')
   state.testFailure = false
+  if (await row.locator('summary[aria-label^="Actions for"]').count()) await row.locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
   await row.getByRole('button', { name: 'Test', exact: true }).click()
   await expect(row).toContainText('Connection answered')
   state.catalogToolCount = 0
@@ -309,6 +316,7 @@ test('changed and recreated MCP connections never reuse old test evidence', asyn
 test('model load retries are blocked during authoritative writes and the saved configuration wins', async ({ page, context }) => {
   const state = await fixture(context, true)
   await page.goto('/settings/agents#model-integrations')
+  await page.locator('.integration-card').locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
   await page.locator('.integration-card').getByRole('button', { name: 'Configure' }).click()
   await page.getByLabel('Base URL').fill('https://saved.example.test')
   state.loadFailure = true
@@ -322,6 +330,7 @@ test('model load retries are blocked during authoritative writes and the saved c
   state.loadFailure = false
   release()
   await expect(page.locator('.integration-add')).toHaveCount(0)
+  await page.locator('.integration-card').locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
   await page.locator('.integration-card').getByRole('button', { name: 'Configure' }).click()
   await expect(page.getByLabel('Base URL')).toHaveValue('https://saved.example.test')
   expect(state.writes).toHaveLength(1)

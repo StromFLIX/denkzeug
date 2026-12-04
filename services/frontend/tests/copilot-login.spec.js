@@ -55,7 +55,7 @@ async function mockCopilot (context, configured = false) {
 
 async function add (page) {
   await page.goto('/settings/agents#model-integrations')
-  await page.getByRole('button', { name: 'Add integration', exact: true }).click()
+  await page.getByRole('button', { name: 'Add provider', exact: true }).click()
   await page.getByRole('button', { name: /GitHub Copilot.*Sign in with GitHub/ }).click()
   await page.getByRole('button', { name: 'Sign in with GitHub', exact: true }).click()
   await expect(page.getByText('ABCD-1234')).toBeVisible()
@@ -147,7 +147,7 @@ test('leaving the form while starting cancels the late device session', async ({
   let release
   state.startGate = new Promise(resolve => { release = resolve })
   await page.goto('/settings/agents#model-integrations')
-  await page.getByRole('button', { name: 'Add integration', exact: true }).click()
+  await page.getByRole('button', { name: 'Add provider', exact: true }).click()
   await page.getByRole('button', { name: /GitHub Copilot.*Sign in with GitHub/ }).click()
   await page.getByRole('button', { name: 'Sign in with GitHub', exact: true }).click()
   await expect.poll(() => state.starts.length).toBe(1)

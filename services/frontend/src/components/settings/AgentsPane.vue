@@ -1,6 +1,6 @@
 <template>
-  <h2 v-if="!editing" class="settings__title">{{ view === 'providers' ? 'Model providers' : view === 'runtime' ? 'Runtime environments' : 'Agents & models' }}</h2>
-  <p v-if="!editing" class="settings__intro">{{ view === 'agents' ? 'Choose an agent to edit its reusable configuration. Provider connections and runtime details have their own views.' : view === 'providers' ? 'Manage model access separately from your saved agents.' : 'Advanced container environments and image readiness.' }}</p>
+  <h2 v-if="!editing && view !== 'providers'" class="settings__title">{{ view === 'providers' ? 'Model providers' : view === 'runtime' ? 'Runtime environments' : 'Agents & models' }}</h2>
+  <p v-if="!editing && view !== 'providers'" class="settings__intro">{{ view === 'agents' ? 'Choose an agent to edit its reusable configuration. Provider connections and runtime details have their own views.' : view === 'providers' ? 'Manage model access separately from your saved agents.' : 'Advanced container environments and image readiness.' }}</p>
   <SettingsSectionNav v-show="!editing" :model-value="view" :items="views" label="Agents & models view" nav-id="agents-views" @update:model-value="selectView" />
   <section v-show="view === 'agents'" id="agents-views-panel-agents" role="tabpanel" aria-labelledby="agents-views-agents">
     <AgentProfiles ref="profiles" @editing="editing = $event" />

@@ -5,14 +5,11 @@
         <h2>Model providers</h2>
         <p class="caption dim">Connect providers to make their models available in chat.</p>
       </div>
-      <button class="btn btn--sm btn--outline" :disabled="loading || Boolean(busy) || loginBusy" @click="refresh">
-        {{ loading ? 'Checking…' : 'Refresh models' }}
-      </button>
       <button
         class="btn btn--sm btn--primary"
         :disabled="!state.writable || !state.available.length || loginBusy || Boolean(busy)" @click="toggleAdd"
       >
-        Add integration
+        Add provider
       </button>
     </div>
     <p v-if="loading" class="caption dim" role="status">Loading model integrations…</p>
@@ -105,12 +102,19 @@
     <p v-if="loadedAt && !loadError && !state.integrations.length && !loading" class="caption dim integration-empty">
       No model integration is configured.
     </p>
+    <div class="connections-heading"><h3>Connections <small>{{ state.integrations.length }}</small></h3>
+      <button class="btn btn--sm btn--outline" :disabled="loading || Boolean(busy) || loginBusy" @click="refresh">
+        {{ loading ? 'Checking…' : 'Refresh models' }}
+      </button>
+    </div>
+    <div v-if="state.integrations.length" class="provider-list">
+      <div class="provider-columns caption dim" aria-hidden="true"><span>Provider</span><span>Connection</span><span>Models</span></div>
     <div v-for="item in state.integrations" :key="item.instance" class="integration-card">
-      <div class="row">
-        <span class="material-icons integration-card__icon">hub</span>
-        <strong class="grow">{{ item.name }}</strong>
-        <span class="chip" :class="providerStatus(item).tone ? `chip--${providerStatus(item).tone}` : ''">{{ providerStatus(item).label }}</span>
-        <span class="caption dim">{{ item.model_count }} models</span>
+      <div class="provider-row">
+        <div class="provider-identity"><span class="provider-mark" aria-hidden="true">{{ item.name.slice(0, 1) }}</span><div><strong>{{ item.name }}</strong><div class="caption dim">{{ credentialLabel(item.credential || { mode: 'none' }) }}</div></div></div>
+        <span class="chip provider-status" :class="providerStatus(item).tone ? `chip--${providerStatus(item).tone}` : ''">{{ providerStatus(item).label }}</span>
+        <span class="caption provider-count">{{ item.model_count }} models</span>
+        <button v-if="item.oauth?.supported || item.type === 'copilot'" class="btn btn--sm provider-signin" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="item.type === 'copilot' ? signIn(item) : signInOAuth(item)">{{ item.type === 'copilot' ? 'Sign in with GitHub' : 'Sign in' }}</button>
       </div>
       <p v-if="item.discovery?.ok === false" class="caption integration-warning" role="alert">{{ item.discovery.message || 'Discovery failed. Test access or configure this provider.' }}</p>
       <p v-if="rowErrors[item.instance]" class="connection-error" role="alert">{{ rowErrors[item.instance] }} Retry Remove below.</p>
@@ -123,24 +127,10 @@
         </span>
       </div>
       <details class="integration-details">
-        <summary>Connection details</summary>
+        <summary :aria-label="`Actions for ${item.name}`"><span aria-hidden="true">···</span></summary>
         <p class="caption dim">{{ item.description }}</p>
         <p class="caption dim">Route: <code class="mono">{{ item.model_match }}</code></p>
-        <p class="caption dim">Credentials: {{ credentialLabel(item.credential || { mode: 'none' }) }}</p>
-      </details>
-      <div class="row integration-actions">
-        <button
-          v-if="item.type === 'copilot'" class="btn btn--sm" :class="item.discovery?.ok ? 'btn--outline' : 'btn--primary'"
-          :disabled="Boolean(busy) || loginBusy || !state.writable" @click="signIn(item)"
-        >
-          Sign in with GitHub
-        </button>
-        <button
-          v-else-if="item.oauth?.supported" class="btn btn--sm" :class="item.discovery?.ok ? 'btn--outline' : 'btn--primary'"
-          :disabled="Boolean(busy) || loginBusy || !state.writable" @click="signInOAuth(item)"
-        >
-          Sign in
-        </button>
+        <div class="row integration-actions">
         <button
           class="btn btn--sm btn--outline" :disabled="Boolean(busy) || loginBusy" @click="test(item)"
         >
@@ -150,7 +140,9 @@
           <button v-if="item.fields?.length" class="btn btn--sm btn--outline" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="choose(item)">Configure</button>
           <button class="btn btn--sm btn--danger" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="remove(item)">{{ busy === item.instance && action === 'remove' ? 'Removing…' : 'Remove' }}</button>
         </div>
-      </div>
+        </div>
+      </details>
+    </div>
     </div>
   </section>
 
@@ -441,4 +433,28 @@ onBeforeUnmount(clearDraft)
   .connection-secondary { width: 100%; margin-inline-start: 0; }
   .integration-actions > .btn, .connection-secondary > .btn { flex: 1 1 auto; }
 }
+
+.connections-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.connections-heading small { color:var(--text-muted); margin-inline-start:8px; }
+.provider-list { border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface-panel); }
+.provider-columns,.provider-row { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1.25fr) minmax(0,.8fr) minmax(0,1fr); align-items:center; gap:12px; }
+.provider-columns { padding:12px 64px 12px 16px; background:var(--surface-hover); border-radius:var(--radius-md) var(--radius-md) 0 0; }
+.integration-card { position:relative; padding:12px 64px 12px 16px; min-height:72px; }
+.provider-identity { display:flex; align-items:center; gap:12px; overflow-wrap:anywhere; }
+.provider-mark { display:grid; place-items:center; flex:0 0 38px; height:38px; border-radius:8px; background:var(--accent-soft); color:var(--accent); font-weight:700; }
+.provider-status { justify-self:start; white-space:normal; }
+.integration-details summary { position:absolute; top:10px; right:10px; width:44px; text-align:center; list-style:none; font-weight:700; }
+.integration-details summary::-webkit-details-marker { display:none; }
+.integration-details[open] { border-top:1px solid var(--border); margin-top:10px; padding-top:8px; }
+.provider-heading h2 { font-size:clamp(1.75rem,4vw,2.4rem); }
+@container (max-width: 640px) {
+  .provider-columns { display:none; }
+  .provider-row { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+  .provider-identity { grid-column:1/-1; }
+  .provider-signin { grid-column:2; grid-row:2; }
+  .provider-row:has(.provider-signin) .provider-count { grid-row:3; }
+  .integration-head > button { width:100%; }
+  .integration-card:first-of-type { border-top:0; }
+}
+.connection-pane { container-type:inline-size; }
 </style>
