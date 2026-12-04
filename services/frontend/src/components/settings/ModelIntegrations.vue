@@ -117,6 +117,7 @@
       <div v-if="tests[item.instance]" class="line" :role="tests[item.instance].ok ? 'status' : 'alert'">
         <span class="dot" :class="tests[item.instance].ok ? 'dot--ok' : 'dot--bad'" />
         <span class="caption grow">{{ tests[item.instance].message }}</span>
+        <span class="caption dim">Last test: {{ checkedAt(tests[item.instance].checkedAt) }}</span>
         <span v-if="tests[item.instance].status" class="caption dim">
           HTTP {{ tests[item.instance].status }}
         </span>
@@ -126,7 +127,7 @@
         <p class="caption dim">{{ item.description }}</p>
         <p class="caption dim">Route: <code class="mono">{{ item.model_match }}</code></p>
         <p class="caption dim">Credentials: {{ credentialLabel(item.credential || { mode: 'none' }) }}</p>
-        <p class="caption dim">Last connection test: {{ checkedAt(tests[item.instance]?.checkedAt) }}</p>
+      </details>
       <div class="row integration-actions">
         <button
           v-if="item.type === 'copilot'" class="btn btn--sm" :class="item.discovery?.ok ? 'btn--outline' : 'btn--primary'"
@@ -143,14 +144,13 @@
         <button
           class="btn btn--sm btn--outline" :disabled="Boolean(busy) || loginBusy" @click="test(item)"
         >
-          {{ busy === item.instance && action === 'test' ? 'Testing…' : tests[item.instance]?.ok === false ? 'Retry test' : 'Test connection' }}
+          {{ busy === item.instance && action === 'test' ? 'Testing…' : tests[item.instance]?.ok === false ? 'Retry test' : 'Test' }}
         </button>
         <div class="connection-secondary">
           <button v-if="item.fields?.length" class="btn btn--sm btn--outline" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="choose(item)">Configure</button>
           <button class="btn btn--sm btn--danger" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="remove(item)">{{ busy === item.instance && action === 'remove' ? 'Removing…' : 'Remove' }}</button>
         </div>
       </div>
-      </details>
     </div>
   </section>
 
