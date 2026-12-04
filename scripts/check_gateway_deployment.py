@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from scripts.smoke_auth import AccountSession
+from scripts.account_session import AccountSession
 
 
 def _stream_turn(response: httpx.Response) -> dict[str, Any]:
