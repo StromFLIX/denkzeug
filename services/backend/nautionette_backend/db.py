@@ -1156,6 +1156,10 @@ class Database:
             turn["steps"] = json.loads(turn["steps"])
             turn["context"] = json.loads(turn["context"]) if turn["context"] else None
             turn["timing"] = json.loads(turn["timing"]) if turn["timing"] else None
+            tier = job.get("model_tier")
+            turn["model_tier"] = (
+                {"selection": tier["selection"]} if isinstance(tier, dict) and tier.get("selection") else None
+            )
         return {
             "chat": self.get_chat(chat_id),
             "messages": self.list_messages(chat_id),

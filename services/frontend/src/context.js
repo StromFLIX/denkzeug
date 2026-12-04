@@ -1,15 +1,30 @@
 // The context window is a model limit, not the transcript's character budget.
 export function modelContextWindow (catalog, modelId) {
-  const window = catalog.models?.find((model) => model.id === (modelId || catalog.default_model))?.context_length
+  const id = modelId || catalog?.default_model
+  if (!id) return null
+  const entry = catalog?.models?.find((model) => model.id === id) ||
+    catalog?.model_tiers?.find((tier) => tier.id === id)
+  const window = entry?.context_length ??
+    (entry?.primary_model ? catalog?.models?.find((model) => model.id === entry.primary_model)?.context_length : null)
   return Number.isSafeInteger(window) && window > 0 ? window : null
 }
 
-export function latestContext (messages, activeTurn, modelId) {
+function modelMatches (context, modelId, catalog, selection) {
+  if (!context?.model || !modelId) return false
+  if (context.model === modelId) return true
+  if (selection) return selection === modelId
+  if (!modelId.startsWith('tier:')) return false
+  const tier = catalog?.model_tiers?.find((item) => item.id === modelId)
+  if (!tier) return false
+  return context.model === tier.primary_model || (tier.fallback_models || []).includes(context.model)
+}
+
+export function latestContext (messages, activeTurn, modelId, catalog = null) {
   // A new container gets a fresh prompt. Don't show the previous turn's usage while waiting.
-  const context = activeTurn
-    ? activeTurn.context
-    : messages.findLast((message) => message.role === 'assistant')?.meta?.context
-  if (context?.source !== 'provider' || context.model !== modelId ||
+  const lastAssistant = activeTurn ? null : messages.findLast((message) => message.role === 'assistant')
+  const context = activeTurn ? activeTurn.context : lastAssistant?.meta?.context
+  const selection = activeTurn ? activeTurn.model_tier?.selection : lastAssistant?.meta?.model_tier?.selection
+  if (context?.source !== 'provider' || !modelMatches(context, modelId, catalog, selection) ||
       !Number.isSafeInteger(context.tokens) || context.tokens <= 0) return null
   return context
 }

@@ -265,7 +265,7 @@ const { snapshot: conversation, paused: selectionPaused } = useSelectionSnapshot
   liveOutputs: liveOutputs.value, liveStatus: liveStatus.value
 })), chatId)
 const context = computed(() => latestContext(
-  savedMessages.value, activeTurn.value, chat.value?.model || store.catalog.default_model
+  savedMessages.value, activeTurn.value, chat.value?.model || store.catalog.default_model, store.catalog
 ))
 
 let stream = null

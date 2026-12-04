@@ -40,3 +40,53 @@ test('unknown usage or window never becomes a fake zero percent', () => {
   assert.equal(contextMeter(context, null).label, '4,600 tokens')
   assert.match(contextMeter(context, null).title, /window is unknown/)
 })
+
+test('model tiers resolve windows and match primary, fallback, and recorded tier selections', () => {
+  const catalog = {
+    default_model: 'tier:copilot:genius',
+    models: [
+      { id: 'copilot/gpt-6.2-sol', context_length: 1050000 },
+      { id: 'copilot/gemini-4-neon', context_length: 1048576 },
+      { id: 'copilot/claude-haiku-5.5', context_length: 1000000 }
+    ],
+    model_tiers: [
+      {
+        id: 'tier:copilot:genius',
+        primary_model: 'copilot/gpt-6.2-sol',
+        fallback_models: ['copilot/gemini-4-neon'],
+        context_length: 1050000
+      },
+      {
+        id: 'tier:copilot:general',
+        primary_model: 'copilot/claude-haiku-5.5',
+        fallback_models: ['copilot/gemini-4-neon']
+      }
+    ]
+  }
+  assert.equal(modelContextWindow(catalog, ''), 1050000)
+  assert.equal(modelContextWindow(catalog, 'tier:copilot:genius'), 1050000)
+  assert.equal(modelContextWindow(catalog, 'tier:copilot:general'), 1000000)
+
+  const primaryCtx = { model: 'copilot/gpt-6.2-sol', tokens: 210000, source: 'provider' }
+  const fallbackCtx = { model: 'copilot/gemini-4-neon', tokens: 126093, source: 'provider' }
+  const rotatedCtx = { model: 'copilot/gpt-6.1-sol', tokens: 100000, source: 'provider' }
+
+  // Active turn matches via catalog tier primary/fallbacks and via turn model_tier.selection
+  assert.equal(latestContext([], { context: primaryCtx }, 'tier:copilot:genius', catalog), primaryCtx)
+  assert.equal(latestContext([], { context: fallbackCtx }, 'tier:copilot:genius', catalog), fallbackCtx)
+  assert.equal(
+    latestContext([], { context: rotatedCtx, model_tier: { selection: 'tier:copilot:genius' } }, 'tier:copilot:genius', null),
+    rotatedCtx
+  )
+
+  // Saved message matches its recorded tier selection even if catalog rotated, and clears on tier switch
+  const tierMessages = [{
+    role: 'assistant',
+    content: 'done',
+    meta: { context: fallbackCtx, model_tier: { selection: 'tier:copilot:genius' } }
+  }]
+  assert.equal(latestContext(tierMessages, null, 'tier:copilot:genius', catalog), fallbackCtx)
+  assert.equal(latestContext(tierMessages, null, 'tier:copilot:general', catalog), null)
+  assert.equal(latestContext(tierMessages, null, 'copilot/gemini-4-neon', catalog), fallbackCtx)
+  assert.equal(latestContext(tierMessages, null, 'copilot/claude-haiku-5.5', catalog), null)
+})

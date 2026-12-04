@@ -22,7 +22,7 @@ async function mockChats (context, state) {
       if (state.systemOffline) return route.abort('internetdisconnected')
       return route.fulfill({ json: { components: [], agent_sets: [] } })
     }
-    if (path === '/api/catalog') return route.fulfill({ json: { models: state.models || [], tools: [], agent_sets: [], default_model: 'test/model' } })
+    if (path === '/api/catalog') return route.fulfill({ json: { models: state.models || [], model_tiers: state.model_tiers || [], tools: [], agent_sets: [], default_model: 'test/model' } })
     if (path === '/api/chats' && method === 'POST') {
       const chat = { ...state.chats.alpha.chat, ...route.request().postDataJSON(), id: 'created', title: 'New chat' }
       state.chats.created = { chat, messages: [], active_turn: null }
@@ -1269,6 +1269,54 @@ test('context meter uses live provider tokens, persists on reload and rejects a 
   await page.locator('textarea').fill('This draft must not count as reported usage')
   await expect(meter).toHaveAccessibleName(/^10% context\./)
   data.chat.model = 'another/model'
+  await expect(meter).toHaveAccessibleName(/^Context unknown\./)
+})
+
+test('context meter works with model tiers and failover windows', async ({ page, context }) => {
+  const state = initial()
+  state.models = [
+    { id: 'copilot/primary', context_length: 100000 },
+    { id: 'copilot/fallback', context_length: 50000 }
+  ]
+  state.model_tiers = [
+    {
+      id: 'tier:copilot:genius',
+      name: 'Genius (GitHub Copilot)',
+      primary_model: 'copilot/primary',
+      fallback_models: ['copilot/fallback'],
+      context_length: 100000
+    },
+    {
+      id: 'tier:copilot:general',
+      name: 'General (GitHub Copilot)',
+      primary_model: 'copilot/fallback',
+      fallback_models: [],
+      context_length: 50000
+    }
+  ]
+  const data = state.chats.alpha
+  data.chat.model = 'tier:copilot:genius'
+  data.messages = [{ id: 'user-1', role: 'user', content: 'hi', meta: {} }]
+  data.active_turn = { id: 'user-1', steps: [], context: null, model_tier: { selection: 'tier:copilot:genius' } }
+  await mockChats(context, state)
+  await page.goto('/chats/alpha')
+  const meter = page.locator('.pane-head .context-ring')
+  await expect(meter).toHaveAccessibleName(/^Context unknown\./)
+  await expect(meter).toHaveAttribute('title', /Model window: 100,000 tokens\./)
+  // Failover uses the responding fallback model's actual context window (50,000, not 100,000)
+  data.active_turn.context = { model: 'copilot/fallback', tokens: 25000, source: 'provider' }
+  await expect(meter).toHaveAccessibleName(/^50% context\./)
+  await expect(meter).toHaveAttribute('title', /25,000 of 50,000 tokens/)
+  data.messages.push({
+    id: 'answer-1',
+    role: 'assistant',
+    content: 'done',
+    meta: { context: data.active_turn.context, model_tier: { selection: 'tier:copilot:genius' } }
+  })
+  data.active_turn = null
+  await page.reload()
+  await expect(meter).toHaveAccessibleName(/^50% context\./)
+  data.chat.model = 'tier:copilot:general'
   await expect(meter).toHaveAccessibleName(/^Context unknown\./)
 })
 

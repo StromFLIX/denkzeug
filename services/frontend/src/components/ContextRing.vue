@@ -12,7 +12,7 @@ import { computed } from 'vue'
 import { contextMeter, modelContextWindow } from '../context'
 import { store } from '../store'
 const props = defineProps({ context: { type: Object, default: null }, model: { type: String, default: '' } })
-const meter = computed(() => contextMeter(props.context, modelContextWindow(store.catalog, props.model)))
+const meter = computed(() => contextMeter(props.context, modelContextWindow(store.catalog, props.context?.model || props.model)))
 </script>
 
 <style scoped>
