@@ -108,6 +108,13 @@ jobs:
           DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
           DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
         run: uv run --no-project --with websockets==17.4 python scripts/check_dictation_deployment.py
+      - name: Verify gateway integrations, MCP servers and live Pi agent turns (staging only)
+        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
+          DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
+        run: uv run --no-project --with httpx python -m scripts.check_gateway_deployment
       - name: Creative-app artifact readiness diagnostics (staging only)
         if: always() && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging'))
         env:
