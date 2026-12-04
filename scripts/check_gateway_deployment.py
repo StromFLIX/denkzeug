@@ -192,8 +192,9 @@ def run(client: httpx.Client) -> dict[str, Any]:
                 f"/api/chats/{proj_chat_id}/messages",
                 json={
                     "text": (
-                        "Use the bash tool to run 'git rev-parse --short HEAD' inside the selected project "
-                        "directory, then reply with GATEWAY_WITH_PROJECT_OK and that short commit hash."
+                        f"Use the bash tool to run 'git -C /projects/{ready_project['id']} "
+                        "rev-parse --short HEAD', then reply with GATEWAY_WITH_PROJECT_OK "
+                        "and that short commit hash."
                     )
                 },
                 timeout=httpx.Timeout(240, connect=15),
