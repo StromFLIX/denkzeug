@@ -75,6 +75,11 @@ async def test_delete_mcp_session_propagates_to_upstream_workflows_target(tmp_pa
             tools = await GatewayClient(gw_url).mcp_tools(f"{gw_url}/mcp")
             assert [t["name"] for t in tools] == ["workflows_list_workflows"]
             assert deleted_sessions == ["upstream-wf-sess-1"]
+            # Empty target scope (used by GatewayClient.health) must still include baseline workflows.
+            scoped = await GatewayClient(gw_url).mcp_tools(
+                f"{gw_url}/mcp", extra={"x-nautionette-mcp-targets": ""}
+            )
+            assert [t["name"] for t in scoped] == ["workflows_list_workflows"]
     finally:
         server.shutdown()
         server.server_close()

@@ -251,8 +251,8 @@ function filterTargetsForRequest(targets: McpTargetValue[], headerValue: string 
       .map((s) => s.trim())
       .filter(Boolean),
   );
-  // First-party backend control stays available even under scoped target headers.
-  return active.filter((t) => t.name === "backend" || requested.has(t.name));
+  // First-party targets (backend and baseline workflows) stay available under scoped target headers.
+  return active.filter((t) => t.name === "backend" || t.name === "workflows" || requested.has(t.name));
 }
 
 function writeJson(
