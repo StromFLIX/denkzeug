@@ -1,7 +1,10 @@
 <template>
   <section id="model-integrations" class="setting connection-pane" aria-label="Model integrations">
     <div class="row integration-head">
-      <div class="setting__label grow">Model integrations</div>
+      <div class="provider-heading grow">
+        <h2>Model providers</h2>
+        <p class="caption dim">Connect providers to make their models available in chat.</p>
+      </div>
       <button class="btn btn--sm btn--outline" :disabled="loading || Boolean(busy) || loginBusy" @click="refresh">
         {{ loading ? 'Checking…' : 'Refresh models' }}
       </button>
@@ -12,9 +15,6 @@
         Add integration
       </button>
     </div>
-    <p class="caption dim">
-      Connect a provider. Models appear in every picker automatically. Saved agents are configured separately.
-    </p>
     <p v-if="loading" class="caption dim" role="status">Loading model integrations…</p>
     <div v-if="loadError" class="connection-error" role="alert">
       <p>{{ loadError }}</p>
@@ -112,19 +112,8 @@
         <span class="chip" :class="providerStatus(item).tone ? `chip--${providerStatus(item).tone}` : ''">{{ providerStatus(item).label }}</span>
         <span class="caption dim">{{ item.model_count }} models</span>
       </div>
-      <details class="integration-details">
-        <summary>Routing & credentials</summary>
-        <p class="caption dim">{{ item.description }}</p>
-        <div class="integration-meta caption dim">
-          <span>route <code class="mono">{{ item.model_match }}</code></span>
-          <span>{{ credentialLabel(item.credential) }}</span>
-        </div>
-      </details>
-      <p class="caption dim">Credentials: {{ credentialLabel(item.credential || { mode: 'none' }) }}</p>
-      <p class="caption dim">Discovery: {{ item.discovery?.ok === true ? 'Available' : item.discovery?.ok === false ? 'Failed' : 'Unknown' }}. Last check: {{ checkedAt(loadedAt) }}</p>
       <p v-if="item.discovery?.ok === false" class="caption integration-warning" role="alert">{{ item.discovery.message || 'Discovery failed. Test access or configure this provider.' }}</p>
       <p v-if="rowErrors[item.instance]" class="connection-error" role="alert">{{ rowErrors[item.instance] }} Retry Remove below.</p>
-      <p class="caption dim">Last test: {{ checkedAt(tests[item.instance]?.checkedAt) }}</p>
       <div v-if="tests[item.instance]" class="line" :role="tests[item.instance].ok ? 'status' : 'alert'">
         <span class="dot" :class="tests[item.instance].ok ? 'dot--ok' : 'dot--bad'" />
         <span class="caption grow">{{ tests[item.instance].message }}</span>
@@ -132,6 +121,12 @@
           HTTP {{ tests[item.instance].status }}
         </span>
       </div>
+      <details class="integration-details">
+        <summary>Connection details</summary>
+        <p class="caption dim">{{ item.description }}</p>
+        <p class="caption dim">Route: <code class="mono">{{ item.model_match }}</code></p>
+        <p class="caption dim">Credentials: {{ credentialLabel(item.credential || { mode: 'none' }) }}</p>
+        <p class="caption dim">Last connection test: {{ checkedAt(tests[item.instance]?.checkedAt) }}</p>
       <div class="row integration-actions">
         <button
           v-if="item.type === 'copilot'" class="btn btn--sm" :class="item.discovery?.ok ? 'btn--outline' : 'btn--primary'"
@@ -146,15 +141,16 @@
           Sign in
         </button>
         <button
-          class="btn btn--sm btn--primary" :disabled="Boolean(busy) || loginBusy" @click="test(item)"
+          class="btn btn--sm btn--outline" :disabled="Boolean(busy) || loginBusy" @click="test(item)"
         >
-          {{ busy === item.instance && action === 'test' ? 'Testing…' : tests[item.instance]?.ok === false ? 'Retry test' : 'Test' }}
+          {{ busy === item.instance && action === 'test' ? 'Testing…' : tests[item.instance]?.ok === false ? 'Retry test' : 'Test connection' }}
         </button>
         <div class="connection-secondary">
           <button v-if="item.fields?.length" class="btn btn--sm btn--outline" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="choose(item)">Configure</button>
           <button class="btn btn--sm btn--danger" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="remove(item)">{{ busy === item.instance && action === 'remove' ? 'Removing…' : 'Remove' }}</button>
         </div>
       </div>
+      </details>
     </div>
   </section>
 
@@ -429,9 +425,15 @@ onBeforeUnmount(clearDraft)
 .connection-pane .row { flex-wrap: wrap; }
 .connection-pane :deep(.btn) { min-height: 44px; max-width: 100%; white-space: normal; }
 .connection-pane .integration-card > .row > strong { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
-.connection-pane .integration-head .setting__label { flex-basis: 100%; }
+.integration-head { align-items: center; gap: 8px; margin-bottom: 16px; }
+.provider-heading { flex: 1 1 240px; }
+.provider-heading h2 { font-size: 22px; line-height: 1.2; margin: 0 0 5px; }
+.provider-heading p { margin: 0; }
+.integration-card { border-radius: 0; border: 0; border-top: 1px solid var(--border); background: transparent; margin: 0; padding: 14px 0 4px; }
+.integration-details { overflow-wrap: anywhere; }
+.integration-details .integration-actions { margin-bottom: 12px; }
 .connection-pane .line { flex-wrap: wrap; overflow-wrap: anywhere; }
-.connection-pane .integration-details summary { min-height: 44px; display: flex; align-items: center; }
+.connection-pane .integration-details summary { min-height: 44px; cursor: pointer; padding-block: 12px; box-sizing: border-box; }
 .connection-error { color: var(--warning); margin-block: 12px; overflow-wrap: anywhere; }
 .connection-secondary { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
 .provider-search { width: 100%; margin-bottom: 10px; }
