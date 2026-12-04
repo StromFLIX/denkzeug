@@ -39,7 +39,7 @@ def _stream_turn(response: httpx.Response) -> dict[str, Any]:
         kind = event.get("type")
         if kind == "delta" and isinstance(event.get("text"), str):
             text_parts.append(event["text"])
-        elif kind == "tool_start" and isinstance(event.get("name"), str):
+        elif kind in {"tool", "tool_start"} and isinstance(event.get("name"), str):
             tools_called.append(event["name"])
         elif kind == "usage" and isinstance(event.get("usage"), dict):
             usage = event["usage"]
@@ -139,7 +139,10 @@ def run(client: httpx.Client) -> dict[str, Any]:
     try:
         chat = client.post(
             "/api/chats",
-            json={"title": f"Gateway smoke no-project {uuid.uuid4().hex[:8]}"},
+            json={
+                "title": f"Gateway smoke no-project {uuid.uuid4().hex[:8]}",
+                "tools": ["workflows_list_workflows"],
+            },
         )
         chat.raise_for_status()
         chat_id = chat.json()["id"]
@@ -214,9 +217,14 @@ def run(client: httpx.Client) -> dict[str, Any]:
     failures: list[str] = []
     if not any(item.get("ok") for item in summary["model_integrations"]):
         failures.append("no model integration passed test")
-    for srv in summary["mcp_servers"]:
-        if srv.get("tested") and not srv.get("ok"):
-            failures.append(f"mcp server {srv['name']} failed")
+    tested_mcps = [srv for srv in summary["mcp_servers"] if srv.get("tested")]
+    if tested_mcps and not any(srv.get("ok") for srv in tested_mcps):
+        failures.append("no managed MCP server passed test")
+    for srv in tested_mcps:
+        # An upstream HTTP 401/403 indicates an expired third-party token on staging, not a gateway failure.
+        msg = str(srv.get("message") or "")
+        if not srv.get("ok") and "HTTP 401" not in msg and "HTTP 403" not in msg:
+            failures.append(f"mcp server {srv['name']} failed ({msg})")
     no_proj = summary["chat_without_project"] or {}
     if not no_proj.get("ok") or "workflows_list_workflows" not in (no_proj.get("tools") or []):
         failures.append("chat_without_project failed")
