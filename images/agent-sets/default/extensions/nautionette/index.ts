@@ -10,15 +10,13 @@
 import { writeFileSync } from "node:fs";
 import brand from "./brand.json" with { type: "json" };
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { modelApi } from "./model-api.ts";
 import { createMcpTransport } from "./mcp-transport.ts";
 import { modelVisible, modelResult, snapshotApp, storeAppSnapshot } from "./mcp-apps.ts";
 import { appAuthoringSchema, appAuthoringInput, appAuthoringResult } from "./app-authoring.ts";
 import { MCP_TIMEOUT_TOOL, currentMcpTimeout, registerMcpTimeoutTool } from "./mcp-timeout.ts";
 import { AUTH_TRANSPORT_TOOLS, authControl, waitForMcpAuth } from "./mcp-auth.ts";
 import { modelLimits } from "./model-limits.ts";
-import { reasoningConfig, reasoningPayload } from "./reasoning.ts";
-import { toolSchemaPayload } from "./tool-schema.ts";
+import { reasoningConfig } from "./reasoning.ts";
 import { allowedTools } from "./tool-selection.ts";
 import { registerMcpTools } from "./mcp-tools.ts";
 import { isOutputTransportTool, loadOutputGrant, registerOutputTools } from "./outputs.ts";
@@ -56,7 +54,7 @@ async function timed<T>(stage: string, operation: () => Promise<T>): Promise<T> 
 
 export default async function (pi: ExtensionAPI) {
   pi.on("session_shutdown", () => Promise.all([transport.close(), control.close()]));
-  const api = await timed("model_api", () => modelApi(MODEL, GATEWAY));
+  const api = "pi-messages" as const;
   const reasoning = reasoningConfig();
   const rawFallbacks: any[] = (() => {
     try {
@@ -67,23 +65,14 @@ export default async function (pi: ExtensionAPI) {
     }
   })();
 
-  const modelConfigs = new Map<string, { api: string; reasoning: ReturnType<typeof reasoningConfig> }>();
-  modelConfigs.set(MODEL, { api, reasoning });
+  const seenModels = new Set<string>([MODEL]);
   const registeredModels: any[] = [
     {
       id: MODEL,
-      name: `${MODEL} (via agentgateway)`,
+      name: `${MODEL} (via Denkzeug gateway)`,
       api,
       reasoning: reasoning.reasoning,
       thinkingLevelMap: reasoning.thinkingLevelMap,
-      compat: {
-        supportsDeveloperRole: false,
-        supportsReasoningEffort: reasoning.reasoning,
-        thinkingFormat: reasoning.format,
-        // Responses API defaults omitted `strict` to true, which makes large non-strict
-        // MCP tool sets stall and 503 on Copilot GPT models; opt into explicit strict: false.
-        ...(api === "openai-responses" ? { supportsStrictMode: true } : {}),
-      },
       // Unknown catalogs must not cause Pi to silently strip image blocks.
       input: process.env.NAUTIONETTE_MODEL_IMAGES === "false" ? ["text"] : ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -91,8 +80,8 @@ export default async function (pi: ExtensionAPI) {
     },
   ];
   for (const fb of rawFallbacks) {
-    if (!fb || typeof fb.id !== "string" || !fb.id || modelConfigs.has(fb.id)) continue;
-    const fbApi = fb.api === "openai-responses" ? "openai-responses" : "openai-completions";
+    if (!fb || typeof fb.id !== "string" || !fb.id || seenModels.has(fb.id)) continue;
+    seenModels.add(fb.id);
     const fbReasoning = reasoningConfig({
       NAUTIONETTE_MODEL_REASONING: JSON.stringify(fb.reasoning || {}),
       NAUTIONETTE_REASONING_EFFORT: "",
@@ -100,29 +89,22 @@ export default async function (pi: ExtensionAPI) {
     const fbLimits = modelLimits({
       NAUTIONETTE_MODEL_LIMITS: JSON.stringify(fb.limits || {}),
     });
-    modelConfigs.set(fb.id, { api: fbApi, reasoning: fbReasoning });
     registeredModels.push({
       id: fb.id,
-      name: `${fb.id} (via agentgateway)`,
-      api: fbApi,
+      name: `${fb.id} (via Denkzeug gateway)`,
+      api,
       reasoning: fbReasoning.reasoning,
       thinkingLevelMap: fbReasoning.thinkingLevelMap,
-      compat: {
-        supportsDeveloperRole: false,
-        supportsReasoningEffort: fbReasoning.reasoning,
-        thinkingFormat: fbReasoning.format,
-        ...(fbApi === "openai-responses" ? { supportsStrictMode: true } : {}),
-      },
       input: fb.supports_images === false ? ["text"] : ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       ...fbLimits,
     });
   }
-  console.error(`[nautionette] model ${MODEL} uses ${api} through agentgateway (${registeredModels.length - 1} fallback(s))`);
+  console.error(`[nautionette] model ${MODEL} uses ${api} through Denkzeug gateway (${registeredModels.length - 1} fallback(s))`);
   pi.registerProvider(PROVIDER, {
     name: `${brand.name} gateway`,
     baseUrl: `${GATEWAY}/v1`,
-    // agentgateway holds the real provider key; this value only has to exist.
+    // The gateway holds the real provider key; this value only has to exist.
     apiKey: "gateway",
     api,
     authHeader: true,
@@ -133,13 +115,6 @@ export default async function (pi: ExtensionAPI) {
     const model = ctx.modelRegistry.find(PROVIDER, MODEL);
     if (model) await pi.setModel(model);
     pi.setThinkingLevel(reasoning.level);
-  });
-
-  pi.on("before_provider_request", (event, ctx) => {
-    if (ctx.model?.provider !== PROVIDER) return;
-    const cfg = modelConfigs.get(ctx.model.id);
-    if (!cfg) return;
-    return toolSchemaPayload(reasoningPayload(event.payload as Record<string, any>, cfg.api, cfg.reasoning), ctx.model.id, cfg.api);
   });
 
   // Local first-party tools hold a private, turn-scoped capability. The raw

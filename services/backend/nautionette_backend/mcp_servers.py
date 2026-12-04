@@ -33,9 +33,6 @@ from .gateway_config import (
     resource_map,
     storage_mode,
 )
-from .mcp_selection import logical_target, scoped_target
-from .mcp_stdio_runtime import logical_stdio, supervised_target
-from .mcp_timeouts import logical_http_timeout, with_http_timeout
 from .runtime import forget_catalog
 
 _URL = r"https?://[A-Za-z0-9.-]+(?::\d{1,5})?(?:/[^\s?#]*)?(?:\?[^\s#]*)?"
@@ -226,7 +223,6 @@ async def probe_target(target: dict[str, Any]) -> McpProbeResult:
         "matches": [{"path": {"exact": path}}],
         "backends": [{"mcp": {"targets": [target]}}],
     }
-    route["backends"][0]["mcp"]["targets"] = [with_http_timeout(supervised_target(target))]
     _active_probes.add(identifier)
     try:
         await gateway.put_config_resources("traffic.route", [route])
@@ -350,12 +346,7 @@ async def fetch_resources() -> tuple[str, list[dict[str, Any]]]:
         )
     except httpx.HTTPError as exc:
         raise gateway_problem(exc) from exc
-    # Selection and our exact default timeout are transport metadata, not an
-    # external edit to OAuth/CLI credential ownership (including old snapshots).
-    return storage_mode(runtime_state), [
-        {**resource, "value": logical_http_timeout(logical_target(logical_stdio(resource["value"])))}
-        for resource in targets
-    ]
+    return storage_mode(runtime_state), targets
 
 
 async def probe(url: str, credential: str) -> McpProbeResult:
@@ -467,27 +458,8 @@ async def test(name: str) -> McpProbeResult:
 
 
 async def reconcile_selection() -> None:
-    """Decorate existing hybrid targets without reconstructing credentials or policies.
-
-    Call under mcp_oauth._lock. Re-read each resource immediately before updating;
-    gateway PUT has no compare-and-set, so external config writers must still be
-    coordinated, just as for ordinary Settings writes. Missing headers keep their
-    previous behavior, and custom conditions remain an outer AND.
-    """
-    multiple = len((await gateway.config()).get("targets") or []) >= 2
-    for resource in await gateway.config_resources("mcp.target"):
-        current = next(
-            (item for item in await gateway.config_resources("mcp.target") if item["id"] == resource["id"]),
-            None,
-        )
-        if current is None or current["id"] != current["value"].get("name"):
-            # App management uses target-name resource IDs. Do not copy an
-            # externally identified resource under a new ID while reconciling.
-            continue
-        value = current["value"]
-        desired = with_http_timeout(supervised_target(scoped_target(value) if multiple else value))
-        if desired != value:
-            await gateway.put_config_resources("mcp.target", [desired])
+    """No-op: Denkzeug's native gateway enforces target selection headers directly."""
+    return None
 
 
 async def bootstrap_backend() -> None:

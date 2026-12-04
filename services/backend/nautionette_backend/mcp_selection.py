@@ -1,24 +1,17 @@
 """Request-scoped discovery optimization, never an authorization boundary.
 
-Old clients omit the header and keep all targets. Backend capability checks and
-Pi's exact tool allowlist still govern calls. Only our exact CEL wrapper is removed
-from logical ownership snapshots; external policies/conditions are preserved.
+The Denkzeug gateway natively honors x-nautionette-mcp-targets without injecting
+per-target CEL expressions. Old clients omit the header and keep all targets.
+Backend capability checks and Pi's exact tool allowlist still govern calls.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from copy import deepcopy
 from typing import Any
 
 HEADER = "x-nautionette-mcp-targets"
-CONDITION = (
-    'mcp.target.name == "backend" || '
-    f'!("{HEADER}" in request.headers) || '
-    f'mcp.target.name in request.headers["{HEADER}"].split(",")'
-)
-_SUFFIX = f") && ({CONDITION})"
 
 
 def target_headers(targets: list[str] | None) -> dict[str, str]:
@@ -33,31 +26,6 @@ def target_headers(targets: list[str] | None) -> dict[str, str]:
     if len(value) > 8000:
         raise ValueError("Invalid MCP target selection")
     return {HEADER: value}
-
-
-def has_scope(target: dict[str, Any]) -> bool:
-    condition = target.get("condition")
-    return bool(
-        condition == CONDITION
-        or (isinstance(condition, str) and condition.startswith("(") and condition.endswith(_SUFFIX))
-    )
-
-
-def logical_target(target: dict[str, Any]) -> dict[str, Any]:
-    value = deepcopy(target)
-    condition = value.get("condition")
-    if condition == CONDITION:
-        value.pop("condition")
-    elif isinstance(condition, str) and condition.startswith("(") and condition.endswith(_SUFFIX):
-        value["condition"] = condition[1 : -len(_SUFFIX)]
-    return value
-
-
-def scoped_target(target: dict[str, Any]) -> dict[str, Any]:
-    value = logical_target(target)
-    condition = value.get("condition")
-    value["condition"] = f"({condition}) && ({CONDITION})" if condition else CONDITION
-    return value
 
 
 def targets_for_tools(

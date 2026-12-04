@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { piMessages, piTools, writePiText, writePiToolCall } from './pi_messages_mock.mjs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -66,21 +67,19 @@ for (const selection of [null, []]) {
           res.setHeader('content-type', 'application/json')
           res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result })); return
         }
-        const names = body.tools.map(tool => tool.function.name)
+        const names = piTools(body).map(tool => tool.name)
         assert.ok(names.includes('craft_apps') && names.includes('craft_tools') && names.includes('craft_call') && names.includes('publish_output'))
         assert.equal(names.filter(name => name === 'craft_call').length, 1)
         assert.ok(!names.includes('backend_publish_chat_output'))
         assert.ok(!JSON.stringify(body).includes(grant))
         const index = requests.length; requests.push(body)
-        if (index >= 5) assert.ok(JSON.stringify(body.messages).includes('data:image/png;base64,'), 'Engine images must reach the model')
-        res.setHeader('content-type', 'text/event-stream')
-        const chunk = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({ id: 'craft-response', object: 'chat.completion.chunk', model: 'test/model', choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
+        if (index >= 5) assert.ok(JSON.stringify(piMessages(body)).includes('"type":"image"'), 'Engine images must reach the model')
         if (index < calls.length) {
           const [name, args] = calls[index]
-          chunk({ role: 'assistant', tool_calls: [{ index: 0, id: `call-${index}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
-          chunk({}, 'tool_calls')
-        } else { chunk({ role: 'assistant', content: 'Published the CAD drawing and preview.' }); chunk({}, 'stop') }
-        res.end('data: [DONE]\n\n')
+          writePiToolCall(res, `call-${index}`, name, args)
+        } else {
+          writePiText(res, 'Published the CAD drawing and preview.')
+        }
       } catch (error) { errors.push(error); res.statusCode = 500; res.end(error.message) }
     })
     let child, stderr = ''

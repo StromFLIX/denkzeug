@@ -22,18 +22,18 @@ from pathlib import Path
 
 import httpx
 import pytest
-import yaml
-from nautionette_backend import mcp_oauth, mcp_stdio_runtime
+from nautionette_backend import mcp_oauth
 from nautionette_backend.clients.agentgateway import GatewayClient
 from nautionette_backend.config import settings
 
 from ..conftest import INTERNAL_TOKEN
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("NAUTIONETTE_TEST_GATEWAY_BINARY") or not shutil.which("node"),
-    reason="Provide a real gateway binary and Node for full CLI OAuth E2E",
-)
 ROOT = Path(__file__).resolve().parents[2]
+GATEWAY_ENTRY = ROOT / "services/agentgateway/dist/index.js"
+pytestmark = pytest.mark.skipif(
+    not GATEWAY_ENTRY.exists() or not shutil.which("node"),
+    reason="Build services/agentgateway (npm run build) and provide Node for full CLI OAuth E2E",
+)
 spec = importlib.util.spec_from_file_location("cli_oauth_e2e", ROOT / "services/agentgateway/cli_oauth.py")
 cli = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = cli
@@ -42,11 +42,6 @@ spec.loader.exec_module(cli)
 
 @pytest.fixture
 def stack(backend, live, tmp_path, monkeypatch):
-    source = ROOT / "services/agentgateway/stdio_supervisor.py"
-    executable = tmp_path / "stdio-supervisor"
-    executable.write_text(source.read_text().replace("#!/usr/bin/python3", f"#!{sys.executable}", 1))
-    executable.chmod(0o755)
-    monkeypatch.setattr(mcp_stdio_runtime, "SUPERVISOR", str(executable))
     monkeypatch.setattr(mcp_oauth, "_sessions", {})
     monkeypatch.setattr(mcp_oauth, "_lock", asyncio.Lock())
     control = cli.ControlServer(("127.0.0.1", 0), INTERNAL_TOKEN)
@@ -70,30 +65,25 @@ def stack(backend, live, tmp_path, monkeypatch):
         "cli_oauth",
     ]:
         monkeypatch.setattr(live.gateway, name, getattr(native, name))
-    path = tmp_path / "gateway.yaml"
-    path.write_text(
-        yaml.safe_dump(
-            {
-                "config": {
-                    "storage": {"mode": "hybrid"},
-                    "database": {"url": f"sqlite:///{tmp_path}/gateway.db"},
-                    "adminAddr": "127.0.0.1:0",
-                    "readinessAddr": "127.0.0.1:0",
-                    "statsAddr": "127.0.0.1:0",
-                },
-                "gateways": {"default": {"port": port}},
-                "ui": {"gateways": "default"},
-                "mcp": {"targets": []},
-            }
-        )
-    )
     log = (tmp_path / "gateway.log").open("w")
-    process = subprocess.Popen(  # noqa: S603 - explicit test binary and local fixture config
-        [os.environ["NAUTIONETTE_TEST_GATEWAY_BINARY"], "-f", str(path)],
+    gw_env = {
+        **os.environ,
+        "GATEWAY_PORT": str(port),
+        "GATEWAY_HEALTH_PORT": "0",
+        "GATEWAY_DB_PATH": str(tmp_path / "gateway.db"),
+        "GATEWAY_NO_BASELINE_TARGETS": "1",
+        "OPENAI_API_KEY": "must-not-reach-cli",
+        "CLI_OAUTH_TOKEN": "",
+    }
+    if gw_env.get("SSL_CERT_FILE"):
+        gw_env["NODE_EXTRA_CA_CERTS"] = gw_env["SSL_CERT_FILE"]
+    process = subprocess.Popen(  # noqa: S603 - explicit local gateway bundle
+        [shutil.which("node"), str(GATEWAY_ENTRY)],
+        cwd=str(ROOT / "services/agentgateway"),
         stdout=log,
         stderr=log,
         start_new_session=True,
-        env={**os.environ, "OPENAI_API_KEY": "must-not-reach-cli", "CLI_OAUTH_TOKEN": "must-not-reach-cli"},
+        env=gw_env,
     )
     try:
         for _ in range(100):

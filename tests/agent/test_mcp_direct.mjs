@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { piMessages, piTools, writePiText, writePiToolCall } from './pi_messages_mock.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -104,6 +105,22 @@ async function fixture(fn) {
       return res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }))
     }
     modelRequests.push({ runId, body })
+    if (req.url === '/v1/messages') {
+      const names = new Set(piTools(body).map(t => t.name))
+      const msgs = piMessages(body)
+      if (!called && timed && names.has('mcp_call_with_timeout')) {
+        called = true
+        writePiToolCall(res, `timed-${runId}`, 'mcp_call_with_timeout', { tool: 'remote_lookup', arguments: { value: 'once' }, ...(timeoutOverride === undefined ? { preset: 'fast' } : { timeout_seconds: timeoutOverride }) })
+      } else if (!called && names.has('remote_lookup')) {
+        called = true
+        writePiToolCall(res, `lookup-${runId}`, 'remote_lookup', { value: 'once' })
+      } else if (!called && names.has('tool_search') && !msgs.some(m => m.role === 'toolResult' && m.toolCallId === `search-${runId}`)) {
+        writePiToolCall(res, `search-${runId}`, 'tool_search', { query: 'remote_lookup', limit: 1 })
+      } else {
+        writePiText(res, 'READY')
+      }
+      return
+    }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     const chunk = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({ id: `m-${modelRequests.length}`, object: 'chat.completion.chunk', model: 'test-model', choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
     chunk({ role: 'assistant', content: '' })
@@ -158,8 +175,17 @@ async function fixture(fn) {
   }
 }
 
+function reqToolNames(request) {
+  if (Array.isArray(request.tools)) return request.tools.map(t => t.function.name)
+  return piTools(request).map(t => t.name)
+}
+
+function reqMessages(request) {
+  return Array.isArray(request.messages) ? request.messages : piMessages(request)
+}
+
 function assertDirect(request) {
-  const names = request.tools.map(t => t.function.name)
+  const names = reqToolNames(request)
   assert.ok(names.includes('remote_lookup'))
   assert.ok(names.includes('remote_secondary'))
   assert.ok(!names.includes('tool_search'))
@@ -179,10 +205,10 @@ test('real Pi calls selected MCP directly from its first request, including one-
 test('real Pi timeout wrapper preserves upstream schema, selected scope and OAuth gate', { timeout: 15000 }, () => fixture(async f => {
   const requests = await f.run({ persistent: false, timeoutWrapper: true })
   assertDirect(requests[0])
-  assert.ok(requests[0].tools.some(t => t.function.name === 'mcp_call_with_timeout'))
+  assert.ok(reqToolNames(requests[0]).includes('mcp_call_with_timeout'))
   assert.equal(f.calls.length, 1)
   assert.deepEqual(f.calls[0].arguments, { value: 'once' })
-  assert.match(JSON.stringify(requests.at(-1).messages), /lookup succeeded/)
+  assert.match(JSON.stringify(reqMessages(requests.at(-1))), /lookup succeeded/)
   assert.equal(f.records.filter(r => r.name === 'backend_mcp_oauth_gate').length, 1)
   assert.ok(f.headers.filter(r => r.name === 'remote_lookup').every(r => r.value === 'remote'))
 }))
@@ -190,7 +216,7 @@ test('real Pi timeout wrapper preserves upstream schema, selected scope and OAut
 test('real Pi carries the wrapper deadline through nested execution to fresh OAuth HTTP dispatch', { timeout: 15000 }, () => fixture(async f => {
   const requests = await f.run({ persistent: false, timeoutWrapper: true, timeoutSeconds: 1, delay: 1500 })
   assert.equal(f.calls.length, 1)
-  assert.match(JSON.stringify(requests.at(-1).messages), /remote_lookup timed out after 1s/)
+  assert.match(JSON.stringify(reqMessages(requests.at(-1))), /remote_lookup timed out after 1s/)
   assert.equal(f.records.filter(r => r.name === 'backend_mcp_oauth_gate').length, 1)
 }))
 
@@ -218,8 +244,8 @@ for (const marker of ['deferred', 'direct']) test(`native ${marker} experiment h
   const requestsBeforeRevocation = f.records.length
   const revoked = await f.run({ allowed: [] })
   assert.equal(f.records.length, requestsBeforeRevocation, 'empty selection sends no MCP traffic')
-  assert.ok(!revoked[0].tools.some(t => t.function.name === 'remote_lookup'))
-  assert.ok(!revoked[0].tools.some(t => t.function.name === 'remote_secondary'))
-  assert.ok(!revoked[0].tools.some(t => t.function.name === 'tool_search'))
+  assert.ok(!reqToolNames(revoked[0]).includes('remote_lookup'))
+  assert.ok(!reqToolNames(revoked[0]).includes('remote_secondary'))
+  assert.ok(!reqToolNames(revoked[0]).includes('tool_search'))
   assert.equal(f.calls.length, 3)
 }))

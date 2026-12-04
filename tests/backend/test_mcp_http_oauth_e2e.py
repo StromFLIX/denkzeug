@@ -34,11 +34,12 @@ from nautionette_backend.pi_package_secrets import seal, unseal
 
 from .test_mcp_oauth_e2e import stack  # noqa: F401 - imported pytest fixture
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("NAUTIONETTE_TEST_GATEWAY_BINARY") or not shutil.which("node"),
-    reason="Provide a real gateway binary and Node for HTTPS OAuth E2E",
-)
 ROOT = Path(__file__).resolve().parents[2]
+GATEWAY_ENTRY = ROOT / "services/agentgateway/dist/index.js"
+pytestmark = pytest.mark.skipif(
+    not GATEWAY_ENTRY.exists() or not shutil.which("node"),
+    reason="Build services/agentgateway (npm run build) and provide Node for HTTPS OAuth E2E",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -512,7 +513,7 @@ def test_real_tls_generic_oauth_and_authenticated_gateway(
         pytest.fail("Generic OAuth did not become ready")
     assert len(requests) == 1
     names = [tool["name"] for tool in asyncio.run(native.mcp_tools())]
-    assert names == ["hosted_read"]
+    assert names == ["generic_hosted_read"]
     if grant == "client_credentials":
         row = db.one("SELECT * FROM mcp_http_oauth WHERE name='generic'")
         value = unseal(row["secret"], namespace=oauth.NAMESPACE)

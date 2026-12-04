@@ -68,16 +68,16 @@ def test_python_services_copy_uv_into_the_same_patch_pinned_python_runtime():
     assert len(uv_pins) == 1
 
 
-def test_gateway_version_follows_the_tested_dockerfile_not_a_persisted_deployment_variable():
+def test_gateway_pi_ai_version_matches_pi_base_image():
     compose = (ROOT / "docker-compose.yaml").read_text()
     gateway = yaml.safe_load(compose)["services"]["agentgateway"]
     assert gateway["build"]["context"] == "./services/agentgateway"
     assert "AGENTGATEWAY_VERSION" not in json.dumps(gateway)
     assert not re.search(r"^AGENTGATEWAY_VERSION\s*=", (ROOT / ".env.example").read_text(), re.MULTILINE)
-    dockerfile = (ROOT / "services/agentgateway/Dockerfile").read_text()
-    pin = re.search(r"^ARG AGENTGATEWAY_VERSION=(v\d+\.\d+\.\d+)$", dockerfile, re.MULTILINE)[1]
-    ci = (ROOT / ".github/workflows/ci.yml").read_text()
-    assert f"releases/download/{pin}/agentgateway-linux-amd64" in ci
+    pi_base = (ROOT / "images/pi-base/Dockerfile").read_text()
+    pi_pin = re.search(r"@earendil-works/pi-coding-agent@([\d.]+)", pi_base)[1]
+    gw_pkg = json.loads((ROOT / "services/agentgateway/package.json").read_text())
+    assert gw_pkg["dependencies"]["@earendil-works/pi-ai"] == pi_pin
 
 
 def test_mcp_schema_search_experiment_has_no_deployment_switch():

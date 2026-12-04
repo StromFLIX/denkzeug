@@ -78,7 +78,7 @@ function seedHistory(job, workspace, model) {
     entries.push({ type: "message", id, parentId, timestamp, message: {
       role: message.role, content, timestamp: Date.now(),
       ...(message.role === "assistant" ? { provider: "nautionette", model,
-        api: job.model_api || "openai-completions", stopReason: "stop", usage } : {})
+        api: "pi-messages", stopReason: "stop", usage } : {})
     } });
     parentId = id;
   }

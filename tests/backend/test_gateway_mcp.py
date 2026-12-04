@@ -37,6 +37,7 @@ async def test_config_reports_stdio_metadata_but_never_env_values(http):
             "command": "npx",
             "args": ["package"],
             "env": {"BRAVE_API_KEY": None},
+            "selection_scoped": True,
         }
     ]
 
@@ -119,24 +120,13 @@ async def test_gateway_health_checks_tools_not_just_model_routes(http, monkeypat
     assert "private" not in json.dumps(result)
 
 
-@pytest.mark.parametrize("scoped", [False, True])
-async def test_gateway_health_exposes_unsupported_or_missing_startup_policy(http, monkeypatch, scoped):
-    from nautionette_backend.mcp_selection import scoped_target
-
+async def test_gateway_health_reports_native_mcp_selection(http, monkeypatch):
     target = {
         "name": "backend",
         "mcp": {"host": "http://backend.test/mcp"},
         "policies": {"backendAuth": {"key": {"value": "private-secret"}}},
     }
-    if scoped:
-        target = scoped_target(target)
     http["http://gateway.test/v1/models"] = lambda _: httpx.Response(200, json={"data": []})
-    http["http://gateway.test/api/config/effective"] = lambda _: httpx.Response(
-        200,
-        json={
-            "mcp": {"targets": [target, {"name": "workflows", "mcp": {"host": "http://workflows.test/mcp"}}]}
-        },
-    )
     http["http://gateway.test/api/config/resources/mcp.target"] = lambda _: httpx.Response(
         200, json={"resources": [{"id": "backend", "value": target}]}
     )
@@ -147,11 +137,11 @@ async def test_gateway_health_exposes_unsupported_or_missing_startup_policy(http
 
     monkeypatch.setattr(client, "mcp_tools", tools)
     result = await client.health()
-    assert result["status"] == ("ok" if scoped else "degraded")
+    assert result["status"] == "ok"
     assert result["mcp_selection"] == {
-        "status": "ok" if scoped else "unavailable",
+        "status": "ok",
         "managed_targets": 1,
-        "scoped_targets": int(scoped),
+        "scoped_targets": 1,
     }
     assert "private-secret" not in json.dumps(result)
 

@@ -967,7 +967,8 @@ async def _activate(row: dict[str, Any], value: SealedOAuthRecord | dict[str, An
         targets = config.get("targets") or []
         if row["name"] not in {item["name"] for item in targets}:
             return False
-        expected_names = {f"{row['name']}_{name}" for name in names} if len(targets) > 1 else set(names)
+        prefixed = config.get("mcp_prefix_mode") == "always" or len(targets) > 1
+        expected_names = {f"{row['name']}_{name}" for name in names} if prefixed else set(names)
         from .mcp_selection import target_headers
 
         tools = await gateway.mcp_tools(timeout=10, extra=target_headers([row["name"]]))

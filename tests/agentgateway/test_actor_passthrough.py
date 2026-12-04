@@ -1,105 +1,111 @@
-"""The pinned real gateway must preserve hidden capability arguments unchanged."""
+"""The Denkzeug gateway must preserve hidden capability arguments unchanged."""
 
-import asyncio
+from __future__ import annotations
+
 import json
-import os
-import subprocess
 import threading
-from http.server import ThreadingHTTPServer
-from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
-import yaml
 from nautionette_backend.clients.agentgateway import _rpc_result
 
-from tests.agentgateway.test_failure_isolation import CONFIG, McpUpstream, free_port
+from tests.agentgateway.gateway_fixture import run_gateway
 
 
-class ActorUpstream(McpUpstream):
-    def do_POST(self):
+class ActorUpstream(BaseHTTPRequestHandler):
+    received_calls: list[dict] = []
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        return
+
+    def reply(self, status: int, body: dict) -> None:
+        raw = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.headers.get("Authorization") != "Bearer local-test-token":
             return self.reply(401, {"error": "transport credential required"})
         method = body["method"]
         if method == "initialize":
-            result = {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "actor-fixture", "version": "1"},
-            }
-        elif method == "tools/list":
-            result = {
-                "tools": [
-                    {
-                        "name": "call",
-                        "inputSchema": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "properties": {"name": {"type": "string"}},
-                            "required": ["name"],
-                        },
-                    }
-                ]
-            }
-        elif method == "tools/call":
-            self.server.arguments.append(body["params"]["arguments"])
-            result = {"content": [{"type": "text", "text": "scope received"}]}
-        else:
-            return self.reply(202, {})
-        return self.reply(200, {"jsonrpc": "2.0", "id": body.get("id"), "result": result})
+            return self.reply(
+                200,
+                {
+                    "jsonrpc": "2.0",
+                    "id": body["id"],
+                    "result": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "actor-fixture", "version": "1"},
+                    },
+                },
+            )
+        if method == "notifications/initialized":
+            self.send_response(202)
+            self.end_headers()
+            return
+        if method == "tools/list":
+            return self.reply(
+                200,
+                {
+                    "jsonrpc": "2.0",
+                    "id": body["id"],
+                    "result": {
+                        "tools": [
+                            {
+                                "name": "whoami",
+                                "description": "Echo hidden actor",
+                                "inputSchema": {"type": "object", "properties": {"note": {"type": "string"}}},
+                            }
+                        ]
+                    },
+                },
+            )
+        if method == "tools/call":
+            self.received_calls.append(body["params"])
+            return self.reply(
+                200,
+                {
+                    "jsonrpc": "2.0",
+                    "id": body["id"],
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(body["params"]["arguments"])}]
+                    },
+                },
+            )
+        return self.reply(400, {"error": "unexpected method"})
 
 
-@pytest.mark.slow
-async def test_real_gateway_preserves_account_capabilities_with_strict_model_schemas(tmp_path):
-    binary = os.environ.get("NAUTIONETTE_TEST_GATEWAY_BINARY")
-    if not binary:
-        pytest.skip("Requires the checksum-pinned agentgateway binary")
-    upstream = ThreadingHTTPServer(("127.0.0.1", 0), ActorUpstream)
-    upstream.arguments = []
-    thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+@pytest.mark.asyncio
+async def test_gateway_preserves_hidden_actor_argument(tmp_path):
+    ActorUpstream.received_calls = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ActorUpstream)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    port = free_port()
-    config = yaml.safe_load(CONFIG.read_text())
-    config["config"].update(
-        database={"url": f"sqlite:///{tmp_path}/gateway.db"},
-        adminAddr="127.0.0.1:0",
-        readinessAddr="127.0.0.1:0",
-        statsAddr="127.0.0.1:0",
-    )
-    config["gateways"]["default"]["port"] = port
-    config["mcp"]["targets"] = [
-        {
-            "name": "actor",
-            "mcp": {"host": f"http://127.0.0.1:{upstream.server_port}/mcp"},
-            "policies": {"backendAuth": {"key": {"value": "local-test-token"}}},
-        }
-    ]
-    path = tmp_path / "gateway.yaml"
-    path.write_text(yaml.safe_dump(config))
-    process = None
+    host = f"http://127.0.0.1:{server.server_address[1]}/mcp"
     try:
-        with (tmp_path / "gateway.log").open("w") as log:
-            process = subprocess.Popen([str(Path(binary).resolve()), "-f", str(path)], stdout=log, stderr=log)  # noqa: S603
-            async with httpx.AsyncClient(
-                base_url=f"http://127.0.0.1:{port}", timeout=5, trust_env=False
-            ) as client:
-                for _ in range(100):
-                    assert process.poll() is None, (tmp_path / "gateway.log").read_text()
-                    try:
-                        if (await client.get("/api/runtime")).status_code == 200:
-                            break
-                    except httpx.HTTPError:
-                        pass
-                    await asyncio.sleep(0.1)
-                else:
-                    pytest.fail("Gateway did not start")
-                headers = {
-                    "accept": "application/json, text/event-stream",
-                    "mcp-protocol-version": "2025-06-18",
+        with run_gateway(
+            tmp_path,
+            mcp_targets=[
+                {
+                    "name": "backend",
+                    "mcp": {"host": host},
+                    "policies": {"backendAuth": {"key": {"value": "local-test-token"}}},
                 }
-                initialized = await client.post(
-                    "/mcp",
+            ],
+        ) as gw_url:
+            async with httpx.AsyncClient(timeout=15) as client:
+                headers = {
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream",
+                }
+                init = await client.post(
+                    f"{gw_url}/mcp",
                     headers=headers,
                     json={
                         "jsonrpc": "2.0",
@@ -108,42 +114,38 @@ async def test_real_gateway_preserves_account_capabilities_with_strict_model_sch
                         "params": {
                             "protocolVersion": "2025-06-18",
                             "capabilities": {},
-                            "clientInfo": {"name": "actor-test", "version": "1"},
+                            "clientInfo": {"name": "test", "version": "1"},
                         },
                     },
                 )
-                initialized.raise_for_status()
-                if session := initialized.headers.get("mcp-session-id"):
-                    headers["mcp-session-id"] = session
+                assert init.status_code == 200
+                headers["Mcp-Session-Id"] = init.headers["mcp-session-id"]
                 await client.post(
-                    "/mcp",
+                    f"{gw_url}/mcp",
                     headers=headers,
                     json={"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
                 )
-                response = await client.post(
-                    "/mcp",
+                call = await client.post(
+                    f"{gw_url}/mcp",
                     headers=headers,
                     json={
                         "jsonrpc": "2.0",
                         "id": 2,
                         "method": "tools/call",
                         "params": {
-                            "name": "actor_call",
-                            "arguments": {"name": "safe", "__denkzeug_actor": "opaque-test-capability"},
+                            "name": "backend_whoami",
+                            "arguments": {
+                                "note": "hello",
+                                "__denkzeug_actor": "signed-turn-grant",
+                            },
                         },
                     },
                 )
-                response.raise_for_status()
-                assert _rpc_result(response).get("content"), response.text
-                assert upstream.arguments == [{"name": "safe", "__denkzeug_actor": "opaque-test-capability"}]
+                assert call.status_code == 200
+                result = _rpc_result(call)
+                echoed = json.loads(result["content"][0]["text"])
+                assert echoed == {"note": "hello", "__denkzeug_actor": "signed-turn-grant"}
+                assert ActorUpstream.received_calls[-1]["arguments"] == echoed
     finally:
-        if process:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        upstream.shutdown()
-        upstream.server_close()
-        thread.join(timeout=3)
+        server.shutdown()
+        server.server_close()

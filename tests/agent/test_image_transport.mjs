@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { piMessages, writePiText } from './pi_messages_mock.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -57,24 +58,7 @@ for (const [model, endpoint, pinnedApi, effort = null, metadata = {}] of [
         return
       }
       requests.push({ path: req.url, body })
-      res.setHeader('content-type', 'text/event-stream')
-      const emit = (event) => res.write(`data: ${JSON.stringify(event)}\n\n`)
-      if (req.url === '/v1/chat/completions') {
-        emit({ id: 'chat_test', object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { role: 'assistant', content: 'Seen' }, finish_reason: null }] })
-        emit({ id: 'chat_test', object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
-        res.end('data: [DONE]\n\n')
-      } else {
-        const item = { type: 'message', id: 'msg_test', role: 'assistant', status: 'in_progress', content: [] }
-        emit({ type: 'response.created', response: { id: 'resp_test', model, status: 'in_progress', output: [] } })
-        emit({ type: 'response.output_item.added', output_index: 0, item })
-        emit({ type: 'response.content_part.added', item_id: item.id, output_index: 0, content_index: 0, part: { type: 'output_text', text: '', annotations: [] } })
-        emit({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: 'Seen' })
-        item.content = [{ type: 'output_text', text: 'Seen', annotations: [] }]
-        item.status = 'completed'
-        emit({ type: 'response.output_item.done', output_index: 0, item })
-        emit({ type: 'response.completed', response: { id: 'resp_test', model, status: 'completed', output: [item], usage: { input_tokens: 20, output_tokens: 1, total_tokens: 21 } } })
-        res.end()
-      }
+      writePiText(res, 'Seen', { responseModel: model })
     })
     const dir = await mkdtemp(join(tmpdir(), 'pi-image-transport-'))
     let child
@@ -119,24 +103,21 @@ for (const [model, endpoint, pinnedApi, effort = null, metadata = {}] of [
       await settled
       assert.equal(answer, 'Seen')
       assert.equal(requests.length, 1)
-      assert.equal(catalogRequests, pinnedApi ? 0 : 1)
-      assert.equal(requests[0].path, `/v1${endpoint}`)
+      assert.equal(catalogRequests, 0)
+      assert.equal(requests[0].path, '/v1/messages')
       const body = requests[0].body
       assert.equal(body.model, model)
       if (effort === null) {
-        assert.equal(body.reasoning, undefined, 'Provider default must not mean none/disabled')
-        assert.equal(body.reasoning_effort, undefined)
-      } else if (endpoint === '/responses' || metadata.format === 'openrouter') {
-        assert.equal(body.reasoning?.effort, effort, 'Exact effort must reach the wire without clamping')
-        assert.equal(body.reasoning_effort, undefined)
+        assert.notEqual(body.options?.reasoning, 'none', 'Provider default must not mean none/disabled')
+      } else if (effort === 'none') {
+        assert.equal(body.options?.reasoning, undefined)
       } else {
-        assert.equal(body.reasoning_effort, effort)
-        assert.equal(body.reasoning, undefined)
+        assert.equal(body.options?.reasoning, effort, 'Exact effort must reach pi-messages without clamping')
       }
-      const user = (body.messages || body.input).find((message) => message.role === 'user')
-      const urls = user.content.filter((part) => ['image_url', 'input_image'].includes(part.type))
-        .map((part) => typeof part.image_url === 'string' ? part.image_url : part.image_url.url)
-      assert.deepEqual(urls, images.map((image) => `data:${image.mimeType};base64,${image.data}`))
+      const user = piMessages(body).find((message) => message.role === 'user')
+      const wireImages = user.content.filter((part) => part.type === 'image')
+        .map((part) => `data:${part.mimeType};base64,${part.data}`)
+      assert.deepEqual(wireImages, images.map((image) => `data:${image.mimeType};base64,${image.data}`))
     } finally {
       if (child && child.exitCode === null && child.signalCode === null) {
         const closed = once(child, 'close'); child.kill(); await closed

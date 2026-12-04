@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { piMessages, writePiText } from './pi_messages_mock.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -47,10 +48,7 @@ test('real Pi discovers filtered package resources and expands a template after 
       res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { tools: [] } })); return
     }
     requests.push(body)
-    res.setHeader('content-type', 'text/event-stream')
-    res.write(`data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', model: 'test/model', choices: [{ index: 0, delta: { role: 'assistant', content: 'Reviewed' }, finish_reason: null }] })}\n\n`)
-    res.write(`data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', model: 'test/model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`)
-    res.end('data: [DONE]\n\n')
+    writePiText(res, 'Reviewed')
   })
   let child, timer
   try {
@@ -91,7 +89,7 @@ test('real Pi discovers filtered package resources and expands a template after 
     assert.ok(commands.includes('review') && commands.includes('skill:demo') && commands.includes('configured'))
     assert.ok(!commands.includes('disabled'))
     assert.ok(events.some(event => event.type === 'extension_ui_request' && event.message === 'Configured'))
-    const users = requests[0].messages.filter(message => message.role === 'user')
+    const users = piMessages(requests[0]).filter(message => message.role === 'user')
     const text = JSON.stringify(users)
     assert.match(text, /Earlier question/)
     assert.match(text, /Review target: file.ts/)

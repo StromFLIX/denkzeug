@@ -99,6 +99,18 @@ jobs:
       - name: Type check
         run: uv run ty check --output-format github
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: services/agentgateway/package-lock.json
+
+      - name: Build and unit-test Denkzeug TypeScript gateway
+        run: |
+          npm --prefix services/agentgateway ci --ignore-scripts --no-audit --no-fund
+          npm --prefix services/agentgateway run build
+          npm --prefix services/agentgateway test
+
       - name: Deployment, snapshot, gateway buffers and agent image safety tests
         run: uv run pytest -n auto tests/test_account_session.py tests/test_auth_deployment.py tests/test_smoke_auth.py tests/test_chat_ttft.py tests/test_dependencies.py tests/test_playwright_ci.py tests/test_ci_changes.py tests/test_coolify_release.py tests/test_ship_and_watch.py tests/test_usage_deployment.py tests/test_cli_oauth_deployment.py tests/test_dictation_deployment.py tests/test_publish_agent_images.py tests/test_workflow_lifecycle_smoke.py tests/test_smoke_api.py tests/test_chat_diagnostics_deployment.py tests/test_staging_refresh.py tests/test_issue_audit_deployment.py tests/agentgateway tests/runtime_helpers tests/test_image_context.py tests/test_broker_retirement.py
 
@@ -131,26 +143,13 @@ jobs:
           MAXIO_TEST_BUCKET: nautionette-test-outputs
         run: uv run pytest tests/backend/test_output_maxio.py
 
-      - name: Cache pinned agentgateway binary
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/agentgateway-bin
-          key: agentgateway-v1.8.1-69ed119d
-
-      - name: CLI OAuth end-to-end with pinned real agentgateway (no provider account)
-        run: |
-          mkdir -p "$RUNNER_TEMP/agentgateway-bin"
-          BIN="$RUNNER_TEMP/agentgateway-bin/agentgateway"
-          if [ ! -x "$BIN" ]; then
-            if ! curl --fail --location --retry 2 -o "$BIN" https://github.com/agentgateway/agentgateway/releases/download/v1.8.1/agentgateway-linux-amd64; then
-              # GitHub's release page can return 504 while the public asset API
-              # remains available. The same pinned SHA-256 guards either path.
-              curl --fail --location --retry 2 -H 'Accept: application/octet-stream' -o "$BIN" https://api.github.com/repos/agentgateway/agentgateway/releases/assets/818248890
-            fi
-          fi
-          echo "69ed119d794b772eaeab84e7384043a8557c3b336c7a1988284ad682549bb191  $BIN" | sha256sum --check
-          chmod +x "$BIN"
-          NAUTIONETTE_TEST_GATEWAY_BINARY="$BIN" uv run pytest -n auto tests/backend/test_mcp_oauth_e2e.py tests/backend/test_mcp_http_oauth_e2e.py tests/agentgateway/test_stdio_runtime.py tests/agentgateway/test_failure_isolation.py tests/agentgateway/test_workflow_mcp_lifecycle.py tests/agentgateway/test_actor_passthrough.py tests/agentgateway/test_timeouts.py
+      - name: CLI and HTTPS OAuth end-to-end with Denkzeug gateway (no provider account)
+        run: >-
+          uv run pytest -n auto
+          tests/backend/test_mcp_oauth_e2e.py tests/backend/test_mcp_http_oauth_e2e.py
+          tests/agentgateway/test_stdio_runtime.py tests/agentgateway/test_failure_isolation.py
+          tests/agentgateway/test_workflow_mcp_lifecycle.py tests/agentgateway/test_actor_passthrough.py
+          tests/agentgateway/test_timeouts.py
 
       - name: Cache pinned local semantic search model
         uses: actions/cache@v6
@@ -451,7 +450,7 @@ jobs:
             "${artcraft_mounts[@]}" \
             --env HOME=/workspace --env ARTCRAFT_REQUIRE_NATIVE=1 --tmpfs /workspace:rw,mode=1777 \
             --volume "$PWD:/source:ro" --entrypoint bash nautionette/pi-agent-default:dev -c \
-            'pi --version && node --test /source/tests/agent/test_artcraft.mjs /source/tests/agent/test_artcraft_native.mjs /source/tests/agent/test_artcraft_rpc.mjs /source/tests/agent/test_chat_files.mjs /source/tests/agent/test_chat_session.mjs /source/tests/agent/test_workflow_context.mjs /source/tests/agent/test_chat_session_rpc.mjs /source/tests/agent/test_tool_context.mjs /source/tests/agent/test_tool_context_rpc.mjs /source/tests/agent/test_image_context.mjs /source/tests/agent/test_outputs.mjs /source/tests/agent/test_subagents.mjs /source/tests/agent/test_outputs_rpc.mjs /source/tests/agent/test_images.mjs /source/tests/agent/test_provider.ts /source/tests/agent/test_model_api.ts /source/tests/agent/test_reasoning.ts /source/tests/agent/test_reasoning_rpc.mjs /source/tests/agent/test_tool_selection.ts /source/tests/agent/test_member_tools.mjs /source/tests/agent/test_mcp_transport.mjs /source/tests/agent/test_mcp_apps.mjs /source/tests/agent/test_mcp_timeout.mjs /source/tests/agent/test_mcp_deadlines.mjs /source/tests/agent/test_mcp_direct.mjs /source/tests/agent/test_image_transport.mjs /source/tests/agent/test_packages_rpc.mjs /source/tests/agent/test_context_usage.mjs /source/tests/agent/test_chat_control.mjs /source/tests/agent/test_chat_recovery.mjs /source/tests/agent/test_chat_recovery_rpc.mjs /source/tests/agent/test_project_git.mjs /source/tests/agent/test_telemetry.mjs'
+            'pi --version && node --test /source/tests/agent/test_artcraft.mjs /source/tests/agent/test_artcraft_native.mjs /source/tests/agent/test_artcraft_rpc.mjs /source/tests/agent/test_chat_files.mjs /source/tests/agent/test_chat_session.mjs /source/tests/agent/test_workflow_context.mjs /source/tests/agent/test_chat_session_rpc.mjs /source/tests/agent/test_tool_context.mjs /source/tests/agent/test_tool_context_rpc.mjs /source/tests/agent/test_image_context.mjs /source/tests/agent/test_outputs.mjs /source/tests/agent/test_subagents.mjs /source/tests/agent/test_outputs_rpc.mjs /source/tests/agent/test_images.mjs /source/tests/agent/test_provider.ts /source/tests/agent/test_reasoning.ts /source/tests/agent/test_reasoning_rpc.mjs /source/tests/agent/test_tool_selection.ts /source/tests/agent/test_member_tools.mjs /source/tests/agent/test_mcp_transport.mjs /source/tests/agent/test_mcp_apps.mjs /source/tests/agent/test_mcp_timeout.mjs /source/tests/agent/test_mcp_deadlines.mjs /source/tests/agent/test_mcp_direct.mjs /source/tests/agent/test_image_transport.mjs /source/tests/agent/test_packages_rpc.mjs /source/tests/agent/test_context_usage.mjs /source/tests/agent/test_chat_control.mjs /source/tests/agent/test_chat_recovery.mjs /source/tests/agent/test_chat_recovery_rpc.mjs /source/tests/agent/test_project_git.mjs /source/tests/agent/test_telemetry.mjs'
 
       - name: Development tools work offline as the project user
         run: |

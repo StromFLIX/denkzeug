@@ -77,10 +77,6 @@ class ModelTestResult(TypedDict):
 
 def public_target(entry: dict[str, Any]) -> PublicMcpTarget:
     """Expose editable launch metadata, but never environment values or HTTP auth."""
-    from ..mcp_selection import has_scope
-    from ..mcp_stdio_runtime import logical_stdio
-
-    entry = logical_stdio(entry)
     out: PublicMcpTarget
     if "stdio" in entry:
         stdio = entry["stdio"]
@@ -97,8 +93,7 @@ def public_target(entry: dict[str, Any]) -> PublicMcpTarget:
             "name": entry.get("name") or "mcp",
             "host": _strip_userinfo(entry.get("mcp", {}).get("host", "")),
         }
-    if has_scope(entry):
-        out["selection_scoped"] = True
+    out["selection_scoped"] = True
     return out
 
 
@@ -210,25 +205,17 @@ class GatewayClient:
             result["status"] = "degraded"
             result["mcp"] = {"status": "unavailable"}
         if result["mcp"]["status"] == "ok":
-            from ..mcp_selection import has_scope
-
             try:
                 async with asyncio.timeout(5):
-                    config = await self.config()
                     resources = await self.config_resources("mcp.target")
                 owned = [
                     item["value"] for item in resources if item.get("id") == item.get("value", {}).get("name")
                 ]
-                scoped = sum(has_scope(value) for value in owned)
-                required = len(config.get("targets") or []) >= 2 and bool(owned)
-                ready = not required or scoped == len(owned)
                 result["mcp_selection"] = {
-                    "status": "ok" if ready else "unavailable",
+                    "status": "ok",
                     "managed_targets": len(owned),
-                    "scoped_targets": scoped,
+                    "scoped_targets": len(owned),
                 }
-                if not ready:
-                    result["status"] = "degraded"
             except (httpx.HTTPError, ValueError, TypeError, TimeoutError):
                 result["mcp_selection"] = {"status": "unknown"}
         return result
@@ -303,24 +290,6 @@ class GatewayClient:
         return [item for item in response.json().get("resources", []) if item.get("source") != "file"]
 
     async def put_config_resources(self, kind: str, values: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if kind == "mcp.target":
-            from ..mcp_selection import scoped_target
-
-            # v1.7 target conditions require multiple configured targets. Keep
-            # custom singleton deployments/probes unchanged (and their raw names).
-            config = await self.config()
-            names = {target["name"] for target in config.get("targets") or []}
-            names.update(value["name"] for value in values)
-            if len(names) >= 2:
-                values = [scoped_target(value) for value in values]
-        return await self._write_config_resources(kind, values)
-
-    async def _write_config_resources(self, kind: str, values: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if kind == "mcp.target":
-            from ..mcp_stdio_runtime import supervised_target
-            from ..mcp_timeouts import with_http_timeout
-
-            values = [with_http_timeout(supervised_target(value)) for value in values]
         response = await shared().put(
             f"{self.base_url}/api/config/resources/{kind}",
             json={"resources": [{"value": value} for value in values]},
@@ -330,21 +299,6 @@ class GatewayClient:
         return response.json().get("resources", [])
 
     async def delete_config_resource(self, kind: str, resource_id: str) -> None:
-        if kind == "mcp.target":
-            from ..mcp_selection import logical_target
-
-            resources = await self.config_resources(kind)
-            deleting = next((item["value"]["name"] for item in resources if item["id"] == resource_id), None)
-            config = await self.config()
-            remaining = {item["name"] for item in config.get("targets") or []} - {deleting}
-            if deleting and len(remaining) == 1:
-                for item in resources:
-                    if item["value"]["name"] in remaining:
-                        logical = logical_target(item["value"])
-                        if logical != item["value"]:
-                            # Remove only our optimization before a custom gateway
-                            # becomes singleton; never strip external conditions.
-                            await self._write_config_resources(kind, [logical])
         encoded = quote(resource_id, safe="")
         response = await shared().delete(f"{self.base_url}/api/config/resources/{kind}/{encoded}", timeout=20)
         response.raise_for_status()

@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { piMessages, piTools, writePiText, writePiToolCall } from './pi_messages_mock.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -29,7 +30,7 @@ async function exercisePi (selection, api = 'openai-completions') {
   const requests = [], events = []
   const longCallId = 'publish-call'.repeat(100)
   const transfer = await outputTransport({ onPublish: args => {
-    assert.equal(args.request_id, `sha256:${digest(api === 'openai-responses' ? `${longCallId}|fc_1` : longCallId)}`)
+    assert.equal(args.request_id, `sha256:${digest(longCallId)}`)
     assert.deepEqual(args.files.map(file => Buffer.from(file.data, 'base64')), [pdf, png])
   } })
   const publications = transfer.records
@@ -56,7 +57,7 @@ async function exercisePi (selection, api = 'openai-completions') {
         return
       }
       requests.push(body)
-      const declarations = body.tools.map(tool => tool.function || tool)
+      const declarations = piTools(body)
       const names = declarations.map(tool => tool.name)
       assert.ok(names.includes('publish_output') && names.includes('update_output') && names.includes('read_output') && names.includes('read'))
       const publisher = declarations.find(tool => tool.name === 'publish_output')
@@ -65,50 +66,24 @@ async function exercisePi (selection, api = 'openai-completions') {
       assert.ok(declarations.find(tool => tool.name === 'update_output').parameters.required.includes('expected_revision'))
       assert.ok(!names.some(name => name.startsWith('backend_')))
       assert.ok(!JSON.stringify(body).includes(grant))
-      res.setHeader('content-type', 'text/event-stream')
-      const chunk = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({
-        id: 'chat-output', object: 'chat.completion.chunk', model: 'test/model',
-        choices: [{ index: 0, delta, finish_reason }]
-      })}\n\n`)
-      const emit = event => res.write(`data: ${JSON.stringify(event)}\n\n`)
-      const response = item => {
-        emit({ type: 'response.created', response: { id: 'resp_test', model: 'test/model', status: 'in_progress', output: [] } })
-        emit({ type: 'response.output_item.added', output_index: 0, item: { ...item, arguments: '', content: [] } })
-        if (item.type === 'function_call') emit({ type: 'response.function_call_arguments.delta', item_id: item.id, output_index: 0, delta: item.arguments })
-        else emit({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: item.content[0].text })
-        emit({ type: 'response.output_item.done', output_index: 0, item })
-        emit({ type: 'response.completed', response: { id: 'resp_test', model: 'test/model', status: 'completed', output: [item], usage: { input_tokens: 20, output_tokens: 1, total_tokens: 21 } } })
-      }
-      const call = (id, name, args) => {
-        if (api === 'openai-responses') response({ type: 'function_call', id: `fc_${requests.length}`, call_id: id, name, arguments: JSON.stringify(args), status: 'completed' })
-        else {
-          chunk({ role: 'assistant', tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
-          chunk({}, 'tool_calls')
-        }
-      }
       assert.ok(!JSON.stringify(body).includes('private-upload-capability'))
       assert.ok(!JSON.stringify(body).includes('private-download-capability'))
-      if (requests.length === 1) call(longCallId, 'publish_output', {
+      if (requests.length === 1) writePiToolCall(res, longCallId, 'publish_output', {
         title: 'Report', files: [{ path: 'report.pdf' }, { path: 'preview.png', role: 'preview' }]
       })
-      else if (requests.length === 2) call('list-call', 'read_output', { output_id: null, revision: null, file_id: null })
-      else if (requests.length === 3) call('restore-call', 'read_output', { output_id: output.id, revision: null, file_id: output.files[1].id })
+      else if (requests.length === 2) writePiToolCall(res, 'list-call', 'read_output', { output_id: null, revision: null, file_id: null })
+      else if (requests.length === 3) writePiToolCall(res, 'restore-call', 'read_output', { output_id: output.id, revision: null, file_id: output.files[1].id })
       else if (requests.length === 4) {
-        const restored = JSON.parse(api === 'openai-responses'
-          ? body.input.findLast(item => item.type === 'function_call_output').output
-          : body.messages.findLast(message => message.role === 'tool').content)
+        const lastTool = piMessages(body).findLast(message => message.role === 'toolResult')
+        const text = lastTool.content.filter(p => p.type === 'text').map(p => p.text).join('')
+        const restored = JSON.parse(text)
         assert.equal(restored.file.data, undefined)
         assert.deepEqual(await readFile(restored.file.path), png)
-        call('inspect-call', 'read', { path: restored.file.path })
+        writePiToolCall(res, 'inspect-call', 'read', { path: restored.file.path })
       } else {
-        assert.ok(JSON.stringify(body.input || body.messages).includes('data:image/png;base64,'))
-        if (api === 'openai-responses') response({ type: 'message', id: 'msg_test', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Published and inspected.', annotations: [] }] })
-        else {
-          chunk({ role: 'assistant', content: 'Published and inspected.' })
-          chunk({}, 'stop')
-        }
+        assert.ok(JSON.stringify(piMessages(body)).includes('"type":"image"'))
+        writePiText(res, 'Published and inspected.')
       }
-      res.end(api === 'openai-responses' ? '' : 'data: [DONE]\n\n')
     } catch (error) {
       res.statusCode = 500
       res.end(error.message)
