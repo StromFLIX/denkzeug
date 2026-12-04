@@ -75,10 +75,18 @@ def run(client: httpx.Client) -> dict[str, Any]:
         "chat_with_project": None,
     }
 
-    # 1. Test every configured model integration
+    # 1. Test every configured model integration & verify dynamic pi-ai provider catalog
     integrations_resp = client.get("/api/model-integrations")
     integrations_resp.raise_for_status()
-    integrations = integrations_resp.json().get("integrations") or []
+    integrations_payload = integrations_resp.json()
+    integrations = integrations_payload.get("integrations") or []
+    available = integrations_payload.get("available") or []
+    all_provider_types = {item.get("type") for item in integrations + available}
+    summary["provider_count"] = len(all_provider_types)
+    required_providers = {"openai-codex", "google", "amazon-bedrock", "azure", "google-vertex", "copilot"}
+    missing_providers = sorted(required_providers - all_provider_types)
+    if missing_providers:
+        raise RuntimeError(f"Missing expected built-in pi-ai providers on staging: {missing_providers}")
     configured_integrations = [item for item in integrations if item.get("configured")]
     if not configured_integrations:
         raise RuntimeError("No configured model integrations found on staging after gateway upgrade")

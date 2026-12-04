@@ -84,6 +84,26 @@
     "authentication": "account",
     "resource": null
   },
+  "DELETE /api/model-integrations/{provider}/oauth/{identifier}": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
+  "GET /api/model-integrations/{provider}/oauth/{identifier}": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/model-integrations/{provider}/oauth/start": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/model-integrations/{provider}/oauth/{identifier}/input": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
   "DELETE /api/model-integrations/{instance}": {
     "scope": "integrations:manage",
     "authentication": "account",

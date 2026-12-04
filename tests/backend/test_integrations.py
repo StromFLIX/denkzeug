@@ -344,3 +344,73 @@ async def test_per_model_copilot_resources_are_folded_into_the_integration(clien
     client.get("/api/model-integrations")
     assert "nautionette-integration-copilot" in backend.gateway.resources[MODEL_KIND]
     assert "nautionette-copilot-gpt-4o" not in backend.gateway.resources[MODEL_KIND]
+
+
+async def test_dynamic_builtin_pi_ai_providers_including_codex_oauth_and_cloud_env(client, backend):
+    from nautionette_backend.integrations.registry import INTEGRATION_TYPES
+
+    backend.gateway.builtin_providers = [
+        {
+            "id": "openai-codex",
+            "name": "OpenAI Codex",
+            "base_url": "https://chatgpt.com/backend-api",
+            "model_count": 10,
+            "supports_api_key": False,
+            "api_key_name": None,
+            "supports_oauth": True,
+            "oauth_name": "OpenAI (ChatGPT Plus/Pro)",
+            "oauth_is_subscription": True,
+            "has_oauth_credential": False,
+            "extra_fields": [],
+        },
+        {
+            "id": "amazon-bedrock",
+            "name": "Amazon Bedrock",
+            "base_url": "",
+            "model_count": 204,
+            "supports_api_key": True,
+            "api_key_name": "AWS credentials or bearer token",
+            "supports_oauth": False,
+            "oauth_name": None,
+            "oauth_is_subscription": False,
+            "has_oauth_credential": False,
+            "extra_fields": [
+                {"key": "aws_region", "env": "AWS_REGION", "label": "AWS region", "required": True},
+                {
+                    "key": "aws_secret_access_key",
+                    "env": "AWS_SECRET_ACCESS_KEY",
+                    "label": "AWS secret",
+                    "secret": True,
+                },
+            ],
+        },
+    ]
+    backend.gateway.provider_payloads["amazon-bedrock"] = {
+        "data": [{"id": "anthropic.claude-sonnet-4", "name": "Claude Sonnet 4", "supports_images": True}]
+    }
+    try:
+        listed = client.get("/api/model-integrations").json()
+        available = {item["type"]: item for item in listed["available"]}
+        assert "openai-codex" in available
+        assert available["openai-codex"]["oauth"]["supported"] is True
+        assert available["openai-codex"]["fields"] == []
+        assert "amazon-bedrock" in available
+
+        saved = client.put(
+            "/api/model-integrations/amazon-bedrock",
+            json={"aws_region": "eu-central-1", "aws_secret_access_key": "top-secret-aws"},
+        )
+        assert saved.status_code == 200
+        route = backend.gateway.resources[MODEL_KIND]["nautionette-integration-amazon-bedrock"]
+        assert route["params"]["env"] == {
+            "AWS_REGION": "eu-central-1",
+            "AWS_SECRET_ACCESS_KEY": "top-secret-aws",
+        }
+        # Secret env field must never be stored in backend's public settings table.
+        from nautionette_backend.integrations.registry import CONFIG_SETTING
+
+        stored = backend.db.get_setting(f"{CONFIG_SETTING}amazon-bedrock")
+        assert stored == {"aws_region": "eu-central-1"}
+    finally:
+        INTEGRATION_TYPES.pop("openai-codex", None)
+        INTEGRATION_TYPES.pop("amazon-bedrock", None)

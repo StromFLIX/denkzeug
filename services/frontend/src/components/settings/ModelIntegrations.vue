@@ -27,16 +27,26 @@
     <div v-if="adding" class="integration-add">
       <template v-if="!selected">
         <div class="section-label">Available integrations</div>
+        <input
+          v-if="state.available.length > 8"
+          v-model="providerSearch"
+          type="search"
+          class="input provider-search"
+          placeholder="Search providers (e.g. OpenAI Codex, Google, Bedrock, Vertex)…"
+          aria-label="Search available providers"
+        />
         <button
-          v-for="integration in state.available" :key="integration.type"
+          v-for="integration in filteredAvailable" :key="integration.type"
           class="integration-option" @click="choose(integration)"
         >
           <span class="material-icons">add_circle_outline</span>
           <span class="grow">
             <strong>{{ integration.name }}</strong>
+            <span v-if="integration.oauth?.supported" class="chip chip--sm">OAuth</span>
             <span class="caption dim">{{ integration.description }}</span>
           </span>
         </button>
+        <p v-if="!filteredAvailable.length" class="caption dim">No providers match "{{ providerSearch }}".</p>
       </template>
       <template v-else>
         <div class="row">
@@ -54,8 +64,19 @@
           :disabled="Boolean(busy) || !state.writable || !draftValid"
           @busy="loginBusy = $event" @connected="connected"
         />
+        <ProviderOAuthLogin
+          v-else-if="selected.oauth?.supported" ref="providerOAuthLogin"
+          :provider="selected.type"
+          :provider-name="selected.name"
+          :oauth="selected.oauth"
+          :disabled="Boolean(busy) || !state.writable"
+          @busy="loginBusy = $event" @connected="oauthConnected"
+        />
         <p v-if="selected.type === 'copilot'" class="caption dim">
           Alternatively, configure a GitHub token manually below.
+        </p>
+        <p v-else-if="selected.oauth?.supported && selected.fields?.length" class="caption dim">
+          Alternatively, configure an API key manually below.
         </p>
         <DeclaredField
           v-for="field in selected.fields" :key="field.key" v-model="draft[field.key]"
@@ -70,6 +91,7 @@
         <div class="row integration-actions">
           <button class="btn btn--sm" :disabled="Boolean(busy)" @click="requestCancel">Cancel</button>
           <button
+            v-if="selected.fields?.length || !selected.oauth?.supported"
             class="btn btn--sm btn--primary" :disabled="Boolean(busy) || loginBusy || !draftValid" @click="save"
           >
             {{ busy
@@ -118,6 +140,12 @@
           Sign in with GitHub
         </button>
         <button
+          v-else-if="item.oauth?.supported" class="btn btn--sm" :class="item.discovery?.ok ? 'btn--outline' : 'btn--primary'"
+          :disabled="Boolean(busy) || loginBusy || !state.writable" @click="signInOAuth(item)"
+        >
+          Sign in
+        </button>
+        <button
           class="btn btn--sm btn--primary" :disabled="Boolean(busy) || loginBusy" @click="test(item)"
         >
           {{ busy === item.instance && action === 'test' ? 'Testing…' : tests[item.instance]?.ok === false ? 'Retry test' : 'Test' }}
@@ -163,6 +191,7 @@ import { account } from '../../auth-session.js'
 import { useQuasar } from 'quasar'
 import DeclaredField from './DeclaredField.vue'
 import CopilotLogin from './CopilotLogin.vue'
+import ProviderOAuthLogin from './ProviderOAuthLogin.vue'
 import { credentialLabel, draftIsValid, resetDraft } from './fields'
 import { actions, store } from '../../store'
 import { api, server } from '../../api'
@@ -181,7 +210,17 @@ const selected = ref(null)
 const busy = ref('')
 const action = ref('')
 const copilotLogin = ref(null)
+const providerOAuthLogin = ref(null)
 const loginBusy = ref(false)
+const providerSearch = ref('')
+
+const filteredAvailable = computed(() => {
+  const q = providerSearch.value.trim().toLowerCase()
+  if (!q) return state.available
+  return state.available.filter((item) =>
+    `${item.name} ${item.type} ${item.description}`.toLowerCase().includes(q)
+  )
+})
 
 const draftValid = computed(() => !loading.value && state.writable && draftIsValid(selected.value?.fields, draft))
 const { markClean, discard } = useConnectionDraft(() => JSON.stringify(draft), () => adding.value && Boolean(selected.value), options => $q.dialog(options), () => loginBusy.value, () => Boolean(busy.value) && action.value !== 'test')
@@ -257,11 +296,23 @@ async function signIn (integration) {
   await copilotLogin.value?.start()
 }
 
+async function signInOAuth (integration) {
+  if (!await choose(integration)) return
+  await nextTick()
+  await providerOAuthLogin.value?.start()
+}
+
 async function connected () {
   delete tests.copilot
   cancelAdd()
   await refresh()
   $q.notify({ type: 'positive', message: 'GitHub Copilot signed in. Use Test to verify model access.' })
+}
+
+async function oauthConnected (providerName) {
+  cancelAdd()
+  await refresh()
+  $q.notify({ type: 'positive', message: `${providerName} signed in. Use Test to verify model access.` })
 }
 
 function clearDraft () {
@@ -273,6 +324,7 @@ function clearDraft () {
 
 function cancelAdd () {
   adding.value = false
+  providerSearch.value = ''
   clearDraft()
 }
 
@@ -382,6 +434,7 @@ onBeforeUnmount(clearDraft)
 .connection-pane .integration-details summary { min-height: 44px; display: flex; align-items: center; }
 .connection-error { color: var(--warning); margin-block: 12px; overflow-wrap: anywhere; }
 .connection-secondary { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.provider-search { width: 100%; margin-bottom: 10px; }
 @media (max-width: 480px) {
   .connection-secondary { width: 100%; margin-inline-start: 0; }
   .integration-actions > .btn, .connection-secondary > .btn { flex: 1 1 auto; }

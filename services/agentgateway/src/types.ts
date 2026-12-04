@@ -14,6 +14,7 @@ export interface LlmModelValue {
   params?: {
     apiKey?: string;
     host?: string;
+    env?: Record<string, string>;
     [key: string]: unknown;
   };
   transformation?: {

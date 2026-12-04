@@ -217,6 +217,10 @@ export class GatewayStore {
     return this.list<TrafficRouteValue>("traffic.route");
   }
 
+  getDatabase(): DatabaseSync {
+    return this.db;
+  }
+
   close(): void {
     this.db.close();
   }

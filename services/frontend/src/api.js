@@ -174,6 +174,14 @@ export const api = {
     request(`/api/model-integrations/copilot/login/${encodeURIComponent(id)}`, { method: 'POST' }),
   cancelCopilotLogin: (id) =>
     request(`/api/model-integrations/copilot/login/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  startProviderOAuth: (provider, payload = {}) =>
+    request(`/api/model-integrations/${encodeURIComponent(provider)}/oauth/start`, { method: 'POST', ...json(payload) }),
+  pollProviderOAuth: (provider, id) =>
+    request(`/api/model-integrations/${encodeURIComponent(provider)}/oauth/${encodeURIComponent(id)}`),
+  submitProviderOAuthInput: (provider, id, value) =>
+    request(`/api/model-integrations/${encodeURIComponent(provider)}/oauth/${encodeURIComponent(id)}/input`, { method: 'POST', ...json({ value }) }),
+  cancelProviderOAuth: (provider, id) =>
+    request(`/api/model-integrations/${encodeURIComponent(provider)}/oauth/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   mcpAuthStatus: () => request('/api/mcp-oauth/status'),
   dismissMcpOAuth: requests => request('/api/mcp-oauth/dismiss', { method: 'POST', ...json({ requests }) }),

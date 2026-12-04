@@ -5,26 +5,26 @@ import type {
   AssistantMessage,
   AssistantMessageEvent,
   Context,
+  CredentialStore,
   Message,
   Model,
+  MutableModels,
   PiMessagesEvent,
   ThinkingLevel,
   Tool,
   ToolCall,
 } from "@earendil-works/pi-ai";
-import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { streamSimple as streamOpenAICompletions } from "@earendil-works/pi-ai/api/openai-completions";
 import { streamSimple as streamOpenAIResponses } from "@earendil-works/pi-ai/api/openai-responses";
 import { streamSimple as streamAnthropicMessages } from "@earendil-works/pi-ai/api/anthropic-messages";
 import type { GatewayStore } from "./store.js";
 import { EnvVarMissingError, resolveEnvRef, type LlmModelValue } from "./types.js";
 
-const modelsRegistry = builtinModels();
-
 function streamForModel(
+  modelsRegistry: MutableModels,
   model: Model<Api>,
   context: Context,
-  options: Parameters<typeof modelsRegistry.streamSimple>[2],
+  options: Parameters<MutableModels["streamSimple"]>[2],
 ) {
   if (modelsRegistry.getProvider(model.provider)) {
     return modelsRegistry.streamSimple(model, context, options);
@@ -40,11 +40,12 @@ function streamForModel(
 }
 
 async function completeForModel(
+  modelsRegistry: MutableModels,
   model: Model<Api>,
   context: Context,
-  options: Parameters<typeof modelsRegistry.streamSimple>[2],
+  options: Parameters<MutableModels["streamSimple"]>[2],
 ): Promise<AssistantMessage> {
-  const s = streamForModel(model, context, options);
+  const s = streamForModel(modelsRegistry, model, context, options);
   return await s.result();
 }
 
@@ -190,7 +191,8 @@ interface ResolvedRoute {
   providerKey: string;
   upstreamModelId: string;
   model: Model<Api>;
-  apiKey: string;
+  apiKey?: string;
+  env?: Record<string, string>;
 }
 
 function matchModelRoute(routes: LlmModelValue[], requestedModel: string): LlmModelValue | undefined {
@@ -241,7 +243,12 @@ function inferCopilotApi(upstreamId: string): Api {
   return version && Number(version[1]) >= 5 ? "openai-responses" : "openai-completions";
 }
 
-function resolveRoute(store: GatewayStore, requestedModel: string): ResolvedRoute {
+async function resolveRoute(
+  store: GatewayStore,
+  modelsRegistry: MutableModels,
+  credentialStore: CredentialStore,
+  requestedModel: string,
+): Promise<ResolvedRoute> {
   const routes = store.allLlmModels().map((r) => r.value);
   const route = matchModelRoute(routes, requestedModel);
   if (!route) {
@@ -252,16 +259,37 @@ function resolveRoute(store: GatewayStore, requestedModel: string): ResolvedRout
   const providerKey = providerNameOf(route.provider);
   const upstreamModelId = stripRoutePrefix(route, requestedModel);
   const defaults = PROVIDER_DEFAULTS[providerKey];
+  const piProviderId = defaults?.piProvider ?? providerKey;
+  const builtinProvider = modelsRegistry.getProvider(piProviderId);
 
-  let apiKey = "";
+  let apiKey: string | undefined;
   const rawKey = route.params?.apiKey;
   if (typeof rawKey === "string" && rawKey) {
     apiKey = resolveEnvRef(rawKey);
-  } else if (defaults?.envFallback) {
-    apiKey = process.env[defaults.envFallback] ?? "";
+  } else if (defaults?.envFallback && process.env[defaults.envFallback]) {
+    apiKey = process.env[defaults.envFallback];
   }
-  if (!apiKey) {
-    const err = new Error(`No API key configured for provider '${providerKey}'`) as Error & { status?: number };
+
+  // Build provider-scoped env (for cloud providers: Bedrock, Azure, Vertex, Cloudflare).
+  let routeEnv: Record<string, string> | undefined;
+  const rawEnv = route.params?.env;
+  if (rawEnv && typeof rawEnv === "object" && !Array.isArray(rawEnv)) {
+    routeEnv = {};
+    for (const [k, v] of Object.entries(rawEnv)) {
+      if (typeof v === "string" && v) {
+        routeEnv[k] = v.startsWith("$") ? resolveEnvRef(v) : v;
+      }
+    }
+  }
+
+  // If no explicit apiKey, allow stored OAuth credential (or cloud ambient/env auth in pi-ai).
+  const storedCred = await credentialStore.read(piProviderId);
+  const hasOAuth = storedCred?.type === "oauth";
+  const hasCloudEnv = Boolean(routeEnv && Object.keys(routeEnv).length > 0);
+  if (!apiKey && !hasOAuth && !hasCloudEnv && !builtinProvider?.auth?.apiKey) {
+    const err = new Error(`No API key or OAuth credential configured for provider '${providerKey}'`) as Error & {
+      status?: number;
+    };
     err.status = 401;
     throw err;
   }
@@ -269,14 +297,14 @@ function resolveRoute(store: GatewayStore, requestedModel: string): ResolvedRout
   const routeHeaders = route.requestHeaders?.set ? { ...route.requestHeaders.set } : {};
 
   // Try pi-ai's built-in catalog first for native API, cost table, limits & thinking map.
-  const piProvider = defaults?.piProvider ?? providerKey;
-  const builtin = modelsRegistry.getModel(piProvider, upstreamModelId);
+  const builtin = modelsRegistry.getModel(piProviderId, upstreamModelId);
   let model: Model<Api>;
 
   if (builtin) {
     const customHost = typeof route.params?.host === "string" ? route.params.host.replace(/\/+$/u, "") : "";
     const baseUrl =
-      customHost || (providerKey === "copilot" ? "https://api.githubcopilot.com" : builtin.baseUrl);
+      customHost ||
+      (providerKey === "copilot" && !hasOAuth ? "https://api.githubcopilot.com" : builtin.baseUrl);
     model = {
       ...builtin,
       baseUrl,
@@ -284,8 +312,8 @@ function resolveRoute(store: GatewayStore, requestedModel: string): ResolvedRout
     };
   } else {
     const customHost = typeof route.params?.host === "string" ? route.params.host.replace(/\/+$/u, "") : "";
-    const baseUrl = customHost || defaults?.baseUrl || "";
-    if (!baseUrl) {
+    const baseUrl = customHost || builtinProvider?.baseUrl || defaults?.baseUrl || "";
+    if (!baseUrl && !builtinProvider) {
       const err = new Error(`Provider '${providerKey}' has no base URL`) as Error & { status?: number };
       err.status = 400;
       throw err;
@@ -298,7 +326,7 @@ function resolveRoute(store: GatewayStore, requestedModel: string): ResolvedRout
       id: upstreamModelId,
       name: upstreamModelId,
       api,
-      provider: piProvider,
+      provider: piProviderId,
       baseUrl,
       reasoning: true,
       input: ["text", "image"],
@@ -309,7 +337,14 @@ function resolveRoute(store: GatewayStore, requestedModel: string): ResolvedRout
     };
   }
 
-  return { route, providerKey, upstreamModelId, model, apiKey };
+  return {
+    route,
+    providerKey,
+    upstreamModelId,
+    model,
+    ...(apiKey ? { apiKey } : {}),
+    ...(routeEnv && Object.keys(routeEnv).length > 0 ? { env: { ...process.env, ...routeEnv } as Record<string, string> } : {}),
+  };
 }
 
 function toPiMessagesEvent(event: AssistantMessageEvent, responseModel: string): PiMessagesEvent | null {
@@ -439,6 +474,8 @@ function writeJsonError(res: ServerResponse, status: number, message: string, co
 /** Native pi-messages SSE endpoint: POST /v1/messages */
 export async function handlePiMessages(
   store: GatewayStore,
+  modelsRegistry: MutableModels,
+  credentialStore: CredentialStore,
   _req: IncomingMessage,
   res: ServerResponse,
   rawBody: Buffer,
@@ -468,7 +505,7 @@ export async function handlePiMessages(
 
   let resolved: ResolvedRoute;
   try {
-    resolved = resolveRoute(store, body.model);
+    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model);
   } catch (error) {
     if (error instanceof EnvVarMissingError) {
       writeJsonError(res, 400, error.message, "missing_credential");
@@ -491,8 +528,9 @@ export async function handlePiMessages(
   });
 
   try {
-    const stream = streamForModel(resolved.model, body.context, {
-      apiKey: resolved.apiKey,
+    const stream = streamForModel(modelsRegistry, resolved.model, body.context, {
+      ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
+      ...(resolved.env ? { env: resolved.env } : {}),
       temperature: body.options?.temperature,
       maxTokens: body.options?.maxTokens,
       reasoning: body.options?.reasoning,
@@ -614,6 +652,8 @@ function assistantToolCalls(message: AssistantMessage): ToolCall[] {
 /** OpenAI Chat Completions compatibility endpoint: POST /v1/chat/completions */
 export async function handleChatCompletions(
   store: GatewayStore,
+  modelsRegistry: MutableModels,
+  credentialStore: CredentialStore,
   _req: IncomingMessage,
   res: ServerResponse,
   rawBody: Buffer,
@@ -640,7 +680,7 @@ export async function handleChatCompletions(
 
   let resolved: ResolvedRoute;
   try {
-    resolved = resolveRoute(store, body.model);
+    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model);
   } catch (error) {
     if (error instanceof EnvVarMissingError) {
       writeJsonError(res, 400, error.message, "missing_credential");
@@ -667,8 +707,9 @@ export async function handleChatCompletions(
     const completionId = `chatcmpl-${Date.now()}`;
     const created = Math.floor(Date.now() / 1000);
     try {
-      const stream = streamForModel(resolved.model, context, {
-        apiKey: resolved.apiKey,
+      const stream = streamForModel(modelsRegistry, resolved.model, context, {
+        ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
+        ...(resolved.env ? { env: resolved.env } : {}),
         temperature: body.temperature,
         maxTokens,
         signal: abortController.signal,
@@ -713,8 +754,9 @@ export async function handleChatCompletions(
   }
 
   try {
-    const message = await completeForModel(resolved.model, context, {
-      apiKey: resolved.apiKey,
+    const message = await completeForModel(modelsRegistry, resolved.model, context, {
+      ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
+      ...(resolved.env ? { env: resolved.env } : {}),
       temperature: body.temperature,
       maxTokens,
       signal: abortController.signal,
@@ -771,6 +813,8 @@ export async function handleChatCompletions(
 /** OpenAI Responses compatibility endpoint: POST /v1/responses */
 export async function handleResponses(
   store: GatewayStore,
+  modelsRegistry: MutableModels,
+  credentialStore: CredentialStore,
   _req: IncomingMessage,
   res: ServerResponse,
   rawBody: Buffer,
@@ -795,7 +839,7 @@ export async function handleResponses(
 
   let resolved: ResolvedRoute;
   try {
-    resolved = resolveRoute(store, body.model);
+    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model);
   } catch (error) {
     if (error instanceof EnvVarMissingError) {
       writeJsonError(res, 400, error.message, "missing_credential");
@@ -813,8 +857,9 @@ export async function handleResponses(
   };
 
   try {
-    const message = await completeForModel(resolved.model, context, {
-      apiKey: resolved.apiKey,
+    const message = await completeForModel(modelsRegistry, resolved.model, context, {
+      ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
+      ...(resolved.env ? { env: resolved.env } : {}),
       temperature: body.temperature,
       maxTokens: body.max_output_tokens,
       onPayload: makeOnPayload(resolved),

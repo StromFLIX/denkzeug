@@ -2,8 +2,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { handleConfigApi } from "./config-api.js";
+import { SqliteCredentialStore } from "./credentials.js";
 import { handleChatCompletions, handleListModels, handlePiMessages, handleResponses } from "./llm.js";
 import { McpFederation } from "./mcp.js";
+import { GatewayOAuthManager } from "./oauth.js";
+import { createGatewayModels, listBuiltinProviders, listProviderModels } from "./providers.js";
 import { handleTrafficRoute } from "./routes.js";
 import { GatewayStore } from "./store.js";
 import type { McpTargetValue } from "./types.js";
@@ -54,6 +57,9 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
     legacyDbPath: options.legacyDbPath,
     baselineTargets: options.baselineTargets,
   });
+  const credentialStore = new SqliteCredentialStore(store.getDatabase());
+  const modelsRegistry = createGatewayModels(credentialStore);
+  const oauth = new GatewayOAuthManager(modelsRegistry, credentialStore, store);
   const mcp = new McpFederation();
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -85,6 +91,36 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
       // 1. Config & runtime API
       if (handleConfigApi(store, req, res, url, rawBody)) return;
 
+      // 1b. Built-in pi-ai provider catalog & generic OAuth login flows
+      if (url.pathname === "/api/providers" && req.method === "GET") {
+        const providers = await listBuiltinProviders(modelsRegistry, credentialStore);
+        const payload = JSON.stringify({ providers });
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(payload).toString(),
+        });
+        res.end(payload);
+        return;
+      }
+      const providerModelsMatch = /^\/api\/providers\/([^/]+)\/models$/u.exec(url.pathname);
+      if (providerModelsMatch && req.method === "GET") {
+        const providerId = decodeURIComponent(providerModelsMatch[1]);
+        const data = listProviderModels(modelsRegistry, providerId);
+        if (data === null) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { message: `Unknown provider '${providerId}'` } }));
+          return;
+        }
+        const payload = JSON.stringify({ object: "list", data });
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(payload).toString(),
+        });
+        res.end(payload);
+        return;
+      }
+      if (await oauth.handleHttp(req, res, url, rawBody)) return;
+
       // 2. Federated MCP endpoint
       if (url.pathname === "/mcp") {
         await mcp.handleHttp(req, res, rawBody, {
@@ -97,15 +133,15 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
 
       // 3. LLM endpoints: native pi-messages + OpenAI compatibility
       if (url.pathname === "/v1/messages" && req.method === "POST") {
-        await handlePiMessages(store, req, res, rawBody);
+        await handlePiMessages(store, modelsRegistry, credentialStore, req, res, rawBody);
         return;
       }
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
-        await handleChatCompletions(store, req, res, rawBody);
+        await handleChatCompletions(store, modelsRegistry, credentialStore, req, res, rawBody);
         return;
       }
       if (url.pathname === "/v1/responses" && req.method === "POST") {
-        await handleResponses(store, req, res, rawBody);
+        await handleResponses(store, modelsRegistry, credentialStore, req, res, rawBody);
         return;
       }
       if (url.pathname === "/v1/models" && req.method === "GET") {
@@ -172,6 +208,7 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
     mcp,
     port: actualPort,
     close: async () => {
+      oauth.close();
       await mcp.closeAll();
       await Promise.all([
         new Promise<void>((resolve) => server.close(() => resolve())),

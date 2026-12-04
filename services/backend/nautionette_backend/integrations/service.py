@@ -27,7 +27,9 @@ from .registry import (
     integration_prefix,
     integration_spec,
     integration_type,
+    pi_provider_id_for,
     render,
+    sync_builtin_providers,
 )
 from .resources import (
     credential,
@@ -114,6 +116,14 @@ async def bootstrap() -> None:
 # -------------------------------------------------------------------- reading
 
 
+async def sync_providers() -> None:
+    """Refresh dynamic pi-ai providers from the gateway when available."""
+    with contextlib.suppress(httpx.HTTPError, ValueError):
+        descriptors = await gateway.providers()
+        if descriptors:
+            sync_builtin_providers(descriptors)
+
+
 async def summary(instance: str, configured: bool, key: str = "") -> dict[str, Any]:
     type_id = integration_type(instance) or instance
     spec = INTEGRATION_TYPES[type_id]
@@ -131,7 +141,11 @@ async def summary(instance: str, configured: bool, key: str = "") -> dict[str, A
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             discovery = _discovery_failure(spec, key, exc)
     prefix = integration_prefix(spec, integration_context(spec, config))
-    return {
+    oauth = spec.get("oauth")
+    cred = credential_state(key, spec.get("auth", {}))
+    if isinstance(oauth, dict) and oauth.get("connected") and cred.get("mode") == "none":
+        cred = {"mode": "oauth", "variable": ""}
+    out: dict[str, Any] = {
         "instance": instance,
         "type": type_id,
         "name": instance_label(instance) if configured else str(spec["name"]),
@@ -140,15 +154,19 @@ async def summary(instance: str, configured: bool, key: str = "") -> dict[str, A
         "multiple": bool(spec.get("multiple")),
         "model_count": len(models),
         "model_match": f"{prefix}/*" if prefix else "*",
-        "credential": credential_state(key, spec.get("auth", {})),
+        "credential": cred,
         "fields": integration_fields(spec),
         "config": config,
         "discovery": discovery,
     }
+    if isinstance(oauth, dict) and oauth.get("supported"):
+        out["oauth"] = oauth
+    return out
 
 
 async def payload() -> dict[str, Any]:
     """What is configured, what could be, and whether this gateway may be written to."""
+    await sync_providers()
     mode, models, _ = await fetch_resources()
     instances = sorted(
         instance
@@ -180,6 +198,7 @@ async def payload() -> dict[str, Any]:
 
 async def save(target: str, body: dict[str, Any], config: dict[str, str]) -> str:
     """`target` is a type when adding, or an existing instance when reconfiguring."""
+    await sync_providers()
     type_id = integration_type(target) or target
     spec = integration_spec(type_id)
     instance = str(render(spec.get("instance", type_id), integration_context(spec, config)))
@@ -205,7 +224,9 @@ async def save(target: str, body: dict[str, Any], config: dict[str, str]) -> str
 
 
 async def remove(instance: str) -> None:
-    if not integration_type(instance):
+    await sync_providers()
+    type_id = integration_type(instance)
+    if not type_id:
         raise HTTPException(status_code=404, detail="unknown model integration")
     mode, models, routes = await fetch_resources()
     require_writable(mode)
@@ -214,6 +235,8 @@ async def remove(instance: str) -> None:
             await gateway.delete_config_resource("llm.model", resource_id(instance))
         if discovery_resource_id(instance) in resource_map(routes):
             await gateway.delete_config_resource("traffic.route", discovery_resource_id(instance))
+        with contextlib.suppress(httpx.HTTPError):
+            await gateway.oauth_delete_credential(pi_provider_id_for(type_id))
     except httpx.HTTPError as exc:
         raise gateway_problem(exc) from exc
     forget_config(instance)
@@ -222,6 +245,7 @@ async def remove(instance: str) -> None:
 
 async def test(instance: str) -> ModelTestResult | dict[str, Any]:
     """Discover, then make one real generation, so auth and routing are both proven."""
+    await sync_providers()
     type_id = integration_type(instance)
     if not type_id:
         raise HTTPException(status_code=404, detail="unknown model integration")

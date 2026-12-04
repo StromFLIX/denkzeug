@@ -13,7 +13,7 @@ function pattern (field) {
 /** An empty field explains itself; a filled one that is still refused does not. */
 export function fieldError (field, draft) {
   const value = (draft[field.key] || '').trim()
-  if (!value || pattern(field).test(value)) return ''
+  if (!value || !field.pattern || pattern(field).test(value)) return ''
   return field.hint || 'This value is not accepted.'
 }
 
@@ -21,7 +21,7 @@ export function draftIsValid (fields, draft) {
   return (fields || []).every((field) => {
     const value = (draft[field.key] || '').trim()
     if (!value) return Boolean(field.optional)
-    return pattern(field).test(value)
+    return !field.pattern || pattern(field).test(value)
   })
 }
 
@@ -35,6 +35,7 @@ export function secretPlaceholder (field, credential) {
 }
 
 export function credentialLabel (credential) {
+  if (credential.mode === 'oauth') return 'signed in via OAuth'
   if (credential.mode === 'environment') return `key from $${credential.variable}`
   if (credential.mode === 'stored') return 'key stored in agentgateway'
   if (credential.mode === 'gateway') return 'key held by agentgateway'

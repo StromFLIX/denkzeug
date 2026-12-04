@@ -41,6 +41,8 @@ def token_limit(item: dict[str, Any], paths: list[str]) -> int | None:
 
 def image_support(item: dict[str, Any]) -> bool | None:
     """Unknown is not text-only: many OpenAI-compatible catalogs omit capabilities."""
+    if isinstance(direct := item.get("supports_images"), bool):
+        return direct
     modalities = _pluck(item, "architecture.input_modalities")
     if isinstance(modalities, list):
         return "image" in modalities
@@ -59,7 +61,9 @@ async def discover_models(instance: str) -> list[dict[str, Any]]:
     discovery = spec.get("discovery", {})
     config = stored_config(instance)
     context = integration_context(spec, config)
-    if "url" in discovery:
+    if "gateway_provider" in discovery:
+        payload = await gateway.provider_models(str(discovery["gateway_provider"]))
+    elif "url" in discovery:
         payload = await model_catalog.payload(str(render(discovery["url"], context)))
     else:
         payload = await gateway.integration_models(instance)

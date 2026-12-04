@@ -312,6 +312,63 @@ class GatewayClient:
         response.raise_for_status()
         return response.json()
 
+    async def providers(self) -> list[dict[str, Any]]:
+        """Built-in pi-ai providers exposed by Denkzeug's native gateway."""
+        response = await shared().get(f"{self.base_url}/api/providers", timeout=10)
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        data = response.json().get("providers")
+        return data if isinstance(data, list) else []
+
+    async def provider_models(self, provider_id: str) -> dict[str, Any]:
+        """Built-in model catalog for a pi-ai provider from Denkzeug's native gateway."""
+        encoded = quote(provider_id, safe="")
+        response = await shared().get(f"{self.base_url}/api/providers/{encoded}/models", timeout=15)
+        response.raise_for_status()
+        return response.json()
+
+    async def oauth_start(self, provider_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        encoded = quote(provider_id, safe="")
+        response = await shared().post(
+            f"{self.base_url}/api/providers/{encoded}/oauth/start",
+            json=payload or {},
+            timeout=20,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def oauth_poll(self, provider_id: str, identifier: str) -> dict[str, Any]:
+        p = quote(provider_id, safe="")
+        i = quote(identifier, safe="")
+        response = await shared().get(f"{self.base_url}/api/providers/{p}/oauth/login/{i}", timeout=20)
+        response.raise_for_status()
+        return response.json()
+
+    async def oauth_input(self, provider_id: str, identifier: str, value: str) -> dict[str, Any]:
+        p = quote(provider_id, safe="")
+        i = quote(identifier, safe="")
+        response = await shared().post(
+            f"{self.base_url}/api/providers/{p}/oauth/login/{i}/input",
+            json={"value": value},
+            timeout=20,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def oauth_cancel(self, provider_id: str, identifier: str) -> None:
+        p = quote(provider_id, safe="")
+        i = quote(identifier, safe="")
+        response = await shared().delete(f"{self.base_url}/api/providers/{p}/oauth/login/{i}", timeout=20)
+        if response.status_code != 404:
+            response.raise_for_status()
+
+    async def oauth_delete_credential(self, provider_id: str) -> None:
+        p = quote(provider_id, safe="")
+        response = await shared().delete(f"{self.base_url}/api/providers/{p}/oauth/credential", timeout=20)
+        if response.status_code != 404:
+            response.raise_for_status()
+
     async def test_model(self, model: str, name: str, credential: str) -> ModelTestResult:
         """Make one small generation to prove an integration's auth and routing."""
         use_responses = model.startswith("copilot/")

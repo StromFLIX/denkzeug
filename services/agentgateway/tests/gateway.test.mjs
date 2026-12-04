@@ -228,3 +228,40 @@ test("normalizeGeminiToolSchema rewrites array+string unions with sibling items"
     items: { type: "number" },
   });
 });
+
+test("GET /api/providers exposes all 43 built-in pi-ai providers including Codex OAuth and cloud providers", async () => {
+  const dir = withTempDir();
+  const gw = await startGateway({
+    port: 0,
+    host: "127.0.0.1",
+    healthPort: null,
+    dbPath: join(dir, "gateway.db"),
+    baselineTargets: [],
+  });
+  try {
+    const res = await fetch(`http://127.0.0.1:${gw.port}/api/providers`);
+    assert.equal(res.status, 200);
+    const { providers } = await res.json();
+    assert.ok(providers.length >= 40, `expected >= 40 built-in providers, got ${providers.length}`);
+    const byId = Object.fromEntries(providers.map((p) => [p.id, p]));
+
+    assert.equal(byId["openai-codex"].supports_oauth, true);
+    assert.equal(byId["openai-codex"].supports_api_key, false);
+    assert.equal(byId["github-copilot"].supports_oauth, true);
+    assert.equal(byId["anthropic"].supports_oauth, true);
+    assert.equal(byId["google"].supports_api_key, true);
+    assert.ok(byId["amazon-bedrock"].extra_fields.some((f) => f.env === "AWS_REGION"));
+    assert.ok(byId["azure"].extra_fields.some((f) => f.env === "AZURE_OPENAI_BASE_URL"));
+    assert.ok(byId["google-vertex"].extra_fields.some((f) => f.env === "GOOGLE_CLOUD_PROJECT"));
+    assert.ok(byId["cloudflare-ai-gateway"].extra_fields.some((f) => f.env === "CLOUDFLARE_GATEWAY_ID"));
+    assert.ok(byId["cloudflare-workers-ai"].extra_fields.some((f) => f.env === "CLOUDFLARE_ACCOUNT_ID"));
+
+    const codexModelsRes = await fetch(`http://127.0.0.1:${gw.port}/api/providers/openai-codex/models`);
+    assert.equal(codexModelsRes.status, 200);
+    const codexModels = await codexModelsRes.json();
+    assert.ok(Array.isArray(codexModels.data) && codexModels.data.length > 0);
+  } finally {
+    await gw.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

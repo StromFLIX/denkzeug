@@ -25,7 +25,13 @@ from .config import settings
 from .db import db
 from .events import bus
 from .gateway_config import attempt
-from .integrations import configured_instances, discover_models, ensure_defaults, instance_label
+from .integrations import (
+    configured_instances,
+    discover_models,
+    ensure_defaults,
+    instance_label,
+    sync_providers,
+)
 from .integrations.registry import RESOURCE_PREFIX
 from .model_capabilities import model_capabilities
 from .runtime import (
@@ -73,6 +79,7 @@ def route_for_model(model_id: str, config: Mapping[str, Any]) -> dict[str, Any] 
 async def model_catalog(config: Mapping[str, Any], *, strict: bool = False) -> list[dict[str, Any]]:
     """Models the gateway will serve, tagged with who owns them and who fronts them."""
     listed = await (gateway.models() if strict else attempt(gateway.models(), []))
+    await sync_providers()
     instances = configured_instances(config)
     discoveries = await asyncio.gather(*(attempt(discover_models(instance), []) for instance in instances))
     # Metadata from a losing integration must not certify the winning route.

@@ -60,7 +60,19 @@ def existing_credential(instance: str, models: list[dict[str, Any]]) -> str:
     return str((resource.get("value", {}).get("params") or {}).get("apiKey") or "")
 
 
-def model_value(spec: dict[str, Any], instance: str, config: dict[str, str], key: str = "") -> dict[str, Any]:
+def existing_env(instance: str, models: list[dict[str, Any]]) -> dict[str, str]:
+    resource = resource_map(models).get(resource_id(instance), {})
+    raw = (resource.get("value", {}).get("params") or {}).get("env")
+    return {str(k): str(v) for k, v in raw.items() if v} if isinstance(raw, dict) else {}
+
+
+def model_value(
+    spec: dict[str, Any],
+    instance: str,
+    config: dict[str, str],
+    key: str = "",
+    prior_env: dict[str, str] | None = None,
+) -> dict[str, Any]:
     context = integration_context(spec, config)
     prefix = integration_prefix(spec, context)
     value: dict[str, Any] = {
@@ -71,6 +83,20 @@ def model_value(spec: dict[str, Any], instance: str, config: dict[str, str], key
     params = dict(render(spec.get("params", {}), context))
     if key:
         params["apiKey"] = key
+    env_map: dict[str, str] = {}
+    for field in spec.get("fields", []):
+        env_var = field.get("env")
+        if not env_var:
+            continue
+        supplied = str(config.get(field["key"]) or "").strip()
+        if supplied:
+            env_map[str(env_var)] = supplied
+        elif field.get("kind") == "secret" and prior_env and prior_env.get(str(env_var)):
+            env_map[str(env_var)] = prior_env[str(env_var)]
+        elif field.get("default"):
+            env_map[str(env_var)] = str(field["default"])
+    if env_map:
+        params["env"] = env_map
     if params:
         value["params"] = params
     if prefix:
@@ -154,9 +180,12 @@ async def write(
 ) -> None:
     spec = INTEGRATION_TYPES[type_id]
     key = credential(spec, config.pop("api_key", ""), existing_credential(instance, models))
-    await _upsert_if_changed("llm.model", model_value(spec, instance, config, key), models)
+    prior_env = existing_env(instance, models)
+    await _upsert_if_changed("llm.model", model_value(spec, instance, config, key, prior_env), models)
     discovery = discovery_value(spec, instance, config, key)
     if discovery:
         await _upsert_if_changed("traffic.route", discovery, routes)
-    # The key stays with agentgateway; only the visible fields are kept here.
-    db.set_setting(f"{CONFIG_SETTING}{instance}", config)
+    # Secrets stay with the gateway; only non-secret config fields are persisted here.
+    secret_keys = {field["key"] for field in spec.get("fields", []) if field.get("kind") == "secret"}
+    public_config = {k: v for k, v in config.items() if k not in secret_keys}
+    db.set_setting(f"{CONFIG_SETTING}{instance}", public_config)

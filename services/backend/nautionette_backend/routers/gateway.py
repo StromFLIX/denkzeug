@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import integrations, mcp_auth_wait, mcp_http_oauth, mcp_oauth, mcp_oauth_setup, mcp_servers
 from ..catalog import reset_default_model
+from ..clients import gateway
 from ..events import bus
 from ..fields import normalise
 from ..integrations import copilot_login
@@ -54,6 +56,63 @@ async def cancel_copilot_login(identifier: str) -> None:
     await copilot_login.cancel(identifier)
 
 
+@router.post("/api/model-integrations/{provider}/oauth/start")
+async def start_provider_oauth(
+    provider: str,
+    payload: dict[str, Any] = Body(default_factory=dict),
+) -> dict[str, Any]:
+    await integrations.sync_providers()
+    try:
+        return await gateway.oauth_start(provider, payload)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=exc.response.status_code, detail="OAuth sign-in failed to start"
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Gateway unavailable for OAuth sign-in") from exc
+
+
+@router.get("/api/model-integrations/{provider}/oauth/{identifier}")
+async def poll_provider_oauth(provider: str, identifier: str) -> dict[str, Any]:
+    try:
+        result = await gateway.oauth_poll(provider, identifier)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=exc.response.status_code, detail="OAuth sign-in status unavailable"
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Gateway unavailable for OAuth sign-in") from exc
+    if result.get("status") == "complete":
+        forget_catalog()
+        bus.publish("model.integration.changed", {"integration": provider, "configured": True})
+    return result
+
+
+@router.post("/api/model-integrations/{provider}/oauth/{identifier}/input")
+async def submit_provider_oauth_input(
+    provider: str,
+    identifier: str,
+    payload: dict[str, Any] = Body(default_factory=dict),
+) -> dict[str, Any]:
+    value = str(payload.get("value") or "").strip()
+    if not value:
+        raise HTTPException(status_code=400, detail="value is required")
+    try:
+        return await gateway.oauth_input(provider, identifier, value)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=exc.response.status_code, detail="OAuth input rejected") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Gateway unavailable for OAuth sign-in") from exc
+
+
+@router.delete("/api/model-integrations/{provider}/oauth/{identifier}", status_code=204)
+async def cancel_provider_oauth(provider: str, identifier: str) -> None:
+    try:
+        await gateway.oauth_cancel(provider, identifier)
+    except httpx.HTTPError:
+        pass
+
+
 @router.get("/api/model-integrations")
 async def get_model_integrations() -> dict[str, Any]:
     await integrations.ensure_defaults()
@@ -65,6 +124,7 @@ async def put_model_integration(
     target: str, payload: ModelIntegrationRequest = Body(default_factory=ModelIntegrationRequest)
 ) -> dict[str, Any]:
     """`target` is a type when adding, or an existing instance when reconfiguring."""
+    await integrations.sync_providers()
     raw = payload.model_dump(exclude_unset=True)
     spec = integration_spec(integration_type(target) or target)
     config = normalise(integration_fields(spec), raw)

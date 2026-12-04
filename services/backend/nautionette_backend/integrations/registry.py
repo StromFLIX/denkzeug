@@ -186,6 +186,102 @@ INTEGRATION_TYPES: dict[str, dict[str, Any]] = {
 }
 
 
+_GATEWAY_PROVIDER_MODELS: dict[str, Any] = {
+    "items": "data",
+    "id": "id",
+    "name": "name",
+    "context": ["context_length"],
+    "output": ["max_output_tokens"],
+}
+
+_PI_PROVIDER_ALIAS = {"copilot": "github-copilot", "openAI": "openai"}
+
+
+def pi_provider_id_for(type_id: str) -> str:
+    return _PI_PROVIDER_ALIAS.get(type_id, type_id)
+
+
+def sync_builtin_providers(descriptors: list[dict[str, Any]]) -> None:
+    """Merge built-in pi-ai providers reported by the gateway into INTEGRATION_TYPES."""
+    by_id = {str(d["id"]): d for d in descriptors if isinstance(d, dict) and isinstance(d.get("id"), str)}
+    # Enrich existing baseline entries with live OAuth metadata from pi-ai.
+    for type_id, spec in list(INTEGRATION_TYPES.items()):
+        pi_id = pi_provider_id_for(type_id)
+        desc = by_id.get(pi_id)
+        if not desc:
+            continue
+        if desc.get("supports_oauth"):
+            spec["oauth"] = {
+                "supported": True,
+                "name": str(desc.get("oauth_name") or spec["name"]),
+                "is_subscription": bool(desc.get("oauth_is_subscription")),
+                "connected": bool(desc.get("has_oauth_credential")),
+            }
+
+    # Register every additional built-in pi-ai provider dynamically.
+    existing_pi_ids = {pi_provider_id_for(k) for k in INTEGRATION_TYPES}
+    for desc in descriptors:
+        if not isinstance(desc, dict) or not isinstance(desc.get("id"), str):
+            continue
+        pid = str(desc["id"])
+        if pid in existing_pi_ids or pid in INTEGRATION_TYPES:
+            continue
+        name = str(desc.get("name") or pid)
+        count = int(desc.get("model_count") or 0)
+        supports_key = bool(desc.get("supports_api_key"))
+        supports_oauth = bool(desc.get("supports_oauth"))
+        oauth_name = str(desc.get("oauth_name") or name)
+        extra_fields = []
+        for field in desc.get("extra_fields") or []:
+            if not isinstance(field, dict) or not field.get("key") or not field.get("env"):
+                continue
+            extra_fields.append(
+                {
+                    "key": str(field["key"]),
+                    "env": str(field["env"]),
+                    "label": str(field.get("label") or field["key"]),
+                    "kind": "secret" if field.get("secret") else "text",
+                    "optional": not bool(field.get("required")),
+                    **({"default": str(field["default"])} if field.get("default") else {}),
+                    **({"placeholder": str(field["placeholder"])} if field.get("placeholder") else {}),
+                    **({"help": str(field["help"])} if field.get("help") else {}),
+                    "pattern": SECRET if field.get("secret") else r"[^\r\n]{1,512}",
+                }
+            )
+        if supports_oauth and not supports_key:
+            description = f"Sign in with {oauth_name} ({count} built-in models)."
+        elif supports_oauth:
+            description = f"{name} models ({count} built-in). Supports {oauth_name} sign-in or API key."
+        else:
+            description = f"{name} models ({count} built-in) via Denkzeug gateway."
+        spec_entry: dict[str, Any] = {
+            "name": name,
+            "description": description,
+            "provider": pid,
+            "prefix": pid,
+            "auth": (
+                {"kind": "key", "label": str(desc.get("api_key_name") or "API key")}
+                if supports_key
+                else {"kind": "oauth"}
+            ),
+            "discovery": {"gateway_provider": pid, "models": _GATEWAY_PROVIDER_MODELS},
+            **({"fields": extra_fields} if extra_fields else {}),
+            **(
+                {
+                    "oauth": {
+                        "supported": True,
+                        "name": oauth_name,
+                        "is_subscription": bool(desc.get("oauth_is_subscription")),
+                        "connected": bool(desc.get("has_oauth_credential")),
+                    }
+                }
+                if supports_oauth
+                else {}
+            ),
+        }
+        INTEGRATION_TYPES[pid] = spec_entry
+
+
 def integration_type(instance: str) -> str | None:
     """Which type an instance belongs to, e.g. custom-mylab -> custom."""
     spec = INTEGRATION_TYPES.get(instance)
@@ -284,5 +380,7 @@ __all__ = [
     "integration_spec",
     "integration_type",
     "instance_label",
+    "pi_provider_id_for",
     "render",
+    "sync_builtin_providers",
 ]

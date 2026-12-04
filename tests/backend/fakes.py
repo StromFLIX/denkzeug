@@ -101,6 +101,17 @@ class FakeGateway:
             raise http_error(404, "no route for that integration")
         return self.provider_payloads[instance]
 
+    async def providers(self) -> list[dict[str, Any]]:
+        return list(getattr(self, "builtin_providers", []))
+
+    async def provider_models(self, provider_id: str) -> dict[str, Any]:
+        if provider_id not in self.provider_payloads:
+            raise http_error(404, "no catalog for that provider")
+        return self.provider_payloads[provider_id]
+
+    async def oauth_delete_credential(self, provider_id: str) -> None:
+        return None
+
     async def test_model(self, model: str, name: str, credential: str) -> dict[str, Any]:
         return {**self.test_result, "model": model}
 
