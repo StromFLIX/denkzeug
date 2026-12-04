@@ -66,7 +66,7 @@ Five rules the diagram encodes:
 | **Website** | The promotional site: an independently built static container with its own loopback port and optional public domain. The default Compose stack includes both app and website. |
 | **Backend** | The only entrypoint: auth, triggers, webhooks, streaming to clients. Also memory, search and metadata in a SQLite store. Calls the broker, but does not hold the Docker socket. |
 | **Docker broker** | Holds `/var/run/docker.sock`. Runs one Pi container per agent call (`docker run --rm`), builds missing agent images, and reconciles worker containers using fixed configuration and an image allowlist. |
-| **agentgateway** | Upstream binary with Node/npm/npx and Python/uvx runtimes for trusted stdio MCP targets. One data plane for tools and models: federates MCP servers on `/mcp`, fronts every configured model provider on `/v1`, adds per-tool authorization and an audit trail. Its checked-in config is the baseline; the model integrations and MCP servers added in the app persist as runtime resources in its own SQLite volume. Config in [services/agentgateway/config/config.yaml](../services/agentgateway/config/config.yaml). |
+| **agentgateway** | Denkzeug's native TypeScript/Node 24 gateway (`@earendil-works/pi-ai` + `node:sqlite`) with Node/npm/npx and Python/uvx runtimes for managed stdio MCP targets. One data plane for tools and models: federates MCP servers on `/mcp` (with native `x-nautionette-mcp-targets` scoping, `failOpen` isolation, and bounded stdio reaping) and fronts every configured model provider on `/v1/messages` (native `pi-messages`), `/v1/chat/completions`, and `/v1/responses`. Runtime integrations and MCP servers persist in its SQLite volume (with automatic migration from legacy `agentgateway.db`). Entrypoint in [services/agentgateway/src/index.ts](../services/agentgateway/src/index.ts). |
 | **workflow-mcp** | Our own MCP server, registered behind the gateway. Provides validated workflow authoring, immediate deployment, run controls and history, plus the REST side the backend uses to publish files. |
 | **Pi runs** | The agent runtime ([Pi](https://pi.dev), `@earendil-works/pi-coding-agent`). Pi is a CLI, so a call is a container run: start, work, exit. The base image is Node plus the Pi CLI plus `agent-run`, the wrapper that turns a job into NDJSON. An agent set extends it with Pi extensions and packages. |
 | **Temporal** | Orchestrator and workers. Durable runs, retries, schedules and history, stored in PostgreSQL. A workflow step can call MCP tools, invoke Pi, or run plain Python. |
@@ -701,13 +701,12 @@ The transport tests run real Pi against a local fake gateway, not billable model
 
 ### Request buffers and agent capacity
 
-The gateway's global `frontendPolicies.http.maxBufferSize` in
-[`services/agentgateway/config/config.yaml`](../services/agentgateway/config/config.yaml)
-is **256 MiB (268,435,456 bytes)** for buffered requests and responses across LLM
-and MCP routes, up from upstream's **2 MiB** default. This is a serialized-byte
-limit, not a model token limit: it includes instructions, tool schemas/results,
-history and base64 images (which add roughly one third to the image size).
-Requests over the ceiling still fail with HTTP 413 / `request_body_too_large`.
+The gateway's global `MAX_BODY_BYTES` ceiling in
+[`services/agentgateway/src/index.ts`](../services/agentgateway/src/index.ts)
+is **256 MiB (268,435,456 bytes)** for buffered requests across LLM and MCP
+routes. This is a serialized-byte limit, not a model token limit: it includes
+instructions, tool schemas/results, history and base64 images (which add roughly
+one third to the image size). Requests over the ceiling fail with HTTP 413.
 
 Agent containers default to **4 GiB** of memory (`AGENT_MEMORY_LIMIT=4g`, previously
 1 GiB) and a **1 GiB** ephemeral `/workspace` (`AGENT_WORKSPACE_SIZE=1g`, previously
