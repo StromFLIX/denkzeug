@@ -129,7 +129,7 @@ for (const models of [false, true]) {
     await page.goto(`/settings/${category}`)
     const row = page.locator('.integration-card')
     state.testFailure = true
-    if (await row.locator('summary[aria-label^="Actions for"]').count()) await row.locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
+    if (models) await row.locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
     await row.getByRole('button', { name: 'Test', exact: true }).click()
     await expect(row.getByRole('alert')).toContainText('Probe unavailable')
     await expect(row).toContainText(models ? 'Test failed' : 'Check failed')
