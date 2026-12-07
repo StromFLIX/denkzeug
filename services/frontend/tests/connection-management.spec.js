@@ -1,6 +1,7 @@
 import { settingsAction } from './settings-helpers.js'
 import { test, expect } from './account-fixture.js'
 import { mockDesign } from './design-fixture.js'
+import { PREFERENCES_KEY } from '../src/preferences-schema.js'
 
 const fields = [
   { key: 'name', label: 'Name', pattern: '[a-z0-9-]+', placeholder: 'linear' },
@@ -154,7 +155,10 @@ for (const models of [false, true]) {
   test(`${noun}: manual secrets stay in memory, save failure retains draft, cancel and category exit are guarded`, async ({ page, context }) => {
     const state = await fixture(context, models)
     state.saveFailure = true
-    await page.goto(`/settings/${category}`)
+    if (models) {
+      await page.goto('/settings/agents')
+      await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Model providers', exact: true }).click()
+    } else await page.goto(`/settings/${category}`)
     await settingsAction(page, page.locator('.integration-card'), models ? 'Configure' : 'Connection settings')
     const form = page.locator('.integration-add')
     if (!models) {
@@ -170,13 +174,16 @@ for (const models of [false, true]) {
     expect(state.writes).toHaveLength(1)
     expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('memory-only-test-secret')
     await form.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await expect(page.getByRole('dialog')).toContainText('Discard connection changes?')
-    await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+    const discardDialog = page.getByRole('dialog').filter({ hasText: 'Discard connection changes?' })
+    await expect(discardDialog).toBeVisible()
+    await discardDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(discardDialog).toHaveCount(0)
     await expect(secret).toHaveValue('memory-only-test-secret')
-    await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Chat defaults', exact: true }).click()
-    await expect(page.getByRole('dialog')).toContainText('Discard connection changes?')
-    await page.getByRole('dialog').getByRole('button', { name: 'Discard changes', exact: true }).click()
-    await expect(page).toHaveURL('/settings/general')
+    if (models) await page.evaluate(() => history.back())
+    else await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Chat defaults', exact: true }).click()
+    await expect(discardDialog).toBeVisible()
+    await discardDialog.getByRole('button', { name: 'Discard changes', exact: true }).click()
+    await expect(page).toHaveURL(models ? '/settings/agents' : '/settings/general')
     expect(state.writes).toHaveLength(1)
   })
 
@@ -203,6 +210,140 @@ for (const models of [false, true]) {
   }
 }
 
+const openRouter = { ...integration, instance: 'openrouter', type: 'openrouter', name: 'OpenRouter', configured: false }
+const codex = {
+  instance: 'openai-codex', type: 'openai-codex', name: 'OpenAI Codex',
+  description: 'Sign in with ChatGPT to use Codex models.', fields: [], oauth: { supported: true, name: 'ChatGPT' }
+}
+const providerChoices = [
+  { type: 'azure', name: 'Azure', description: 'Connect to Microsoft models.' },
+  { ...openRouter, instance: 'vercel-ai-gateway', type: 'vercel-ai-gateway', name: 'Vercel AI Gateway', description: 'One API for models from many vendors.' },
+  codex,
+  { ...openRouter, description: 'A unified catalog of hosted models from many vendors.' },
+  { type: 'copilot', name: 'GitHub Copilot', description: 'Use models included in your Copilot subscription.' },
+  { type: 'amazon-bedrock', name: 'Amazon Bedrock', description: 'Use AWS hosted models.' },
+  ...Array.from({ length: 10 }, (_, index) => ({ type: `extra-${index}`, name: `Example ${index}`, description: 'Other gateway models.' }))
+]
+
+for (const width of [1440, 320]) {
+  test(`provider picker prioritizes available types and keeps long lists bounded at ${width}px`, async ({ page, context }, testInfo) => {
+    const state = await fixture(context, true)
+    state.available = width === 320 ? providerChoices.filter(item => item.type !== 'copilot') : providerChoices
+    if (width === 320) {
+      await page.addInitScript(key => localStorage.setItem(key, JSON.stringify({ theme: 'denkzeug-night' })), PREFERENCES_KEY)
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+    }
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 900 })
+    await page.goto('/settings/agents/providers')
+    if (width === 320) await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+    const opener = page.getByRole('button', { name: 'Add provider', exact: true })
+    await opener.click()
+    const dialog = page.getByRole('dialog', { name: 'Add provider', exact: true })
+    const search = dialog.getByRole('searchbox')
+    const recommended = dialog.getByRole('list', { name: 'Recommended' }).getByRole('button')
+    await expect(search).toBeFocused()
+    expect(await recommended.locator('strong').allTextContents()).toEqual([
+      ...(width === 320 ? [] : ['GitHub Copilot']), 'OpenRouter', 'OpenAI Codex', 'Vercel AI Gateway'
+    ])
+    await expect(page.locator('#model-integrations').getByRole('searchbox')).toHaveCount(0)
+    const rows = dialog.locator('[data-provider]')
+    await expect(rows.first()).toBeVisible()
+    const firstRow = await rows.first().boundingBox()
+    expect(firstRow.height).toBeGreaterThanOrEqual(44)
+    expect(firstRow.x).toBeGreaterThanOrEqual(0)
+    expect(firstRow.x + firstRow.width).toBeLessThanOrEqual(width)
+    const scroller = dialog.locator('.provider-picker')
+    expect(await scroller.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath(`provider-picker-${width}.png`) })
+    await search.press('ArrowDown')
+    await expect(rows.first()).toBeFocused()
+    await rows.first().press('End')
+    await expect(rows.last()).toBeFocused()
+    expect(await scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await rows.last().press('Home')
+    await rows.first().press('ArrowUp')
+    await expect(search).toBeFocused()
+    await search.fill('  BEDROCK AWS ')
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toContainText('Amazon Bedrock')
+    await search.fill('openai-codex')
+    await expect(rows.first()).toContainText('OpenAI Codex')
+    await search.fill('not-a-provider')
+    await expect(dialog.getByText('No matching providers')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Clear search' }).click()
+    await expect(search).toHaveValue('')
+    await expect(search).toBeFocused()
+    await search.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(opener).toBeFocused()
+  })
+}
+
+test('provider setup returns to its filtered row and guards dirty drafts', async ({ page, context }) => {
+  const state = await fixture(context, true)
+  state.available = [openRouter]
+  await page.goto('/settings/agents/providers')
+  const opener = page.getByRole('button', { name: 'Add provider', exact: true })
+  await opener.click()
+  const search = page.getByRole('searchbox', { name: 'Search available providers' })
+  await search.fill('router API key')
+  await search.press('Enter')
+  const setup = page.getByRole('dialog', { name: 'Add OpenRouter' })
+  await expect(setup.getByRole('heading', { name: 'Add OpenRouter' })).toBeFocused()
+  const secret = setup.getByLabel('API key (optional)')
+  await secret.fill('memory-only-test-key')
+  await secret.press('Escape')
+  const discardDialog = page.getByRole('dialog').filter({ hasText: 'Discard connection changes?' })
+  await discardDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(discardDialog).toHaveCount(0)
+  await expect(secret).toHaveValue('memory-only-test-key')
+  await expect(secret).toBeFocused()
+  await setup.getByRole('button', { name: 'Back to providers' }).click()
+  await discardDialog.getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await expect(search).toHaveValue('router API key')
+  const row = page.getByRole('list', { name: 'Search results' }).getByRole('button', { name: /OpenRouter/ })
+  await expect(row).toBeFocused()
+  await row.press('Enter')
+  await expect(secret).toHaveValue('')
+  await setup.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(opener).toBeFocused()
+  expect(state.writes).toEqual([])
+})
+
+test('generic provider OAuth remains available from setup and direct reconnect', async ({ page, context }) => {
+  const state = await fixture(context, true)
+  state.available = [codex]
+  const sessions = []
+  let completeOnPoll = false
+  await context.route('**/api/model-integrations/openai-codex/oauth/**', async route => {
+    const method = route.request().method()
+    sessions.push(method)
+    if (method === 'POST') return route.fulfill({ json: { id: 'login', status: 'pending', device: { user_code: 'TEST-CODE', verification_uri: 'https://example.test/authorize', interval: completeOnPoll ? 1 : 600 } } })
+    if (method === 'DELETE') return route.fulfill({ status: 204 })
+    return route.fulfill({ json: { id: 'login', status: 'complete' } })
+  })
+  await page.goto('/settings/agents/providers')
+  await page.getByRole('button', { name: 'Add provider', exact: true }).click()
+  await page.getByRole('button', { name: /^OpenAI Codex.*Sign in/ }).click()
+  const setup = page.getByRole('dialog', { name: 'Add OpenAI Codex' })
+  await expect(setup.getByRole('button', { name: 'Add integration' })).toHaveCount(0)
+  await setup.getByRole('button', { name: 'Sign in with ChatGPT' }).click()
+  await expect(setup.getByText('TEST-CODE')).toBeVisible()
+  await setup.getByRole('button', { name: 'Back to providers' }).click()
+  await expect.poll(() => sessions).toEqual(['POST', 'DELETE'])
+  await page.getByRole('button', { name: 'Close provider dialog' }).click()
+  state.available = []
+  state.integrations = [{ ...codex, configured: true, model_count: 0 }]
+  completeOnPoll = true
+  await page.getByRole('button', { name: 'Refresh models' }).click()
+  await page.locator('.integration-card').getByRole('button', { name: 'Sign in', exact: true }).click()
+  const reconnect = page.getByRole('dialog', { name: 'Configure OpenAI Codex' })
+  await expect(reconnect.getByText('TEST-CODE')).toBeVisible()
+  await expect(reconnect).toHaveCount(0)
+  await expect(page.getByText('OpenAI Codex signed in.', { exact: false })).toBeVisible()
+  expect(sessions).toEqual(['POST', 'DELETE', 'POST', 'GET'])
+})
+
 test('schema-driven model add saves once, clears secrets, and keeps authoritative save when catalog refresh fails', async ({ page, context }) => {
   const state = await fixture(context, true)
   state.integrations = []
@@ -218,6 +359,9 @@ test('schema-driven model add saves once, clears secrets, and keeps authoritativ
   await form.getByRole('button', { name: 'Add integration', exact: true }).click()
   await expect(form.getByRole('status')).toContainText('Saving Example provider configuration to agentgateway')
   await expect(page.getByLabel('API key (optional)')).toBeDisabled()
+  await expect(form.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(form).toBeVisible()
   release()
   await expect(form).toHaveCount(0)
   await expect(page.locator('.integration-card')).toContainText('Example provider')
@@ -232,10 +376,15 @@ test('schema-driven model add saves once, clears secrets, and keeps authoritativ
 test('refresh does not replace an unsaved model configuration or its declared schema', async ({ page, context }) => {
   const state = await fixture(context, true)
   await page.goto('/settings/agents#model-integrations')
+  await expect(page.locator('.integration-card')).toBeVisible()
+  let release
+  state.loadGate = new Promise(resolve => { release = resolve })
+  await page.getByRole('button', { name: 'Refresh models' }).click()
   await settingsAction(page, page.locator('.integration-card'), 'Configure')
   await page.getByLabel('Base URL').fill('https://unsaved.example.test')
   state.integrations = []
-  await page.getByRole('button', { name: 'Refresh models' }).click()
+  release()
+  await expect(page.locator('.integration-card')).toHaveCount(0)
   await expect(page.getByLabel('Base URL')).toHaveValue('https://unsaved.example.test')
   expect(state.writes).toEqual([])
 })
@@ -314,11 +463,12 @@ test('changed and recreated MCP connections never reuse old test evidence', asyn
 test('model load retries are blocked during authoritative writes and the saved configuration wins', async ({ page, context }) => {
   const state = await fixture(context, true)
   await page.goto('/settings/agents#model-integrations')
-  await settingsAction(page, page.locator('.integration-card'), 'Configure')
-  await page.getByLabel('Base URL').fill('https://saved.example.test')
+  await expect(page.locator('.integration-card')).toBeVisible()
   state.loadFailure = true
   await page.getByRole('button', { name: 'Refresh models' }).click()
   await expect(page.getByRole('button', { name: 'Retry loading integrations' })).toBeEnabled()
+  await settingsAction(page, page.locator('.integration-card'), 'Configure')
+  await page.getByLabel('Base URL').fill('https://saved.example.test')
   let release
   state.saveGate = new Promise(resolve => { release = resolve })
   await page.getByRole('button', { name: 'Save configuration' }).click()
