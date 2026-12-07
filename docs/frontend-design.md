@@ -25,8 +25,8 @@ competition for attention.
 ## Settings contributions
 
 `services/frontend/src/settings-registry.js` defines navigation, grouping, scope,
-lazy-loaded panes and the search index. Add a section there rather than editing
-`SettingsPane.vue`:
+member visibility, lazy-loaded panes and the search index. Add a category there
+rather than editing `SettingsPane.vue`:
 
 ```js
 // Example contribution; supply a real pane and matching setting IDs.
@@ -43,21 +43,41 @@ lazy-loaded panes and the search index. Add a section there rather than editing
 }
 ```
 
-Search entries point to DOM IDs inside their pane. The settings shell opens
-ancestor `<details>` elements, scrolls to the target and focuses it. A pane with
-filtered or conditionally rendered fields can expose `revealSetting(id)` to reveal
-an absent target; see `AppearancePane.vue`. Searching does not unmount the current
-pane or discard its unsaved form. Navigating to a different category mounts that
-category normally.
+Use these patterns consistently:
 
-Scope is explicit: **Instance**, **This device**, or **Per workflow**. Individual
-entries can override their section's scope. Automation links to the actual
-workflow's Run controls rather than duplicating scheduling or delivery forms.
+| Intent | Pattern |
+| --- | --- |
+| Navigate to another page | A destination in the registry and `SettingsLinkRow` in the index. Use `useSettingsDestination()` in a pane with children. Do not add a parallel tab bar or dropdown. |
+| Show the page and its effect | `SettingsPageHeader` for one title, a short description, scope and an optional primary action. Use visible section headings and labelled inputs for the actual settings. |
+| Show supporting detail | `SettingsDisclosure` (a native `<details>` with a trailing chevron). Keep primary controls, warnings and errors visible; avoid nested disclosures. |
+| Act on an item | `SettingsActionsMenu` with Quasar items for routine actions. Keep a required sign-in or retry visible. |
+| Edit and save | `SettingsSaveBar` for explicit writes; include a distinct discard action and keep failed drafts. Clearly label immediate device preferences. Keep separate transactions separate. |
 
-**Ctrl/Command + ,** opens Settings. **/** or the mobile **Search settings**
-button opens workspace search with the Settings filter selected. The desktop top
-bar search and **Ctrl/Command + K** open it at **All**. On narrow screens, a
-grouped category selector replaces the tree.
+A child is used for work someone might navigate to independently. Group headings
+and data controls are not pages. Scope is presented as **Shared workspace**,
+**This device**, **Your account** or **Per workflow**. For mixed pages, put scope
+next to the affected controls instead of labelling the whole page. Automation
+links to each workflow’s real settings rather than duplicating them here.
+
+`/settings` is the searchable index. Multi-page categories have a hub at
+`/settings/:tab` and child pages at `/settings/:tab/:destination`. The desktop
+rail shows the active branch. At or below 900 px (1024 px at 150% scaling), show
+one screen and a labelled parent control. Browser history stays chronological;
+the parent control always goes up one level. Returning restores the invoking row
+and scroll. Do not duplicate workspace navigation or hardcode theme colors.
+
+Use a registry destination's `anchor` for a legacy view URL, `targets` or
+`prefixes` for actual searchable fields, and `queryDestinations` for legacy
+query-based routes. The router translates known legacy links, preserving query
+state; page heading focus is distinct from an in-page search jump. To reveal a
+filtered target, a pane can expose `revealSetting(id)` (see `AppearancePane.vue`).
+The shell opens optional details as needed, but must never enable or write a
+setting in order to focus it. Opening search keeps drafts in memory; guard a
+route change that would actually lose a draft or abandon an in-flight write.
+
+**Ctrl/Command + ,** opens the index. **/** or **Search settings** opens the
+existing workspace search in Settings scope. The global search continues to open
+at **All**.
 
 **Run & manage → Usage** keeps token types next to the reported total. One
 **Group by** control applies to both the range composition and the daily stacks;

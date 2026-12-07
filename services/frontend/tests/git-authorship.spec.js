@@ -54,7 +54,7 @@ for (const width of [1440, 320]) {
     await mode.selectOption('human_author')
     await expect(page.locator('.git-preview')).not.toContainText('Co-authored-by:')
     expect(await page.locator('form').evaluate(element => element.getBoundingClientRect().right <= innerWidth)).toBe(true)
-    await page.getByRole('button', { name: 'Reset', exact: true }).click()
+    await page.getByRole('button', { name: 'Restore and save defaults', exact: true }).click()
     await expect(mode).toHaveValue('automation')
     await expect(page.getByLabel('Your name', { exact: true })).toHaveValue('')
     expect(errors).toEqual([])

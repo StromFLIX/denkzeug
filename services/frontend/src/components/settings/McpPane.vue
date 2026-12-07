@@ -1,15 +1,9 @@
 <template>
   <section v-if="destination === 'servers'" id="mcp-servers" class="setting connection-pane" aria-label="MCP connections">
-    <div class="row integration-head">
-      <div class="setting__label grow">Servers</div>
-      <button class="btn btn--sm btn--outline" :disabled="loading || Boolean(busy)" @click="refresh">
-        {{ loading ? 'Checking…' : 'Refresh' }}
-      </button>
-      <button class="btn btn--sm btn--primary" :disabled="!state.writable || adding || Boolean(busy)" @click="openForm(null)">
-        Add server
-      </button>
-    </div>
-    <p class="caption dim">Connected tools are available in every chat.</p>
+    <SettingsPageHeader title="Servers" description="Connect external services. Agents and chats choose which connected tools they can use.">
+      <template #actions><button class="btn btn--primary" :disabled="!state.writable || adding || Boolean(busy)" @click="openForm(null)"><span class="material-icons" aria-hidden="true">add</span>Add server</button></template>
+    </SettingsPageHeader>
+    <div class="settings-section-heading"><h2 class="setting__group-title">Connections</h2><button class="btn btn--outline btn--sm" :disabled="loading || Boolean(busy)" @click="refresh">{{ loading ? 'Checking…' : 'Refresh' }}</button></div>
     <p v-if="loading" class="caption dim" role="status">Loading server connections…</p>
     <div v-if="loadError" class="connection-error" role="alert">
       <p>{{ loadError }}</p>
@@ -37,8 +31,7 @@
         :field="field"
         :disabled="Boolean(busy) || (Boolean(editing) && field.key === 'name')"
       />
-      <details :open="advanced" class="integration-details" @toggle="advanced = $event.target.open">
-        <summary>Advanced settings</summary>
+      <SettingsDisclosure :open="advanced" class="integration-details" title="Advanced settings" @toggle="advanced = $event.target.open">
         <label class="integration-field"
           ><span class="caption">Transport</span>
           <select v-model="transport" class="field" aria-label="Transport" :disabled="Boolean(busy)">
@@ -315,7 +308,7 @@
             environment variables for secrets, not visible arguments.
           </p>
         </template>
-      </details>
+      </SettingsDisclosure>
       <p v-if="!editing" class="caption dim">
         If sign-in is required, your browser will open. Account access and tools are shared across this
         instance.
@@ -343,6 +336,12 @@
         ><strong class="grow">{{ server.name }}</strong
         ><span class="chip" :class="connectionStatus(server).tone ? `chip--${connectionStatus(server).tone}` : ''">{{ connectionStatus(server).label }}</span>
         <span class="caption dim">{{ server.tool_count }} tools</span>
+        <SettingsActionsMenu :label="`Actions for ${server.name}`">
+          <q-item v-close-popup clickable :disable="Boolean(busy)" @click="test(server)"><q-item-section>{{ tests[server.name]?.ok === false ? 'Retry test' : 'Test' }}</q-item-section></q-item>
+          <q-item v-if="server.managed" v-close-popup clickable :disable="Boolean(busy) || !state.writable" @click="openForm(server)"><q-item-section>Connection settings</q-item-section></q-item>
+          <q-item v-if="server.oauth && server.oauth.status === 'connected'" v-close-popup clickable :disable="Boolean(busy) || Boolean(store.mcpAuth.busyName)" @click="actions.openMcpLogin(server)"><q-item-section>Sign in again</q-item-section></q-item>
+          <q-item v-if="server.managed" v-close-popup clickable class="settings-action--danger" :disable="Boolean(busy) || !state.writable" @click="remove(server)"><q-item-section>Remove</q-item-section></q-item>
+        </SettingsActionsMenu>
       </div>
       <p v-if="server.url" class="caption dim mono truncate">{{ server.url }}</p>
       <p v-if="server.oauth" class="caption dim">
@@ -352,8 +351,7 @@
             : 'Sign-in required'
         }}
       </p>
-      <details class="integration-details">
-        <summary>Connection details</summary>
+      <SettingsDisclosure class="integration-details" title="Connection details">
         <p class="caption dim">
           {{ server.transport === 'stdio' ? 'stdio · runs in agentgateway' : 'HTTP' }} ·
           {{ credentialLabel(server.credential || { mode: 'none' }) }}
@@ -362,25 +360,12 @@
           {{ server.command }} {{ JSON.stringify(server.args || []) }}
         </p>
         <p v-if="!server.managed" class="caption dim">Managed by gateway configuration</p>
-      </details>
+      </SettingsDisclosure>
       <p class="caption dim">Last test: {{ checkedAt(tests[server.name]?.checkedAt) }}</p>
       <p v-if="tests[server.name]" class="caption" :class="{ 'connection-error': !tests[server.name].ok }" :role="tests[server.name].ok ? 'status' : 'alert'">{{ tests[server.name].message }}</p>
       <p v-if="rowErrors[server.name]" class="connection-error" role="alert">{{ rowErrors[server.name] }} Retry Remove below.</p>
-      <div class="row integration-actions">
-        <button
-          v-if="server.oauth"
-          class="btn btn--sm" :class="connectionStatus(server).label === 'Sign-in required' ? 'btn--primary' : 'btn--outline'"
-          :disabled="Boolean(busy) || Boolean(store.mcpAuth.busyName)"
-          @click="actions.openMcpLogin(server)"
-        >
-          Sign in again
-        </button>
-        <button class="btn btn--sm btn--primary" :disabled="Boolean(busy)" @click="test(server)">{{ busy === server.name && operation === 'test' ? 'Testing…' : tests[server.name]?.ok === false ? 'Retry test' : 'Test' }}</button>
-        <SettingsActionsMenu v-if="server.managed" :label="`Actions for ${server.name}`">
-          <q-item clickable v-close-popup :disable="Boolean(busy) || !state.writable" @click="openForm(server)"><q-item-section>Connection settings</q-item-section></q-item>
-          <q-item clickable v-close-popup :disable="Boolean(busy) || !state.writable" @click="remove(server)"><q-item-section>{{ busy === server.name && operation === 'remove' ? 'Removing…' : 'Remove' }}</q-item-section></q-item>
-        </SettingsActionsMenu>
-      </div>
+      <p v-if="busy === server.name && operation === 'test'" class="caption muted" role="status">Testing {{ server.name }}…</p>
+      <button v-if="server.oauth && server.oauth.status !== 'connected'" class="btn btn--outline btn--sm" :disabled="Boolean(busy) || Boolean(store.mcpAuth.busyName)" @click="actions.openMcpLogin(server)">Sign in again</button>
     </div>
     <div v-for="item in savedLogins" :key="item.name" class="integration-card">
       <div class="row">
@@ -409,7 +394,9 @@
     </div>
   </section>
   <div v-else-if="destination === 'catalog'" id="tool-catalog" class="setting connection-pane">
-    <div class="setting__label">Tool catalog</div>
+    <SettingsPageHeader title="Tool catalog" description="Browse tools by server and see what each one does.">
+      <template #actions><button class="btn btn--outline" :disabled="catalogLoading" @click="loadCatalog">Refresh</button></template>
+    </SettingsPageHeader>
     <input
       v-model="toolQuery"
       class="field"
@@ -426,26 +413,19 @@
     <p v-if="store.catalogLoaded && !catalogLoading && !store.catalogError && !toolGroups.length" class="caption dim">
       {{ toolQuery ? 'No matching tools.' : 'No MCP server answered.' }}
     </p>
-    <details
-      v-for="group in toolGroups"
-      :key="group.name"
-      class="settings-disclosure model-catalog"
-      :open="Boolean(toolQuery)"
-    >
-      <summary>
-        <span class="grow">{{ group.name }}</span
-        ><span class="chip chip--success">{{ group.tools.length }} tools</span>
-      </summary>
+    <SettingsDisclosure v-for="group in toolGroups" :key="group.name" class="model-catalog" :title="group.name" :meta="`${group.tools.length} tools`" :open="Boolean(toolQuery)">
       <div v-for="tool in group.tools" :key="tool.name" class="line line--stacked line--nested">
         <span class="mono">{{ tool.name }}</span
         ><span class="caption dim">{{ tool.description }}</span>
       </div>
-    </details>
+    </SettingsDisclosure>
   </div>
 </template>
 
 <script setup>
 import SettingsActionsMenu from './SettingsActionsMenu.vue'
+import SettingsDisclosure from './SettingsDisclosure.vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
 import { useSettingsDestination } from '../../settings-destination.js'
 const destination = useSettingsDestination()
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'

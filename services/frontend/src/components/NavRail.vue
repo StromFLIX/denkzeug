@@ -18,7 +18,7 @@
           <span v-else class="material-icons" aria-hidden="true">{{ item.icon }}</span>
           <span class="rail__label">{{ item.label }}</span>
           <span v-if="item.badge" class="rail__badge">{{ item.badge }}</span>
-          <span v-if="item.name === 'settings' && health !== 'ok'" class="dot rail__settings-dot" :class="{ 'dot--bad': health === 'degraded' }" />
+          <span v-if="item.name === 'settings' && health !== 'ok'" class="dot rail__settings-dot" :class="{ 'dot--bad': health === 'degraded' }" aria-hidden="true" />
         </RouterLink>
       </div>
       <ConnectionStatus v-if="!chatHeader" compact @retry="actions.connect()" />
@@ -56,7 +56,7 @@ const chatHeader = computed(() => route.name === 'chats' && Boolean(route.params
 const items = computed(() => {
   const admin = account.user?.role === 'admin'
   const settings = { name: 'settings', label: 'Settings', icon: 'settings',
-    to: `/settings/${admin && health.value === 'degraded' ? 'system' : 'account'}`,
+    to: '/settings',
     title: health.value === 'degraded' ? 'Settings — something needs attention' : 'Settings' }
   const workspace = [{ name: 'chats', label: 'Chats', icon: 'chat_bubble_outline', tone: 'var(--agent-color)', to: chatLocation() }]
   if (admin || store.workflows.length || store.runs.length) {

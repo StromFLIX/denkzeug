@@ -53,7 +53,7 @@ test('workspace search finds chats even outside the sidebar activity filter', as
 test('search works over settings and collapsed sidebars, with keyboard selection and deep links', async ({ page, context }) => {
   await mockDesign(context)
   await page.goto('/settings/general')
-  await expect(page.getByRole('button', { name: 'Search settings', exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Search settings', exact: true })).toBeVisible()
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Search workspace', exact: true }).click()
   await expect(search(page)).toBeFocused()
   // Result positions are not stable until asynchronous chat discovery has arrived.
@@ -73,7 +73,12 @@ test('search works over settings and collapsed sidebars, with keyboard selection
   await expect(page).toHaveURL(/\/settings\/workspace#chatSelectionGraceSeconds$/)
   await expect(page.locator('#chatSelectionGraceSeconds')).toBeFocused()
   await page.getByRole('switch', { name: 'Collapse sidebar', exact: true }).check()
-  await page.getByRole('button', { name: 'Back to workspace', exact: true }).click()
+  await page.goBack()
+  await expect(page).toHaveURL('/settings/general')
+  await page.goBack()
+  await expect(page).toHaveURL('/settings')
+  await page.goBack()
+  await expect(page).toHaveURL('/chats')
   await expect(page.locator('#shell-sidebar')).toBeHidden()
   await page.keyboard.press('Meta+k')
   await expect(search(page)).toBeFocused()

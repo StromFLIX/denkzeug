@@ -1,15 +1,14 @@
 <template>
-  <h2 class="settings__title">Chat defaults</h2>
-  <p class="settings__intro">Set the shared starting point. Each device can choose whether to follow it or reuse its last chat settings.</p>
+  <SettingsPageHeader title="Chat defaults" description="Set the shared starting point for new chats." :scope="false" />
   <p v-if="loadError" class="settings-state settings-state--error" role="alert">{{ loadError }} <button class="btn btn--sm" :disabled="loading" @click="load">Retry defaults</button></p>
   <p v-if="loading" class="caption muted" role="status">{{ loaded ? 'Refreshing shared defaults…' : 'Loading chat defaults…' }}</p>
 
-  <section id="new-chat-default-preference" class="general-device" :class="{ 'general-device--last': useLast }">
+  <section id="new-chat-default-preference" class="general-device">
     <div class="grow"><h3>{{ useLast ? 'This device reuses the last chat settings' : 'This device uses configured defaults' }}</h3>
       <p class="caption muted">{{ useLast ? 'Changing shared defaults may not change your next chat. Choosing an agent explicitly still uses that agent.' : 'New chats use your configured starting point unless you choose an agent explicitly.' }}</p>
       <p class="caption muted">This preference saves automatically on this device only.</p>
     </div>
-    <button class="btn btn--outline" type="button" @click="setPreference('newChatSettings', useLast ? 'defaults' : 'last')">{{ useLast ? 'Use configured defaults' : 'Reuse last chat settings' }}</button>
+    <RouterLink class="btn btn--outline" to="/settings/workspace#newChatSettings">Change device preference</RouterLink>
     <p v-if="preferenceError" class="caption field-hint--bad" role="alert">{{ preferenceError }}</p>
   </section>
 
@@ -32,11 +31,11 @@
         <RouterLink class="btn btn--outline" to="/settings/agents#agent-profiles">Manage agents</RouterLink>
       </div>
     </section>
-    <div class="general-baseline"><h3 class="setting__label">Global defaults</h3><span class="caption muted">Agents follow these unless they have an override.</span></div>
+    <div class="general-baseline"><h2 class="setting__group-title">Global defaults</h2><span class="caption muted">Shared workspace. Agents follow these unless they have an override.</span></div>
     <AgentConfigFields v-model="config" :defaults="configDefaults" prefix="default" global :disabled="saving || !loaded || !store.catalogLoaded" />
 
-    <details id="subagent-limits" class="settings-disclosure general-advanced">
-      <summary>Agent delegation limits <span class="caption dim">Workspace-wide</span></summary>
+    <section id="subagent-limits" class="setting">
+      <h2 class="setting__group-title">Agent delegation limits</h2>
       <div class="general-detail">
         <p class="caption muted">Allow subagents in each saved agent. Zero disables calls. Lower limits apply immediately; increases apply to new trees.</p>
         <div class="general-limits">
@@ -44,39 +43,40 @@
           <div><label for="subagent-width">Maximum children per turn</label><input id="subagent-width" v-model.number="form.subagent_max_width" class="field" type="number" min="0" max="100" required :disabled="saving || !loaded" /></div>
           <div><label for="subagent-parallel">Maximum parallel calls per tree</label><input id="subagent-parallel" v-model.number="form.subagent_max_parallel" class="field" type="number" min="0" max="100" required :disabled="saving || !loaded" /></div>
         </div>
-        <details class="integration-details"><summary>How delegation limits work</summary>
+        <SettingsDisclosure title="How delegation limits work">
           <p class="caption dim">Root depth is 0; width counts all child calls per turn, including continuations. Parallelism counts unfinished subagent calls across one tree, including waiting parents (not the root). At capacity, new calls fail instead of queueing.</p>
-        </details>
+        </SettingsDisclosure>
       </div>
-    </details>
+    </section>
 
-    <details id="history" class="settings-disclosure general-history">
-      <summary><span class="material-icons" aria-hidden="true">history</span><span class="grow">Conversation memory</span><span class="caption dim">Native Pi session</span></summary>
+    <SettingsDisclosure id="history" title="Conversation memory">
       <div class="general-detail">
         <p class="caption muted">Chats resume their native Pi session, including tool commands, results and extension session entries. Expanding or collapsing the timeline does not affect the agent's context.</p>
         <p class="caption dim">Pi automatically summarizes older context when needed; the original session remains available to the agent through read-only history retrieval. Send <code>/compact</code> to compact manually. Original attachments persist; other scratch files do not.</p>
         <p class="caption dim">Existing chats import their stored timeline once. Original tool output may already be truncated, and earlier compaction summaries cannot be recovered.</p>
       </div>
-    </details>
+    </SettingsDisclosure>
 
-    <div class="settings__save settings-savebar">
-      <p v-if="saveError" class="caption field-hint--bad" role="alert">{{ saveError }}</p>
-      <p v-if="notice" class="caption" role="status">{{ notice }}</p>
-      <div class="row"><span class="caption muted grow" role="status">{{ saving ? 'Saving shared defaults…' : dirty ? 'Unsaved shared changes' : 'Shared defaults unchanged' }}</span>
-        <button class="btn" type="button" :disabled="saving || !loaded" @click="resetSettings">Restore defaults</button>
-        <button class="btn btn--primary" type="submit" :disabled="saving || !loaded || !dirty">{{ saving ? 'Saving…' : 'Save changes' }}</button>
-      </div>
-    </div>
+    <button class="btn btn--outline" type="button" :disabled="saving || !loaded" @click="resetSettings">Restore defaults</button>
+    <SettingsSaveBar class="settings__save" always :dirty="dirty" :saving="saving" :error="saveError" :status="notice" dirty-label="Unsaved shared changes">
+      <template #actions>
+        <button class="btn btn--outline" type="button" :disabled="saving" @click="discardChanges">Discard</button>
+        <button class="btn btn--primary" type="submit" :disabled="saving || !loaded || !dirty">Save changes</button>
+      </template>
+    </SettingsSaveBar>
   </form>
 </template>
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import AgentConfigFields from './AgentConfigFields.vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
+import SettingsDisclosure from './SettingsDisclosure.vue'
+import SettingsSaveBar from './SettingsSaveBar.vue'
 import AgentPicker from '../AgentPicker.vue'
 import { DEFAULT_CONFIG_KEYS as CONFIG_KEYS, globalChatConfig, resolveAgentConfig, toolLabel, projectLabel } from '../../agent-config'
 import { actions, chatSettings, store } from '../../store'
-import { preferences, preferenceError, setPreference } from '../../preferences'
+import { preferences, preferenceError } from '../../preferences'
 import { settingsSnapshot } from '../../settings-edit'
 import { useSettingsLeaveGuard } from '../../settings-leave-guard'
 import { tierLabelForId } from '../../model-tiers'
@@ -126,6 +126,13 @@ function saveSettings () {
   const changes = Object.fromEntries(Object.entries(payload()).filter(([key, value]) => settingsSnapshot(value) !== settingsSnapshot(baseline.value[key])))
   return persist(changes)
 }
+function discardChanges () {
+  const saved = structuredClone(baseline.value)
+  for (const key of Object.keys(form)) form[key] = saved[key]
+  config.value = globalChatConfig(saved)
+  saveError.value = ''
+  notice.value = 'Draft discarded.'
+}
 function resetSettings () {
   if (dirty.value && !window.confirm('Replace this unsaved draft with the original defaults?')) return
   Object.assign(form, factoryForm.value); config.value = { ...configDefaults.value }
@@ -144,7 +151,6 @@ onUnmounted(() => { disposed = true; generation++ })
 </script>
 <style scoped>
 .general-device { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-panel); margin: 20px 0; }
-.general-device--last { background: var(--warning-soft); }
 .general-device h3, .general-preview h3 { margin: 0 0 8px; font-size: .875rem; font-weight: 600; }
 .general-device .grow { min-width: min(260px, 100%); }
 .general-device p { margin: 4px 0 0; }
@@ -157,7 +163,7 @@ onUnmounted(() => { disposed = true; generation++ })
 .general-starting-agent .btn { flex: none; min-height: 44px; }
 .general-baseline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-top: 28px; }
 .general-baseline h3 { margin: 0; }
-.general-detail { padding: 4px 0 18px 24px; }
+.general-detail { padding-block: 4px var(--space-3); }
 .general-detail > p { margin: 10px 0; }
 .general-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
 .general-limits label { display: block; min-height: 2.8em; margin-bottom: 6px; font-size: .75rem; line-height: 1.4; color: var(--text-muted); }
@@ -166,7 +172,6 @@ onUnmounted(() => { disposed = true; generation++ })
   .general-device .btn { width: 100%; white-space: normal; }
   .general-device { padding: 14px; }
   .general-starting-agent .btn { flex: 1; }
-  .general-detail { padding-left: 16px; }
   .general-limits { grid-template-columns: 1fr; }
   .general-limits label { min-height: 0; }
 }

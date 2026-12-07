@@ -2,7 +2,7 @@ import { test, expect } from './account-fixture.js'
 import { searchWorkspace, workspaceSearch } from './helpers.js'
 import { mockAgents } from './agent-fixture.js'
 import { closeChatConfiguration } from './helpers.js'
-import { openAgentSection } from './settings-helpers.js'
+import { openAgentSection, openSettingsDestination } from './settings-helpers.js'
 
 async function mockPackages (context) {
   const state = await mockAgents(context)
@@ -60,14 +60,14 @@ for (const width of [1440, 320]) {
     const { state, writes, installations } = await mockPackages(context)
     await page.setViewportSize({ width, height: 1000 })
     await page.goto('/settings/packages/installed')
-    await expect(page.getByRole('heading', { name: 'Extension library', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Installed extensions', exact: true })).toBeVisible()
     await expect(page.getByLabel('Agent', { exact: true })).toHaveCount(0)
     await page.getByRole('link', { name: 'Find extensions', exact: true }).click()
     await page.getByRole('button', { name: 'Install', exact: true }).click()
     await expect(page.getByRole('region', { name: 'Installed packages' })).toContainText('npm:pi-test-prompts@1.2.3')
     expect(state.agents).toEqual([])
     expect(state.agentWrites).toEqual([])
-    await page.getByText('Configuration & resources', { exact: true }).click()
+    await page.getByRole('link', { name: 'Configure package', exact: true }).click()
     await page.getByLabel('extensions', { exact: true }).uncheck()
     await page.getByRole('button', { name: 'Add variable', exact: true }).click()
     await page.getByLabel('variable 1 name').fill('SERVICE_API_KEY')
@@ -82,7 +82,7 @@ for (const width of [1440, 320]) {
     expect(writes.at(-1).filters.extensions).toEqual([])
     expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     const pinned = installations[0].default_revision_id
-    await page.goto('/settings/agents')
+    await page.goto('/settings/agents/saved-agents')
     await page.getByRole('button', { name: 'New agent', exact: true }).click()
     await page.getByLabel('Agent name').fill('Reviewer')
     await expect(page.getByRole('button', { name: 'Install', exact: true })).toHaveCount(0)
@@ -101,9 +101,7 @@ for (const width of [1440, 320]) {
     await expect.poll(() => state.agents[0].config.packages).toEqual([])
     expect(installations).toHaveLength(1)
     await expect(page.locator('.profile-editor')).toHaveCount(0)
-    const runtimeSelect = page.getByRole('combobox', { name: 'Agents & models view', exact: true })
-    if (await runtimeSelect.isVisible()) await runtimeSelect.selectOption('runtime')
-    else await page.getByRole('tab', { name: 'Runtime', exact: true }).click()
+    await openSettingsDestination(page, 'Runtime environments', 'Agents & models')
     await expect(page.locator('#agent-sets')).toBeVisible()
     await expect(page.locator('#agent-profiles')).toBeHidden()
   })
@@ -188,7 +186,7 @@ test('shared search links to a source installation, with retryable registry outa
   state.searchFailure = false
   await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
   await dialog.getByRole('option', { name: 'pi-test-prompts', exact: true }).click()
-  await expect(page).toHaveURL(/\/settings\/packages\?source=/)
+  await expect(page).toHaveURL(/\/settings\/packages\/discover\?source=/)
   await expect(page.getByLabel('Package source', { exact: true })).toHaveValue('npm:pi-test-prompts@1.2.3')
   await page.getByRole('button', { name: 'Install source', exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
@@ -199,7 +197,7 @@ test('failed configuration saves keep the draft and selection; retry clears secr
   const item = installed(), pinned = item.default_revision_id
   const agent = state.addAgent('Reviewer', { packages: [pinned] })
   await page.goto('/settings/packages/installed')
-  await page.getByText('Configuration & resources', { exact: true }).click()
+  await page.getByRole('link', { name: 'Configure package', exact: true }).click()
   await page.getByRole('button', { name: 'Add variable', exact: true }).click()
   await page.getByLabel('variable 1 name').fill('KEY')
   await page.getByLabel('variable 1 value').fill('secret')

@@ -21,7 +21,7 @@ async function mock (context) {
   return state
 }
 async function form (page) {
-  await page.goto('/settings/mcp')
+  await page.goto('/settings/mcp/servers')
   await page.getByRole('button', { name: 'Add server', exact: true }).click()
   await page.getByText('Advanced settings', { exact: true }).click()
   await page.getByLabel('Transport', { exact: true }).selectOption('stdio')

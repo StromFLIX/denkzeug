@@ -187,8 +187,9 @@ test('keyboard settings shortcut and workspace reset preserve the selected theme
   await page.goto('/chats/alpha')
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
   await page.keyboard.press('Control+,')
-  await expect(page).toHaveURL(/\/settings\/account$/)
+  await expect(page).toHaveURL(/\/settings$/)
   await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Appearance', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Themes & skins', exact: true }).click()
   await page.getByRole('button', { name: 'Sand theme', exact: true }).click()
   await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Workspace', exact: true }).click()
   await page.getByLabel('New chat settings', { exact: true }).selectOption('defaults')
@@ -237,7 +238,7 @@ test('chat visibility settings are searchable, validated, persisted and reset wi
 test('malformed stored preferences recover without changing instance settings', async ({ page, context }) => {
   const state = await mockDesign(context)
   await context.addInitScript(key => localStorage.setItem(key, '{broken'), PREFERENCES_KEY)
-  await page.goto('/settings/appearance')
+  await page.goto('/settings/appearance/themes')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'denkzeug')
   await expect(page.getByRole('alert')).toContainText('Defaults are in use')
   await page.getByRole('button', { name: 'Daylight theme', exact: true }).click()
@@ -250,7 +251,7 @@ test('malformed stored preferences recover without changing instance settings', 
 
 test('tool catalogs are collapsed until needed and searchable by capability', async ({ page, context }) => {
   await mockDesign(context)
-  await page.goto('/settings/mcp')
+  await page.goto('/settings/mcp/catalog')
   await expect(page.getByText('mail_search', { exact: true })).toBeHidden()
   await page.getByRole('searchbox', { name: 'Search tool catalog', exact: true }).fill('Search your mail')
   await expect(page.getByText('mail_search', { exact: true })).toBeVisible()

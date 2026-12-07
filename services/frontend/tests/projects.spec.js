@@ -568,8 +568,8 @@ test('worktree retention failure stops loading and offers a local retry', async 
 
 async function openDestination (page, path) {
   const link = page.locator(`a[href="${path}"]:visible`).first()
-  if ((page.viewportSize()?.width ?? 1024) < 768 && !await link.isVisible()) {
-    await page.getByRole('link', { name: /^Back to / }).first().click()
+  if ((page.viewportSize()?.width ?? 1024) <= 900 && !await link.isVisible()) {
+    await page.getByRole('button', { name: 'Back to Projects', exact: true }).click()
   }
   await link.click()
   await expect(page).toHaveURL(url => url.pathname === path)

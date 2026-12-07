@@ -36,12 +36,13 @@ async function fixture (page, context, options = {}) {
   return state
 }
 
-for (const [hash, heading, tab] of [['profile', 'Profile', 'Profile'], ['password', 'Password', 'Password'], ['sessions', 'Devices & sessions', 'Devices']]) {
+for (const [hash, heading, tab] of [['profile', 'Profile', 'profile'], ['password', 'Password', 'password'], ['sessions', 'Devices & sessions', 'devices']]) {
   test(`account deep link #account-${hash} reveals the ${tab} subview`, async ({ page, context }) => {
     await fixture(page, context)
     await page.goto(`/settings/account#account-${hash}`)
-    await expect(page.locator(`#account-${hash} h3`)).toHaveText(heading)
-    await expect(page.getByRole('navigation', { name: 'Profile and security' }).getByRole('link', { name: tab, exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByRole('heading', { name: heading, exact: true, level: 1 })).toBeVisible()
+    await expect(page).toHaveURL(`/settings/account/${tab}`)
+    await expect(page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: heading, exact: true })).toHaveAttribute('aria-current', 'page')
     await expect(page.locator('.account-form')).toHaveCount(hash === 'sessions' ? 0 : 1)
   })
 }
@@ -118,9 +119,9 @@ test('all-device logout retains its existing payload and failures do not close t
 
 test('account drafts survive subviews, block accidental leave and logout, and reset after saving', async ({ page, context }) => {
   const state = await fixture(page, context)
-  await page.goto('/settings/account')
+  await page.goto('/settings/account/profile')
   await page.getByLabel('Display name', { exact: true }).fill('Unsaved name')
-  const tabs = page.getByRole('navigation', { name: 'Profile and security' })
+  const tabs = page.getByRole('navigation', { name: 'Settings categories' })
   await tabs.getByRole('link', { name: 'Password', exact: true }).click()
   await page.getByLabel('New password', { exact: true }).fill('a private unsaved password')
   await tabs.getByRole('link', { name: 'Profile', exact: true }).click()
@@ -129,8 +130,10 @@ test('account drafts survive subviews, block accidental leave and logout, and re
   page.once('dialog', dialog => dialog.dismiss())
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Chats', exact: true }).click()
   await expect(page).toHaveURL(/\/settings\/account/)
+  await tabs.getByRole('link', { name: 'Profile & security', exact: true }).click()
   page.once('dialog', dialog => dialog.dismiss())
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await tabs.getByRole('link', { name: 'Profile', exact: true }).click()
   expect(state.calls.some(call => call.path === '/api/auth/logout')).toBeFalsy()
   await page.getByRole('button', { name: 'Save profile', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible()
@@ -145,7 +148,7 @@ test('account drafts survive subviews, block accidental leave and logout, and re
 
 test('failed profile saves preserve drafts; saving clears the leave warning', async ({ page, context }) => {
   const state = await fixture(page, context, { profileFailed: true })
-  await page.goto('/settings/account')
+  await page.goto('/settings/account/profile')
   await page.getByLabel('Display name', { exact: true }).fill('Updated profile')
   await page.getByRole('button', { name: 'Save profile', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('Profile could not be saved.')
@@ -180,20 +183,21 @@ for (const width of [320, 390]) test(`mobile devices fit at ${width}px with 44px
   await page.goto('/settings/account#account-sessions')
   await expect(page.locator('.device-row')).toHaveCount(4)
   for (const scheme of ['light', 'dark']) {
-    await page.goto('/settings/appearance')
+    await page.goto('/settings/appearance/themes')
     await page.getByRole('button', { name: scheme === 'dark' ? 'Denkzeug night theme' : 'Denkzeug theme', exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-color-scheme', scheme)
     await page.goto('/settings/account#account-sessions')
     await page.locator('.device-row').first().locator('summary').click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
-    const sizes = await page.locator('.account-settings button, .account-subviews a, .device-details summary').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect().height))
+    const sizes = await page.locator('.account-settings button, .settings__parent, .device-details summary').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect().height))
     expect(sizes.every(height => height >= 44)).toBeTruthy()
     await page.locator('.device-row').first().locator('summary').click()
     await page.locator('#account-sessions').evaluate(node => node.scrollIntoView({ block: 'start' }))
-    await expect(page.getByRole('navigation', { name: 'Profile and security' })).toBeInViewport()
+    await expect(page.getByRole('button', { name: 'Back to Profile & security', exact: true })).toBeInViewport()
     await expect(page.getByText('Chrome on Mac', { exact: true })).toBeInViewport()
     await page.screenshot({ path: testInfo.outputPath(`devices-mobile-${width}-${scheme}.png`) })
   }
-  await page.getByRole('navigation', { name: 'Profile and security' }).getByRole('link', { name: 'Profile', exact: true }).click()
+  await page.getByRole('button', { name: 'Back to Profile & security', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Profile & security pages' }).getByRole('link', { name: /^Profile / }).click()
   await expect(page.getByLabel('Display name', { exact: true })).toHaveCSS('font-size', '16px')
 })

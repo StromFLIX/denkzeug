@@ -62,7 +62,7 @@ for (const width of [1440, 320]) {
       await expect(pill).toHaveAttribute('aria-expanded', 'false')
       await pill.click()
       await expect(details).toBeVisible()
-      await page.getByRole('heading', { name: 'Settings', exact: true }).click()
+      await page.getByRole('heading', { name: 'System health', exact: true }).click()
       await expect(details).not.toBeVisible()
     })
   }

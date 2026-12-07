@@ -1,4 +1,4 @@
-import { SETTINGS_SECTIONS, searchSettings } from './settings-registry.js'
+import { SETTINGS_SECTIONS, searchSettings, settingsDestinationFor, settingsLocation, settingsScope } from './settings-registry.js'
 import { fullTime } from './format.js'
 import { runLocation } from './workflow-inputs.js'
 
@@ -90,12 +90,16 @@ export function commandSearchGroups (chats, query, scope = 'all', remoteResults 
       description: [item.status?.replaceAll('_', ' '), item.created_at && fullTime(item.created_at), item.workflow_id].filter(Boolean).join(' · '),
       icon: 'history', to: { path: item.workflow ? runLocation(item.workflow, item.workflow_id) : `/runs/${encodeURIComponent(item.workflow_id)}` }
     })), text || scope === 'runs' ? 30 : 6),
-    resultGroup('settings', 'Settings', settingResults.map((item, index) => ({
-      key: `setting-${item.section.key}-${item.id}-${index}`, label: item.label,
-      description: browseSettings ? item.description : `${item.section.label} · ${item.description}`,
-      icon: item.section.icon,
-      to: { path: `/settings/${item.section.key}`, ...(item.id ? { hash: `#${item.id}` } : {}) }
-    }))),
+    resultGroup('settings', 'Settings', settingResults.map((item, index) => {
+      const destination = settingsDestinationFor(item.section, item.id)
+      const path = [item.section.label, destination?.label].filter(Boolean).join(' › ')
+      return {
+        key: `setting-${item.section.key}-${item.id}-${index}`, label: item.label,
+        description: browseSettings ? `${item.section.group} · ${settingsScope(item.section.scope)}` : [path, settingsScope(item.scope), item.description].filter(Boolean).join(' · '),
+        icon: destination?.icon || item.section.icon,
+        to: settingsLocation(item.section, item.id)
+      }
+    })),
     resultGroup('packages', 'Pi packages on npm', packages.map(item => ({
       key: `package-${item.name}`, label: item.name,
       description: [item.version, item.description].filter(Boolean).join(' · '),

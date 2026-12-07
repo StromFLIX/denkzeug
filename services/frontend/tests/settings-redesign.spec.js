@@ -3,54 +3,33 @@ import { searchWorkspace, workspaceSearch } from './helpers.js'
 import { mockDesign } from './design-fixture.js'
 import { SETTINGS_GROUPS, SETTINGS_SECTIONS } from '../src/settings-registry.js'
 import { THEMES } from '../src/themes.js'
+import { PREFERENCES_KEY } from '../src/preferences-schema.js'
 
-const groups = [
-  ['Account & workspace', ['account', 'api-keys', 'users', 'invitations', 'access']],
-  ['Your experience', ['general', 'appearance', 'workspace']],
-  ['Build & connect', ['agents', 'model-tiers', 'packages', 'apps', 'creative-apps', 'mcp', 'projects', 'git']],
-  ['Run & manage', ['automation', 'usage', 'storage', 'system', 'activity']]
-]
+const body = page => page.locator('.settings__body')
+const index = page => page.getByRole('navigation', { name: 'All settings' })
+const rail = page => page.getByRole('navigation', { name: 'Settings categories' })
+const heading = (page, name) => page.getByRole('heading', { name, exact: true, level: 1 })
 
-test('settings registry preserves category routes in the agreed information architecture', () => {
-  expect(SETTINGS_GROUPS).toEqual(groups.map(([label]) => label))
-  for (const [label, keys] of groups) {
-    expect(SETTINGS_SECTIONS.filter(section => section.group === label).map(section => section.key)).toEqual(keys)
-  }
-})
-
-for (const width of [1440, 320]) {
-  test(`settings groups and scope remain legible at ${width}px`, async ({ page, context }, testInfo) => {
+for (const width of [1440, 390]) {
+  test(`the index groups every category and shows device scope at ${width}px`, async ({ page, context }, testInfo) => {
     await mockDesign(context)
-    await page.setViewportSize({ width, height: width === 320 ? 700 : 1000 })
-    await page.goto('/settings/general')
-    await expect(page.getByRole('heading', { name: 'Chat defaults', exact: true })).toBeVisible()
-    const scope = page.locator('.settings__scope-line')
-    await expect(scope).toContainText('Workspace-wide')
-    await expect(scope).toContainText('Chat defaults are shared across this instance')
-    if (width > 760) {
-      const nav = page.getByRole('navigation', { name: 'Settings categories' })
-      for (const [label, keys] of groups) {
-        const group = nav.locator('section').filter({ has: page.getByRole('heading', { name: label, exact: true }) })
-        await expect(group.getByRole('heading')).toHaveCSS('text-transform', 'none')
-        await expect(group.getByRole('link')).toHaveCount(keys.length)
-        for (const key of keys) await expect(group.locator(`a[href="/settings/${key}"]`)).toHaveCount(1)
-      }
-      await nav.getByRole('link', { name: 'Workspace', exact: true }).click()
-    } else {
-      await page.getByRole('button', { name: 'Settings category: Chat defaults', exact: true }).click()
-      const nav = page.getByRole('navigation', { name: 'Settings categories' })
-      for (const [label] of groups) await expect(nav.getByRole('heading', { name: label, exact: true })).toBeVisible()
-      await nav.getByRole('link', { name: 'Workspace', exact: true }).click()
-      await expect(nav).toBeHidden()
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/settings')
+    for (const label of SETTINGS_GROUPS) {
+      const group = index(page).locator('section').filter({ has: page.getByRole('heading', { name: label, exact: true }) })
+      await expect(group.getByRole('heading')).toHaveCSS('text-transform', 'none')
+      const keys = SETTINGS_SECTIONS.filter(section => section.group === label).map(section => section.key)
+      await expect(group.getByRole('link')).toHaveCount(keys.length)
+      for (const key of keys) await expect(group.locator(`a[href="/settings/${key}"]`)).toHaveCount(1)
     }
-    await expect(page).toHaveURL('/settings/workspace')
-    await expect(scope).toContainText('This device')
-    await expect(scope).toContainText('Layout and accessibility preferences apply only to this browser or app')
-    expect(await page.locator('.settings__body').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await index(page).getByRole('link', { name: 'Workspace', exact: true }).click()
+    await expect(heading(page, 'Workspace')).toBeFocused()
+    await expect(page.getByText('Adjust navigation, chat and accessibility. Changes are saved automatically on this device.')).toBeVisible()
+    expect(await body(page).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.screenshot({ path: testInfo.outputPath(`settings-workspace-${width}.png`) })
   })
 
-  test(`search preserves drafts and reveals connection and technical details at ${width}px`, async ({ page, context }) => {
+  test(`search preserves drafts and focuses optional details at ${width}px`, async ({ page, context }) => {
     const state = await mockDesign(context)
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/settings/general#subagent-limits')
@@ -59,125 +38,94 @@ for (const width of [1440, 320]) {
     await depth.fill('7')
     const search = await searchWorkspace(page, 'settings', 'devices sessions')
     const dialog = workspaceSearch(page)
-    await expect(dialog.getByRole('option', { name: 'Devices & sessions' })).toBeVisible()
+    await expect(dialog.getByRole('option', { name: 'Devices & sessions' })).toContainText('Profile & security › Devices & sessions')
     await search.press('Escape')
     await expect(depth).toHaveValue('7')
-    await searchWorkspace(page, 'settings', 'access token')
-    await expect(dialog.getByRole('option', { name: 'API keys', exact: true })).toBeVisible()
-    await search.fill('conversation memory')
+    await searchWorkspace(page, 'settings', 'conversation memory')
     await dialog.getByRole('option', { name: 'Conversation memory', exact: true }).click()
     await expect(page.locator('#history')).toHaveAttribute('open', '')
-    await expect(page.locator('#history')).toBeFocused()
+    await expect(page.locator('#history > summary')).toBeFocused()
+    await expect(depth).toHaveValue('7')
     expect(state.writes).toEqual([])
   })
 }
 
 for (const mode of ['light', 'dark']) {
-  test(`settings shell uses semantic tokens in ${mode} themes`, async ({ page, context }, testInfo) => {
+  test(`settings use the ${mode} theme tokens`, async ({ page, context }) => {
     await mockDesign(context)
     const theme = THEMES.find(theme => theme.mode === mode)
-    await page.goto('/settings/appearance')
+    await page.goto('/settings/appearance/themes')
     await page.getByRole('button', { name: `${theme.name} theme`, exact: true }).click()
     await page.goto('/settings/general')
     await expect(page.locator('html')).toHaveCSS('color-scheme', mode)
-    const colors = await page.locator('.settings__tree').evaluate(element => ({
-      actual: getComputedStyle(element).backgroundColor,
-      expected: getComputedStyle(document.documentElement).getPropertyValue('--surface-app').trim()
-    }))
-    const expected = await page.evaluate(color => {
+    const colors = await page.locator('.settings__rail').evaluate(el => {
       const probe = document.createElement('span')
-      probe.style.color = color
-      document.body.append(probe)
-      const result = getComputedStyle(probe).color
+      probe.style.color = 'var(--surface-rail)'
+      el.appendChild(probe)
+      const colors = [getComputedStyle(el).backgroundColor, getComputedStyle(probe).color]
       probe.remove()
-      return result
-    }, colors.expected)
-    expect(colors.actual).toBe(expected)
-    await expect(page.getByRole('heading', { name: 'Chat defaults', exact: true })).toBeVisible()
-    await page.screenshot({ path: testInfo.outputPath(`settings-general-${mode}.png`) })
+      return colors
+    })
+    expect(colors[0]).toBe(colors[1])
+    await expect(heading(page, 'Chat defaults')).toBeVisible()
   })
 }
 
-test('desktop category list indicates overflow, reveals the deep-linked category and scrolls independently', async ({ page, context }, testInfo) => {
+test('desktop rail expands the current branch and scrolls independently', async ({ page, context }) => {
   await mockDesign(context)
+  await page.setViewportSize({ width: 1440, height: 550 })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.setViewportSize({ width: 1440, height: 550 })
-  await page.goto('/settings/activity')
-  const nav = page.getByRole('navigation', { name: 'Settings categories' })
-  const activity = nav.getByRole('link', { name: 'Activity', exact: true })
-  const above = page.locator('.settings__edge--top')
-  const below = page.getByText('More categories below')
-  await expect(activity).toHaveAttribute('aria-current', 'page')
-  await expect(activity).toBeInViewport({ ratio: 1 })
-  await expect(above).toBeVisible()
-  await nav.evaluate(element => { element.scrollTop = 0 })
-  await expect(above).toBeHidden()
-  await expect(below).toBeVisible()
-  await expect(activity).not.toBeInViewport()
-  await page.screenshot({ path: testInfo.outputPath('desktop-settings-overflow.png') })
-  await nav.evaluate(element => { element.scrollTop = element.scrollHeight })
-  await expect(above).toBeVisible()
-  await expect(below).toBeHidden()
-  await expect(activity).toBeInViewport({ ratio: 1 })
-  expect(await page.locator('.settings__body').evaluate(element => element.scrollTop)).toBe(0)
-
-  await page.setViewportSize({ width: 1440, height: 1800 })
-  await expect(above).toBeHidden()
-  await expect(below).toBeHidden()
-  expect(errors.filter(message => message.includes('ResizeObserver loop'))).toEqual([])
+  await page.goto('/settings/storage/limits')
+  const current = rail(page).getByRole('link', { name: 'Limits & retention', exact: true })
+  await expect(current).toHaveAttribute('aria-current', 'page')
+  await expect(current).toBeInViewport({ ratio: 1 })
+  await rail(page).evaluate(el => { el.scrollTop = 0 })
+  await expect(current).not.toBeInViewport()
+  expect(await body(page).evaluate(el => el.scrollTop)).toBe(0)
+  await rail(page).getByRole('link', { name: 'Agents & models', exact: true }).click()
+  await expect(rail(page).getByRole('link', { name: 'Model providers', exact: true })).toBeVisible()
+  await expect(current).toHaveCount(0)
+  expect(errors).toEqual([])
 })
 
 test.describe('touch settings', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
-  test('category list fits short touch screens and reaches the last category', async ({ page, context }, testInfo) => {
+  test('index → category → destination, then labelled Back restores the invoking row', async ({ page, context }, testInfo) => {
     await mockDesign(context)
-    await page.setViewportSize({ width: 390, height: 540 })
-    await page.goto('/settings/account')
-    const toggle = page.getByRole('button', { name: /^Settings categor/ })
-    const nav = page.getByRole('navigation', { name: 'Settings categories' })
-    const profile = nav.getByRole('link', { name: 'Profile & security', exact: true })
-    const activity = nav.getByRole('link', { name: 'Activity', exact: true })
-    await expect(nav).toBeHidden()
-    await toggle.tap()
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    await expect(profile).toBeFocused()
-    await expect(page.locator('.settings__body')).toBeHidden()
-    const below = page.getByText('More categories below')
-    await expect(below).toBeVisible()
-    await page.screenshot({ path: testInfo.outputPath('mobile-settings-overflow.png') })
-    await profile.press('Escape')
-    await expect(toggle).toBeFocused()
-    await expect(nav).toBeHidden()
-
-    await toggle.tap()
-    await expect(profile).toBeFocused()
-    await nav.evaluate(element => { element.scrollTop = element.scrollHeight })
-    await expect(below).toBeHidden()
-    await expect(page.locator('.settings__edge--top')).toBeVisible()
-    await expect(activity).toBeInViewport({ ratio: 1 })
-    await activity.tap()
-    await expect(page).toHaveURL('/settings/activity')
-    await expect(toggle).toHaveAccessibleName('Settings category: Activity')
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await expect(nav).toBeHidden()
-    await expect(page.locator('.settings__body')).toBeFocused()
-    await toggle.tap()
-    await expect(activity).toBeFocused()
-    await expect(activity).toBeInViewport({ ratio: 1 })
+    await page.goto('/settings')
+    const category = index(page).getByRole('link', { name: 'Agents & models', exact: true })
+    await expect(rail(page)).toBeHidden()
+    await category.scrollIntoViewIfNeeded()
+    const scroll = await body(page).evaluate(el => el.scrollTop)
+    await category.tap()
+    await expect(heading(page, 'Agents & models')).toBeFocused()
+    const child = page.getByRole('navigation', { name: 'Agents & models pages' }).getByRole('link', { name: /^Model providers/ })
+    await expect(child).toBeVisible()
+    await child.tap()
+    await expect(page).toHaveURL('/settings/agents/providers')
+    await expect(heading(page, 'Model providers')).toBeFocused()
+    await expect(page.getByRole('combobox', { name: 'Agents & models view' })).toHaveCount(0)
+    await page.screenshot({ path: testInfo.outputPath('mobile-model-providers.png') })
+    await page.getByRole('button', { name: 'Back to Agents & models' }).tap()
+    await expect(child).toBeFocused()
+    await page.getByRole('button', { name: 'Back to Settings' }).tap()
+    await expect(category).toBeFocused()
+    expect(await body(page).evaluate(el => el.scrollTop)).toBeGreaterThanOrEqual(scroll)
   })
 
-  test('search and account fields avoid input zoom and category control has a touch target', async ({ page, context }) => {
+  test('short viewport at 150% keeps search and the parent control in reach', async ({ page, context }) => {
     await mockDesign(context)
+    await context.addInitScript(key => localStorage.setItem(key, JSON.stringify({ interfaceSize: 150 })), PREFERENCES_KEY)
+    await page.setViewportSize({ width: 320, height: 520 })
     await page.goto('/settings/account#account-password')
-    const password = page.getByLabel('New password', { exact: true })
-    await expect(password).toBeVisible()
-    expect(await password.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16)
+    await expect(heading(page, 'Password')).toBeVisible()
+    const back = page.getByRole('button', { name: 'Back to Profile & security', exact: true })
+    await expect(back).toBeInViewport({ ratio: 1 })
+    expect((await back.boundingBox()).height).toBeGreaterThanOrEqual(44)
     const search = await searchWorkspace(page, 'settings')
-    expect(await search.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16)
-    await workspaceSearch(page).getByRole('button', { name: 'Close search' }).tap()
-    const category = await page.getByRole('button', { name: 'Settings category: Profile & security', exact: true }).boundingBox()
-    expect(category.height).toBeGreaterThanOrEqual(44)
-    expect(await page.locator('.settings__body').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await expect(search).toBeFocused()
+    await search.press('Escape')
+    expect(await body(page).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 })

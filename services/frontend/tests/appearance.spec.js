@@ -14,7 +14,7 @@ for (const theme of THEMES) {
     const state = await mockDesign(context)
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.goto('/settings/appearance')
+    await page.goto('/settings/appearance/themes')
     await page.getByRole('button', { name: `${theme.name} theme`, exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.id)
     await expect(page.locator('html')).toHaveCSS('color-scheme', theme.mode)
@@ -60,21 +60,17 @@ for (const width of [1440, 901, 320]) {
       ['Automation', 'Automation'], ['System', 'System health'], ['Activity', 'Activity'], ['Chat defaults', 'Chat defaults']
     ]
     for (const [name, heading] of categories) {
-      if (width <= 760) {
-        const category = page.getByRole('button', { name: /^Settings categor/ })
-        const nav = page.getByRole('navigation', { name: 'Settings categories' })
-        await category.click()
-        await expect(category).toHaveAttribute('aria-expanded', 'true')
-        await nav.getByRole('link', { name, exact: true }).click()
-        await expect(nav).toBeHidden()
-        await expect(category).toContainText(name)
-        await expect(category).toHaveAttribute('aria-expanded', 'false')
+      if (width <= 900) {
+        await page.getByRole('button', { name: 'Back to Settings', exact: true }).click()
+        await page.getByRole('navigation', { name: 'All settings' }).getByRole('link', { name, exact: true }).click()
       } else await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name, exact: true }).click()
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
       expect(await page.locator('.settings__body').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
     }
-    await expect(page.getByRole('navigation', { name: 'Settings categories' })).toBeVisible({ visible: width > 760 })
-    await page.getByRole('button', { name: 'Back to workspace', exact: true }).click()
+    const rail = page.getByRole('navigation', { name: 'Settings categories' })
+    if (width > 900) await expect(rail).toBeVisible()
+    else await expect(rail).toBeHidden()
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Chats', exact: true }).click()
     await expect(page).toHaveURL(/\/chats$/)
     expect(errors).toEqual([])
   })
@@ -107,7 +103,7 @@ for (const width of [1440, 320]) {
     await expect(workspaceSearch(page)).toHaveCount(0)
     await expect(page.getByRole('textbox', { name: 'Code font', exact: true })).toBeVisible()
     await expect(page.locator('#token-font-mono')).toBeFocused()
-    await expect(page).toHaveURL(/\/settings\/appearance#token-font-mono$/)
+    await expect(page).toHaveURL(/\/settings\/appearance\/customize#token-font-mono$/)
     await page.reload()
     await expect(page.getByLabel('Code font', { exact: true })).toBeVisible()
     await page.getByRole('searchbox', { name: 'Filter theme tokens' }).fill('font')
@@ -124,9 +120,10 @@ for (const width of [1440, 320]) {
 
 test('theme editor validates, resets and keeps each preset customization separate', async ({ page, context }) => {
   const state = await mockDesign(context)
-  await page.goto('/settings/appearance#token-accent')
+  await page.goto('/settings/appearance/themes')
   // Legacy themes and their independent customizations remain available.
   await page.getByRole('button', { name: 'Orbit theme', exact: true }).click()
+  await page.goto('/settings/appearance#token-accent')
   const accent = page.getByLabel('Accent', { exact: true })
   await expect(accent).toBeVisible()
   await accent.fill('#aa4400')
@@ -141,10 +138,12 @@ test('theme editor validates, resets and keeps each preset customization separat
   await expect(accent).toHaveAttribute('aria-invalid', 'false')
   await accent.fill('#551166')
   await accent.press('Tab')
+  await page.goto('/settings/appearance/themes')
   await page.getByRole('button', { name: 'Daylight theme', exact: true }).click()
   await expect(page.locator('html')).toHaveCSS('--accent', '#255acb')
   await page.getByRole('button', { name: 'Orbit theme', exact: true }).click()
   await expect(page.locator('html')).toHaveCSS('--accent', '#551166')
+  await page.goto('/settings/appearance/transfer')
   await page.getByRole('button', { name: 'Reset theme', exact: true }).click()
   await expect(page.locator('html')).toHaveCSS('--accent', '#79dfc5')
   await page.getByRole('button', { name: 'Undo reset', exact: true }).click()
@@ -155,7 +154,7 @@ test('theme editor validates, resets and keeps each preset customization separat
 
 test('theme files import atomically, export only styling and support transparent-color warnings', async ({ page, context }) => {
   await mockDesign(context)
-  await page.goto('/settings/appearance')
+  await page.goto('/settings/appearance/transfer')
   const file = page.locator('#theme-transfer input[type=file]')
   const imported = { version: 1, theme: 'nebula', overrides: { accent: '#663399', 'chat-font-size': 18, font: 'monospace' } }
   await file.setInputFiles({ name: 'theme.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported)) })
@@ -245,8 +244,8 @@ test('preferences migrate legacy values and synchronize between tabs', async ({ 
   await expect(page.getByLabel('Group chats by', { exact: true })).toHaveValue('date') // Removed grouping falls back to the current default.
   await expect(page.getByLabel('Activity window', { exact: true })).toHaveValue('1440')
   const second = await context.newPage()
-  await second.goto('/settings/appearance')
-  await page.goto('/settings/appearance')
+  await second.goto('/settings/appearance/themes')
+  await page.goto('/settings/appearance/themes')
   await page.getByRole('button', { name: 'Sand theme', exact: true }).click()
   await expect(second.locator('html')).toHaveAttribute('data-theme', 'sand')
   await second.getByRole('button', { name: 'Nebula theme', exact: true }).click()
@@ -265,7 +264,7 @@ test('unavailable preference storage does not break live customization or claim 
       return save.call(this, name, value)
     }
   }, PREFERENCES_KEY)
-  await page.goto('/settings/appearance')
+  await page.goto('/settings/appearance/themes')
   await page.getByRole('button', { name: 'Sand theme', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'sand')
   await expect(page.getByRole('alert')).toContainText('this session only')

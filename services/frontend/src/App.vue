@@ -150,7 +150,7 @@ function shortcuts (event) {
     else openSearch()
   } else if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key === ',') {
     event.preventDefault()
-    router.push('/settings/account')
+    if (!gate.value) router.push('/settings')
   }
 }
 

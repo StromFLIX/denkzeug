@@ -33,7 +33,7 @@ for (const width of [320, 390, 901, 1440]) {
 
 test('interface size applies immediately, persists and syncs without resetting themes', async ({ page, context }) => {
   const state = await mockDesign(context)
-  await page.goto('/settings/appearance')
+  await page.goto('/settings/appearance/themes')
   await page.getByRole('button', { name: 'Sand theme', exact: true }).click()
   const second = await context.newPage()
   await second.goto('/chats/alpha')

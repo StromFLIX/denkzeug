@@ -65,7 +65,7 @@ test('settings reload retains the originating chat rather than replacing it with
   await page.goto('/chats/alpha')
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
   await page.keyboard.press('Control+,')
-  await expect(page).toHaveURL(/\/settings\/account$/)
+  await expect(page).toHaveURL(/\/settings$/)
   await page.reload()
   await expect(page.locator('.settings')).toBeVisible()
   await page.goBack()
@@ -81,7 +81,8 @@ for (const [detail, list] of [
   ['/chats/alpha', '/chats'],
   ['/workflows/digest?tab=Code', '/workflows'],
   ['/runs/example', '/workflows?view=runs'],
-  ['/settings/general', '/chats']
+  ['/settings/general', '/settings'],
+  ['/settings/account/devices', '/settings/account']
 ]) {
   test(`a deep link has exactly one parent even after reload: ${detail}`, async ({ page, context }) => {
     const state = await mockAgents(context)
@@ -100,7 +101,7 @@ for (const [detail, list] of [
     expect(await page.evaluate(() => history.state.position)).toBe(position)
     await page.goBack()
     await expect(page).toHaveURL(new URL(list, 'http://127.0.0.1:9012').href)
-    await expect(page.locator(detail.startsWith('/runs/') ? '.shell__main' : '#shell-sidebar')).toBeVisible()
+    await expect(page.locator(detail.startsWith('/runs/') || detail.startsWith('/settings/') ? '.shell__main' : '#shell-sidebar')).toBeVisible()
     await settled()
     await page.goForward()
     await expect(page).toHaveURL(new URL(detail, 'http://127.0.0.1:9012').href)

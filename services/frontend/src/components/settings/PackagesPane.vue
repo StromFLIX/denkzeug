@@ -1,8 +1,9 @@
 <template>
-  <SettingsPageHeader :title="titles[destination]" description="Install extensions, skills and prompts once for the workspace. Then enable them in an agent or in the chat’s configuration. No agent is needed to install." />
+  <button v-if="selectedPackage" class="btn settings-editor-back" type="button" @click="backTo('/settings/packages/installed')"><span class="material-icons" aria-hidden="true">arrow_back</span>Installed extensions</button>
+  <SettingsPageHeader :title="selectedPackage ? selectedPackage.metadata?.resolved || selectedPackage.source : titles[destination]" :description="selectedPackage ? 'Configure this package for future selections. Existing chats and agents keep their pinned revisions.' : 'Install extensions, skills and prompts once, then enable them in agents or chats.'" />
   <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }} <button type="button" class="btn btn--sm" @click="load">Retry loading</button></p>
   <p v-if="loading" class="caption dim" role="status">Loading library…</p>
-  <section v-show="destination === 'installed'" aria-label="Installed packages">
+  <section v-show="destination === 'installed' && !selectedPackage" id="pi-packages" aria-label="Installed packages">
     <div v-if="!loading && !error && !installations.length" class="library-empty">
       <span class="material-icons" aria-hidden="true">extension</span><h3>Your extension library is empty</h3>
       <p class="caption dim">Find a package or install from npm or a public GitHub URL. Installing does not enable it in any chat.</p>
@@ -18,8 +19,7 @@
       <button v-if="item.status === 'failed'" type="button" class="btn btn--sm" :disabled="busy" @click="install(item.source, item.allow_scripts)">Retry installation</button>
       <template v-if="item.status === 'ready'">
         <p class="caption dim">Available in the extension picker. Not enabled automatically.</p>
-        <PackageConfiguration v-if="revisions[item.default_revision_id]" :revision="revisions[item.default_revision_id]" library :disabled="busy" @replace="configured(item, $event)" @busy="busy = $event" />
-        <button v-else type="button" class="btn btn--sm" @click="load">Reload configuration</button>
+        <RouterLink class="btn btn--outline btn--sm" :to="{ path: '/settings/packages/installed', query: { package: item.id } }">Configure package</RouterLink>
         <SettingsDisclosure class="library-card__details" title="Installation details"><p class="caption dim">{{ item.source }} · {{ item.allow_scripts ? 'Install scripts allowed' : 'Install scripts disabled' }}</p>
           <p class="caption dim">Installing another version keeps this one available for pinned agents and chats. Compatibility is not guaranteed by installation.</p>
           <pre v-if="item.metadata?.resources">{{ JSON.stringify(item.metadata.resources, null, 2) }}</pre>
@@ -28,6 +28,8 @@
     </article>
     <p v-if="installations.length" class="caption dim library-next">Enable installed packages in <RouterLink to="/settings/agents#agent-profiles">Agents</RouterLink> or use <strong>Extensions</strong> alongside Tools and Projects below a message.</p>
   </section>
+  <p v-if="destination === 'installed' && route.query.package && !loading && !selectedPackage" role="status" class="caption muted">This package is not in the installed library. <RouterLink to="/settings/packages/installed">Return to installed extensions</RouterLink></p>
+  <PackageConfiguration v-if="selectedPackage && revisions[selectedPackage.default_revision_id]" :key="selectedPackage.id" :revision="revisions[selectedPackage.default_revision_id]" :disabled="busy" library inline @replace="configured(selectedPackage, $event)" @busy="busy = $event" />
   <section v-show="destination === 'discover'" aria-label="Discover packages">
     <p class="caption library-warning">Third-party extensions run with the agent’s access to tools, projects and supplied secrets. Only install code you trust. Terminal-only UI, interactive setup and background work across turns are not supported.</p>
     <WorkspaceSearchButton label="Search Pi packages" scope="packages" />
@@ -46,7 +48,8 @@
 import SettingsDisclosure from './SettingsDisclosure.vue'
 import { useSettingsDestination } from '../../settings-destination.js'
 import SettingsPageHeader from './SettingsPageHeader.vue'
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { backTo } from '../../router.js'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api'
 import PackageSearch from './PackageSearch.vue'
@@ -58,6 +61,7 @@ const titles = { installed: 'Installed extensions', discover: 'Discover packages
 const route = useRoute()
 const router = useRouter()
 const installations = ref([]), revisions = ref({}), source = ref(''), allowScripts = ref(false), busy = ref(false), loading = ref(true), error = ref('')
+const selectedPackage = computed(() => destination.value === 'installed' && installations.value.find(item => item.id === route.query.package && item.status === 'ready'))
 let timer, disposed = false
 watch(() => route.query.source, value => { if (typeof value === 'string' && value) { source.value = value } }, { immediate: true })
 function resources (item) { return Object.keys(item.metadata?.resources || {}).join(' · ') || item.source }

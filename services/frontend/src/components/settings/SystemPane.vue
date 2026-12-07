@@ -1,5 +1,5 @@
 <template>
-  <section class="system-health" aria-label="System health" :aria-busy="loading">
+  <section id="system-title" class="system-health" aria-label="System health" :aria-busy="loading">
     <SettingsPageHeader title="System health"><template #actions>
       <div>
         <p class="caption dim" role="status">{{ loading ? 'Checking services...' : checkedAt ? `Last checked ${checkedAt}` : 'Not checked yet' }}</p>
@@ -28,6 +28,7 @@
       <div><dt>Default model</dt><dd class="mono">{{ store.system.model || 'Not configured' }}</dd></div>
       <div><dt>Model credentials</dt><dd>{{ flag(store.system.model_key_present, 'Available', 'Not detected') }}</dd></div>
     </dl>
+    <BuildVersionPill :client-system="clientBuildInfo" :server-system="store.system" />
 
     <section class="system-health__section" aria-labelledby="system-services">
       <h3 id="system-services">Services <span class="dim">{{ components.length }}</span></h3>
@@ -73,6 +74,7 @@ import { api } from '../../api'
 import { store } from '../../store'
 import HealthDetails from './HealthDetails.vue'
 import BuildVersion from '../BuildVersion.vue'
+import BuildVersionPill from '../BuildVersionPill.vue'
 
 const clientBuildInfo = __CLIENT_BUILD_INFO__
 const loading = ref(false)

@@ -1,3 +1,4 @@
+import { settingsAction } from './settings-helpers.js'
 import { test, expect } from './account-fixture.js'
 import { readFile } from 'node:fs/promises'
 import { PREFERENCES_KEY } from '../src/preferences-schema.js'
@@ -7,7 +8,12 @@ import { closeChatConfiguration } from './helpers.js'
 const saved = page => page.evaluate(key => JSON.parse(localStorage.getItem(key)), PREFERENCES_KEY)
 const pack = (patch = {}) => ({ format: 'nautionette-skin', version: 2, id: 'custom', name: 'My custom design', base: 'sand',
   tokens: { accent: '#7a315d', 'radius-sm': 0 }, css: '.bubble { border: 3px dashed #7a315d; }', assets: {}, ...patch })
-const upload = (page, data) => page.locator('#theme-transfer input[type=file]').setInputFiles({ name: 'custom.skin.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) })
+const themes = '/settings/appearance/themes', transfer = '/settings/appearance/transfer'
+const upload = async (page, data) => {
+  if (!new URL(page.url()).pathname.endsWith('/transfer')) await page.goto(transfer)
+  await page.locator('#theme-transfer input[type=file]').setInputFiles({ name: 'custom.skin.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) })
+}
+const skinCard = (page, name) => page.locator('.skin-card').filter({ has: page.getByRole('button', { name: `Use ${name} skin`, exact: true }) })
 
 for (const [id, name] of [['winamp-classic', 'Winamp Classic'], ['windows-xp', 'Windows XP']]) {
   for (const width of [1440, 320]) {
@@ -16,7 +22,7 @@ for (const [id, name] of [['winamp-classic', 'Winamp Classic'], ['windows-xp', '
       const errors = []
       page.on('pageerror', error => errors.push(error.message))
       await page.setViewportSize({ width, height: width === 320 ? 568 : 1000 })
-      await page.goto('/settings/appearance')
+      await page.goto(themes)
       await page.getByRole('button', { name: `Use ${name} skin`, exact: true }).click()
       await expect(page.locator('html')).toHaveAttribute('data-skin', id)
       await expect(page.getByRole('button', { name: `Use ${name} skin`, exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -46,7 +52,7 @@ for (const [id, name] of [['winamp-classic', 'Winamp Classic'], ['windows-xp', '
       await expect.poll(() => state.sent.length).toBe(1)
       await page.goto('/workflows/digest?tab=Code')
       await expect(page.locator('[data-skin-part=code]')).toBeVisible()
-      await page.goto('/settings/appearance')
+      await page.goto(themes)
       await page.getByRole('button', { name: 'Orbit theme', exact: true }).click()
       await expect(page.locator('html')).toHaveAttribute('data-skin', '')
       await expect(page.locator('#nautionette-skin')).toHaveCount(0)
@@ -65,7 +71,7 @@ test.describe('skin touch layouts', () => {
       test(`${name} keeps expanded controls reachable at ${interfaceSize}% with the keyboard open`, async ({ page, context }) => {
         await mockDesign(context)
         await page.setViewportSize({ width: 320, height: 568 })
-        await page.goto('/settings/appearance')
+        await page.goto(themes)
         await page.getByRole('button', { name: `Use ${name} skin`, exact: true }).tap()
         await page.goto('/settings/workspace')
         await page.getByLabel('Interface size', { exact: true }).selectOption(String(interfaceSize))
@@ -86,7 +92,7 @@ test.describe('skin touch layouts', () => {
 
 test('custom packs import atomically, isolate tweaks, export, reset, replace and remove', async ({ page, context }) => {
   await mockDesign(context)
-  await page.goto('/settings/appearance')
+  await page.goto(themes)
   await upload(page, pack())
   await expect(page.getByText('My custom design skin imported.', { exact: true })).toBeVisible()
   await expect(page.locator('html')).toHaveCSS('--accent', '#7a315d')
@@ -98,6 +104,7 @@ test('custom packs import atomically, isolate tweaks, export, reset, replace and
   const accent = page.getByLabel('Accent', { exact: true })
   await accent.fill('#234567')
   await accent.press('Tab')
+  await page.goto(transfer)
   const downloaded = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Export skin pack', exact: true }).click()
   const download = await downloaded
@@ -110,6 +117,7 @@ test('custom packs import atomically, isolate tweaks, export, reset, replace and
   await expect(page.locator('html')).toHaveCSS('--accent', '#7a315d')
   await page.getByRole('button', { name: 'Undo reset', exact: true }).click()
   await expect(page.locator('html')).toHaveCSS('--accent', '#234567')
+  await page.goto(themes)
   await page.getByRole('button', { name: 'Sand theme', exact: true }).click()
   await expect(page.locator('html')).toHaveCSS('--accent', '#9d492e')
   await page.getByRole('button', { name: 'Use My custom design skin', exact: true }).click()
@@ -117,7 +125,8 @@ test('custom packs import atomically, isolate tweaks, export, reset, replace and
   await upload(page, pack({ name: 'Updated design', tokens: { accent: '#654321' } }))
   await expect(page.locator('html')).toHaveCSS('--accent', '#654321')
   expect((await saved(page)).skins).toHaveLength(1)
-  await page.getByRole('button', { name: 'Remove Updated design skin', exact: true }).click()
+  await page.goto(themes)
+  await settingsAction(page, skinCard(page, 'Updated design'), 'Remove')
   await expect(page.locator('#nautionette-skin')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Use Updated design skin', exact: true })).toHaveCount(0)
   expect((await saved(page)).skins).toEqual([])
@@ -126,9 +135,9 @@ test('custom packs import atomically, isolate tweaks, export, reset, replace and
 
 test('example downloads are standalone packs, and legacy imports deactivate custom CSS', async ({ page, context }) => {
   await mockDesign(context)
-  await page.goto('/settings/appearance')
+  await page.goto(themes)
   const downloaded = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Download Windows XP skin', exact: true }).click()
+  await settingsAction(page, skinCard(page, 'Windows XP'), 'Download')
   const download = await downloaded
   const text = await readFile(await download.path(), 'utf8')
   expect(JSON.parse(text).assets.hills).toMatch(/^data:image\/png;base64,/)
@@ -146,7 +155,7 @@ test('bundled assets and sandboxed previews make no external requests', async ({
   page.on('request', request => {
     if (/^https?:/.test(request.url()) && new URL(request.url()).hostname !== '127.0.0.1') external.push(request.url())
   })
-  await page.goto('/settings/appearance')
+  await page.goto(themes)
   for (const name of ['Winamp Classic', 'Windows XP']) {
     await page.getByRole('button', { name: `Use ${name} skin`, exact: true }).click()
     const preview = page.locator('.skin-card').filter({ has: page.getByRole('button', { name: `Use ${name} skin`, exact: true }) }).locator('iframe')
@@ -164,7 +173,7 @@ test('corrupt persisted skins cannot break startup or restore unsafe CSS', async
   await mockDesign(context)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto('/settings/appearance')
+  await page.goto(themes)
   await page.evaluate(({ key, skin }) => localStorage.setItem(key, JSON.stringify({ theme: 'sand', skin: skin.id, skins: [skin] })),
     { key: PREFERENCES_KEY, skin: pack({ css: '@import "https://tracker.test/private";' }) })
   await page.reload()
@@ -177,33 +186,35 @@ test('corrupt persisted skins cannot break startup or restore unsafe CSS', async
 
 test('skin library and active selection sync between tabs, including removal', async ({ page, context }) => {
   await mockDesign(context)
-  await page.goto('/settings/appearance')
+  await page.goto(themes)
   const other = await context.newPage()
-  await other.goto('/settings/appearance')
+  await other.goto(themes)
   await upload(page, pack())
   await expect(other.locator('html')).toHaveAttribute('data-skin', 'custom')
   await expect(other.getByRole('button', { name: 'Use My custom design skin', exact: true })).toBeVisible()
-  await other.getByRole('button', { name: 'Remove My custom design skin', exact: true }).click()
+  await settingsAction(other, skinCard(other, 'My custom design'), 'Remove')
+  await page.goto(themes)
   await expect(page.locator('#nautionette-skin')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Use My custom design skin', exact: true })).toHaveCount(0)
 })
 
 test('keyboard and startup safe mode recover even if a pack hides the whole app', async ({ page, context }) => {
   await mockDesign(context)
-  await page.goto('/settings/appearance')
+  await page.goto(themes)
   await upload(page, pack({ css: '#app{display:none!important}' }))
   await expect(page.locator('#app')).toBeHidden()
   await page.keyboard.press('Control+Alt+0')
   await expect(page.locator('#app')).toBeVisible()
   await expect(page.locator('#nautionette-skin')).toHaveCount(0)
   expect((await saved(page)).skins).toHaveLength(1)
+  await page.goto(themes)
   await page.getByRole('button', { name: 'Use My custom design skin', exact: true }).click()
   await expect(page.locator('#app')).toBeHidden()
   await page.goto('/settings/appearance?safe-appearance=1')
   await expect(page.locator('#app')).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'denkzeug')
   await expect(page.locator('html')).toHaveAttribute('data-skin', '')
-  await page.goto('/settings/appearance')
+  await page.goto(themes)
   await expect(page.locator('html')).toHaveAttribute('data-skin', '')
   expect((await saved(page)).skins).toHaveLength(1)
 })
@@ -211,7 +222,7 @@ test('keyboard and startup safe mode recover even if a pack hides the whole app'
 test('pack motion follows OS changes and workspace reduced motion', async ({ page, context }) => {
   await mockDesign(context)
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await page.goto('/settings/appearance')
+  await page.goto(themes)
   await upload(page, pack({ css: '@keyframes custom-pulse{to{opacity:.9}} .shell{animation:custom-pulse 10s infinite}' }))
   await expect(page.locator('.shell')).toHaveCSS('animation-name', 'custom-pulse')
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -225,7 +236,7 @@ test('pack motion follows OS changes and workspace reduced motion', async ({ pag
 
 test('storage failure is reported without preventing session styling or recovery', async ({ page, context }) => {
   await mockDesign(context)
-  await page.goto('/settings/appearance')
+  await page.goto(transfer)
   await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError') } })
   await upload(page, pack())
   await expect(page.locator('html')).toHaveAttribute('data-skin', 'custom')

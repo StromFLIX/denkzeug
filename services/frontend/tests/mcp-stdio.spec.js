@@ -1,3 +1,4 @@
+import { settingsAction } from './settings-helpers.js'
 import { test, expect } from './account-fixture.js'
 
 const name = { key: 'name', label: 'Name', pattern: '[a-z0-9][a-z0-9-]{0,23}', placeholder: 'linear' }
@@ -50,7 +51,7 @@ for (const width of [1440, 320]) {
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     await page.setViewportSize({ width, height: 1000 })
-    await page.goto('/settings/mcp')
+    await page.goto('/settings/mcp/servers')
     await page.getByRole('button', { name: 'Add server', exact: true }).click()
     await page.getByText('Advanced settings', { exact: true }).click()
     await page.getByLabel('Transport', { exact: true }).selectOption('stdio')
@@ -67,20 +68,20 @@ for (const width of [1440, 320]) {
     await expect.poll(() => state.writes.length).toBe(1)
     expect(state.writes[0]).toEqual({ transport: 'stdio', command: 'npx', args, env: { BRAVE_API_KEY: 'test-secret' } })
     await page.reload()
-    await page.getByRole('button', { name: 'Connection settings', exact: true }).click()
+    await settingsAction(page, page.locator('.integration-card'), 'Connection settings')
     await expect(page.getByRole('textbox', { name: /Arguments/ })).toHaveValue(JSON.stringify(args, null, 2))
     await expect(page.getByLabel('Variable 1 value', { exact: true })).toHaveValue('')
     await page.getByRole('button', { name: 'Save connection', exact: true }).click()
     await expect.poll(() => state.writes.length).toBe(2)
     expect(state.writes[1].env).toEqual({ BRAVE_API_KEY: null })
-    await page.getByRole('button', { name: 'Test', exact: true }).click()
+    await settingsAction(page, page.locator('.integration-card'), 'Test')
     await expect(page.getByText('Process answered with 1 tools.')).toBeVisible()
-    await page.getByRole('button', { name: 'Connection settings', exact: true }).click()
+    await settingsAction(page, page.locator('.integration-card'), 'Connection settings')
     await page.getByRole('button', { name: 'Remove variable 1', exact: true }).click()
     await page.getByRole('button', { name: 'Save connection', exact: true }).click()
     await expect.poll(() => state.writes.length).toBe(3)
     expect(state.writes[2].env).toEqual({})
-    await page.getByRole('button', { name: 'Remove', exact: true }).click()
+    await settingsAction(page, page.locator('.integration-card'), 'Remove')
     await page.getByRole('button', { name: 'OK', exact: true }).click()
     await expect(page.getByText('No MCP server is configured.')).toBeVisible()
     expect(errors).toEqual([])
@@ -89,7 +90,7 @@ for (const width of [1440, 320]) {
 
 test('invalid launch input cannot save; failed probes keep the draft; HTTP remains available', async ({ page, context }) => {
   const state = await mockMcp(context)
-  await page.goto('/settings/mcp')
+  await page.goto('/settings/mcp/servers')
   await page.getByRole('button', { name: 'Add server', exact: true }).click()
   await page.getByText('Advanced settings', { exact: true }).click()
   await page.getByLabel('Transport', { exact: true }).selectOption('stdio')

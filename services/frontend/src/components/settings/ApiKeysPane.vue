@@ -1,9 +1,9 @@
 <template>
   <div class="api-keys">
-    <header class="api-keys__head">
-      <div class="grow"><h2 class="settings__title">API keys</h2><p class="settings__intro">Give each integration its own key. Limit what it can do, see how it is used, and end access at any time.</p></div>
-      <button class="btn btn--primary" :disabled="loading || !catalog || busy" @click="openCreate"><span class="material-icons" aria-hidden="true">add</span>Create API key</button>
-    </header>
+    <button v-if="route.query.token" class="btn settings-editor-back" type="button" @click="closeDetail"><span class="material-icons" aria-hidden="true">arrow_back</span>Back to API keys</button>
+    <SettingsPageHeader :title="route.query.token ? detail?.name || 'Key activity' : 'API keys'" :description="route.query.token ? 'Review permissions and recent requests for this credential.' : 'Give each integration its own key and limit what it can do.'">
+      <template v-if="!route.query.token" #actions><button class="btn btn--primary" :disabled="loading || !catalog || busy" @click="openCreate"><span class="material-icons" aria-hidden="true">add</span>Create API key</button></template>
+    </SettingsPageHeader>
     <p v-if="error" class="api-keys__error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status" class="api-keys__notice">{{ notice }}</p>
     <p v-if="catalog?.warnings?.length" role="status" class="caption api-keys__warning">{{ catalog.warnings.join(' ') }}</p>
@@ -27,11 +27,11 @@
             <p class="caption muted">Last used {{ tokenDate(token.last_used_at) }}</p>
           </div>
           <div class="api-keys__counts"><strong>{{ token.requests_7d.toLocaleString() }}</strong><span class="caption muted">requests / 7 days</span><span class="caption" :class="{ 'api-keys__error': token.failures_7d > 0 }">{{ token.failures_7d }} failures</span></div>
-          <div class="api-keys__actions">
-            <button class="btn btn--sm" @click="openDetail(token)">Activity</button>
-            <button v-if="tokenState(token) === 'Active'" class="btn btn--sm" :disabled="busy" @click="confirmAction(token, 'rotate')">Rotate</button>
-            <button v-if="token.revoked_at == null" class="btn btn--sm btn--danger" :disabled="busy" @click="confirmAction(token, 'revoke')">Revoke</button>
-          </div>
+          <SettingsActionsMenu :label="`Actions for ${token.name}`">
+            <q-item v-close-popup clickable @click="openDetail(token)"><q-item-section>Activity</q-item-section></q-item>
+            <q-item v-if="tokenState(token) === 'Active'" v-close-popup clickable :disable="busy" @click="confirmAction(token, 'rotate')"><q-item-section>Rotate</q-item-section></q-item>
+            <q-item v-if="token.revoked_at == null" v-close-popup clickable class="settings-action--danger" :disable="busy" @click="confirmAction(token, 'revoke')"><q-item-section>Revoke</q-item-section></q-item>
+          </SettingsActionsMenu>
         </li>
       </ul>
     </div>
@@ -39,8 +39,13 @@
     <section v-if="route.query.token" id="api-key-activity" class="api-keys__detail" aria-label="Key activity" :aria-busy="detailLoading">
       <button class="btn" @click="closeDetail">← All API keys</button>
       <template v-if="detail">
-        <div class="api-keys__head"><div class="grow"><h3>{{ detail.name }}</h3><p class="caption muted">Created {{ tokenDate(detail.created_at) }} · {{ tokenExpiry(detail.expires_at) }}<template v-if="detail.revoked_at != null"> · Revoked {{ tokenDate(detail.revoked_at) }}</template></p></div><button class="btn btn--icon" aria-label="Close key activity" @click="closeDetail"><span class="material-icons" aria-hidden="true">close</span></button></div>
-        <details class="api-keys__grants"><summary>Granted permissions ({{ detail.grants.length }})</summary><ul><li v-for="grant in detail.grants" :key="grant.scope"><code>{{ grant.scope }}</code><p class="caption muted">{{ grant.resources === null ? scopeKind(grant.scope) ? 'All accessible resources, including future resources' : 'Account-level permission' : grant.resources.map(resourceName).join(', ') }}</p></li></ul></details>
+        <div class="api-keys__head"><p class="caption muted grow">Created {{ tokenDate(detail.created_at) }} · {{ tokenExpiry(detail.expires_at) }}<template v-if="detail.revoked_at != null"> · Revoked {{ tokenDate(detail.revoked_at) }}</template></p>
+          <SettingsActionsMenu v-if="detail.revoked_at == null" :label="`Actions for ${detail.name}`">
+            <q-item v-if="tokenState(detail) === 'Active'" v-close-popup clickable :disable="busy" @click="confirmAction(detail, 'rotate')"><q-item-section>Rotate</q-item-section></q-item>
+            <q-item v-close-popup clickable class="settings-action--danger" :disable="busy" @click="confirmAction(detail, 'revoke')"><q-item-section>Revoke</q-item-section></q-item>
+          </SettingsActionsMenu>
+        </div>
+        <SettingsDisclosure class="api-keys__grants" title="Granted permissions" :meta="detail.grants.length"><ul><li v-for="grant in detail.grants" :key="grant.scope"><code>{{ grant.scope }}</code><p class="caption muted">{{ grant.resources === null ? scopeKind(grant.scope) ? 'All accessible resources, including future resources' : 'Account-level permission' : grant.resources.map(resourceName).join(', ') }}</p></li></ul></SettingsDisclosure>
         <p v-if="detailError" class="api-keys__error" role="alert">{{ detailError }} <button class="btn btn--sm" :disabled="detailLoading" @click="loadDetail">Retry activity</button></p>
         <p v-if="detailLoading" role="status" class="muted">Loading activity…</p>
         <template v-else>
@@ -51,7 +56,7 @@
               <div v-for="day in chartDays" :key="day.day" class="api-keys__day" :title="`${dayLabel(day.day)}: ${day.requests} requests, ${day.failures} failures`"><span class="api-keys__bar" :style="{ height: `${day.requests / chartMax * 100}%` }"><span class="api-keys__failure-bar" :style="{ height: `${day.requests ? day.failures / day.requests * 100 : 0}%` }" /></span></div>
             </div>
             <div class="api-keys__chart-labels caption muted"><span>{{ dayLabel(chartDays[0].day) }}</span><span>{{ dayLabel(chartDays.at(-1).day) }}</span></div>
-            <details class="api-keys__daily"><summary class="caption">Daily breakdown</summary><ul><li v-for="day in chartDays" :key="day.day">{{ dayLabel(day.day) }}: {{ day.requests }} requests, {{ day.failures }} failures</li></ul></details>
+            <SettingsDisclosure class="api-keys__daily" title="Daily breakdown"><ul><li v-for="day in chartDays" :key="day.day">{{ dayLabel(day.day) }}: {{ day.requests }} requests, {{ day.failures }} failures</li></ul></SettingsDisclosure>
             <p class="caption muted">Request details retained for {{ usage.retention.detail_days }} days; daily totals for {{ usage.retention.aggregate_days }} days. Failure segments are shown in red.</p>
           </div>
           <h4>Recent requests</h4>
@@ -117,6 +122,10 @@ import { useQuasar } from 'quasar'
 import { api } from '../../api.js'
 import { dailyTokenUsage, tokenDate, tokenExpiry, tokenExpiryDate, tokenPayload, tokenState } from '../../api-keys.js'
 import TokenSecretDialog from '../TokenSecretDialog.vue'
+import SettingsActionsMenu from './SettingsActionsMenu.vue'
+import SettingsDisclosure from './SettingsDisclosure.vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
+import { backTo } from '../../router.js'
 const route = useRoute(), router = useRouter(), $q = useQuasar()
 const catalog = ref(null), tokens = ref([]), loading = ref(true), busy = ref(false), error = ref(''), notice = ref('')
 const query = ref(''), filter = ref('all'), creating = ref(false), name = ref(''), days = ref(90), selected = reactive({}), scopeQuery = ref(''), createError = ref(''), secret = ref(null)
@@ -205,7 +214,7 @@ function selectFromRoute () {
   else if (!route.query.token) { detail.value = null; requests.value = []; usage.value = null; ++detailVersion; detailLoading.value = false }
 }
 function openDetail (token) { router.push({ query: { ...route.query, token: token.id }, hash: '' }) }
-function closeDetail () { const { token, ...query } = route.query; router.replace({ query, hash: '' }) }
+function closeDetail () { backTo('/settings/api-keys') }
 async function loadDetail () {
   if (!detail.value) return
   const version = ++detailVersion, id = detail.value.id

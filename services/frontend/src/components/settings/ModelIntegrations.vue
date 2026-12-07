@@ -1,24 +1,16 @@
 <template>
   <section id="model-integrations" class="setting connection-pane" aria-label="Model integrations">
-    <div class="row integration-head">
-      <div class="provider-heading grow">
-        <h2>Model providers</h2>
-        <p class="caption dim">Connect providers to make their models available in chat.</p>
-      </div>
-      <button
-        class="btn btn--sm btn--primary"
-        :disabled="!state.writable || !state.available.length || loginBusy || Boolean(busy)" @click="toggleAdd"
-      >
-        Add provider
-      </button>
-    </div>
+    <SettingsPageHeader title="Model providers" description="Connect providers to make their models available in chat.">
+      <template #actions><button type="button" class="btn btn--primary" :disabled="!state.writable || !state.available.length || loginBusy || Boolean(busy)" @click="toggleAdd">
+        <span class="material-icons" aria-hidden="true">add</span>Add provider
+      </button></template>
+    </SettingsPageHeader>
     <p v-if="loading" class="caption dim" role="status">Loading model integrations…</p>
     <div v-if="loadError" class="connection-error" role="alert">
       <p>{{ loadError }}</p>
       <p v-if="loadedAt" class="caption dim">Showing cached integrations. Last check: {{ checkedAt(loadedAt) }}.</p>
       <button class="btn btn--outline" :disabled="loading || Boolean(busy) || loginBusy" @click="load">Retry loading integrations</button>
     </div>
-    <p v-if="loadedAt && !loadError" class="caption dim">Last discovery check: {{ checkedAt(loadedAt) }}</p>
     <p v-if="loadedAt && !state.writable" class="caption dim">Integrations are managed by gateway configuration and cannot be changed here.</p>
 
     <div v-if="adding" class="integration-add">
@@ -102,7 +94,7 @@
     <p v-if="loadedAt && !loadError && !state.integrations.length && !loading" class="caption dim integration-empty">
       No model integration is configured.
     </p>
-    <div class="connections-heading"><h3>Connections <small>{{ state.integrations.length }}</small></h3>
+    <div class="connections-heading"><div><h2 class="setting__group-title">Connections <small>{{ state.integrations.length }}</small></h2><p v-if="loadedAt && !loadError" class="caption dim">Last discovery check: {{ checkedAt(loadedAt) }}</p></div>
       <button class="btn btn--sm btn--outline" :disabled="loading || Boolean(busy) || loginBusy" @click="refresh">
         {{ loading ? 'Checking…' : 'Refresh models' }}
       </button>
@@ -114,10 +106,18 @@
         <div class="provider-identity"><span class="provider-mark" aria-hidden="true">{{ item.name.slice(0, 1) }}</span><div><strong>{{ item.name }}</strong><div class="caption dim">{{ credentialLabel(item.credential || { mode: 'none' }) }}</div></div></div>
         <span class="chip provider-status" :class="providerStatus(item).tone ? `chip--${providerStatus(item).tone}` : ''">{{ providerStatus(item).label }}</span>
         <span class="caption provider-count">{{ item.model_count }} models</span>
-        <button v-if="item.oauth?.supported || item.type === 'copilot'" class="btn btn--sm provider-signin" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="item.type === 'copilot' ? signIn(item) : signInOAuth(item)">{{ item.type === 'copilot' ? 'Sign in with GitHub' : 'Sign in' }}</button>
+        <div class="provider-actions">
+          <button v-if="oauthAvailable(item) && providerNeedsSignIn(item)" class="btn btn--outline btn--sm provider-signin" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="startProviderSignIn(item)">{{ item.type === 'copilot' ? 'Sign in with GitHub' : 'Sign in' }}</button>
+          <SettingsActionsMenu :label="`Actions for ${item.name}`">
+            <q-item v-close-popup clickable :disable="Boolean(busy) || loginBusy" @click="test(item)"><q-item-section>{{ tests[item.instance]?.ok === false ? 'Retry test' : 'Test' }}</q-item-section></q-item>
+            <q-item v-if="item.fields?.length" v-close-popup clickable :disable="Boolean(busy) || loginBusy || !state.writable" @click="choose(item)"><q-item-section>Configure</q-item-section></q-item>
+            <q-item v-if="oauthAvailable(item)" v-close-popup clickable :disable="Boolean(busy) || loginBusy || !state.writable" @click="startProviderSignIn(item)"><q-item-section>{{ item.type === 'copilot' ? 'Sign in with GitHub' : 'Sign in' }}</q-item-section></q-item>
+            <q-item v-close-popup clickable class="settings-action--danger" :disable="Boolean(busy) || loginBusy || !state.writable" @click="remove(item)"><q-item-section>Remove</q-item-section></q-item>
+          </SettingsActionsMenu>
+        </div>
       </div>
       <p v-if="item.discovery?.ok === false" class="caption integration-warning" role="alert">{{ item.discovery.message || 'Discovery failed. Test access or configure this provider.' }}</p>
-      <p v-if="rowErrors[item.instance]" class="connection-error" role="alert">{{ rowErrors[item.instance] }} Retry Remove below.</p>
+      <p v-if="rowErrors[item.instance]" class="connection-error" role="alert">{{ rowErrors[item.instance] }} Open actions to retry.</p>
       <div v-if="tests[item.instance]" class="line" :role="tests[item.instance].ok ? 'status' : 'alert'">
         <span class="dot" :class="tests[item.instance].ok ? 'dot--ok' : 'dot--bad'" />
         <span class="caption grow">{{ tests[item.instance].message }}</span>
@@ -126,28 +126,12 @@
           HTTP {{ tests[item.instance].status }}
         </span>
       </div>
-      <details class="integration-details">
-        <summary :aria-label="`Actions for ${item.name}`"><span aria-hidden="true">···</span></summary>
-        <p class="caption dim">{{ item.description }}</p>
-        <p class="caption dim">Route: <code class="mono">{{ item.model_match }}</code></p>
-        <div class="row integration-actions">
-        <button
-          class="btn btn--sm btn--outline" :disabled="Boolean(busy) || loginBusy" @click="test(item)"
-        >
-          {{ busy === item.instance && action === 'test' ? 'Testing…' : tests[item.instance]?.ok === false ? 'Retry test' : 'Test' }}
-        </button>
-        <SettingsActionsMenu :label="`Actions for ${item.instance}`">
-          <q-item clickable v-close-popup v-if="item.fields?.length" :disable="Boolean(busy) || loginBusy || !state.writable" @click="choose(item)"><q-item-section>Configure</q-item-section></q-item>
-          <q-item clickable v-close-popup :disable="Boolean(busy) || loginBusy || !state.writable" @click="remove(item)"><q-item-section>{{ busy === item.instance && action === 'remove' ? 'Removing…' : 'Remove' }}</q-item-section></q-item>
-        </SettingsActionsMenu>
-        </div>
-      </details>
+      <p v-if="busy === item.instance && action === 'test'" class="caption muted" role="status">Testing {{ item.name }}…</p>
     </div>
     </div>
   </section>
 
-  <details id="available-models" class="settings-disclosure model-catalog">
-    <summary><span class="grow">Model catalog</span><span class="caption dim">{{ store.catalog.models?.length || 0 }} models</span></summary>
+  <SettingsDisclosure id="available-models" class="model-catalog" title="Model catalog" :meta="`${store.catalog.models?.length || 0} models`">
     <div class="catalog-body connection-pane">
     <p v-if="catalogLoading" class="caption dim" role="status">Loading model catalog…</p>
     <div v-if="store.catalogError" class="connection-error" role="alert">
@@ -167,11 +151,13 @@
       </div>
     </template>
     </div>
-  </details>
+  </SettingsDisclosure>
 </template>
 
 <script setup>
 import SettingsActionsMenu from './SettingsActionsMenu.vue'
+import SettingsDisclosure from './SettingsDisclosure.vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { checkedAt, modelConnectionState } from '../../connection-state.js'
 import { useConnectionDraft } from './connection-draft.js'
@@ -213,7 +199,10 @@ const filteredAvailable = computed(() => {
 
 const draftValid = computed(() => !loading.value && state.writable && draftIsValid(selected.value?.fields, draft))
 const { markClean, discard } = useConnectionDraft(() => JSON.stringify(draft), () => adding.value && Boolean(selected.value), options => $q.dialog(options), () => loginBusy.value, () => Boolean(busy.value) && action.value !== 'test')
-const providerStatus = item => modelConnectionState(item, tests[item.instance])
+const oauthAvailable = item => item.oauth?.supported || item.type === 'copilot'
+const startProviderSignIn = item => item.type === 'copilot' ? signIn(item) : signInOAuth(item)
+const providerNeedsSignIn = item => !item.oauth?.connected && (!['oauth', 'stored', 'environment'].includes(item.credential?.mode) || [401, 403].includes(item.discovery?.status))
+const providerStatus = item => oauthAvailable(item) && providerNeedsSignIn(item) && !tests[item.instance] ? { label: 'Sign-in required', tone: 'warning' } : modelConnectionState(item, tests[item.instance])
 
 const modelGroups = computed(() => {
   const byGateway = new Map()
@@ -415,47 +404,28 @@ onBeforeUnmount(clearDraft)
 </script>
 
 <style scoped>
-.connection-pane .row { flex-wrap: wrap; }
-.connection-pane :deep(.btn) { min-height: 44px; max-width: 100%; white-space: normal; }
-.connection-pane .integration-card > .row > strong { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
-.integration-head { align-items: center; gap: 8px; margin-bottom: 16px; }
-.provider-heading { flex: 1 1 240px; }
-.provider-heading h2 { font-size: 22px; line-height: 1.2; margin: 0 0 5px; }
-.provider-heading p { margin: 0; }
-.integration-card { border-radius: 0; border: 0; border-top: 1px solid var(--border); background: transparent; margin: 0; padding: 14px 0 4px; }
-.integration-details { overflow-wrap: anywhere; }
-.integration-details .integration-actions { margin-bottom: 12px; }
-.connection-pane .line { flex-wrap: wrap; overflow-wrap: anywhere; }
-.connection-pane .integration-details summary { min-height: 44px; cursor: pointer; padding-block: 12px; box-sizing: border-box; }
-.connection-error { color: var(--warning); margin-block: 12px; overflow-wrap: anywhere; }
-.connection-secondary { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
-.provider-search { width: 100%; margin-bottom: 10px; }
-@media (max-width: 480px) {
-  .connection-secondary { width: 100%; margin-inline-start: 0; }
-  .integration-actions > .btn, .connection-secondary > .btn { flex: 1 1 auto; }
+.connection-pane .row, .connection-pane .line { flex-wrap: wrap; }
+.integration-add :deep(.btn) { min-height: 44px; max-width: 100%; white-space: normal; }
+.connection-error { color: var(--danger); margin-block: var(--space-3); }
+.provider-search { width: 100%; margin-bottom: var(--space-2); }
+.connections-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; padding-block: var(--space-3); border-top: 1px solid var(--border); }
+.connections-heading p { margin-top: var(--space-1); }
+.connections-heading small { color: var(--text-muted); padding: .2em .45em; background: var(--surface-raised); border-radius: var(--radius-xs); }
+.provider-row, .provider-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, .7fr) minmax(44px, 1.7fr); align-items: center; gap: var(--space-2); }
+.provider-columns { border-top: 1px solid var(--border); padding-block: var(--space-2); }
+.integration-card { position: relative; margin: 0; padding: var(--space-3) 0; }
+.provider-identity { display: flex; align-items: center; gap: var(--space-3); }
+.provider-mark { display: grid; place-items: center; flex: 0 0 1.9rem; width: 1.9rem; height: 1.9rem; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+.provider-status { justify-self: start; white-space: normal; }
+.provider-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: var(--space-1); }
+.provider-signin { white-space: normal; }
+@container settings-content (width < 36rem) {
+  .provider-columns { display: none; }
+  .provider-row { grid-template-columns: minmax(0, 1fr); padding-inline: calc(1.9rem + var(--space-2)) 46px; gap: var(--space-1); }
+  .provider-mark { position: absolute; inset-inline-start: 0; inset-block-start: var(--space-3); }
+  .provider-identity { display: block; }
+  .provider-count { grid-row: 2; }
+  .provider-actions { justify-content: start; }
+  .provider-actions :deep(.settings-actions-trigger) { position: absolute; inset-inline-end: 0; inset-block-start: var(--space-2); }
 }
-
-.connections-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
-.connections-heading small { color:var(--text-muted); margin-inline-start:8px; }
-.provider-list { border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface-panel); }
-.provider-columns,.provider-row { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1.25fr) minmax(0,.8fr) minmax(0,1fr); align-items:center; gap:12px; }
-.provider-columns { padding:12px 64px 12px 16px; background:var(--surface-hover); border-radius:var(--radius-md) var(--radius-md) 0 0; }
-.integration-card { position:relative; padding:12px 64px 12px 16px; min-height:72px; }
-.provider-identity { display:flex; align-items:center; gap:12px; overflow-wrap:anywhere; }
-.provider-mark { display:grid; place-items:center; flex:0 0 38px; height:38px; border-radius:8px; background:var(--accent-soft); color:var(--accent); font-weight:700; }
-.provider-status { justify-self:start; white-space:normal; }
-.integration-details summary { position:absolute; top:10px; right:10px; width:44px; text-align:center; list-style:none; font-weight:700; }
-.integration-details summary::-webkit-details-marker { display:none; }
-.integration-details[open] { border-top:1px solid var(--border); margin-top:10px; padding-top:8px; }
-.provider-heading h2 { font-size:clamp(1.75rem,4vw,2.4rem); }
-@container (max-width: 640px) {
-  .provider-columns { display:none; }
-  .provider-row { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
-  .provider-identity { grid-column:1/-1; }
-  .provider-signin { grid-column:2; grid-row:2; }
-  .provider-row:has(.provider-signin) .provider-count { grid-row:3; }
-  .integration-head > button { width:100%; }
-  .integration-card:first-of-type { border-top:0; }
-}
-.connection-pane { container-type:inline-size; }
 </style>

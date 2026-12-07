@@ -1,3 +1,4 @@
+import { settingsAction, agentRow } from './settings-helpers.js'
 import { test, expect } from './account-fixture.js'
 import { mockAgents, projectId } from './agent-fixture.js'
 import { openAgentSection } from './settings-helpers.js'
@@ -78,11 +79,12 @@ for (const width of [1440, 320]) {
     await page.getByRole('button', { name: 'Save agent', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Edit Writer', exact: true })).toBeVisible()
     expect(state.agents[0].config).toEqual({ tools: [], project_ids: [] })
-    await page.getByRole('button', { name: 'Make Writer the default agent', exact: true }).click()
+    await settingsAction(page, agentRow(page, 'Writer'), 'Make Writer the default agent')
     await expect.poll(() => state.settings.default_agent_id).toBe(state.agents[0].id)
     await page.reload()
-    await expect(page.getByRole('button', { name: 'Make Writer the default agent', exact: true })).toBeDisabled()
-    await page.getByRole('button', { name: 'Duplicate Writer', exact: true }).click()
+    await expect(await settingsAction(page, agentRow(page, 'Writer'), 'Make Writer the default agent', { inspect: true })).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await settingsAction(page, agentRow(page, 'Writer'), 'Duplicate Writer')
     await expect(page.getByLabel('Agent name', { exact: true })).toHaveValue('Writer copy')
     await openAgentSection(page, 'access')
     await page.getByRole('button', { name: 'Use global tools', exact: true }).click()
@@ -174,7 +176,7 @@ for (const mutation of ['global defaults', 'new default agent', 'deleted default
       state.settings.default_tools = []
       state.settings.default_agent_id = state.addAgent('Writer', { tools: null }).id
     }
-    await page.goto(mutation === 'global defaults' ? '/settings/general' : '/settings/agents')
+    await page.goto(mutation === 'global defaults' ? '/settings/general' : '/settings/agents/saved-agents')
     if (mutation === 'global defaults') {
       await selectNoTools(page, 'Default tools')
       state.catalogFailure = true
@@ -186,12 +188,13 @@ for (const mutation of ['global defaults', 'new default agent', 'deleted default
       await selectNoTools(page)
       state.catalogFailure = true
       await page.getByRole('button', { name: 'Save agent', exact: true }).click()
-      await page.getByRole('button', { name: 'Make Writer the default agent', exact: true }).click()
+      await settingsAction(page, agentRow(page, 'Writer'), 'Make Writer the default agent')
       await expect(page.getByText('Default agent updated', { exact: true })).toBeVisible()
     } else {
-      await expect(page.getByRole('button', { name: 'Delete Writer', exact: true })).toBeVisible()
+      await expect(await settingsAction(page, agentRow(page, 'Writer'), 'Delete Writer', { inspect: true })).toBeVisible()
+    await page.keyboard.press('Escape')
       state.catalogFailure = true
-      await page.getByRole('button', { name: 'Delete Writer', exact: true }).click()
+      await settingsAction(page, agentRow(page, 'Writer'), 'Delete Writer')
       await page.getByRole('dialog').getByRole('button', { name: 'OK', exact: true }).click()
       await expect(page.getByText('Agent deleted', { exact: true })).toBeVisible()
     }
@@ -231,7 +234,7 @@ test('a late catalog response cannot undo a confirmed defaults edit', async ({ p
 test('restoring model inheritance keeps an explicit effort when the model itself is unchanged', async ({ page, context }) => {
   const state = await mockAgents(context)
   state.addAgent('Writer', { model: 'test/model', reasoning_effort: 'high' })
-  await page.goto('/settings/agents')
+  await page.goto('/settings/agents/saved-agents')
   await page.getByRole('button', { name: 'Edit Writer', exact: true }).click()
   await openAgentSection(page, 'model')
   await page.getByRole('button', { name: 'Use global model', exact: true }).click()
@@ -244,7 +247,7 @@ test('an unavailable agent list shows a retry, not a false empty state', async (
   const state = await mockAgents(context)
   state.addAgent('Writer')
   state.catalogFailure = true
-  await page.goto('/settings/agents')
+  await page.goto('/settings/agents/saved-agents')
   await expect(page.getByRole('alert')).toContainText('Catalog unavailable')
   await expect(page.getByRole('button', { name: 'New agent', exact: true })).toBeDisabled()
   await expect(page.locator('.profiles__list')).toHaveCount(0)
@@ -346,7 +349,7 @@ test('unavailable tools remain pinned and can be removed without enabling all to
 test('failed agent and default edits retain input, and resetting defaults leaves agents and Git settings alone', async ({ page, context }) => {
   const state = await mockAgents(context)
   state.agentFailure = true
-  await page.goto('/settings/agents')
+  await page.goto('/settings/agents/saved-agents')
   await page.getByRole('button', { name: 'New agent', exact: true }).click()
   await page.getByLabel('Agent name', { exact: true }).fill('My agent')
   await selectNoTools(page)
@@ -366,7 +369,7 @@ test('failed agent and default edits retain input, and resetting defaults leaves
   await expect(page.getByLabel('Default agent', { exact: true })).toContainText('My agent')
   state.settingsFailure = false
   page.once('dialog', dialog => dialog.accept())
-  await page.locator('.settings__save').getByRole('button', { name: 'Restore defaults', exact: true }).click()
+  await page.getByRole('button', { name: 'Restore defaults', exact: true }).click()
   await expect(page.getByLabel('Default agent', { exact: true })).toContainText('Global defaults')
   expect(state.settings.default_agent_id).toBe(null)
   expect(state.agents[0].config.tools).toEqual([])
@@ -379,8 +382,8 @@ test('deleting the default agent preserves existing chats and returns new chats 
   const agent = state.addAgent('Writer', { tools: [] })
   state.settings.default_agent_id = agent.id
   Object.assign(state.data.chat, { agent_id: agent.id, agent_name: agent.name, tools: [] })
-  await page.goto('/settings/agents')
-  await page.getByRole('button', { name: 'Delete Writer', exact: true }).click()
+  await page.goto('/settings/agents/saved-agents')
+  await settingsAction(page, agentRow(page, 'Writer'), 'Delete Writer')
   await page.getByRole('dialog').getByRole('button', { name: 'OK', exact: true }).click()
   await expect.poll(() => state.agents.length).toBe(0)
   expect(state.settings.default_agent_id).toBe(null)
@@ -401,7 +404,7 @@ test('new settings are searchable and deep-link to their controls', async ({ pag
     await searchWorkspace(page, 'settings', query)
     await workspaceSearch(page).getByRole('option').first().click()
     await expect(page.locator(`#${target}`)).toBeVisible()
-    await expect(page).toHaveURL(new RegExp(`#${target}$`))
+    await expect(page).toHaveURL(target === 'agent-profiles' ? '/settings/agents/saved-agents' : new RegExp(`#${target}$`))
   }
 })
 
@@ -423,7 +426,7 @@ for (const [theme, width] of [['orbit', 1440], ['nebula', 320], ['daylight', 144
     await page.setViewportSize({ width, height: 900 })
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.goto('/settings/agents')
+    await page.goto('/settings/agents/saved-agents')
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
     await page.getByRole('button', { name: /Edit A deliberately long agent/ }).click()
     await expect(page.getByRole('button', { name: 'Save agent', exact: true })).toBeVisible()

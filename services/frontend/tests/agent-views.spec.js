@@ -1,3 +1,4 @@
+import { settingsAction, agentRow } from './settings-helpers.js'
 import { test, expect } from './account-fixture.js'
 import { searchWorkspace, workspaceSearch } from './helpers.js'
 import { mockAgents } from './agent-fixture.js'
@@ -260,7 +261,7 @@ for (const width of [1440, 390, 320]) {
     await expect(page.getByRole('button', { name: 'Edit Lin', exact: true })).toBeVisible()
     expect(state.agents.at(-1).image).toContain('data:image/png;base64,')
     expect(state.agents.at(-1).config.system_prompt).toBe('You are Lin. Be practical and friendly.')
-    await page.getByRole('button', { name: 'Duplicate Lin', exact: true }).click()
+    await settingsAction(page, agentRow(page, 'Lin'), 'Duplicate Lin')
     await expect(page.getByLabel('System prompt', { exact: false })).toHaveValue('You are Lin. Be practical and friendly.')
     await page.getByRole('button', { name: 'Remove image', exact: true }).click()
     await page.getByLabel('System prompt', { exact: false }).fill('')
@@ -310,7 +311,7 @@ for (const width of [1440, 320]) {
       await expect(page.getByRole('button', { name: 'Chats with Ada', exact: true })).toHaveAccessibleDescription('1 agent running · 0 messages waiting')
     }
     for (const theme of THEMES) {
-      await page.goto('/settings/appearance')
+      await page.goto('/settings/appearance/themes')
       await page.getByRole('button', { name: `${theme.name} theme`, exact: true }).click()
       await page.goto('/chats')
       await verify(resolveTheme(theme.id))

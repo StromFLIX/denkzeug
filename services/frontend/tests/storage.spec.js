@@ -213,8 +213,9 @@ for (const width of [1440, 320]) {
     await openDestination(page, '/settings/storage/maintenance')
     await openDestination(page, '/settings/storage/outputs')
     await expect(page.getByLabel('Search outputs', { exact: true })).toHaveValue('draft search')
-    await openDestination(page, '/settings/storage/limits')
+    await openDestination(page, '/settings/storage/overview')
     await page.getByRole('button', { name: 'Refresh usage' }).click()
+    await openDestination(page, '/settings/storage/limits')
     await expect(page.getByLabel('Instance output quota (GiB)', { exact: true })).toHaveValue('22')
     await expect(page.getByLabel('Remove revisions older than (days)', { exact: true })).toHaveValue('91')
     expect(state.writes).toHaveLength(0)
@@ -222,7 +223,7 @@ for (const width of [1440, 320]) {
     await page.evaluate(() => { location.hash = 'storage-outputs' })
     await expect(page.getByLabel('Search outputs', { exact: true })).toBeVisible()
     // Route updates are used by the category shell, not route-leave alone.
-    await page.locator('a[href="/settings/projects"]:visible').first().click()
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toContainText('Discard unsaved changes?')
     await dialog.getByRole('button', { name: 'Keep editing' }).click()
@@ -255,8 +256,8 @@ test('successful storage writes remain saved when the following usage refresh fa
 
 async function openDestination (page, path) {
   const link = page.locator(`a[href="${path}"]:visible`).first()
-  if ((page.viewportSize()?.width ?? 1024) < 768 && !await link.isVisible()) {
-    await page.getByRole('link', { name: /^Back to / }).first().click()
+  if ((page.viewportSize()?.width ?? 1024) <= 900 && !await link.isVisible()) {
+    await page.getByRole('button', { name: 'Back to Storage', exact: true }).click()
   }
   await link.click()
   await expect(page).toHaveURL(url => url.pathname === path)

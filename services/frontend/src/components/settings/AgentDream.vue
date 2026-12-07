@@ -1,9 +1,6 @@
 <template>
-  <details class="settings-disclosure dream" @toggle="onToggle">
-    <summary>
-      <span class="grow">Dreaming</span>
-      <span v-if="saved" class="caption dim">{{ saved.schedule ? 'On' : 'Off' }}</span>
-    </summary>
+  <section class="setting dream" aria-labelledby="agent-dream-title">
+    <div class="settings-section-heading"><h2 id="agent-dream-title" class="setting__group-title">Dreaming</h2><button v-if="saved" type="button" class="btn btn--outline btn--sm" :disabled="dirty || busy || loading || running" @click="load">Refresh dream</button></div>
     <form class="dream__body" aria-label="Dreaming settings" @submit.prevent="save">
       <p v-if="loading" class="caption dim" role="status">Loading dream…</p>
       <p v-else-if="unavailable" class="caption dim">Only this agent’s owner can review or enable dreaming.</p>
@@ -40,11 +37,11 @@
       <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }}</p>
       <button v-if="reloadNeeded" class="btn btn--sm" type="button" :disabled="loading || disabled" @click="load">{{ conflict ? 'Reload saved dream' : 'Retry loading dream' }}</button>
     </form>
-  </details>
+  </section>
 </template>
 
 <script setup>
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
 
 const props = defineProps({ id: { type: String, required: true }, disabled: Boolean })
@@ -85,9 +82,7 @@ async function load () {
     else error.value = failure.message
   } finally { loading.value = false }
 }
-function onToggle (event) {
-  if (event.currentTarget.open && !dirty.value && !busy.value && !loading.value && !unavailable.value) load()
-}
+onMounted(load)
 async function save () {
   if (!canSave.value || busy.value || props.disabled) return
   busy.value = true
@@ -128,7 +123,7 @@ onUnmounted(() => emit('busy', false))
 
 <style scoped>
 .dream { margin: 20px 0; }
-.dream__body { display: grid; gap: 8px; padding: 12px 16px 16px; }
+.dream__body { display: grid; gap: var(--space-2); }
 .dream__body p { margin: 0; max-width: 70ch; }
 .dream__check { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: .8125rem; }
 .dream__check input { margin: 0; }

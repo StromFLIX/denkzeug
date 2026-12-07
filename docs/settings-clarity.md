@@ -4,7 +4,7 @@ Settings keep their existing category URLs and permission boundaries. The cleare
 
 ## Agents and models
 
-`/settings/agents` opens the saved-agent library. Model providers and runtime environments are separate subviews; provider configuration is not mounted until needed. Editing an agent focuses the content area on:
+`/settings/agents` lists Saved agents, Model providers and Runtime environments. Each is a destination with a direct URL; provider configuration is not mounted until needed. Editing an agent focuses the content area on:
 
 - Identity and additional instructions
 - Model and reasoning
@@ -12,7 +12,7 @@ Settings keep their existing category URLs and permission boundaries. The cleare
 - Delegation and private memory
 - Container environment and extensions
 
-Switching editor sections preserves the in-memory draft. Review changes distinguishes an inherited value from an explicit override, including null and empty tool selections. Persistent actions show whether changes are unsaved, saving or saved. Cancelling or leaving with a draft asks before discarding it. Drafts and secrets are never saved to browser storage by these forms.
+The editor's section links jump to visible form groups without switching pages or losing the in-memory draft. Review changes distinguishes an inherited value from an explicit override, including null and empty tool selections. Persistent actions show whether changes are unsaved, saving or saved. Cancelling or leaving with a draft asks before discarding it. Drafts and secrets are never saved to browser storage by these forms.
 
 Model, instructions and tool/project configuration apply to new chats. Allowed-subagent changes affect the next delegation, including existing chats. Dreaming has a separate save boundary and schedule. The agent editor protects unsaved memory as well as agent configuration.
 
@@ -24,7 +24,7 @@ Saving sends only changed shared fields, avoiding unrelated overwrites. Restore 
 
 ## Accounts and devices
 
-`/settings/account` has Profile, Password and Devices subviews. Existing `#account-profile`, `#account-password` and `#account-sessions` links remain valid. Device labels are best-effort parsing of the already-stored user agent, not hardware identification, capability detection or a security signal. Original strings and exact dates remain under Details.
+`/settings/account` shows the account summary and links to Profile, Password and Devices & sessions. Sign out and native workspace switching live with the account summary. Existing `#account-profile`, `#account-password` and `#account-sessions` links remain valid. Device labels are best-effort parsing of the already-stored user agent, not hardware identification, capability detection or a security signal. Original strings and exact dates remain under Details.
 
 Sign out other devices uses the existing authorized logout endpoint with the additive body option `{"other_devices": true}`. It revokes only this account's other sessions; the current session, cookies and native refresh vault remain intact. Normal and all-device logout retain their existing behavior.
 
@@ -38,7 +38,7 @@ Activity uses readable resource/outcome summaries and date/time context, preserv
 
 ## Navigation and loading
 
-Search and legacy hashes reveal the correct hidden subview before focusing a target. Mobile category selection and settings search share a compact row; search remains labelled for keyboard and assistive-technology users. Chunk loading has explicit loading/error fallback UI. Core read-only discovery requests have bounded deadlines. Startup refreshes are deduplicated, retain successfully loaded sections and isolate stale responses after account changes.
+Search and legacy hashes resolve the correct destination before focusing a real field. Mobile shows a searchable Settings index, visible category destinations and a labelled parent button. Desktop shows the same hierarchy in a persistent rail. Search and destination changes participate in normal Back history; in-page jumps and category returns restore meaningful focus. Read [Settings contributions](frontend-design.md#settings-contributions) for shared component and disclosure rules. Chunk loading has explicit loading/error fallback UI. Core read-only discovery requests have bounded deadlines. Startup refreshes are deduplicated, retain successfully loaded sections and isolate stale responses after account changes.
 
 ## Regression coverage
 

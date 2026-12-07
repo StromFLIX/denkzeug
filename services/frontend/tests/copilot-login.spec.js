@@ -13,7 +13,7 @@ async function mockCopilot (context, configured = false) {
     credential: { mode: configured ? 'stored' : 'gateway', variable: 'GH_COPILOT_TOKEN' },
     config: configured ? { integration_id: 'my-cli' } : {},
     model_match: 'copilot/*', model_count: 0,
-    discovery: { ok: false, message: 'GitHub Copilot needs authorization.' }
+    discovery: { ok: false, status: 401, message: 'GitHub Copilot needs authorization.' }
   }
   const state = {
     integration, starts: [], polls: 0, cancels: 0, saves: [],

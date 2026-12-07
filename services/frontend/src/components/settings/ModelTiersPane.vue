@@ -1,6 +1,6 @@
 <template>
   <section :id="`model-tiers-${destination}`" class="tiers">
-    <SettingsPageHeader :title="destination === 'levels' ? 'Intelligence levels' : destination === 'failover' ? 'Session failover' : 'Model tiers overview'" scope="Model tiers">
+    <SettingsPageHeader :title="destination === 'levels' ? 'Intelligence levels' : destination === 'failover' ? 'Session failover' : 'Model tiers overview'">
 <template #actions>
       <div v-if="destination === 'overview' && data?.ready && !error" class="tiers__actions">
         <button class="btn btn--outline btn--sm" :disabled="refreshing || loading" @click="refreshNow">
@@ -36,10 +36,9 @@
             <label :for="`level-name-${i}`">Name<input :id="`level-name-${i}`" v-model="level.name" class="field" required maxlength="32" :disabled="savingLevels" /></label>
             <label :for="`level-score-${i}`">Minimum intelligence<input :id="`level-score-${i}`" v-model.number="level.min_score" class="field" type="number" min="0" max="100" step="0.1" required :disabled="savingLevels" /></label>
           </div>
-          <div class="tiers__form-actions"><button type="submit" class="btn btn--primary btn--sm" :disabled="savingLevels">{{ savingLevels ? 'Saving…' : 'Save levels' }}</button>
-            <button type="button" class="btn btn--outline btn--sm" :disabled="savingLevels || !levelsDirty" @click="resetLevels">Reset draft</button>
-            <span v-if="levelsSaved" class="caption dim" role="status">Levels saved</span>
-          </div>
+          <SettingsSaveBar :dirty="levelsDirty" :saving="savingLevels" :status="levelsSaved ? 'Levels saved' : ''" :error="saveError">
+            <template #actions><button type="button" class="btn btn--outline" :disabled="savingLevels" @click="resetLevels">Discard</button><button type="submit" class="btn btn--primary" :disabled="savingLevels || !levelsDirty">Save levels</button></template>
+          </SettingsSaveBar>
         </form>
       </section>
       <section v-else-if="destination === 'failover'" id="model-failover-settings">
@@ -56,11 +55,9 @@
               <input id="failover-sticky-minutes" v-model.number="failoverDraft.sticky_minutes" class="field" type="number" min="1" max="10080" step="1" required :disabled="savingFailover || !failoverDraft.sticky_enabled" />
             </label>
           </div>
-          <div class="tiers__form-actions">
-            <button type="submit" class="btn btn--primary btn--sm" :disabled="savingFailover || !failoverDirty">{{ savingFailover ? 'Saving…' : 'Save failover' }}</button>
-            <button type="button" class="btn btn--outline btn--sm" :disabled="savingFailover || !failoverDirty" @click="resetFailover">Reset draft</button>
-            <span v-if="failoverSaved" class="caption dim" role="status">Failover settings saved</span>
-          </div>
+          <SettingsSaveBar :dirty="failoverDirty" :saving="savingFailover" :status="failoverSaved ? 'Failover settings saved' : ''" :error="saveError">
+            <template #actions><button type="button" class="btn btn--outline" :disabled="savingFailover" @click="resetFailover">Discard</button><button type="submit" class="btn btn--primary" :disabled="savingFailover || !failoverDirty">Save failover</button></template>
+          </SettingsSaveBar>
         </form>
       </section>
       <template v-else>
@@ -317,6 +314,8 @@
 <script setup>
 import SettingsPageHeader from './SettingsPageHeader.vue'
 import SettingsDisclosure from './SettingsDisclosure.vue'
+import SettingsSaveBar from './SettingsSaveBar.vue'
+import { guardManagementDrafts } from './destination-pane-drafts.js'
 import { useSettingsDestination } from '../../settings-destination.js'
 const destination = useSettingsDestination()
 
@@ -339,7 +338,7 @@ import {
 const data = ref(null)
 const loading = ref(false)
 const refreshing = ref(false)
-const error = ref('')
+const error = ref(''), saveError = ref('')
 const selectedProvider = ref('__all__')
 const hovered = ref(null)
 const pinned = ref(null)
@@ -359,6 +358,7 @@ const failoverDirty = computed(() => (
   failoverDraft.value.sticky_enabled !== savedFailover.value.sticky_enabled ||
   Number(failoverDraft.value.sticky_minutes) !== savedFailover.value.sticky_minutes
 ))
+guardManagementDrafts(computed(() => levelsDirty.value || failoverDirty.value), '/settings/model-tiers', computed(() => savingLevels.value || savingFailover.value))
 const failoverSummary = computed(() => {
   if (!savedFailover.value.sticky_enabled) return 'Always start from primary'
   const minutes = savedFailover.value.sticky_minutes
@@ -401,28 +401,30 @@ const formatRelative = (epoch) => {
 const refreshedLabel = computed(() => formatRelative(data.value?.fetched_at))
 const nextRefreshLabel = computed(() => formatRelative(data.value?.next_refresh_at))
 
-function resetLevels () { levelDraft.value = (data.value?.levels || []).map(level => ({ ...level })); levelsSaved.value = false }
-function resetFailover () { failoverDraft.value = { ...savedFailover.value }; failoverSaved.value = false }
+function resetLevels () { levelDraft.value = (data.value?.levels || []).map(level => ({ ...level })); levelsSaved.value = false; saveError.value = '' }
+function resetFailover () { failoverDraft.value = { ...savedFailover.value }; failoverSaved.value = false; saveError.value = '' }
 async function saveLevels () {
-  savingLevels.value = true; error.value = ''; levelsSaved.value = false
+  if (savingLevels.value || !levelsDirty.value) return
+  savingLevels.value = true; saveError.value = ''; levelsSaved.value = false
   try {
     data.value = await api.saveModelLevels(levelDraft.value)
     resetLevels(); levelsSaved.value = true
     hovered.value = pinned.value = null
     await actions.loadCatalog(true)
-  } catch (failure) { error.value = failure.message || 'Could not save levels.' }
+  } catch (failure) { saveError.value = failure.message || 'Could not save levels.' }
   finally { savingLevels.value = false }
 }
 
 async function saveFailover () {
-  savingFailover.value = true; error.value = ''; failoverSaved.value = false
+  if (savingFailover.value || !failoverDirty.value) return
+  savingFailover.value = true; saveError.value = ''; failoverSaved.value = false
   try {
     data.value = await api.saveModelFailover({
       sticky_enabled: Boolean(failoverDraft.value.sticky_enabled),
       sticky_minutes: Math.trunc(Number(failoverDraft.value.sticky_minutes))
     })
     resetFailover(); failoverSaved.value = true
-  } catch (failure) { error.value = failure.message || 'Could not save failover settings.' }
+  } catch (failure) { saveError.value = failure.message || 'Could not save failover settings.' }
   finally { savingFailover.value = false }
 }
 
@@ -445,10 +447,12 @@ async function load () {
 async function refreshNow () {
   refreshing.value = true
   error.value = ''
+  const keepDraft = levelsDirty.value
+  const keepFailoverDraft = failoverDirty.value
   try {
     data.value = await api.refreshModelTiers()
-    resetLevels()
-    if (!failoverDirty.value) resetFailover()
+    if (!keepDraft && !levelsDirty.value) resetLevels()
+    if (!keepFailoverDraft && !failoverDirty.value) resetFailover()
     await actions.loadCatalog(true)
   } catch (err) {
     error.value = err.message || 'Could not refresh OpenRouter benchmarks.'

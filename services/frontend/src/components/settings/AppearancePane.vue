@@ -1,5 +1,5 @@
 <template>
-  <SettingsPageHeader :title="destination === 'customize' ? 'Customize appearance' : destination === 'transfer' ? 'Import, export & recovery' : 'Themes and skins'" scope="Appearance" />
+  <SettingsPageHeader :title="destination === 'customize' ? 'Customize appearance' : destination === 'transfer' ? 'Import, export & recovery' : 'Themes & skins'" :description="destination === 'customize' ? 'Fine-tune the colors, type and spacing of your current design.' : 'Changes are saved automatically on this device.'" />
   <template v-if="destination === 'themes'">
   <h3 class="setting__label">Built-in themes</h3>
 

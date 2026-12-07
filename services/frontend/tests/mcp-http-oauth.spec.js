@@ -75,7 +75,7 @@ async function native (context) {
   })
 }
 async function add (page) {
-  await page.goto('/settings/mcp')
+  await page.goto('/settings/mcp/servers')
   await page.getByRole('button', { name: 'Add server', exact: true }).click()
   await page.getByPlaceholder('linear').fill('workiq')
   await page.getByPlaceholder('https://mcp.example.com/mcp').fill(url)
@@ -229,8 +229,9 @@ test('manual sign-in stays in a popup; Snooze does not open a browser or setup f
   const state = await mock(context); await native(context)
   state.profiles.workiq = { ...config, mode: 'https', status: 'connected', revision: 'connected-1' }
   state.servers = [{ name: 'workiq', url, transport: 'http', managed: true, tool_count: 1, oauth: state.profiles.workiq }]
-  await page.goto('/settings/mcp')
-  await page.getByRole('button', { name: 'Sign in again' }).click()
+  await page.goto('/settings/mcp/servers')
+  await page.getByRole('button', { name: 'Actions for workiq', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Sign in again', exact: true }).click()
   await expect(page.locator('.mcp-login-dialog')).toBeVisible()
   await page.locator('.mcp-login-dialog').getByRole('button', { name: 'Snooze', exact: true }).click()
   expect(state.starts).toEqual([])
@@ -274,7 +275,7 @@ test('unsupported devices persist a timed snooze and can resume it from settings
   expect(stored).not.toContain('test-token')
   await page.reload()
   await expect(dialog).toHaveCount(0)
-  await page.goto('/settings/mcp')
+  await page.goto('/settings/mcp/servers')
   await expect(page.locator('.integration-snooze')).toContainText('Other devices are unaffected')
   await page.getByRole('button', { name: 'Resume login reminders' }).click()
   await expect(dialog).toHaveCount(0)
@@ -360,7 +361,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 }); await add(page)
     await page.getByText('Advanced settings', { exact: true }).click()
     await page.getByLabel('Authentication', { exact: true }).selectOption('oauth')
-    await page.getByText('OAuth provider overrides', { exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'OAuth provider overrides', exact: true })).toBeVisible()
     await page.getByLabel('OAuth grant').selectOption('device_code')
     await expect(page.getByLabel('Callback URI', { exact: true })).toHaveCount(0)
     await page.getByLabel('OAuth client ID').fill('confidential-client')
@@ -395,11 +396,12 @@ test('editing stored private-key settings leaves secrets blank and preserves con
   state.autoComplete = true
   state.profiles.workiq = { ...state.config, status: 'connected', mode: 'https' }
   state.servers = [{ name: 'workiq', url, transport: 'http', managed: true, tool_count: 1, oauth: state.profiles.workiq }]
-  await page.goto('/settings/mcp')
-  await page.getByRole('button', { name: 'Connection settings', exact: true }).click()
+  await page.goto('/settings/mcp/servers')
+  await page.getByRole('button', { name: 'Actions for workiq', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Connection settings', exact: true }).click()
   await expect(page.getByLabel('OAuth client ID')).toBeHidden()
   await page.getByText('Advanced settings', { exact: true }).click()
-  await page.getByText('OAuth provider overrides', { exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'OAuth provider overrides', exact: true })).toBeVisible()
   await expect(page.getByLabel('OAuth grant')).toHaveValue('client_credentials')
   await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveValue('')
   await expect(page.getByLabel('Private key (PEM)', { exact: true })).toHaveAttribute('placeholder', 'Stored — leave blank to keep')

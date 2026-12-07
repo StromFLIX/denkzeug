@@ -1,9 +1,8 @@
 <template>
   <section id="agent-profiles" class="setting profiles">
-    <div class="row profiles__head">
-      <div v-if="!editing" class="grow"><h3 class="setting__label">Saved agents</h3><p class="caption dim">Choose an agent to edit its reusable configuration.</p></div>
-      <button v-if="!editing" class="btn btn--primary btn--sm" type="button" :disabled="busy || !store.catalogLoaded" @click="open()"><span class="material-icons" aria-hidden="true">add</span>New agent</button>
-    </div>
+    <SettingsPageHeader v-if="!editing" title="Saved agents" description="Choose an agent to edit its reusable configuration.">
+      <template #actions><button class="btn btn--primary" type="button" :disabled="busy || !store.catalogLoaded" @click="open()"><span class="material-icons" aria-hidden="true">add</span>New agent</button></template>
+    </SettingsPageHeader>
     <p v-if="error && !editing" class="caption field-hint--bad" role="alert">{{ error }}</p>
     <p v-if="notice && !editing" class="caption" role="status">{{ notice }}</p>
     <p v-if="!store.catalogLoaded || store.catalogError" class="caption" :role="store.catalogError ? 'alert' : 'status'">
@@ -13,12 +12,10 @@
 
     <template v-if="editing">
     <div class="profile-editor">
-      <div class="row profile-editor__head"><div class="grow"><h2 class="settings__title">{{ draft.id ? draft.name || 'Edit agent' : 'New agent' }}</h2><p class="caption dim">Configuration applies to new chats. Delegation permissions apply to the next call.</p></div>
-        <span v-if="dirty" class="chip chip--warning">Unsaved changes</span>
-        <button class="btn btn--icon btn--sm" type="button" aria-label="Close agent editor" :disabled="busy || dreamBusy" @click="close"><span class="material-icons" aria-hidden="true">close</span></button>
-      </div>
+      <button class="btn settings-editor-back" type="button" aria-label="Back to saved agents" :disabled="busy || dreamBusy" @click="close"><span class="material-icons" aria-hidden="true">arrow_back</span>Saved agents</button>
+      <SettingsPageHeader :title="draft.id ? baseline.name || 'Edit agent' : 'New agent'" description="Configuration applies to new chats. Delegation permissions apply to the next call." />
       <div class="profile-editor__grid">
-        <nav class="editor-jumps" aria-label="Jump to agent editor section">
+        <nav class="settings-jumps editor-jumps" aria-label="Jump to agent editor section">
           <a v-for="section in editorSections" :key="section.key" :href="`#agent-editor-panel-${section.key}`" @click.prevent="jumpTo(section.key)">{{ section.label }}</a>
         </nav>
         <div class="profile-editor__main">
@@ -82,21 +79,18 @@
         <p v-else class="caption muted">System agents do not load custom extensions.</p>
       </section>
       </form>
-      <section aria-label="Private memory">
+      <section id="agent-editor-panel-dream" aria-label="Private memory" tabindex="-1">
         <AgentDream v-if="draft.id" ref="dream" :key="draft.id" :id="draft.id" :disabled="busy" @busy="dreamBusy = $event" />
         <p v-else class="caption dim">Save this agent before configuring private memory.</p>
       </section>
       </div></div>
-      <div class="profile-editor__actions settings-savebar">
-        <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }}</p>
-        <p v-if="notice" class="caption" role="status">{{ notice }}</p>
-        <div class="row">
-          <div class="profile-editor__statusline"><span class="caption dim grow" role="status">{{ busy ? 'Saving agent…' : dirty ? `${changes.length} unsaved change${changes.length === 1 ? '' : 's'}` : 'No unsaved agent changes' }}</span>
-          <button class="btn" type="button" :disabled="busy || !dirty" @click="reviewOpen = true">Review changes</button></div>
-          <button class="btn" type="button" :disabled="busy || dreamBusy" @click="close">Cancel</button>
-          <button class="btn btn--primary" type="submit" form="agent-configuration-form" :disabled="busy || packageBusy || imageBusy || dreamBusy || !draft.name.trim() || !dirty">{{ busy ? 'Saving…' : 'Save agent' }}</button>
-        </div>
-      </div>
+      <SettingsSaveBar class="profile-editor__actions" always :dirty="dirty" :saving="busy" :status="notice || 'No unsaved agent changes'" :error="error" :dirty-label="`${changes.length} unsaved change${changes.length === 1 ? '' : 's'}`">
+        <template #actions>
+          <button class="btn" type="button" :disabled="busy || !dirty" @click="reviewOpen = true">Review changes</button>
+          <button class="btn btn--outline" type="button" :disabled="busy || dreamBusy" @click="close">Cancel</button>
+          <button class="btn btn--primary" type="submit" form="agent-configuration-form" :disabled="busy || packageBusy || imageBusy || dreamBusy || !draft.name.trim() || !dirty">Save agent</button>
+        </template>
+      </SettingsSaveBar>
     </div>
     <q-dialog v-model="reviewOpen">
       <div class="settings-review" role="document" aria-labelledby="agent-review-title">
@@ -147,6 +141,8 @@
 
 <script setup>
 import SettingsActionsMenu from './SettingsActionsMenu.vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
+import SettingsSaveBar from './SettingsSaveBar.vue'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
@@ -166,14 +162,14 @@ const $q = useQuasar()
 const route = useRoute(), router = useRouter()
 const emit = defineEmits(['editing'])
 const editing = ref(false), query = ref(''), reviewOpen = ref(false), notice = ref(''), dream = ref(null)
-const editorSections = AGENT_EDITOR_SECTIONS
+const editorSections = [...AGENT_EDITOR_SECTIONS, { key: 'dream', label: 'Dreaming' }]
 const baseline = ref({ name: '', description: '', image: '', config: {}, allowed_subagents: [] })
 const changes = computed(() => agentDraftChanges(baseline.value, draft))
 const dirty = computed(() => editing.value && changes.value.length > 0)
 const anyDirty = computed(() => dirty.value || Boolean(dream.value?.isDirty))
-useSettingsLeaveGuard(anyDirty, 'Discard unsaved agent or memory changes and leave this page?', computed(() => busy.value || dreamBusy.value || packageBusy.value))
+useSettingsLeaveGuard(anyDirty, 'Discard unsaved agent or memory changes and leave this page?', computed(() => busy.value || dreamBusy.value || packageBusy.value), { destination: true })
 onBeforeRouteUpdate((to, from) => {
-  if (to.params.tab !== from.params.tab || to.query.edit === from.query.edit) return true
+  if (to.params.tab !== from.params.tab || to.params.destination !== from.params.destination || to.query.edit === from.query.edit) return true
   if (busy.value || dreamBusy.value || packageBusy.value) return false
   if (!anyDirty.value) return true
   const confirmed = window.confirm('Discard this agent’s unsaved changes and open another agent?')
@@ -182,7 +178,6 @@ onBeforeRouteUpdate((to, from) => {
 })
 watch(dirty, value => { if (value) notice.value = '' })
 watch(editing, value => emit('editing', value))
-watch(() => route.hash, hash => { if (editing.value && hash) revealSetting(hash.slice(1)) })
 const busy = ref(false), packageBusy = ref(false), dreamBusy = ref(false)
 const error = ref('')
 const showSystemAgents = ref(false), systemLoading = ref(false), systemSaving = ref(false), systemError = ref('')
@@ -323,7 +318,7 @@ async function makeDefault (id) {
   finally { busy.value = false }
 }
 function revealSetting (id) {
-  if (editing.value && id !== 'agent-profiles') jumpTo(id.startsWith('agent-editor-panel-') ? id.slice(19) : agentEditorSection(id))
+  if (editing.value && id !== 'agent-profiles' && !document.getElementById(id)?.getClientRects().length) jumpTo(id.startsWith('agent-dream') ? 'dream' : id.startsWith('agent-editor-panel-') ? id.slice(19) : agentEditorSection(id))
 }
 function jumpTo (key) {
   const target = document.getElementById(`agent-editor-panel-${key}`)

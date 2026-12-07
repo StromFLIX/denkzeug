@@ -1,3 +1,4 @@
+import { settingsAction, agentRow } from './settings-helpers.js'
 import { test, expect } from './account-fixture.js'
 import { mockAgents } from './agent-fixture.js'
 import { openAgentSection } from './settings-helpers.js'
@@ -17,10 +18,9 @@ for (const width of [1440, 320]) {
       return route.fulfill({ json: dream })
     })
     await page.setViewportSize({ width, height: 900 })
-    await page.goto('/settings/agents')
+    await page.goto('/settings/agents/saved-agents')
     await page.getByRole('button', { name: 'Edit Research', exact: true }).click()
-    await openAgentSection(page, 'delegation')
-    await page.getByText('Dreaming', { exact: true }).click()
+    await openAgentSection(page, 'dream')
     const toggle = page.getByRole('checkbox', { name: 'Reflect each night' })
     const save = page.getByRole('button', { name: 'Save dreaming', exact: true })
     const latest = page.getByRole('textbox', { name: 'Latest dream (Dreams.md)', exact: true })
@@ -37,14 +37,12 @@ for (const width of [1440, 320]) {
     expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
 
     dream = { ...dream, revision: 2, dream: 'Use checklists. Verify the outcome.', last_status: 'updated', last_attempt_at: 1780000000 }
-    const disclosure = page.locator('.dream summary')
-    await disclosure.click()
-    await disclosure.click()
+    await page.getByRole('button', { name: 'Refresh dream' }).click()
     await expect(latest).toHaveValue('Use checklists. Verify the outcome.')
     await expect(page.getByText(/Last generated/)).toBeVisible()
     if (process.env.DREAM_SCREENSHOT_DIR) {
       await page.setViewportSize({ width, height: 1200 })
-      await disclosure.scrollIntoViewIfNeeded()
+      await page.locator('.dream').scrollIntoViewIfNeeded()
       await page.locator('.dream').screenshot({ path: `${process.env.DREAM_SCREENSHOT_DIR}/dreaming-${width}.png` })
       await page.setViewportSize({ width, height: 900 })
     }
@@ -60,8 +58,8 @@ for (const width of [1440, 320]) {
     await save.click()
     await expect(page.getByText('Dreaming saved.', { exact: true })).toBeVisible()
     expect(dream).toMatchObject({ schedule: null, dream: 'Keep checklists short.' })
-    await page.getByRole('button', { name: 'Close agent editor' }).click()
-    await page.getByRole('button', { name: 'Duplicate Research' }).click()
-    await expect(page.getByText('Dreaming', { exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Back to saved agents' }).click()
+    await settingsAction(page, agentRow(page, 'Research'), 'Duplicate Research')
+    await expect(page.locator('.dream')).toHaveCount(0)
   })
 }

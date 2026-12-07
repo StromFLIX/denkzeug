@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { account } from './auth-session.js'
 import { canOpenRoute } from './account.js'
+import { canonicalSettingsLocation, settingsPath } from './settings-registry.js'
 
 const routes = [
   // Keep /chats as the mobile list/back destination; launch into the composer.
@@ -10,7 +11,7 @@ const routes = [
   { path: '/workflows/:name/runs/:id', name: 'workflow-run', meta: { section: 'workflows' }, component: () => import('./views/RunPane.vue') },
   { path: '/runs', redirect: '/workflows?view=runs' },
   { path: '/runs/:id', name: 'runs', meta: { section: 'workflows' }, component: () => import('./views/RunPane.vue') },
-  { path: '/settings/:tab?', name: 'settings', component: () => import('./views/SettingsPane.vue') },
+  { path: '/settings/:tab?/:destination?', name: 'settings', component: () => import('./views/SettingsPane.vue') },
   { path: '/:catchAll(.*)', redirect: '/chats' }
 ]
 
@@ -21,10 +22,11 @@ const router = createRouter({
 
 router.beforeEach(to => {
   if (account.user && !canOpenRoute(to)) return '/chats'
+  if (to.name === 'settings') return canonicalSettingsLocation(to)
 })
 
 // The list a view sits on top of, and so the place its back button belongs.
-const UNDER = { chats: '/chats', workflows: '/workflows', runs: '/workflows?view=runs', 'workflow-run': '/workflows?view=runs', settings: '/chats' }
+const UNDER = { chats: '/chats', workflows: '/workflows', runs: '/workflows?view=runs', 'workflow-run': '/workflows?view=runs' }
 
 /**
  * Opening straight onto a detail view (deep link, reload, Android cold start) leaves
@@ -36,6 +38,16 @@ export async function seedHistory () {
   // also a full-screen detail on mobile and needs the chat list underneath it.
   await router.isReady()
   const entry = router.currentRoute.value
+  if (entry.name === 'settings') {
+    if (window.history.state?.back) return
+    await router.replace('/chats')
+    await router.push('/settings')
+    if (entry.params.tab) {
+      if (entry.params.destination) await router.push(settingsPath(entry.params.tab))
+      await router.push(entry.fullPath)
+    } else if (entry.fullPath !== '/settings') await router.replace(entry.fullPath)
+    return
+  }
   const list = UNDER[entry.name]
   const welcome = (entry.name === 'chats' && entry.query.welcome === '1') || (entry.name === 'workflows' && entry.query.view === 'runs')
   // Vue Router persists its back entry across reloads. Keep that real origin

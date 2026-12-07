@@ -1,10 +1,10 @@
 <template>
   <div class="account-settings stack">
-    <header><h2 class="settings__title">{{ title }}</h2><p class="muted">{{ subtitle }}</p></header>
+    <SettingsPageHeader v-if="!hub" :title="title" :description="subtitle" />
     <p v-if="error" role="alert" class="account-error">{{ error }}</p>
     <div v-if="loadFailed" class="account-load-error"><p class="muted">Account settings could not be loaded. Your saved settings have not changed.</p><button class="btn" :disabled="loading || busy" @click="initialize">Retry loading</button></div>
     <p v-if="notice" role="status" class="account-notice">{{ notice }}</p>
-    <section v-if="tab === 'account' && (hub || subview === 'profile')" class="account-section account-session">
+    <section v-if="tab === 'account' && hub" class="account-section account-session">
       <div class="account-identity"><h3>{{ account.user?.display_name || account.user?.username }}</h3>
       <p class="caption muted">@{{ account.user?.username }} · {{ account.user?.role }}</p></div>
       <div class="row account-session-actions">
@@ -16,7 +16,6 @@
     <div v-if="loading" role="status">Loading account settings…</div>
     <template v-else-if="loaded && tab === 'account' && !hub">
       <section v-if="subview === 'profile'" id="account-profile" class="account-section">
-        <h3>Profile</h3>
         <p class="caption muted">{{ !account.user.email ? 'No recovery email (optional)' : account.user.email_verified ? 'Recovery email verified' : 'Recovery email not verified' }}</p>
         <form class="account-form" @submit.prevent="saveProfile">
           <label>Display name<input v-model="displayName" class="field" autocomplete="name" maxlength="100" :disabled="busy" /></label>
@@ -31,7 +30,6 @@
         </form>
       </section>
       <section v-if="subview === 'password'" id="account-password" class="account-section">
-        <h3>Password</h3>
         <form class="account-form" @submit.prevent="changePassword">
           <label>Current password<input v-model="currentPassword" class="field" type="password" required autocomplete="current-password" :disabled="busy" /></label>
           <label>New password<input v-model="password" class="field" type="password" required minlength="15" autocomplete="new-password" :disabled="busy" /></label>
@@ -41,7 +39,7 @@
         </form>
       </section>
       <section v-if="subview === 'sessions'" id="account-sessions" class="account-section">
-        <div class="account-section-heading"><h3>Devices & sessions</h3><span class="caption muted">{{ sessions.length }} signed in</span></div>
+        <div class="account-section-heading"><h2 class="setting__group-title">Signed-in devices</h2><span class="caption muted">{{ sessions.length }} signed in</span></div>
         <p class="muted caption">Sign out devices you no longer use or recognize. Device names are estimates, not proof of identity.</p>
         <p v-if="!sessions.length" class="muted">No active sessions found.</p>
         <ul class="device-list">
@@ -50,9 +48,9 @@
             <div class="device-content">
               <div class="device-title"><strong>{{ session.label.name }} on {{ session.label.platform }}</strong><span v-if="session.current" class="device-current">This device</span></div>
               <p class="caption muted">{{ relativeActivity(session.last_seen_at, now) }}</p>
-              <details class="device-details"><summary>Details<span class="sr-only"> for {{ session.label.name }} on {{ session.label.platform }}</span></summary>
+              <SettingsDisclosure class="device-details" :title="`Details for ${session.label.name} on ${session.label.platform}`">
                 <dl><dt>Signed in</dt><dd>{{ date(session.created_at) }}</dd><dt>Last active</dt><dd>{{ date(session.last_seen_at) }}</dd><dt>Expires</dt><dd>{{ date(session.expires_at) }}</dd><dt>Session type</dt><dd>{{ session.native ? 'Native app' : 'Browser' }}</dd><dt>User agent</dt><dd class="device-agent">{{ session.device || 'Not available' }}</dd></dl>
-              </details>
+              </SettingsDisclosure>
             </div>
             <button class="btn device-signout" :disabled="busy" :aria-label="session.current ? 'Sign out this device' : `Sign out ${session.label.name} on ${session.label.platform}`" @click="endSession(session)">Sign out</button>
           </li>
@@ -108,12 +106,15 @@ import { accountApi } from '../../account.js'
 import { useSettingsDestination } from '../../settings-destination.js'
 import { copyText } from '../../clipboard.js'
 import AccessSharing from './AccessSharing.vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
+import SettingsDisclosure from './SettingsDisclosure.vue'
 const route = useRoute(), tab = computed(() => route.params.tab || 'account'), isAdmin = computed(() => account.user?.role === 'admin')
 const titles = { account: 'Profile & security', users: 'Users', invitations: 'Invitations', access: 'Access policies' }
-const title = computed(() => titles[tab.value]), subtitle = computed(() => tab.value === 'account' ? 'Your identity, password and signed-in devices.' : 'Manage who can join and use this workspace.')
 defineProps({ hub: Boolean })
-const { destination } = useSettingsDestination()
+const destination = useSettingsDestination()
 const subview = computed(() => ({ profile: 'profile', password: 'password', devices: 'sessions' })[destination.value] || accountSubview(route.hash))
+const title = computed(() => tab.value === 'account' ? { profile: 'Profile', password: 'Password', sessions: 'Devices & sessions' }[subview.value] : titles[tab.value])
+const subtitle = computed(() => tab.value !== 'account' ? 'Manage who can join and use this workspace.' : { profile: 'Change your display name and recovery email.', password: 'Change the password you use to sign in.', sessions: 'Review and sign out devices you no longer use or recognize.' }[subview.value])
 const now = ref(Date.now()), devices = computed(() => sessions.value.map(session => ({ ...session, label: describeDevice(session) })))
 const otherDevices = computed(() => sessions.value.some(session => !session.current))
 const meta = ref({}), recovery = ref(null)

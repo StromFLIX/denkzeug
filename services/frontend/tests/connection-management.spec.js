@@ -1,3 +1,4 @@
+import { settingsAction } from './settings-helpers.js'
 import { test, expect } from './account-fixture.js'
 import { mockDesign } from './design-fixture.js'
 
@@ -75,7 +76,7 @@ async function fixture (context, models = false) {
 }
 
 for (const models of [false, true]) {
-  const category = models ? 'agents#model-integrations' : 'mcp'
+  const category = models ? 'agents/providers' : 'mcp/servers'
   const noun = models ? 'integrations' : 'connections'
   test(`${noun}: catalog initial loading and failure never masquerade as empty`, async ({ page, context }) => {
     const state = await fixture(context, models)
@@ -83,6 +84,7 @@ for (const models of [false, true]) {
     state.catalogGate = new Promise(resolve => { release = resolve })
     state.catalogFailure = true
     await page.goto(`/settings/${category}`)
+    if (!models) await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Tool catalog', exact: true }).click()
     const catalog = page.locator(models ? '#available-models' : '#tool-catalog')
     if (models) await catalog.locator('summary').click()
     await expect(catalog.getByRole('status')).toContainText(models ? 'Loading model catalog' : 'Loading tool catalog')
@@ -129,23 +131,22 @@ for (const models of [false, true]) {
     await page.goto(`/settings/${category}`)
     const row = page.locator('.integration-card')
     state.testFailure = true
-    if (models) await row.locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
-    await row.getByRole('button', { name: 'Test', exact: true }).click()
+    await settingsAction(page, row, 'Test')
     await expect(row.getByRole('alert')).toContainText('Probe unavailable')
     await expect(row).toContainText(models ? 'Test failed' : 'Check failed')
     expect(state.tests).toBe(1)
     state.testFailure = false
-    await row.getByRole('button', { name: 'Retry test' }).click()
+    await settingsAction(page, row, 'Retry test')
     await expect(row).toContainText(models ? 'Test passed' : 'Ready')
     await expect(row).toContainText('Last test:')
     expect(state.tests).toBe(2)
     state.removeFailure = true
-    await row.getByRole('button', { name: 'Remove', exact: true }).click()
+    await settingsAction(page, row, 'Remove')
     await page.getByRole('dialog').getByRole('button', { name: 'OK', exact: true }).click()
     await expect(row.getByRole('alert')).toContainText('Removal unavailable')
     expect(state.writes).toHaveLength(1)
     state.removeFailure = false
-    await row.getByRole('button', { name: 'Remove', exact: true }).click()
+    await settingsAction(page, row, 'Remove')
     await page.getByRole('dialog').getByRole('button', { name: 'OK', exact: true }).click()
     await expect(row).toHaveCount(0)
   })
@@ -154,8 +155,7 @@ for (const models of [false, true]) {
     const state = await fixture(context, models)
     state.saveFailure = true
     await page.goto(`/settings/${category}`)
-    if (models) await page.locator('.integration-card').locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
-    await page.locator('.integration-card').getByRole('button', { name: models ? 'Configure' : 'Connection settings', exact: true }).click()
+    await settingsAction(page, page.locator('.integration-card'), models ? 'Configure' : 'Connection settings')
     const form = page.locator('.integration-add')
     if (!models) {
       await expect(page.getByLabel('OAuth client ID')).toBeHidden()
@@ -194,8 +194,10 @@ for (const models of [false, true]) {
         expect(box.x).toBeGreaterThanOrEqual(0)
         expect(box.x + box.width).toBeLessThanOrEqual(width)
       }
-      if (models) await row.locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
-      await row.getByRole('button', { name: 'Test', exact: true }).scrollIntoViewIfNeeded()
+      const item = await settingsAction(page, row, 'Test', { inspect: true })
+      await expect(item).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(row.getByRole('button', { name: /^Actions for/ })).toBeFocused()
       await page.screenshot({ path: testInfo.outputPath(`connections-${noun}-${width}.png`) })
     })
   }
@@ -222,8 +224,7 @@ test('schema-driven model add saves once, clears secrets, and keeps authoritativ
   expect(state.writes).toEqual([{ method: 'PUT', body: { slug: 'example', base_url: 'https://models.example.test', api_key: 'new-provider-test-secret' } }])
   await page.locator('#available-models > summary').click()
   await expect(page.locator('#available-models').getByRole('alert')).toContainText('Catalog unavailable')
-  await page.locator('.integration-card').locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
-  await page.locator('.integration-card').getByRole('button', { name: 'Configure' }).click()
+  await settingsAction(page, page.locator('.integration-card'), 'Configure')
   await expect(page.getByLabel('API key (optional)')).toHaveValue('')
   await expect(page.getByLabel('Provider ID')).toBeDisabled()
 })
@@ -231,8 +232,7 @@ test('schema-driven model add saves once, clears secrets, and keeps authoritativ
 test('refresh does not replace an unsaved model configuration or its declared schema', async ({ page, context }) => {
   const state = await fixture(context, true)
   await page.goto('/settings/agents#model-integrations')
-  await page.locator('.integration-card').locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
-  await page.locator('.integration-card').getByRole('button', { name: 'Configure' }).click()
+  await settingsAction(page, page.locator('.integration-card'), 'Configure')
   await page.getByLabel('Base URL').fill('https://unsaved.example.test')
   state.integrations = []
   await page.getByRole('button', { name: 'Refresh models' }).click()
@@ -260,14 +260,14 @@ test('ordinary stdio configuration writes block Cancel and category exit until t
   state.servers[0] = { ...state.servers[0], transport: 'stdio', command: 'npx', args: ['trusted-mcp'] }
   let release
   state.saveGate = new Promise(resolve => { release = resolve })
-  await page.goto('/settings/mcp')
-  await page.getByRole('button', { name: 'Connection settings' }).click()
+  await page.goto('/settings/mcp/servers')
+  await settingsAction(page, page.locator('.integration-card'), 'Connection settings')
   await page.getByLabel('Command', { exact: true }).fill('node')
   await page.getByRole('button', { name: 'Save connection', exact: true }).click()
   await expect.poll(() => state.writes.length).toBe(1)
   await expect(page.locator('.integration-add').getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
   await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Chat defaults', exact: true }).click()
-  await expect(page).toHaveURL('/settings/mcp')
+  await expect(page).toHaveURL('/settings/mcp/servers')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.integration-add').getByRole('status')).toContainText('Saving trusted stdio configuration')
   release()
@@ -278,30 +278,28 @@ test('ordinary stdio configuration writes block Cancel and category exit until t
 
 test('changed and recreated MCP connections never reuse old test evidence', async ({ page, context }) => {
   const state = await fixture(context)
-  await page.goto('/settings/mcp')
+  await page.goto('/settings/mcp/servers')
   const row = page.locator('.integration-card')
   state.testFailure = true
-  if (await row.locator('summary[aria-label^="Actions for"]').count()) await row.locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
-  await row.getByRole('button', { name: 'Test', exact: true }).click()
+  await settingsAction(page, row, 'Test')
   await expect(row).toContainText('Check failed')
-  await row.getByRole('button', { name: 'Connection settings' }).click()
+  await settingsAction(page, row, 'Connection settings')
   await page.getByLabel('Endpoint URL', { exact: true }).fill('https://repaired.example.test/mcp')
   await page.getByRole('button', { name: 'Save connection', exact: true }).click()
   await expect(page.locator('.integration-add')).toHaveCount(0)
   await expect(row).not.toContainText('Probe unavailable')
   await expect(row).toContainText('Ready')
   state.testFailure = false
-  if (await row.locator('summary[aria-label^="Actions for"]').count()) await row.locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
-  await row.getByRole('button', { name: 'Test', exact: true }).click()
+  await settingsAction(page, row, 'Test')
   await expect(row).toContainText('Connection answered')
   state.catalogToolCount = 0
-  await row.getByRole('button', { name: 'Connection settings' }).click()
+  await settingsAction(page, row, 'Connection settings')
   await page.getByLabel('Endpoint URL', { exact: true }).fill('https://different.example.test/mcp')
   await page.getByRole('button', { name: 'Save connection', exact: true }).click()
   await expect(page.locator('.integration-add')).toHaveCount(0)
   await expect(row).not.toContainText('Connection answered')
   await expect(row).toContainText('Unknown — test connection')
-  await row.getByRole('button', { name: 'Remove', exact: true }).click()
+  await settingsAction(page, row, 'Remove')
   await page.getByRole('dialog').getByRole('button', { name: 'OK', exact: true }).click()
   await expect(row).toHaveCount(0)
   await page.getByRole('button', { name: 'Add server', exact: true }).click()
@@ -316,8 +314,7 @@ test('changed and recreated MCP connections never reuse old test evidence', asyn
 test('model load retries are blocked during authoritative writes and the saved configuration wins', async ({ page, context }) => {
   const state = await fixture(context, true)
   await page.goto('/settings/agents#model-integrations')
-  await page.locator('.integration-card').locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
-  await page.locator('.integration-card').getByRole('button', { name: 'Configure' }).click()
+  await settingsAction(page, page.locator('.integration-card'), 'Configure')
   await page.getByLabel('Base URL').fill('https://saved.example.test')
   state.loadFailure = true
   await page.getByRole('button', { name: 'Refresh models' }).click()
@@ -330,8 +327,7 @@ test('model load retries are blocked during authoritative writes and the saved c
   state.loadFailure = false
   release()
   await expect(page.locator('.integration-add')).toHaveCount(0)
-  await page.locator('.integration-card').locator('summary[aria-label^="Actions for"]').evaluate(el => { el.parentElement.open = true })
-  await page.locator('.integration-card').getByRole('button', { name: 'Configure' }).click()
+  await settingsAction(page, page.locator('.integration-card'), 'Configure')
   await expect(page.getByLabel('Base URL')).toHaveValue('https://saved.example.test')
   expect(state.writes).toHaveLength(1)
 })

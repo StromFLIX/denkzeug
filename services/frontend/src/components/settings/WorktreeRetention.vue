@@ -27,14 +27,16 @@
         <input v-model.number="form.worktree_cleanup_batch_size" :disabled="busy" class="field" type="number" min="1" max="1000" step="1" required />
       </label>
       <p class="caption dim">Age is measured from last worktree use, not creation. Active agents, queued turns and branch snapshots are protected. Settings apply without a redeploy. Checks rotate through larger collections using the configured batch size.</p>
-      <div class="row retention-actions">
-        <button class="btn btn--primary btn--sm" :disabled="busy || !dirty">Save worktree retention</button>
-        <button type="button" class="btn btn--sm" :disabled="busy" @click="preview">Preview saved policy</button>
-      </div>
+      <p v-if="dirty" class="caption muted">Preview uses the saved policy, not this draft.</p>
+      <button type="button" class="btn btn--outline" :disabled="busy" @click="preview">Preview saved policy</button>
+      <SettingsSaveBar :dirty="dirty" :saving="saving" :status="saved ? 'Worktree retention saved.' : ''">
+        <template #actions>
+          <button type="button" class="btn btn--outline" :disabled="busy" @click="discard">Discard</button>
+          <button type="submit" class="btn btn--primary" :disabled="busy || !dirty">Save worktree retention</button>
+        </template>
+      </SettingsSaveBar>
     </form>
     <p v-else-if="loading" class="caption dim" role="status">Loading worktree retention…</p>
-    <p v-if="dirty" class="caption dim" role="status">Unsaved retention changes. Preview uses the saved policy, not this draft.</p>
-    <p v-if="saved" class="caption" role="status">Worktree retention saved.</p>
     <p v-if="lastRun" class="caption dim" role="status">Last check: {{ new Date(lastRun.at * 1000).toLocaleString() }}. {{ lastRun.error || `${lastRun.checked || 0} checked, ${lastRun.deleted || 0} deleted, ${lastRun.active || 0} active, ${lastRun.errors || 0} errors.` }}</p>
     <p v-if="report" class="caption" role="status">Preview: {{ report.checked }} checked, {{ report.eligible }} eligible, {{ report.active }} active, {{ report.errors }} errors. No files deleted. {{ report.disabled ? 'Automatic cleanup is disabled.' : '' }}</p>
   </section>
@@ -43,17 +45,18 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { api } from '../../api'
+import SettingsSaveBar from './SettingsSaveBar.vue'
 
 const form = reactive({})
 const loaded = ref(false)
-const busy = ref(false)
+const busy = ref(false), saving = ref(false)
 const error = ref('')
 const saved = ref(false)
 const lastRun = ref(null)
 const report = ref(null)
 const loading = ref(true), baseline = ref('')
 const dirty = computed(() => loaded.value && JSON.stringify(form) !== baseline.value)
-defineExpose({ dirty })
+defineExpose({ dirty, saving })
 let disposed = false
 
 async function load () {
@@ -72,8 +75,12 @@ async function load () {
 onMounted(load)
 onUnmounted(() => { disposed = true })
 
+function discard () {
+  Object.assign(form, JSON.parse(baseline.value)); error.value = ''; saved.value = false
+}
 async function save () {
-  busy.value = true
+  if (busy.value || !dirty.value) return
+  busy.value = saving.value = true
   error.value = ''
   saved.value = false
   try {
@@ -83,7 +90,7 @@ async function save () {
     saved.value = true
     report.value = null
   } catch (failure) { error.value = failure.message }
-  finally { busy.value = false }
+  finally { busy.value = saving.value = false }
 }
 
 async function preview () {
@@ -100,7 +107,6 @@ async function preview () {
 .retention-form label { display: grid; gap: 6px; }
 .retention-form label:has(input[type="checkbox"]) { display: block; }
 .retention-form input[type="number"] { max-width: 180px; }
-.retention-actions { gap: 8px; flex-wrap: wrap; }
 .retention-form fieldset { display: grid; gap: 12px; margin: 0; padding: 16px; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .retention-form legend { font-size: 0.875rem; font-weight: 600; padding: 0 6px; }
 .retention-unpublished { background: var(--warning-soft); }

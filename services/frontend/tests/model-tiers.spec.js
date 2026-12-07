@@ -57,8 +57,8 @@ for (const width of [1440, 390]) {
   test(`calm level layout and collapsed provider details at ${width}px`, async ({ page, context }, testInfo) => {
     await setup(context)
     await page.setViewportSize({ width, height: 1000 })
-    await page.goto('/settings/model-tiers')
-    await expect(page.getByRole('heading', { name: 'Model tiers', exact: true })).toBeVisible()
+    await page.goto('/settings/model-tiers/overview')
+    await expect(page.getByRole('heading', { name: 'Model tiers overview', exact: true })).toBeVisible()
     await expect(page.getByText('No matched models')).toBeVisible()
     const provider = page.locator('.tiers__provider')
     await expect(provider.locator('.tiers__chain')).toHaveCount(3)
@@ -89,7 +89,7 @@ test('picker groups eligible levels under provider and omits unavailable minimum
 
 test('below-minimum reference points keep theme colors and explain ineligibility', async ({ page, context }) => {
   await setup(context, { unqualified: true })
-  await page.goto('/settings/model-tiers')
+  await page.goto('/settings/model-tiers/overview')
   const point = page.getByRole('button', { name: /Compact 1, Below minimum level/ })
   await point.focus()
   await expect(page.getByText('Below minimum', { exact: true })).toBeVisible()
@@ -100,19 +100,19 @@ test('below-minimum reference points keep theme colors and explain ineligibility
 
 test('names and intelligence minimums are editable without another catalog fetch', async ({ page, context }) => {
   await setup(context)
-  await page.goto('/settings/model-tiers')
-  await page.getByText('Edit intelligence levels', { exact: true }).click()
+  await page.goto('/settings/model-tiers/levels')
   await page.locator('#level-name-2').fill('Deep')
   await page.locator('#level-score-2').fill('45')
   await page.getByRole('button', { name: 'Save levels', exact: true }).click()
   await expect(page.getByText('Levels saved', { exact: true })).toBeVisible()
-  await expect(page.locator('.tiers__breakpoint').filter({ hasText: 'Deep ≥ 45' })).toHaveCount(1)
   await expect(page.locator('#level-score-2')).toHaveValue('45')
+  await page.goto('/settings/model-tiers/overview')
+  await expect(page.locator('.tiers__breakpoint').filter({ hasText: 'Deep ≥ 45' })).toHaveCount(1)
 })
 
 test('chart and fallback chain surface 100-request cost and output verbosity', async ({ page, context }) => {
   await setup(context)
-  await page.goto('/settings/model-tiers')
+  await page.goto('/settings/model-tiers/overview')
   await expect(page.getByRole('heading', { name: 'Intelligence vs. cost per 100 requests', exact: true })).toBeVisible()
   await expect(page.getByText('Estimated cost (USD / 100 requests, log scale)')).toBeVisible()
 
@@ -131,16 +131,15 @@ test('chart and fallback chain surface 100-request cost and output verbosity', a
 
 test('session failover toggle and window are editable in model tiers settings', async ({ page, context }) => {
   await setup(context)
-  await page.goto('/settings/model-tiers')
-  await expect(page.getByText('Resume working fallback for 1 hour', { exact: true })).toBeVisible()
-  await page.getByText('Session failover', { exact: true }).click()
+  await page.goto('/settings/model-tiers/failover')
+  await expect(page.getByText(/Resume working fallback for 1 hour/)).toBeVisible()
   await page.locator('#failover-sticky-minutes').fill('45')
   await page.getByRole('button', { name: 'Save failover', exact: true }).click()
   await expect(page.getByText('Failover settings saved', { exact: true })).toBeVisible()
-  await expect(page.getByText('Resume working fallback for 45 min', { exact: true })).toBeVisible()
+  await expect(page.getByText('Resume working fallback for 45 min', { exact: false })).toBeVisible()
 
   await page.locator('#failover-sticky-enabled').uncheck()
   await expect(page.locator('#failover-sticky-minutes')).toBeDisabled()
   await page.getByRole('button', { name: 'Save failover', exact: true }).click()
-  await expect(page.getByText('Always start from primary', { exact: true })).toBeVisible()
+  await expect(page.getByText('Always start from primary', { exact: false })).toBeVisible()
 })

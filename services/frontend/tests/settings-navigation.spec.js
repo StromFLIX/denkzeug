@@ -32,7 +32,7 @@ for (const width of [1440, 901, 900, 390]) {
       await expect(settings).toHaveCSS('text-decoration-line', 'none')
       await settings.focus()
       await expect(settings).toHaveCSS('text-decoration-line', 'none')
-      await expect(settings).toHaveAttribute('href', `/settings/${health === 'degraded' ? 'system' : 'account'}`)
+      await expect(settings).toHaveAttribute('href', '/settings')
       await expect(settings.locator('.dot')).toHaveCount(health === 'ok' ? 0 : 1)
       if (health === 'degraded') await expect(settings.locator('.dot')).toHaveClass(/dot--bad/)
 
@@ -44,13 +44,12 @@ for (const width of [1440, 901, 900, 390]) {
       }
 
       await settings.press('Enter')
-      await expect(page).toHaveURL(`/settings/${health === 'degraded' ? 'system' : 'account'}`)
+      await expect(page).toHaveURL('/settings')
       await expect(rail).toBeInViewport({ ratio: 1 })
       await expect(settings).toHaveAttribute('aria-current', 'page')
-      if (health !== 'degraded') {
-        await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeInViewport()
-        await expect(page.getByRole('button', { name: 'Switch workspace' })).toHaveCount(0)
-      }
+      const attention = page.getByRole('link', { name: 'System needs attention', exact: true })
+      if (health === 'degraded') await expect(attention).toBeVisible()
+      else await expect(attention).toHaveCount(0)
     })
   }
 }
@@ -67,15 +66,12 @@ for (const width of [320, 900]) {
     await expect(nav.locator('.rail__label')).toHaveText(['Chats', 'Workflows', 'Settings'])
     const [content, dock] = await Promise.all([body.boundingBox(), nav.boundingBox()])
     expect(content.y + content.height).toBeLessThan(dock.y)
-    if (width < 760) {
-      await page.getByRole('button', { name: /^Settings category:/ }).click()
-      const categories = page.getByRole('navigation', { name: 'Settings categories' })
-      await expect(categories).toBeVisible()
-      const box = await categories.boundingBox()
-      expect(box.y + box.height).toBeLessThan(dock.y)
-      await categories.getByRole('link', { name: 'Chat defaults', exact: true }).click()
-      await expect(nav).toBeInViewport({ ratio: 1 })
-    }
+    await page.getByRole('button', { name: 'Back to Profile & security', exact: true }).click()
+    await page.getByRole('button', { name: 'Back to Settings', exact: true }).click()
+    const categories = page.getByRole('navigation', { name: 'All settings' })
+    await expect(categories.getByRole('link', { name: 'Profile & security', exact: true })).toBeFocused()
+    await categories.getByRole('link', { name: 'Chat defaults', exact: true }).click()
+    await expect(nav).toBeInViewport({ ratio: 1 })
     await page.reload()
     await expect(nav).toBeInViewport({ ratio: 1 })
     await page.screenshot({ path: testInfo.outputPath('mobile-settings-dock.png') })

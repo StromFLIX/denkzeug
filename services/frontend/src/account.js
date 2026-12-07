@@ -1,5 +1,7 @@
 import { normalizeServerOrigin, request, server, setRefreshHandler } from './api.js'
 import { account, auth, acceptAccount, clearAccount, isNative, secureSession } from './auth-session.js'
+import { memberSettingKeys } from './settings-registry.js'
+export { memberSettingKeys } from './settings-registry.js'
 
 const send = (path, body = {}, method = 'POST') => request(`/api/auth/${path}`, { method, body: JSON.stringify(body) })
 let refreshing = null
@@ -134,5 +136,4 @@ if (globalThis.addEventListener) globalThis.addEventListener('storage', event =>
   if (event.key === 'denkzeug.account.logout') clearAccount()
 })
 
-export const memberSettingKeys = new Set(['account', 'api-keys', 'appearance', 'workspace', 'usage', 'apps'])
-export const canOpenRoute = route => account.user?.role === 'admin' || ['chats', 'workflows', 'workflow-run', 'runs'].includes(route.name) || (route.name === 'settings' && memberSettingKeys.has(route.params.tab))
+export const canOpenRoute = route => account.user?.role === 'admin' || ['chats', 'workflows', 'workflow-run', 'runs'].includes(route.name) || (route.name === 'settings' && (!route.params.tab || memberSettingKeys.has(route.params.tab)))

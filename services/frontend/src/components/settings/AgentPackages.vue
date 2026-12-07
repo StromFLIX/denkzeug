@@ -7,17 +7,17 @@
       <PackagePicker :model-value="modelValue" :disabled="disabled || busy" @update:model-value="$emit('update:modelValue', $event)" />
     </button>
     <p v-if="error" role="alert" class="caption field-hint--bad">{{ error }}</p>
-    <SettingsDisclosure v-if="modelValue.length" title="Agent-specific configuration" class="agent-packages__overrides">
+    <section v-if="modelValue.length" class="setting agent-packages__overrides">
+      <h2 class="setting__group-title">Agent-specific configuration</h2>
       <p class="caption dim">Optional overrides for this agent only. Save the agent to apply them. Existing chats stay unchanged.</p>
       <article v-for="id in modelValue" :key="id" class="agent-packages__card">
         <strong>{{ title(revisions[id]?.installation_id) }}</strong>
         <PackageConfiguration v-if="revisions[id]" :revision="revisions[id]" :disabled="disabled || busy" @replace="replace(id, $event)" @busy="busy = $event" />
       </article>
-    </SettingsDisclosure>
+    </section>
   </section>
 </template>
 <script setup>
-import SettingsDisclosure from './SettingsDisclosure.vue'
 import { onUnmounted, ref, useId, watch } from 'vue'
 import { api } from '../../api'
 import PackagePicker from '../PackagePicker.vue'
@@ -47,7 +47,6 @@ onUnmounted(() => { generation++ })
 .agent-packages > .field { margin-top: 12px; width: 100%; }
 .agent-packages__overrides { margin-top: 16px; font-size: 0.75rem; }
 .agent-packages__overrides > p { margin: 12px 0; }
-.agent-packages__overrides summary { cursor: pointer; }
 .agent-packages__card { margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 .agent-packages__card strong { font-size: 0.75rem; }
 </style>

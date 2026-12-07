@@ -1,10 +1,10 @@
 <template>
-  <h2 id="apps-library" class="settings__title">Apps</h2>
-  <p class="settings__intro">Your private library of interactive HTML apps. Inspect source, try sample data, then publish a revision.</p>
-  <p v-if="sandboxStatus" class="caption dim" role="status">{{ sandboxStatus }}</p>
+  <button v-if="focused" class="btn settings-editor-back" type="button" :disabled="busy" @click="backToLibrary"><span class="material-icons" aria-hidden="true">arrow_back</span>App library</button>
+  <SettingsPageHeader :id="focused ? 'apps-editor' : 'apps-library'" :title="focused ? summary?.title || selectedId || 'New app' : 'Apps'" :description="focused ? 'Inspect source, try sample data, and publish an immutable revision.' : 'Your private library of interactive HTML apps.'">
+    <template v-if="!focused" #actions><button class="btn btn--primary" :disabled="busy" @click="create"><span class="material-icons" aria-hidden="true">add</span>Create app</button></template>
+  </SettingsPageHeader>
   <div v-if="!focused" class="apps-actions">
-    <button class="btn btn--primary" :disabled="busy" @click="create">Create app</button>
-    <button class="btn" :disabled="busy" @click="importFile?.click()">Import package</button>
+    <button class="btn btn--outline" :disabled="busy" @click="importFile?.click()">Import package</button>
     <input ref="importFile" type="file" accept=".json,application/json" class="apps-file" aria-label="Import app package" @change="importPackage" />
     <label class="caption apps-check"><input v-model="showArchived" type="checkbox" /> Show archived</label>
   </div>
@@ -22,17 +22,17 @@
       </button>
     </li>
   </ul>
+  <section v-if="!focused" id="apps-editor" class="caption muted" aria-label="App source & revisions"><p>Choose an app to see its source and revisions, or create a new app.</p></section>
   <section v-if="!focused" id="apps-permissions" class="apps-permissions" aria-label="App permissions">
     <h3>Permissions</h3>
     <p class="caption dim">Apps have no host tools or credentials. CSP restricts ordinary network requests, but a browser iframe is not a fully network-isolated runtime. Publish only code you trust to receive your workflow data. Preview uses sample data only and never runs a workflow; inspect imported code first.</p>
   </section>
-  <section v-if="focused" id="apps-editor" class="apps-editor" aria-label="App source & revisions">
-    <button class="btn" :disabled="busy" @click="focused = false; preview = null">← App library</button>
+  <section v-if="focused" class="apps-editor" aria-label="App source & revisions">
+    <p v-if="sandboxStatus" class="caption dim" role="status">{{ sandboxStatus }}</p>
     <p v-if="detailLoading" class="caption dim" role="status">Loading app source…</p>
     <p v-else-if="!draft" class="caption dim">Select an app to inspect its source and revision history, or create a new app.</p>
     <template v-else>
       <div class="apps-editor__head">
-        <h3>{{ selectedId ? summary?.title || selectedId : 'New app' }}</h3>
         <span class="caption" role="status">{{ historical ? `Viewing revision ${selectedRevision} (read-only)` : dirty ? 'Unsaved draft' : 'Published source' }}</span>
       </div>
       <p v-if="summary && usage" class="caption dim">{{ usage.saved_results }} saved workflow results<span v-if="usage.workflows?.length"> · {{ usage.workflows.join(', ') }}</span>. Results retain their original revision.</p>
@@ -85,11 +85,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { backTo } from '../../router.js'
 import { api, request } from '../../api'
 import { appDraft, appPayload, exportAppPackage, importAppPackage, MAX_APP_PACKAGE_BYTES } from '../../apps.js'
 import McpAppView from '../McpAppView.vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
 
 const apps = ref([]), loading = ref(true), loadFailed = ref(false), error = ref(''), notice = ref(''), sandboxStatus = ref('')
 const showArchived = ref(false), selectedId = ref(null), summary = ref(null), revisions = ref([])
@@ -98,17 +100,27 @@ const reloadRequired = ref(false), usage = ref(null)
 const detailLoading = ref(false), revisionLoading = ref(false), saving = ref(false), preview = ref(null), previewKey = ref(0), importFile = ref(null)
 const drafts = new Map()
 const focused = ref(false)
-const route = useRoute()
+const route = useRoute(), router = useRouter()
+function appLocation (panel) { return { path: '/settings/apps', query: panel ? { panel } : {} } }
 function hasUnsavedDrafts () {
-  return dirty.value || [...drafts].some(([id, cached]) => id !== (selectedId.value || '') || !draft.value ? JSON.stringify(cached.draft) !== cached.baseline : false)
+  return dirty.value || [...drafts].some(([id, cached]) => (id !== (selectedId.value || '') || !draft.value) && JSON.stringify(cached.draft) !== cached.baseline)
 }
+function backToLibrary () { return backTo('/settings/apps') }
+function openEditor (id) { return router.push(appLocation(id || 'new')) }
+watch(focused, async value => {
+  await nextTick()
+  document.querySelector(`#${value ? 'apps-editor' : 'apps-library'} [data-settings-heading]`)?.focus()
+})
 function mayExit () { return !saving.value && (!hasUnsavedDrafts() || window.confirm('Leave Apps and discard all unsaved app drafts?')) }
 function beforeUnload (event) {
   if (!hasUnsavedDrafts() && !saving.value) return
   event.preventDefault(); event.returnValue = ''
 }
 onBeforeRouteLeave(mayExit)
-onBeforeRouteUpdate(to => to.params.tab === route.params.tab && to.path === route.path || mayExit())
+onBeforeRouteUpdate((to, from) => {
+  if (to.path !== from.path) return mayExit()
+  return to.query.panel === from.query.panel || !saving.value
+})
 onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
 let requestId = 0
 const busy = computed(() => saving.value || detailLoading.value || revisionLoading.value)
@@ -131,7 +143,9 @@ async function loadLibrary () {
   catch (failure) { error.value = failure.message; loadFailed.value = true }
   finally { loading.value = false }
 }
-function create () {
+function create () { return openEditor(null) }
+function newDraft () {
+  if (focused.value && !selectedId.value && draft.value) return
   focused.value = true
   remember(); requestId++; clearFeedback(); reloadRequired.value = false
   selectedId.value = null; summary.value = null; revisions.value = []; selectedRevision.value = null
@@ -152,15 +166,21 @@ function acceptDetail (data, id, preserveDraft = false) {
   baseline.value = preserveDraft || !keepCached ? JSON.stringify(active) : cached.baseline
   reloadRequired.value = false
 }
-async function openApp (id) {
-  if (selectedId.value === id) { focused.value = true; return }
+function openApp (id) { return openEditor(id) }
+async function loadApp (id) {
+  focused.value = true
+  if (selectedId.value === id) return
   remember(); clearFeedback(); detailLoading.value = true
   const ticket = ++requestId
   try {
     const data = await api.app(id)
     if (ticket !== requestId) return
-    acceptDetail(data, id); selectedId.value = id; focused.value = true
-  } catch (failure) { if (ticket === requestId) error.value = failure.message }
+    acceptDetail(data, id); selectedId.value = id
+  } catch (failure) {
+    if (ticket !== requestId) return
+    backToLibrary()
+    error.value = failure.message
+  }
   finally { if (ticket === requestId) detailLoading.value = false }
 }
 async function reloadPublished () {
@@ -201,6 +221,7 @@ async function save (payload) {
     notice.value = `Published revision ${summary.value.active_revision}.`
   } catch (failure) { error.value = published ? `Published, but could not reload source: ${failure.message}. Refresh history before publishing again.` : failure.message }
   finally { saving.value = false }
+  if (published) await router.replace(appLocation(payload.id))
 }
 async function publish () {
   if (reloadRequired.value || historical.value || busy.value || summary.value?.archived) return
@@ -253,12 +274,19 @@ async function importPackage (event) {
   try {
     if (file.size > MAX_APP_PACKAGE_BYTES) throw new Error('App packages must be 2 MB or smaller.')
     const imported = importAppPackage(await file.text())
+    await openEditor(null)
     remember(); requestId++; clearFeedback(); reloadRequired.value = false; selectedId.value = null; summary.value = null; revisions.value = []; selectedRevision.value = null
     focused.value = true; draft.value = imported; baseline.value = ''
     notice.value = 'Imported into an unsaved draft. Inspect the source before previewing or publishing. Choose a new slug to avoid replacing an existing app.'
   } catch (failure) { error.value = failure.message }
   finally { event.target.value = '' }
 }
+watch(() => route.query.panel, panel => {
+  if (route.params.tab !== 'apps') return
+  if (panel === 'new') newDraft()
+  else if (typeof panel === 'string' && panel) loadApp(panel)
+  else { requestId++; detailLoading.value = false; focused.value = false; preview.value = null }
+}, { immediate: true })
 onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
   loadLibrary()

@@ -1,5 +1,6 @@
 <template>
-  <SettingsDisclosure class="package-config" title="Configuration & resources">
+  <component :is="inline ? 'section' : SettingsDisclosure" class="package-config" v-bind="inline ? {} : { title: 'Configuration & resources' }">
+    <h2 v-if="inline" class="setting__group-title">Configuration &amp; resources</h2>
     <p class="caption dim">{{ library ? 'Defaults for future selections. Existing agents and chats keep their saved configuration.' : 'Optional override. Apply changes here, then save the agent. Existing chats stay unchanged.' }}</p>
     <div class="package-config__types">
       <label v-for="kind in kinds" :key="kind"><input type="checkbox" :checked="enabled(kind)" :disabled="busy || disabled" @change="toggle(kind, $event.target.checked)" /> {{ kind }}</label>
@@ -24,13 +25,15 @@
     <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }}</p>
     <button type="button" class="btn btn--sm btn--primary" :disabled="busy || disabled" @click="save">{{ busy ? 'Saving…' : library ? 'Save configuration' : 'Apply override' }}</button>
     <p v-if="saved" class="caption" role="status">{{ library ? 'Saved for future selections. Existing agents and chats are unchanged.' : 'Override applied. Save the agent to keep it.' }}</p>
-  </SettingsDisclosure>
+  </component>
 </template>
 <script setup>
 import SettingsDisclosure from './SettingsDisclosure.vue'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useSettingsLeaveGuard } from '../../settings-leave-guard.js'
+import { useRoute, onBeforeRouteUpdate } from 'vue-router'
 import { api } from '../../api'
-const props = defineProps({ revision: { type: Object, required: true }, disabled: Boolean, library: Boolean })
+const props = defineProps({ revision: { type: Object, required: true }, disabled: Boolean, library: Boolean, inline: Boolean })
 const emit = defineEmits(['replace', 'busy'])
 const kinds = ['extensions', 'skills', 'prompts', 'themes']
 const groups = [
@@ -38,9 +41,16 @@ const groups = [
   { key: 'files', label: 'Configuration files', singular: 'file', hint: 'Files in Pi’s home: agent/name.json, .yaml, .yml, .toml or .txt. Core Pi files are reserved.', placeholder: 'agent/service.json' }
 ]
 const filterText = ref(''), entries = ref({ env: [], files: [] }), busy = ref(false), error = ref(''), saved = ref(false)
+const route = useRoute()
+const snapshot = () => JSON.stringify([filterText.value, entries.value])
+let baseline = ''
+const dirty = computed(() => baseline !== snapshot())
+const confirmExit = useSettingsLeaveGuard(dirty, 'Discard unsaved package configuration?', busy, { destination: true })
+onBeforeRouteUpdate((to, from) => to.path !== from.path || to.query.package === from.query.package || !route.query.package || confirmExit())
 function reset (value) {
   filterText.value = JSON.stringify(value.filters, null, 2)
   entries.value = Object.fromEntries(groups.map(group => [group.key, Object.keys(value.configuration[group.key] || {}).map(key => ({ key, value: '', saved: true }))]))
+  baseline = snapshot()
 }
 watch(() => props.revision, reset, { immediate: true })
 function enabled (kind) { try { const value = JSON.parse(filterText.value)[kind]; return !Array.isArray(value) || value.length > 0 } catch { return false } }

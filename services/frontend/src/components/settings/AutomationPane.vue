@@ -1,8 +1,8 @@
 <template>
-  <h2 class="settings__title">Automation</h2>
-  <p class="settings__intro">Workflows are repeatable processes. Set schedules, inputs and delivery on each workflow; inspect past executions within the same workflow.</p>
+  <SettingsPageHeader title="Automation" description="Open a workflow to manage its schedules, inputs and delivery or inspect past runs." :scope="false" />
   <section v-if="account.user?.role === 'admin'" id="system-workflow-settings" class="setting">
-    <h3 class="setting__group-title">System workflows</h3>
+    <h2 class="setting__group-title">System workflows</h2>
+    <p class="caption muted">Shared workspace</p>
     <label class="automation-toggle">
       <input v-model="showSystem" type="checkbox" :disabled="settingsLoading || settingsSaving" aria-describedby="system-workflows-help" @change="toggleSystemWorkflows" />
       <span>Show system workflows</span>
@@ -12,7 +12,7 @@
   </section>
   <section id="workflow-settings" class="setting">
     <div class="row">
-      <h3 class="setting__group-title grow">Workflows</h3>
+      <h2 class="setting__group-title grow">Workflows</h2>
       <RouterLink class="btn btn--sm btn--outline" to="/workflows">Open workflows<span class="material-icons" aria-hidden="true">arrow_outward</span></RouterLink>
     </div>
     <p v-if="store.workflowsLoading" class="caption muted" role="status">{{ store.workflowsLoaded ? 'Refreshing workflows…' : 'Loading workflows…' }}</p>
@@ -34,6 +34,7 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
 import { account } from '../../auth-session.js'
 import { api } from '../../api'
 import { actions, store } from '../../store'

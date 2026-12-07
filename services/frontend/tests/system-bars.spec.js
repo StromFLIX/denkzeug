@@ -76,7 +76,7 @@ test('Android bars follow live theme edits, reset, reload and cross-tab changes'
   await page.getByRole('button', { name: 'Sand theme', exact: true }).click()
   await expect.poll(() => lastCall(page)).toEqual(appearance('#f7f4ee', '#f7f4ee', true))
   const second = await context.newPage()
-  await second.goto('/settings/appearance')
+  await second.goto('/settings/appearance/themes')
   await second.getByRole('button', { name: 'Nebula theme', exact: true }).click()
   await expect.poll(() => lastCall(page)).toEqual(appearance('#14121d', '#14121d', false))
   await second.close()
@@ -86,7 +86,7 @@ test('native bridge failures do not break customization and subsequent changes r
   await mockAndroid(context, { fail: true })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto('/settings/appearance')
+  await page.goto('/settings/appearance/themes')
   await expect.poll(() => lastCall(page)).toEqual(appearance('#101517', '#101517', false))
   await page.evaluate(() => { window.failSystemBars = false })
   await page.getByRole('button', { name: 'Daylight theme', exact: true }).click()

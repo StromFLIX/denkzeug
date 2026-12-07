@@ -1,5 +1,5 @@
 <template>
-  <SettingsPageHeader :title="titles[destination]" description="Connect repositories for agents to work on. Access is shared by the instance; each chat selects its own writable projects." />
+  <SettingsPageHeader :title="titles[destination]" :description="descriptions[destination]" />
   <p v-if="error" class="projects-error" role="alert">{{ error }}</p>
   <p v-if="route.query.github === 'pending'" class="caption" role="status">Waiting for organization approval.</p>
   <section v-show="destination === 'connections'" id="github-app" class="setting">
@@ -132,7 +132,8 @@ import WorktreeRetention from './WorktreeRetention.vue'
 import { guardManagementDrafts } from './destination-pane-drafts.js'
 
 const destination = useSettingsDestination()
-const titles = { repositories: 'Repositories', connections: 'GitHub connections & mentions', retention: 'Worktree retention' }
+const titles = { repositories: 'Repositories', connections: 'GitHub connections', retention: 'Worktree retention' }
+const descriptions = { repositories: 'Add repositories that agents can use as writable projects.', connections: 'Connect personal or organization accounts and manage mention access.', retention: 'Set when inactive worktrees are removed, without deleting their chats or outputs.' }
 
 const $q = useQuasar()
 const route = useRoute()
@@ -144,7 +145,7 @@ const mentionSaved = reactive({})
 const connectionSaved = ref('')
 const connectionDraft = () => JSON.stringify({ ...form, owner: owner.value, newApp: newApp.value })
 const dirty = computed(() => Boolean(retention.value?.dirty) || Object.keys(mentionSaved).some(id => JSON.stringify(mentionForms[id]) !== mentionSaved[id]) || (connectionSaved.value && connectionDraft() !== connectionSaved.value))
-guardManagementDrafts(dirty, '/settings/projects')
+guardManagementDrafts(dirty, '/settings/projects', computed(() => Boolean(busy.value || retention.value?.saving)))
 
 async function saveMentions (connection) {
   busy.value = `mentions-${connection.id}`

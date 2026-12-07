@@ -244,10 +244,10 @@ async function activate (result) {
   // Don't restore focus to the old page while a setting deep-link takes focus.
   const target = router.resolve(result.to)
   navigating.value = target.fullPath !== route.fullPath || target.hash.startsWith('#message-')
+  const trigger = previousFocus
   open.value = false
-  // Settings categories are one workspace visit: keep its original Back target.
-  if (route.name === 'settings' && target.name === 'settings') await router.replace(result.to)
-  else await router.push(result.to)
+  const failure = await router.push(result.to)
+  if (failure && trigger?.isConnected) trigger.focus({ preventScroll: true })
 }
 </script>
 
