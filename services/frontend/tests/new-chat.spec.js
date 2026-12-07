@@ -38,10 +38,11 @@ for (const width of [1440, 390, 320]) {
     if (width === 390) await page.screenshot({ path: '/tmp/mobile-chat-welcome.png' })
     expect(state.created).toEqual([])
     await message(page).fill('Ready to chat from launch')
+    await expect(send(page)).toBeEnabled()
+    await expect(page.getByRole('navigation', { name: 'Ways to work', includeHidden: true })).toHaveCount(0)
     if (width <= 900) {
       await expect(page.locator('#shell-sidebar')).toBeHidden()
       await expect(page.locator('.welcome__lead')).toBeHidden()
-      await expect(page.getByRole('navigation', { name: 'Ways to work' })).toBeHidden()
       // On mobile, the composer sits anchored near the bottom with a quiet centered welcome above it.
       const [headingBox, composerBox] = await Promise.all([
         page.getByRole('heading', { name: 'What should happen next?', exact: true }).boundingBox(),
