@@ -256,7 +256,7 @@
         <div class="tiers__section-head">
           <div>
             <h3>Provider levels</h3>
-            <p class="caption dim">Cheapest qualifying model first. Expand a level for alternatives.</p>
+            <p class="caption dim">See each level’s primary model and open its fallback order.</p>
           </div>
         </div>
 
@@ -284,21 +284,21 @@
           <div class="tiers__provider-grid">
             <div v-for="tierKey in TIER_ORDER" :key="`${prov.integration}-${tierKey}`" class="tiers__level"
               :class="{ 'tiers__level--disabled': !prov.tiers[tierKey]?.available }">
-              <details v-if="prov.tiers[tierKey]?.available">
-                <summary class="tiers__level-summary">
-                  <span class="tiers__level-heading"><i :style="{ background: TIER_META[tierKey].color }" aria-hidden="true" />{{ TIER_META[tierKey].label }}</span>
-                  <span class="tiers__level-model">{{ prov.tiers[tierKey].primary.name }}</span>
-                  <span class="caption dim">{{ Math.max(0, prov.tiers[tierKey].count - 1) }} fallbacks</span>
-                </summary>
-                <ol class="tiers__chain" :aria-label="`${prov.label} ${TIER_META[tierKey].label} fallback order`">
-                  <li v-for="(m, idx) in prov.tiers[tierKey].models" :key="m.id" class="tiers__chain-item">
-                    <span class="tiers__rank">{{ idx === 0 ? 'Primary' : `Retry ${idx}` }}</span>
-                    <div class="tiers__chain-body"><span :title="m.id">{{ m.name }}</span>
-                      <span class="caption dim">Index {{ formatScore(m.intelligence_index) }}<template v-if="m.benchmark_reasoning_effort"> at {{ effortLabel(m.benchmark_reasoning_effort) }}</template> · {{ formatUsd(modelCostPer100(m)) }}/100 req<template v-if="modelOutputTokensPerRequest(m) != null"> · {{ compact(modelOutputTokensPerRequest(m)) }} out/req</template></span>
-                    </div>
-                  </li>
-                </ol>
-              </details>
+              <button
+                v-if="prov.tiers[tierKey]?.available"
+                class="tiers__level-summary tiers__level-trigger"
+                type="button"
+                aria-haspopup="dialog"
+                :aria-label="`${prov.label}, ${TIER_META[tierKey].label}: Primary ${prov.tiers[tierKey].primary.name}, ${fallbackLabel(prov.tiers[tierKey])}. View fallback order.`"
+                @click="openChain($event.currentTarget, prov.integration, tierKey)"
+              >
+                <span class="tiers__level-heading"><i :style="{ background: TIER_META[tierKey].color }" aria-hidden="true" />{{ TIER_META[tierKey].label }}</span>
+                <span class="tiers__level-model" :title="prov.tiers[tierKey].primary.name"><span class="caption dim">Primary:</span> {{ prov.tiers[tierKey].primary.name }}</span>
+                <span class="tiers__level-action">
+                  <span>{{ fallbackLabel(prov.tiers[tierKey]) }}</span>
+                  <span class="material-icons" aria-hidden="true">chevron_right</span>
+                </span>
+              </button>
               <div v-else class="tiers__level-summary" aria-disabled="true">
                 <span class="tiers__level-heading">{{ TIER_META[tierKey].label }}</span>
                 <span v-if="prov.tiers[tierKey]?.disabled_reason === 'dominated'" class="caption dim">Better value in {{ prov.tiers[tierKey].dominated_by.map(t => TIER_META[t].label).join(', ') }}</span>
@@ -308,6 +308,35 @@
           </div>
         </div>
       </section>
+
+      <q-dialog v-model="chainOpen" aria-labelledby="model-tier-chain-title" aria-describedby="model-tier-chain-context">
+        <q-card v-if="activeChain" class="tiers__chain-dialog">
+          <header class="tiers__chain-head">
+            <div>
+              <h2 id="model-tier-chain-title">Fallback order</h2>
+              <p id="model-tier-chain-context" class="tiers__chain-context caption dim">
+                {{ activeChain.provider.label }} / {{ activeChain.level.label }} · {{ fallbackLabel(activeChain.tier) }}
+              </p>
+            </div>
+            <button type="button" class="btn btn--icon tiers__chain-close" aria-label="Close fallback order" data-autofocus @click="chainOpen = false">
+              <span class="material-icons" aria-hidden="true">close</span>
+            </button>
+          </header>
+          <div class="tiers__chain-scroll" role="region" aria-label="Model attempts in order" tabindex="0">
+            <ol class="tiers__chain" role="list">
+              <li v-for="(m, idx) in activeChain.tier.models" :key="m.id" class="tiers__chain-item">
+                <span class="tiers__rank">{{ idx === 0 ? 'Primary' : `Retry ${idx}` }}</span>
+                <div class="tiers__chain-model">
+                  <strong>{{ m.name }}</strong>
+                  <span class="caption dim">{{ m.id }}</span>
+                  <span class="caption dim">Index {{ formatScore(m.intelligence_index) }}<template v-if="m.benchmark_reasoning_effort"> at {{ effortLabel(m.benchmark_reasoning_effort) }}</template><template v-if="modelOutputTokensPerRequest(m) != null"> · {{ compact(modelOutputTokensPerRequest(m)) }} out/req</template></span>
+                </div>
+                <span class="tiers__chain-cost"><strong>{{ formatUsd(modelCostPer100(m)) }}</strong><span class="caption dim">/100 req</span></span>
+              </li>
+            </ol>
+          </div>
+        </q-card>
+      </q-dialog>
       </template>
     </template>
   </section>
@@ -321,7 +350,7 @@ import { guardManagementDrafts } from './destination-pane-drafts.js'
 import { useSettingsDestination } from '../../settings-destination.js'
 const destination = useSettingsDestination()
 
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../../api'
 import { actions, onLiveEvent } from '../../store'
 import { compactTokens } from '../../usage'
@@ -379,6 +408,29 @@ const costBasis = computed(() => data.value?.usage?.cost_basis || '')
 const promptPer100 = computed(() => data.value?.usage?.prompt_per_100_requests || { total: 0 })
 const providerList = computed(() => Object.values(data.value?.providers || {}))
 const inspected = computed(() => hovered.value || pinned.value)
+
+const chainOpen = ref(false)
+const chainSelection = ref(null)
+const activeChain = computed(() => {
+  const selection = chainSelection.value
+  if (!selection || !data.value?.ready || destination.value !== 'overview') return null
+  const provider = data.value.providers?.[selection.integration]
+  const tier = provider?.tiers[selection.tierKey]
+  return tier?.available ? { provider, tier, level: TIER_META.value[selection.tierKey] } : null
+})
+watch(activeChain, chain => { if (!chain) chainOpen.value = false })
+
+function openChain (trigger, integration, tierKey) {
+  // Quasar restores the previous focus; some browsers don't focus clicked buttons.
+  trigger.focus({ preventScroll: true })
+  chainSelection.value = { integration, tierKey }
+  chainOpen.value = true
+}
+
+function fallbackLabel (tier) {
+  const count = tier.models.length - 1
+  return count > 0 ? `${count} fallback${count === 1 ? '' : 's'}` : 'No fallbacks'
+}
 
 const layout = computed(() => scatterLayout([
   ...(data.value?.models || []),
@@ -526,21 +578,31 @@ onUnmounted(unsubscribe)
 .tiers__provider-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .tiers__provider-head h4 { margin: 0 0 2px; font-size: 0.9375rem; font-weight: 600; }
 .tiers__provider-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.tiers__level { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-input); min-width: 0; align-self: start; }
+.tiers__level { display: flex; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-input); }
 .tiers__level--disabled { background: transparent; color: var(--text-dim); }
-.tiers__level--disabled .tiers__level-summary { opacity: 0.6; }
-.tiers__level-summary { min-height: 110px; padding: 12px; display: flex; flex-direction: column; gap: 7px; list-style: none; font-size: 0.8125rem; }
-.tiers__level-summary::-webkit-details-marker { display: none; }
-summary.tiers__level-summary { cursor: pointer; }
-summary.tiers__level-summary:hover { background: var(--accent-soft); }
-summary.tiers__level-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-md); }
-.tiers__level-heading { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.tiers__level-summary { width: 100%; min-width: 0; padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); font-size: 0.8125rem; }
+.tiers__level-trigger { border: 0; border-radius: inherit; background: transparent; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
+.tiers__level-trigger:hover { background: var(--surface-hover); }
+.tiers__level-trigger:focus-visible, .tiers__chain-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tiers__level-heading { font-weight: 600; display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .tiers__level-heading i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.tiers__level-model { overflow-wrap: anywhere; line-height: 1.4; }
-.tiers__chain { list-style: none; margin: 0; padding: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
-.tiers__chain-item { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.tiers__rank { flex: none; font-size: 0.6875rem; color: var(--text-dim); margin-top: 1px; }
-.tiers__chain-body { display: flex; flex-direction: column; min-width: 0; font-size: 0.8125rem; }
+.tiers__level-model { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tiers__level-action { display: flex; align-items: center; justify-content: space-between; gap: var(--space-1); width: 100%; margin-top: auto; font-size: 0.75rem; color: var(--accent); }
+.tiers__level-action .material-icons { font-size: 1rem; }
+
+.tiers__chain-dialog.q-card { display: flex; flex-direction: column; width: 34rem; max-width: 100%; max-height: min(32rem, 76dvh, calc(var(--app-height) - 48px)); overflow: hidden; }
+.tiers__chain-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
+.tiers__chain-head h2 { margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.4; }
+.tiers__chain-context { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.tiers__chain-close { flex: none; min-height: 44px; min-width: 44px; }
+.tiers__chain-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.tiers__chain { list-style: none; margin: 0; padding: 0; }
+.tiers__chain-item { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) max-content; align-items: start; gap: var(--space-2); padding: var(--space-3) var(--space-4); font-size: 0.8125rem; }
+.tiers__chain-item:first-child { background: var(--surface-raised); }
+.tiers__chain-item + .tiers__chain-item { border-top: 1px solid var(--border); }
+.tiers__rank { color: var(--text-dim); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.tiers__chain-model { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.tiers__chain-cost { display: grid; text-align: right; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 900px) {
   .tiers__provider-grid, .tiers__clusters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -548,7 +610,8 @@ summary.tiers__level-summary:focus-visible { outline: 2px solid var(--accent); o
 @media (max-width: 560px) {
   .tiers__scope { width: 100%; }
   .tiers__scope .field { width: 100%; }
-  .tiers__chain-item { flex-direction: column; }
+  .tiers__chain-item { grid-template-columns: minmax(0, 1fr) max-content; }
+  .tiers__rank { grid-column: 1 / -1; }
   .tiers__method summary .caption { width: 100%; }
   .tiers__plot-wrap { overflow-x: auto; }
   .tiers__svg { min-width: 560px; }

@@ -1,10 +1,10 @@
 import { test, expect } from './account-fixture.js'
 import { mockDesign } from './design-fixture.js'
 
-async function setup(context, { unqualified = false } = {}) {
+async function setup(context, { unqualified = false, minimums = [0, 20, 40, 90] } = {}) {
   const state = await mockDesign(context)
   const keys = ['cheap', 'general', 'smart', 'genius']
-  const levels = keys.map((key, i) => ({ key, name: ['Basic', 'General', 'Smart', 'Genius'][i], min_score: [0, 20, 40, 90][i] }))
+  const levels = keys.map((key, i) => ({ key, name: ['Basic', 'General', 'Smart', 'Genius'][i], min_score: minimums[i] }))
   const models = levels.flatMap((level, i) => Array.from({ length: 4 }, (_, j) => ({
     id: `copilot/model-${i}-${j}`, name: ['Compact', 'Everyday', 'Reasoner', 'Research'][i] + ` ${j + 1}`,
     tier: keys[Math.min(i, 2)], intelligence_index: 8 + i * 15 + j * 2,
@@ -12,6 +12,7 @@ async function setup(context, { unqualified = false } = {}) {
     openrouter_usd_per_100_requests: (i + 1) ** 2 * 0.72 + j * 0.28,
     tokens_per_100_requests: { input: 800000, cache_read: 4200000, cache_write: 100000, output: 45000 + j * 60000, reasoning: j * 40000, total: 5145000 + j * 60000 },
     cost_source: 'workspace_and_openrouter_tokens',
+    benchmark_reasoning_effort: i === 3 && j === 3 ? 'high' : null,
     composite_usd_per_million: (i + 1) ** 2 * 0.12 + j * 0.03,
     input_usd_per_million: 0.1, output_usd_per_million: 0.5, pareto_frontier: j === 3
   })))
@@ -22,8 +23,9 @@ async function setup(context, { unqualified = false } = {}) {
       available: !!items.length, disabled_reason: items.length ? null : 'unmapped', dominated_by: [],
       count: items.length, models: items, primary: items[0] }]
   }))
-  const providers = { copilot: { integration: 'copilot', label: 'GitHub Copilot', available_tiers: keys.slice(0, 3), tiers } }
-  state.catalog.model_tiers = levels.slice(0, 3).map(level => ({
+  const availableLevels = levels.filter(level => tiers[level.key].available)
+  const providers = { copilot: { integration: 'copilot', label: 'GitHub Copilot', matched_models: models.length, available_tiers: availableLevels.map(level => level.key), tiers } }
+  state.catalog.model_tiers = availableLevels.map(level => ({
     id: `tier:copilot:${level.key}`, integration: 'copilot', gateway: 'GitHub Copilot', tier: level.key,
     tier_label: level.name, name: `${level.name} (GitHub Copilot)`, primary_name: tiers[level.key].primary.name,
     benchmark_reasoning_effort: level.key === 'cheap' ? null : 'max',
@@ -57,21 +59,62 @@ async function setup(context, { unqualified = false } = {}) {
 }
 
 for (const width of [1440, 390]) {
-  test(`calm level layout and collapsed provider details at ${width}px`, async ({ page, context }, testInfo) => {
+  test(`fallback inspector keeps long chains off the overview at ${width}px`, async ({ page, context }, testInfo) => {
     await setup(context)
-    await page.setViewportSize({ width, height: 1000 })
+    await page.setViewportSize({ width, height: width === 390 ? 640 : 1000 })
     await page.goto('/settings/model-tiers/overview')
     await expect(page.getByRole('heading', { name: 'Model tiers overview', exact: true })).toBeVisible()
     await expect(page.getByText('No matched models')).toBeVisible()
-    const provider = page.locator('.tiers__provider')
-    await expect(provider.locator('.tiers__chain')).toHaveCount(3)
-    await expect(provider.locator('.tiers__chain').first()).not.toBeVisible()
-    await provider.locator('summary').first().click()
-    await expect(provider.locator('.tiers__chain').first()).toBeVisible()
-    await provider.locator('summary').first().click()
-    expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const overview = page.locator('.settings__body')
+    const basic = page.getByRole('button', { name: /GitHub Copilot, Basic: Primary Compact 1, 15 fallbacks/ })
+    const dialog = page.getByRole('dialog', { name: 'Fallback order' })
+    const close = dialog.getByRole('button', { name: 'Close fallback order' })
+    const attempts = dialog.getByRole('region', { name: 'Model attempts in order' })
+    await expect(basic).toContainText('Primary: Compact 1')
+    await expect(dialog).toHaveCount(0)
+    await basic.scrollIntoViewIfNeeded()
     await page.screenshot({ path: testInfo.outputPath(`model-levels-provider-${width}.png`) })
-    await page.locator('.settings__body').evaluate(el => { el.scrollTop = 0 })
+    const pageGeometry = () => overview.evaluate(el => ({ top: el.scrollTop, height: el.scrollHeight, width: el.scrollWidth }))
+    const before = await pageGeometry()
+    if (width === 390) await basic.click()
+    else await basic.press('Enter')
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toHaveAccessibleDescription(/GitHub Copilot \/ Basic · 15 fallbacks/)
+    await expect(close).toBeFocused()
+    const rows = attempts.getByRole('listitem')
+    await expect(rows).toHaveCount(16)
+    await expect(rows.first()).toContainText('Primary')
+    await expect(rows.nth(1)).toContainText('Retry 1')
+    await expect(rows.last()).toContainText('Retry 15')
+    expect(await attempts.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath(`model-levels-fallbacks-${width}.png`) })
+    await page.keyboard.press('Tab')
+    await expect(attempts).toBeFocused()
+    await page.keyboard.press('End')
+    await expect.poll(() => attempts.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2)
+    await expect(rows.last()).toBeInViewport()
+    await expect(rows.last()).toContainText('Research 4')
+    await expect(close).toBeInViewport()
+    // Even at the end of the chain, wheel input must not move the overview.
+    await attempts.hover()
+    await page.mouse.wheel(0, 600)
+    expect(await pageGeometry()).toEqual(before)
+    if (width === 390) await close.click()
+    else await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(basic).toBeFocused()
+    expect(await pageGeometry()).toEqual(before)
+    expect(await overview.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+
+    const smart = page.getByRole('button', { name: /GitHub Copilot, Smart: Primary Reasoner 2, 6 fallbacks/ })
+    await smart.click()
+    await expect(dialog).toHaveAccessibleDescription(/GitHub Copilot \/ Smart · 6 fallbacks/)
+    await expect(rows).toHaveCount(7)
+    expect(await attempts.evaluate(el => el.scrollTop)).toBe(0)
+    await close.click()
+    await expect(smart).toBeFocused()
+
+    await overview.evaluate(el => { el.scrollTop = 0 })
     await page.screenshot({ path: testInfo.outputPath(`model-levels-${width}.png`) })
     // Theme colors must resolve, rather than falling back to black SVG dots.
     const fill = await page.locator('.tiers__point circle').last().evaluate(el => getComputedStyle(el).fill)
@@ -134,6 +177,22 @@ test('names and intelligence minimums are editable without another catalog fetch
   await expect(page.locator('#level-score-2')).toHaveValue('45')
   await page.goto('/settings/model-tiers/overview')
   await expect(page.locator('.tiers__breakpoint').filter({ hasText: 'Deep ≥ 45' })).toHaveCount(1)
+  await page.getByRole('button', { name: /GitHub Copilot, Deep: Primary/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Fallback order' })).toHaveAccessibleDescription(/GitHub Copilot \/ Deep/)
+})
+
+test('primary details remain available with one or no fallbacks', async ({ page, context }) => {
+  await setup(context, { minimums: [0, 20, 57, 59] })
+  await page.goto('/settings/model-tiers/overview')
+  const dialog = page.getByRole('dialog', { name: 'Fallback order' })
+  const close = dialog.getByRole('button', { name: 'Close fallback order' })
+  await page.getByRole('button', { name: /Smart: Primary Research 3, 1 fallback\./ }).click()
+  await expect(dialog.getByRole('listitem')).toHaveCount(2)
+  await close.click()
+  await page.getByRole('button', { name: /Genius: Primary Research 4, No fallbacks/ }).click()
+  await expect(dialog.getByRole('listitem')).toHaveCount(1)
+  await expect(dialog.getByRole('listitem')).toContainText('Primary')
+  await expect(dialog.getByRole('listitem')).toContainText('Research 4')
 })
 
 test('chart and fallback chain surface 100-request cost and output verbosity', async ({ page, context }) => {
@@ -149,10 +208,22 @@ test('chart and fallback chain surface 100-request cost and output verbosity', a
   await expect(inspector).toContainText('Avg output')
   await expect(inspector).toContainText('OpenRouter')
 
-  const provider = page.locator('.tiers__provider')
-  await provider.locator('summary').first().click()
-  await expect(provider.locator('.tiers__chain').first()).toContainText('/100 req')
-  await expect(provider.locator('.tiers__chain').first()).toContainText('out/req')
+  const scope = page.getByRole('combobox', { name: 'Filter scatter plot by provider' })
+  await page.getByRole('button', { name: 'Show on chart' }).click()
+  await expect(scope).toHaveValue('copilot')
+  const mappedPoint = page.getByRole('button', { name: /Research 4, Smart level/ })
+  await mappedPoint.press('Enter')
+  await expect(inspector).toContainText('Research 4')
+  await page.getByRole('button', { name: /GitHub Copilot, Smart: Primary Reasoner 2/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Fallback order' })
+  const row = dialog.getByRole('listitem').last()
+  await expect(row).toContainText('copilot/model-3-3')
+  await expect(row).toContainText('Index 59.0 at High')
+  await expect(row).toContainText('out/req')
+  await expect(row).toContainText(/\$11\.15\s*\/100 req/)
+  await dialog.getByRole('button', { name: 'Close fallback order' }).click()
+  await expect(scope).toHaveValue('copilot')
+  await expect(inspector).toContainText('Research 4')
 })
 
 test('session failover toggle and window are editable in model tiers settings', async ({ page, context }) => {
