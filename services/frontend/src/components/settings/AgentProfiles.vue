@@ -15,11 +15,11 @@
       <button class="btn settings-editor-back" type="button" aria-label="Back to saved agents" :disabled="busy || dreamBusy || packageBusy" @click="close"><span class="material-icons" aria-hidden="true">arrow_back</span>Saved agents</button>
       <SettingsPageHeader :title="draft.id ? baseline.name || 'Edit agent' : 'New agent'" description="Agent settings apply to new chats. Delegation changes apply on the next call.">
         <template #actions>
-          <button class="btn btn--outline" type="button" aria-haspopup="true">
+          <button ref="sectionTrigger" class="btn btn--outline" type="button" aria-haspopup="true">
             Jump to section <span class="material-icons" aria-hidden="true">expand_more</span>
-            <q-menu anchor="bottom left" self="top left" class="settings-actions-menu" @hide="jumpFromMenu">
+            <q-menu ref="sectionMenu" anchor="bottom left" self="top left" class="settings-actions-menu" no-refocus @hide="restoreSectionTrigger">
               <q-list aria-label="Agent sections">
-                <q-item v-for="section in editorSections" :key="section.key" clickable v-close-popup @click="pendingJump = section.key"><q-item-section>{{ section.label }}</q-item-section></q-item>
+                <q-item v-for="section in editorSections" :key="section.key" clickable @click="jumpFromMenu(section.key, $event)"><q-item-section>{{ section.label }}</q-item-section></q-item>
               </q-list>
             </q-menu>
           </button>
@@ -184,7 +184,8 @@ useSettingsEditor(editing, 'Saved agents', () => close())
 const busy = ref(false), packageBusy = ref(false), dreamBusy = ref(false)
 const error = ref('')
 const showSystemAgents = ref(false), systemLoading = ref(false), systemSaving = ref(false), systemError = ref('')
-let pendingJump = '', editorOpener = null
+const sectionMenu = ref(null), sectionTrigger = ref(null)
+let editorOpener = null
 const draft = reactive({ id: null, system: false, name: '', description: '', image: '', config: {}, allowed_subagents: [] })
 
 async function loadSystemAgentsSetting () {
@@ -343,11 +344,14 @@ async function makeDefault (id) {
 function revealSetting (id) {
   if (editing.value && id !== 'agent-profiles' && !document.getElementById(id)?.getClientRects().length) jumpTo(id.startsWith('agent-dream') ? 'dream' : id.startsWith('agent-editor-panel-') ? id.slice(19) : agentEditorSection(id))
 }
-function jumpFromMenu () {
-  if (!pendingJump) return
-  const key = pendingJump
-  pendingJump = ''
+function jumpFromMenu (key, event) {
+  sectionMenu.value?.hide(event)
+  // Do not wait for the exit animation: its callback could steal focus and
+  // scroll after the user has already moved on to another control.
   jumpTo(key)
+}
+function restoreSectionTrigger () {
+  if (document.activeElement === document.body) sectionTrigger.value?.focus({ preventScroll: true })
 }
 function jumpToActions () {
   const footer = document.getElementById('agent-form-actions')
