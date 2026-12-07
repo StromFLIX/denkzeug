@@ -59,10 +59,10 @@ for (const width of [1440, 320]) {
   test(`library installation needs no agent; selection is separate at ${width}px`, async ({ page, context }) => {
     const { state, writes, installations } = await mockPackages(context)
     await page.setViewportSize({ width, height: 1000 })
-    await page.goto('/settings/packages')
+    await page.goto('/settings/packages/installed')
     await expect(page.getByRole('heading', { name: 'Extension library', exact: true })).toBeVisible()
     await expect(page.getByLabel('Agent', { exact: true })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Find extensions', exact: true }).click()
+    await page.getByRole('link', { name: 'Find extensions', exact: true }).click()
     await page.getByRole('button', { name: 'Install', exact: true }).click()
     await expect(page.getByRole('region', { name: 'Installed packages' })).toContainText('npm:pi-test-prompts@1.2.3')
     expect(state.agents).toEqual([])
@@ -198,7 +198,7 @@ test('failed configuration saves keep the draft and selection; retry clears secr
   const { state, installed, installations } = await mockPackages(context)
   const item = installed(), pinned = item.default_revision_id
   const agent = state.addAgent('Reviewer', { packages: [pinned] })
-  await page.goto('/settings/packages')
+  await page.goto('/settings/packages/installed')
   await page.getByText('Configuration & resources', { exact: true }).click()
   await page.getByRole('button', { name: 'Add variable', exact: true }).click()
   await page.getByLabel('variable 1 name').fill('KEY')
@@ -219,7 +219,7 @@ test('in-progress and failed installations stay visible and retry is independent
   const item = installed('npm:broken@1.0.0', 'failed')
   item.error = 'Installation failed'
   installed('npm:pending@1.0.0', 'installing')
-  await page.goto('/settings/packages')
+  await page.goto('/settings/packages/installed')
   await expect(page.getByText('Installing…', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Retry installation', exact: true }).click()
   await expect.poll(() => installations.length).toBe(3)

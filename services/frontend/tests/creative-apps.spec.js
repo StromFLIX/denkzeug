@@ -155,12 +155,14 @@ test('load/release outages are retryable, attention filtering works and rejected
   await page.getByRole('button', { name: 'Retry loading', exact: true }).click()
   const app = page.getByRole('article', { name: 'CADCraft', exact: true })
   state.releaseOutage = true
-  await page.getByRole('button', { name: 'Check for updates', exact: true }).click()
+  await page.getByRole('button', { name: 'Creative app maintenance', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Check for updates', exact: true }).click()
   await expect(app.getByRole('alert')).toContainText('rate-limited')
   await page.getByLabel('Show', { exact: true }).selectOption('attention')
   await expect(page.getByRole('article')).toHaveCount(13)
   state.releaseOutage = false
-  await page.getByRole('button', { name: 'Check for updates', exact: true }).click()
+  await page.getByRole('button', { name: 'Creative app maintenance', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Check for updates', exact: true }).click()
   await expect(page.getByRole('article')).toHaveCount(0)
   await page.getByLabel('Show', { exact: true }).selectOption('all')
   await app.locator('summary').click()
@@ -204,9 +206,11 @@ test('settings search discovers native apps without visiting the pane first', as
 test('remove unused versions reclaims old installations and reports in-use counts', async ({ page, context }) => {
   const state = await mockApps(context)
   await page.goto('/settings/creative-apps')
-  await page.getByRole('button', { name: 'Remove unused versions', exact: true }).click()
+  await page.getByRole('button', { name: 'Creative app maintenance', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Remove unused versions', exact: true }).click()
   await expect(page.getByRole('region', { name: 'App updates' })).toContainText('Removed 4 unused versions. 1 still in use by running turns was kept.')
   state.cleanup = { removed: 0, kept: 13, in_use: 0, failed: 0, total_after: 13 }
-  await page.getByRole('button', { name: 'Remove unused versions', exact: true }).click()
+  await page.getByRole('button', { name: 'Creative app maintenance', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Remove unused versions', exact: true }).click()
   await expect(page.getByRole('region', { name: 'App updates' })).toContainText('No unused versions to remove.')
 })
