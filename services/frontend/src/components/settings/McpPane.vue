@@ -313,14 +313,13 @@
         If sign-in is required, your browser will open. Account access and tools are shared across this
         instance.
       </p>
-      <p v-if="stage && busy && !pendingWrite" class="caption" role="status">{{ stage }}</p>
       <p v-if="browserUrl && busy" class="caption">
         <a :href="browserUrl" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
         <span class="dim"> if your browser did not open.</span>
       </p>
       <SettingsSaveBar :save-label="error ? 'Try again' : editing ? 'Save connection' : 'Connect'" :save="connect"
         :discard="requestCancel" discard-label="Cancel" allow-pristine :dirty="dirty" :saving="pendingWrite && operation === 'connect'"
-        :saving-label="stage" :disabled="Boolean(busy) || !valid" :discard-disabled="pendingWrite" :error="error" />
+        :progress="busy ? stage : ''" :disabled="Boolean(busy) || !valid" :discard-disabled="pendingWrite" :error="error" />
     </div>
 
     <p v-if="loadedAt && !loadError && !state.servers.length && !savedLogins.length && !loading" class="caption dim">

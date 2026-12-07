@@ -147,7 +147,7 @@ for (const width of [1440, 390]) {
     await expect(page.locator('.q-menu.picker')).toHaveCSS('opacity', '1')
     await effortPanel.screenshot({ path: testInfo.outputPath('tier-reasoning.png') })
     const save = page.getByRole('button', { name: 'Save changes', exact: true })
-    await expect(save).toBeDisabled()
+    await expect(save).toHaveCount(0)
     await effortPanel.getByRole('button', { name: 'Back to models' }).click()
     await expect(smart).toBeFocused()
     await levels.getByRole('button', { name: 'General Provider default' }).click()
@@ -157,7 +157,7 @@ for (const width of [1440, 390]) {
     await page.keyboard.press('Escape')
     const model = page.locator('#default-input-model')
     await expect(model).toBeFocused()
-    await expect(save).toBeDisabled()
+    await expect(save).toHaveCount(0)
     expect(state.writes).toEqual([])
 
     await model.click()

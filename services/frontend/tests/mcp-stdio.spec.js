@@ -97,7 +97,7 @@ test('invalid launch input cannot save; failed probes keep the draft; HTTP remai
   await page.getByPlaceholder('linear').fill('brave')
   await page.getByPlaceholder('npx', { exact: true }).fill('npx')
   const args = page.getByRole('textbox', { name: /Arguments/ })
-  const save = page.locator('.integration-add .integration-actions .btn--primary')
+  const save = page.locator('.integration-add').getByRole('button', { name: /^(Connect|Try again)$/ })
   await args.fill('not-json')
   await expect(save).toBeDisabled()
   await args.fill('[123]')
