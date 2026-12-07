@@ -3,7 +3,7 @@
 // The gateway speaks pi-messages and handles provider-specific reasoning dialects.
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 type Level = typeof LEVELS[number];
-const EFFORTS = ["none", ...LEVELS.slice(1)];
+export const EFFORTS = ["none", ...LEVELS.slice(1)];
 
 export type ReasoningConfig = {
   effort: string | null;

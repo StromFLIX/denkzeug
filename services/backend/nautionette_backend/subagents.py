@@ -17,6 +17,7 @@ from nautionette.ids import new_id
 
 from . import agent_profiles, chat_outputs, provenance
 from .db import db
+from .reasoning import InheritedEffort, ReasoningEffort
 from .runtime import runtime
 
 # The backend has one event loop/one ASGI worker. This serializes the asynchronous
@@ -130,6 +131,7 @@ async def start(
     chat_id: str | None,
     *,
     model: str | None = None,
+    reasoning_effort: ReasoningEffort | None | InheritedEffort = InheritedEffort.INHERIT,
     tools: list[str] | None = None,
 ) -> dict[str, Any]:
     from .routers.chats import new_chat, submit_message
@@ -138,6 +140,8 @@ async def start(
         {key: value for key, value in (("model", model), ("tools", tools)) if value is not None}
     )
     arguments = {"agent_id": agent_id, "text": text, "chat_id": chat_id, **overrides}
+    if reasoning_effort is not InheritedEffort.INHERIT:
+        arguments["reasoning_effort"] = reasoning_effort
     request_hash = hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()
     async with _admission:
         parent_chat, parent_turn, job = caller(grant, "call_subagent")
@@ -255,6 +259,7 @@ async def start(
                 origin=provenance.agent_call(sender, job.get("origin")),
                 delegation=call_id,
                 model_override=overrides.get("model"),
+                reasoning_effort_override=reasoning_effort,
                 select_tools=lambda target: select_tools(job.get("tools"), target, overrides.get("tools")),
                 before_accept=before_accept,
             )

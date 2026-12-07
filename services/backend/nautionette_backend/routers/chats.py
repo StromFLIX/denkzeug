@@ -49,7 +49,7 @@ from ..conversations import (
 )
 from ..db import db
 from ..events import bus
-from ..reasoning import validate_effort
+from ..reasoning import InheritedEffort, ReasoningEffort, validate_effort
 from ..runtime import runtime
 from ..schemas import (
     ChatActivityResponse,
@@ -448,6 +448,7 @@ async def submit_message(
     origin: dict[str, Any] | None = None,
     delegation: str | None = None,
     model_override: str | None = None,
+    reasoning_effort_override: ReasoningEffort | None | InheritedEffort = InheritedEffort.INHERIT,
     select_tools: Callable[[list[str] | None], list[str] | None] | None = None,
     before_accept: Callable[[dict[str, Any]], None] | None = None,
 ) -> Response | dict[str, Any]:
@@ -481,15 +482,22 @@ async def submit_message(
         resolved_model = await model_tiers.resolve_selection(model_id)
         if resolved_model["is_tier"]:
             sticky_model = model_tiers.sticky_failover_model(chat_id, resolved_model["requested"])
-            resolved_model = model_tiers.apply_sticky_failover(
+            sticky_selection = model_tiers.apply_sticky_failover(
                 resolved_model, sticky_model, require_images=has_images
             )
+            # A previous failover must not silently drop a new explicit effort.
+            if not isinstance(reasoning_effort_override, str) or reasoning_effort_override in (
+                sticky_selection["model_info"].get("reasoning_efforts", [])
+            ):
+                resolved_model = sticky_selection
         model_info = resolved_model["model_info"]
     effective_model_id = resolved_model["primary_model"]
     if model_override is not None and not model_info:
         raise HTTPException(422, "Unknown model ID; choose a model from the configured catalog")
     raw_effort = chat.get("reasoning_effort") if model_id == chat_model else None
-    if resolved_model.get("sticky_failover"):
+    if reasoning_effort_override is not InheritedEffort.INHERIT:
+        effort = _effort(reasoning_effort_override, model_info)
+    elif resolved_model.get("sticky_failover"):
         try:
             effort = validate_effort(raw_effort, model_info)
         except ValueError:

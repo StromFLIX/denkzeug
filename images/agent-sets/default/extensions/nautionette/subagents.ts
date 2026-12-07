@@ -1,6 +1,7 @@
 /** Local wrappers: the turn capability is never model input or tool history. */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { publicationRequestId } from "./outputs.ts";
+import { EFFORTS } from "./reasoning.ts";
 
 type Rpc = (method: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, any>>;
 export const SUBAGENT_TOOLS = new Set([
@@ -26,12 +27,13 @@ export function registerSubagentTools(pi: ExtensionAPI, rpc: Rpc, grant: { grant
   });
   if (allowed === null || allowed.has("call_subagent")) pi.registerTool({
     name: "call_subagent", label: "Call agent",
-    description: "Start an allowed agent asynchronously. Omit chat_id for a new conversation, or continue a chat previously opened by this caller chat with that agent. Returns a durable call ID and chat ID. Use wait_for_subagent for results. Depth, total children per turn and whole-tree parallelism are enforced server-side. At capacity, wait for an existing child before retrying; nested parents retain slots. Messages are attributed to the sending agent, not the human. Optional model and selectable-tool overrides apply only to the child turn.",
+    description: "Start an allowed agent asynchronously. Omit chat_id for a new conversation, or continue a chat previously opened by this caller chat with that agent. Returns a durable call ID and chat ID. Use wait_for_subagent for results. Depth, total children per turn and whole-tree parallelism are enforced server-side. At capacity, wait for an existing child before retrying; nested parents retain slots. Messages are attributed to the sending agent, not the human. Optional model, reasoning effort and selectable-tool overrides apply only to the child turn.",
     parameters: { type: "object", required: ["agent_id", "text"], additionalProperties: false, properties: {
       agent_id: { type: "string", minLength: 1, maxLength: 64 },
       text: { type: "string", minLength: 1, maxLength: 32000 },
       chat_id: { type: ["string", "null"] },
       model: { type: "string", minLength: 1, maxLength: 256, description: "Exact model ID from the configured model catalog. Omit to use the target chat's model." },
+      reasoning_effort: { type: ["string", "null"], enum: [...EFFORTS, null], description: "Use an effort advertised by the selected model (see reasoning_efforts in the model catalog). Omit to keep the target chat's effort unless switching models. Use null for provider default; 'none' disables reasoning only where supported." },
       tools: { type: "array", maxItems: 2000, items: { type: "string", minLength: 1, maxLength: 256 }, description: "Exact selectable tool names, limited to those allowed by both caller and target. Omit to use their intersection; [] disables selectable tools for this child turn." },
     } },
     async execute(id, params: any, signal) {
