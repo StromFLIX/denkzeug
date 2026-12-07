@@ -1,5 +1,6 @@
-"""Regression coverage for the live digest's stale-placeholder extraction bug."""
+"""Regression coverage for stale-placeholder extraction in a standalone workflow."""
 
+import importlib.machinery
 import importlib.util
 import json
 from pathlib import Path
@@ -9,10 +10,14 @@ from unittest.mock import AsyncMock
 import pytest
 from temporalio.exceptions import ApplicationError
 
-PATH = Path(__file__).resolve().parents[2] / "workflows" / "github_weekly_activity_digest.py"
-spec = importlib.util.spec_from_file_location("github_digest", PATH)
+# A snapshot from 366c449, not an installed or deployable workflow. Keep the
+# regression test independent of the tenant's workflow volume.
+PATH = Path(__file__).resolve().parents[1] / "fixtures" / "github_digest_workflow.py.txt"
+loader = importlib.machinery.SourceFileLoader("github_digest", str(PATH))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+assert spec is not None
 digest = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(digest)
+loader.exec_module(digest)
 SUMMARY = "# GitHub activity\n\n" + "A real report with dated activity and source links. " * 3
 
 

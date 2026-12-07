@@ -1,4 +1,4 @@
-// Security overrides must not change the legacy glob/minimatch API used by ASAR.
+// Check the actual matcher and archive APIs used by the desktop packager.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url)
 const builderRequire = createRequire(require.resolve('app-builder-lib'))
 const universalRequire = createRequire(builderRequire.resolve('@electron/universal'))
 
-test('patched desktop matchers retain file filtering and universal-binary matching', () => {
+test('desktop matchers retain file filtering and universal-binary matching', () => {
   const { FileMatcher } = builderRequire('./fileMatcher.js')
   const filter = new FileMatcher('/app', '/out', value => value,
     ['dist/**/*', 'desktop/**/*', '!**/*.map']).createFilter()
@@ -24,7 +24,7 @@ test('patched desktop matchers retain file filtering and universal-binary matchi
   assert.equal(minimatch('Contents/Resources/main.js', '*.node', { matchBase: true }), false)
 })
 
-test('legacy ASAR creation and native module unpacking still work', async t => {
+test('ASAR creation and native module unpacking still work', async t => {
   const asar = builderRequire('@electron/asar')
   const root = await mkdtemp(join(tmpdir(), 'dependency-asar-'))
   t.after(() => rm(root, { force: true, recursive: true }))
