@@ -11,6 +11,9 @@
         <div class="pane-head__title truncate">{{ workflowTitle || run?.workflow || temporal?.workflow_type || id }}</div>
         <div class="caption dim mono truncate">{{ id }}</div>
       </div>
+      <RouterLink v-if="detail.chat_id" class="btn btn--icon" :to="chatLocation(detail.chat_id)" title="Open workflow chat" aria-label="Open workflow chat">
+        <span class="material-icons" aria-hidden="true">chat_bubble_outline</span>
+      </RouterLink>
       <span v-if="isSystem" class="chip">System</span>
       <span class="chip" :class="`chip--${RUN_TONE[status] || ''}`">{{ status }}</span>
       <RouterLink v-if="canOpenWorkflow" class="btn btn--icon" :to="`/workflows/${run.workflow}`" title="Open workflow" aria-label="Open workflow">
@@ -100,7 +103,7 @@ import { useRoute } from 'vue-router'
 import { RUN_TONE, fullTime } from '../format'
 import { account } from '../auth-session.js'
 import { cloneInputs } from '../workflow-inputs'
-import { backTo } from '../router'
+import { backTo, chatLocation } from '../router'
 import { actions, onLiveEvent, store } from '../store'
 import { api } from '../api'
 import ExecutionFlow from '../components/ExecutionFlow.vue'

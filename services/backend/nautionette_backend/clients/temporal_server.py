@@ -106,6 +106,7 @@ class TemporalExecutionDescription(TemporalExecutionSummary):
 
 
 class ScheduledExecutionInfo(TypedDict):
+    status: str
     workflow_id: str
     run_id: str
     workflow_type: str
@@ -259,6 +260,7 @@ class TemporalGateway:
                 "workflow_id": execution.id,
                 "run_id": execution.run_id,
                 "workflow_type": execution.workflow_type,
+                "status": execution.status.name if execution.status else "UNKNOWN",
                 "start_time": execution.start_time.timestamp(),
             }
 

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Body, Depends
 from nautionette.ids import new_id
 from pydantic import BaseModel, Field
 
-from .. import provenance, run_statistics, runs, workflow_agents
+from .. import provenance, run_statistics, runs, workflow_agents, workflow_chats
 from ..agent import agent_job, call_agent
 from ..agent.runner import AgentCallResult
 from ..clients import temporal
@@ -42,6 +42,8 @@ async def internal_agent_call(payload: dict[str, Any] = Body(...)) -> AgentCallR
     )
     if payload.get("source"):
         job["origin"] = await provenance.workflow_call(payload["source"])
+        job["run_id"] = job["origin"]["workflow_id"]
+        await runs.prepare_call_chat(job["origin"])
         job["prompt"] = provenance.context(job["origin"]) + job["prompt"]
     bus.publish("agent.activity", {"run_id": job["run_id"], "agent_set": job["agent_set"]})
     call_id = new_id("call")
@@ -66,6 +68,28 @@ async def internal_agent_call(payload: dict[str, Any] = Body(...)) -> AgentCallR
             save()
 
     save()
+
+    def show_card(state: str) -> None:
+        if not job["run_id"]:
+            return
+        try:
+            workflow_chats.card(
+                job["run_id"],
+                {
+                    "id": call_id,
+                    "kind": "agent",
+                    "state": state,
+                    "name": job["agent_set"],
+                    "agent_id": None,
+                    "chat_id": None,
+                    "summary": "Runs without a separate agent chat.",
+                },
+            )
+        except Exception:  # noqa: BLE001 - progress recording must not replay the activity
+            log.warning("Could not record chat progress for run %s", job["run_id"])
+
+    if payload.get("source"):
+        show_card("Running")
     status = "interrupted"
     try:
         result = await call_agent(job, on_event=observe)
@@ -74,6 +98,8 @@ async def internal_agent_call(payload: dict[str, Any] = Body(...)) -> AgentCallR
         return result
     finally:
         save(status)
+        if payload.get("source"):
+            show_card(status.capitalize())
 
 
 class WorkflowCaller(BaseModel):
@@ -88,6 +114,7 @@ class ProfileAgentTask(BaseModel):
     agent_id: str = Field(min_length=1, max_length=64)
     prompt: str = Field(min_length=1, max_length=100000)
     validate_only: bool = False
+    recall_turn_id: str | None = Field(default=None, pattern=r"^workflow-agent-[a-f0-9]{64}$")
 
 
 @router.post("/internal/agent/tasks/{key}")
@@ -99,6 +126,7 @@ async def start_profile_agent_task(key: str, payload: ProfileAgentTask) -> dict[
         payload.prompt,
         validate_only=payload.validate_only,
         source=payload.source.model_dump() if payload.source else None,
+        recall_turn_id=payload.recall_turn_id,
     )
 
 

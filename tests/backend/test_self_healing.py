@@ -262,6 +262,13 @@ async def test_self_healing_triggers_agent_with_workflow_tools_and_auto_retries(
     assert retry_run is not None
     assert retry_run["trigger"] == "self_heal"
     assert retry_run["input"] == {"url": "https://example.com"}
+    parent_id = started["chat_id"]
+    assert chat["delegated_parent_chat_id"] == parent_id
+    assert db.get_chat(parent_id)["workflow_run"]["attempt"] == 2
+    [repair] = [
+        m["meta"]["workflow_call"] for m in db.list_messages(parent_id) if "workflow_call" in m["meta"]
+    ]
+    assert (repair["kind"], repair["state"], repair["chat_id"]) == ("repair", "Completed", chat["id"])
 
     # Verify Run detail API exposes self-healing linkage on both runs
     failed_detail = client.get(f"/api/runs/{failed_id}").json()

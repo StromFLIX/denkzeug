@@ -61,6 +61,8 @@ def _headers() -> dict[str, str]:
 async def agent_call(params: dict[str, Any]) -> dict[str, Any]:
     """One agent step. Structured output in, one JSON object out."""
     info = activity.info()
+    if params.get("recall_turn_id") and not params.get("agent_id"):
+        raise ValueError("recall_turn_id requires a saved agent_id")
     if "agent_id" in params:
         try:
             return await _profile_agent_call(params)
@@ -137,6 +139,7 @@ async def _profile_agent_call(params: dict[str, Any]) -> dict[str, Any]:
                 "agent_id": params["agent_id"],
                 "prompt": params.get("prompt", ""),
                 "validate_only": params.get("validate_only", False),
+                **({"recall_turn_id": params["recall_turn_id"]} if params.get("recall_turn_id") else {}),
                 "source": _workflow_source(),
             },
             headers=_headers(),

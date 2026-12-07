@@ -1,6 +1,6 @@
 <template>
-  <div class="msg" data-skin-part="message" :data-role="role" :class="`msg--${role}`">
-    <div class="bubble" :class="{ 'bubble--wide': origin?.relation === 'result' || hasTools }">
+  <div class="msg" data-skin-part="message" :data-role="role" :class="[`msg--${role}`, { 'msg--workflow-activity': meta.workflow_activity && role === 'assistant' }]">
+    <div class="bubble" :class="{ 'bubble--wide': origin?.relation === 'result' || hasTools || meta.workflow_call }">
       <div v-if="meta.sender_agent && !(role === 'user' && origin?.kind === 'agent')" class="bubble__sender">
         <AgentAvatar :agent="senderAgent" class="bubble__sender-avatar" />
         <span class="bubble__sender-name truncate" :title="senderAgent.name">{{ senderAgent.name }}</span>
@@ -8,7 +8,7 @@
           Source chat<span class="material-icons" aria-hidden="true">arrow_outward</span>
         </RouterLink>
       </div>
-      <MessageOrigin v-if="origin" :origin="origin" />
+      <MessageOrigin v-if="origin && !meta.workflow_call" :origin="origin" />
       <div v-if="meta.attachments?.length" class="bubble__images">
         <ChatAttachment v-for="attachment in meta.attachments" :key="attachment.id" :attachment="attachment" :chat-id="chatId" />
       </div>
@@ -36,6 +36,7 @@
         </div>
         <MarkdownBody v-else-if="part.kind === 'text' && part.text.trim() && !workflowAppResult" :text="part.text" @copy-code="copy($event, 'Code')" />
       </template>
+      <WorkflowCallCard v-if="meta.workflow_call" :call="meta.workflow_call" />
       <p v-if="meta.app_diagnostic" class="caption dim" role="status">The interactive view was unavailable when this result was saved. The original run data is retained.</p>
       <McpAppView v-for="app in meta.apps || []" :key="app.id" :instance="app" :chat-id="chatId" :fallback-text="workflowAppResult ? content : ''" />
       <OutputRow v-for="output in meta.outputs || []" :key="`${output.id}:${output.revision}`" :chat-id="chatId" :output="output" @open="$emit('open-output', $event)" />
@@ -43,7 +44,7 @@
         <span class="material-icons bubble__spinner">autorenew</span>{{ status }}
       </div>
       <div v-if="error" class="bubble__error caption">{{ error }}</div>
-      <div v-if="role === 'assistant' && responseText.trim()" class="bubble__actions">
+      <div v-if="role === 'assistant' && responseText.trim() && !meta.workflow_activity" class="bubble__actions">
         <button type="button" class="btn btn--icon btn--sm" aria-label="Copy response" @click="copy(responseText, 'Response')">
           <span class="material-icons" aria-hidden="true">content_copy</span><q-tooltip>Copy response</q-tooltip>
         </button>
@@ -76,6 +77,7 @@ import ToolCallGroup from './ToolCallGroup.vue'
 import ChatAttachment from './ChatAttachment.vue'
 import OutputRow from './OutputRow.vue'
 import McpAppView from './McpAppView.vue'
+import WorkflowCallCard from './WorkflowCallCard.vue'
 import AgentAvatar from './AgentAvatar.vue'
 import MessageOrigin from './MessageOrigin.vue'
 import { messageOrigin } from '../message-origin'
@@ -151,6 +153,7 @@ const time = computed(() => shortTime(props.createdAt))
 <style scoped>
 .bubble__sender { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 12px; color: var(--text-muted); font-size: 0.75rem; }
 .bubble__sender-avatar { --agent-avatar-size: 24px; }
+.bubble__sender-avatar :deep(.agent-avatar__initials) { white-space: nowrap; font-size: .57rem; }
 .bubble__sender-name { min-width: 0; font-weight: 600; }
 .bubble__sender-source { display: inline-flex; align-items: center; gap: 3px; flex: none; margin-left: 4px; color: var(--text-dim); font-size: 0.6875rem; text-decoration: none; }
 .bubble__sender-source:hover { color: var(--accent); }
@@ -196,6 +199,9 @@ const time = computed(() => shortTime(props.createdAt))
   border-radius: 0;
 }
 
+.msg--workflow-activity { margin-bottom: 18px; }
+.msg--workflow-activity .bubble { padding-block: 4px; }
+.msg--workflow-activity :deep(.message-origin) { margin-bottom: 6px; }
 .bubble--wide {
   max-width: 92%;
 }

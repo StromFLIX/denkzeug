@@ -154,6 +154,9 @@ def test_owner_private_even_for_admin_and_service(backend):
 async def test_workflow_pins_source_data_and_title_at_finish_before_delivery(backend, client, anonymous):
     publish()
     record(backend)
+    from nautionette_backend import workflow_chats
+
+    chat_id = workflow_chats.ensure("report-1", title="Report")
     run_delivery.finish("report-1", "completed", result(), notify=True)
     instance = backend.db.one("SELECT * FROM app_instances")
     assert instance["chat_id"] is None
@@ -190,9 +193,10 @@ async def test_workflow_pins_source_data_and_title_at_finish_before_delivery(bac
     assert len(backend.db.query("SELECT * FROM app_instances")) == 1
     chat = backend.db.list_chats()[0]
     messages = backend.db.list_messages(chat["id"])
-    assert len(messages) == 1
-    assert messages[0]["content"] == "Two useful items"
-    app = messages[0]["meta"]["apps"][0]
+    assert chat["id"] == chat_id
+    assert len(messages) == 2
+    assert messages[-1]["content"] == "Two useful items"
+    app = messages[-1]["meta"]["apps"][0]
     assert app == {"id": instance["id"], "title": "Daily report", "app_id": "daily-report", "revision": 1}
     response = client.get(f"/api/chats/{chat['id']}/apps/{app['id']}")
     assert response.status_code == 200

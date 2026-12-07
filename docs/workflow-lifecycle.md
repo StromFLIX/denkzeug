@@ -47,6 +47,24 @@ No claim is made that an execution racing an already-issued Temporal start is
 cancelled. Do not treat a failed synchronization response as proof that unattended
 work has stopped.
 
+## Workflow runs in Chat
+
+Manual starts open the workflow conversation, and scheduled and webhook starts
+appear in the same Chat list with the regular running indicator. The workflow's
+**One chat** or **A chat per run** setting chooses the destination at start.
+Changing it does not move an in-flight run. Automatic self-healing and its retry
+stay in the original conversation. Repair chats are linked only when the run
+and repair have the same owner.
+
+Agent and repair status cards appear inline, and saved agent conversations use
+Chat's existing nested tree. The parent composer waits until the active run,
+repair and result delivery finish. Follow-up messages are ordinary agent chat
+turns, not another workflow execution. Results use the regular Markdown or MCP
+App message renderer, including the original result fallback for apps.
+
+Successful silent runs do not post a result or mark the conversation unread.
+Their temporary run activity is removed; any saved agent conversations are kept.
+
 ## Durable result outbox
 
 Completion and delivery are separate obligations. One SQLite transaction seals
@@ -62,9 +80,9 @@ rerun a workflow, model or external tool. A transient failure fetching a closed
 run's result is retried rather than sealed as an empty successful result. Explicit
 termination uses the same durable completion path.
 
-Creating/selecting the destination chat, updating its workflow binding, inserting
-the reply, adding its native-context inbox entry and marking delivery complete
-are one transaction. Duplicate observers/retries cannot create duplicate chats or
+Inserting the reply in the pinned chat, adding its native-context inbox entry,
+and marking delivery complete are one transaction. For older runs without a
+pinned chat, the transaction also selects or creates the destination. Duplicate observers/retries cannot create duplicate chats or
 messages. The first sealed result is immutable to later completion observers.
 Delivered tombstones survive chat deletion, so late retries do not resurrect a
 conversation. Successful `notify: false` runs remain silent; failures are never

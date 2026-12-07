@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
-from nautionette_backend import provenance, workflow_agents
+from nautionette_backend import provenance, workflow_agents, workflow_chats
 from nautionette_backend.background import wait_for_chat_turns
 from nautionette_backend.db import Database
 
@@ -67,7 +67,10 @@ async def test_profile_task_reconnects_without_restarting_completed_turn(client,
     assert await start(profile, "Update") == first and first["ok"]
     messages = db.list_messages(first["chat_id"])
     assert len(messages) == 2
-    assert all(message["meta"]["origin"] == ORIGIN for message in messages)
+    assert all(
+        message["meta"]["origin"] == {**ORIGIN, "chat_id": workflow_chats.parent(SOURCE["workflow_id"])}
+        for message in messages
+    )
     chat = db.get_chat(first["chat_id"])
     assert chat["agent_id"] == profile["id"]
     assert chat["model"] == "test/saved" and chat["system_prompt"] == "Persona"
@@ -79,7 +82,8 @@ async def test_profile_task_reconnects_without_restarting_completed_turn(client,
     db.delete_chat(first["chat_id"])
     with pytest.raises(HTTPException, match="refusing to replay") as deleted:
         await start(profile, "Update")
-    assert deleted.value.status_code == 410 and db.list_chats() == []
+    assert deleted.value.status_code == 410
+    assert [chat["id"] for chat in db.list_chats()] == [workflow_chats.parent(SOURCE["workflow_id"])]
     with pytest.raises(HTTPException, match="refusing to replay"):
         workflow_agents.status(KEY)
 
@@ -90,7 +94,11 @@ async def test_task_uses_normal_submit_and_preserves_profile_projects(client, pr
     monkeypatch.setattr(workflow_agents, "status", lambda key: {"state": "running"})
     await start(profile)
     chat_id, turn_id = workflow_agents.task_ids(KEY)
-    submit.assert_awaited_once_with(chat_id, {"text": "Check", "message_id": turn_id}, origin=ORIGIN)
+    submit.assert_awaited_once_with(
+        chat_id,
+        {"text": "Check", "message_id": turn_id},
+        origin={**ORIGIN, "chat_id": workflow_chats.parent(SOURCE["workflow_id"])},
+    )
     assert db.get_chat(chat_id)["agent_id"] == profile["id"]
 
 

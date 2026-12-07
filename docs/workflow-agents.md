@@ -62,6 +62,21 @@ receives an explicit automation-origin prefix, not an apparent human request.
 Legacy workflow result and agent-sender metadata remains readable by the shared
 UI; attribution is not inferred from arbitrary chat titles or prompt wording.
 
+## Linked chats and recalls
+
+Saved agent tasks appear in the workflow conversation as live cards. Their own
+chats are nested under the workflow in Chats. A call to the generic activity
+agent (without `agent_id`) shows status in the workflow chat but has no separate
+conversation to open.
+
+To continue an earlier saved-agent task, pass `recall_turn_id` with the earlier
+call's `turn_id` and use the same `agent_id`. A recall creates a new call card and
+a new turn in the existing child chat; it does not replay the earlier turn. The
+original task must have finished and belong to the same workflow conversation
+and account. To recall across separate runs, use the **One chat** workflow
+setting, or recall within an automatic retry chain, which stays in the original
+run's chat even in **A chat per run** mode.
+
 ## Retries and cancellation
 
 A task identity is derived from the Temporal workflow run ID and activity ID,

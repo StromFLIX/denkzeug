@@ -500,6 +500,13 @@ class AgentDeleteResponse(BaseModel):
     deleted: str
 
 
+class ChatWorkflowRun(BaseModel):
+    workflow: str
+    workflow_id: str
+    attempt: int
+    status: str
+
+
 class ChatRecord(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -511,6 +518,7 @@ class ChatRecord(BaseModel):
     agent_name: str | None = None
     agent_customized: bool = False
     timeout_exempt: bool = False
+    workflow_run: ChatWorkflowRun | None = None
     project_ids: list[str] = Field(default_factory=list)
     created_at: float
     updated_at: float
@@ -586,6 +594,7 @@ class RunActionResponse(BaseModel):
 
     workflow_id: str
     status: str | None = None
+    chat_id: str | None = None
 
 
 class WorkflowRunRequest(BaseModel):
@@ -630,6 +639,7 @@ class RunDetailResponse(BaseModel):
     system: bool
     temporal: dict[str, Any] | None = None
     delivery: RunDeliveryInfo | None = None
+    chat_id: str | None = None
     history_status: str | None = None
     note: str | None = None
     statistics: dict[str, Any] | None = None

@@ -22,14 +22,14 @@
     </div>
     <!-- Disabling or making the native editor readonly dismisses the IME.
          Freeze edits during preparation without taking away editor focus. -->
-    <textarea ref="input" class="composer__input" :value="modelValue" :placeholder="placeholder" aria-label="Message"
+    <textarea ref="input" class="composer__input" :value="modelValue" :placeholder="placeholder" aria-label="Message" :readonly="readOnly"
       :rows="variant === 'welcome' && !narrow ? 3 : 1" :aria-disabled="busy || voiceActive || undefined"
       @beforeinput="(busy || voiceActive) && $event.preventDefault()" @input="onInput"
       @focus="focused = true" @blur="focused = false" @keydown="onKeydown" />
 
     </div>
     <input ref="fileInput" type="file" :disabled="busy" multiple hidden @change="chooseFiles" />
-    <div class="composer__bar">
+    <div class="composer__bar" :inert="readOnly" :class="{ 'composer__bar--paused': readOnly }">
       <button class="pick pick--icon" type="button" :disabled="busy" :title="attachmentNotice" aria-label="Attach files" @click="fileInput?.click()">
         <span class="material-icons" aria-hidden="true">add</span>
         <q-tooltip>{{ attachmentNotice }}</q-tooltip>
@@ -180,7 +180,7 @@ import { contextMeter, modelContextWindow } from '../context'
 const props = defineProps({
   modelValue: { type: String, default: '' }, attachments: { type: Array, default: () => [] },
   agentId: { type: String, default: null }, agentName: { type: String, default: '' },
-  agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
+  readOnly: Boolean, agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
   agentSet: { type: String, default: '' }, model: { type: String, default: '' },
   reasoningEffort: { type: String, default: null }, tools: { type: Array, default: null },
   packages: { type: Array, default: () => [] }, commands: { type: Array, default: () => [] },
@@ -215,7 +215,7 @@ const configurationToggle = ref(null)
 const configurationClose = ref(null)
 let configurationTrigger = null
 function openConfiguration (event) {
-  if (voiceActive.value) return
+  if (voiceActive.value || props.readOnly) return
   configurationTrigger = event?.currentTarget || configurationToggle.value
   configurationOpen.value = true
   nextTick(() => configurationClose.value?.focus({ preventScroll: true }))
@@ -240,7 +240,7 @@ const hasDraft = computed(() => Boolean(props.modelValue.trim() || props.attachm
 const showStop = computed(() => props.running && !hasDraft.value)
 // Preparing a new chat gates server-dependent actions, never typing or attachments.
 const configurationBusy = computed(() => props.busy || props.preparing)
-const canSubmit = computed(() => !voiceActive.value && !configurationBusy.value && props.configurationReady && hasDraft.value && !(hasImages.value && imageSupport.value === false))
+const canSubmit = computed(() => !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && hasDraft.value && !(hasImages.value && imageSupport.value === false))
 const imageNotice = computed(() => {
   if (imageSupport.value === true) return selectedModel.value?.image_support_reason || 'Image input supported.'
   if (imageSupport.value === false) return `${selectedModel.value?.image_support_reason || 'Image input is unavailable for this model/API route.'} Choose another model${hasImages.value ? ' or remove the images' : ''}.`
@@ -254,8 +254,9 @@ function attach (files) {
   catch (error) { imageError.value = error.message }
 }
 function chooseFiles (event) { attach(event.target.files); event.target.value = '' }
-function drop (event) { attach(event.dataTransfer.files) }
+function drop (event) { if (!props.readOnly) attach(event.dataTransfer.files) }
 function paste (event) {
+  if (props.readOnly) return
   const files = Array.from(event.clipboardData?.items || []).filter(item => item.kind === 'file').map(item => item.getAsFile()).filter(Boolean)
   if (!files.length) return
   event.preventDefault()
@@ -309,6 +310,7 @@ defineExpose({
 </script>
 
 <style scoped>
+.composer__bar--paused { opacity: .58; }
 .composer { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; max-height: 100%; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-panel); transition: border-color var(--transition), box-shadow var(--transition); }
 /* Keep the draft mounted so switching views preserves text, attachments and height. */
 .composer__draft, .composer__editor { display: flex; flex-direction: column; min-height: 0; }

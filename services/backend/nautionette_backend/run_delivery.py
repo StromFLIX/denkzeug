@@ -7,8 +7,7 @@ import json
 import time
 from typing import Any
 
-from nautionette.ids import new_id
-
+from . import workflow_chats
 from .db import db
 
 
@@ -40,6 +39,8 @@ def finish(workflow_id: str, status: str, result: Any, *, notify: bool) -> None:
             "INSERT INTO run_deliveries (run_id, state) VALUES (?,?)",
             (row["id"], "pending" if notify else "skipped"),
         )
+        if not notify:
+            workflow_chats.silence(conn, row["id"])
 
 
 def pending() -> list[dict[str, Any]]:
@@ -93,58 +94,26 @@ def commit(
         if previous is not None:
             chat_id = previous["chat_id"]
         else:
-            config = conn.execute("SELECT * FROM workflow_settings WHERE name = ?", (name,)).fetchone()
-            same = config is None or config["chat_mode"] == "same"
-            private_target = (
+            pinned = (
                 conn.execute(
-                    "SELECT a.chat_id FROM access_workflow_chats a JOIN chats c ON c.id=a.chat_id "
-                    "WHERE a.workflow=? AND a.user_id=? AND c.owner_user_id=?",
-                    (name, owner, owner),
+                    "SELECT w.chat_id,c.id AS live_chat FROM workflow_run_chats w "
+                    "LEFT JOIN chats c ON c.id=w.chat_id AND c.owner_user_id IS ? WHERE w.run_id=?",
+                    (owner, run["id"]),
                 ).fetchone()
-                if same and owner
+                if run
                 else None
             )
+            if pinned and not pinned["live_chat"]:
+                if delivery:
+                    conn.execute(
+                        "UPDATE run_deliveries SET state='skipped' WHERE run_id=?", (delivery["run_id"],)
+                    )
+                return None
             chat_id = (
-                private_target["chat_id"]
-                if private_target
-                else config["chat_id"]
-                if config and same
-                else None
+                pinned["chat_id"]
+                if pinned
+                else workflow_chats.destination(conn, name, owner, title, agent_set, model, now)[0]
             )
-            if (
-                chat_id
-                and not conn.execute(
-                    "SELECT 1 FROM chats WHERE id = ? AND owner_user_id IS ?", (chat_id, owner)
-                ).fetchone()
-            ):
-                chat_id = None
-            if not chat_id:
-                chat_id = new_id("ch")
-                suffix = "" if same else time.strftime(" %d %b %H:%M")
-                conn.execute(
-                    "INSERT INTO chats (id, title, agent_set, model, created_at, updated_at, "
-                    "last_message_at, last_user_message_at, last_activity_at, title_state, owner_user_id) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,'manual',?)",
-                    (chat_id, (title + suffix)[:120], agent_set, model, now, now, now, now, now, owner),
-                )
-                if same:
-                    resource = conn.execute(
-                        "SELECT owner_user_id FROM access_resources WHERE kind='workflow' AND resource_id=?",
-                        (name,),
-                    ).fetchone()
-                    workspace_owner = resource["owner_user_id"] if resource else owner
-                    if workspace_owner == owner and (config is None or config["owner_user_id"] == owner):
-                        conn.execute(
-                            "INSERT INTO workflow_settings (name, chat_id, owner_user_id) VALUES (?,?,?) "
-                            "ON CONFLICT(name) DO UPDATE SET chat_id = excluded.chat_id",
-                            (name, chat_id, owner),
-                        )
-            if same and owner:
-                conn.execute(
-                    "INSERT INTO access_workflow_chats VALUES(?,?,?) ON CONFLICT(workflow,user_id) "
-                    "DO UPDATE SET chat_id=excluded.chat_id",
-                    (name, owner, chat_id),
-                )
             if run:
                 from .local_apps import attach_workflow
 

@@ -52,7 +52,7 @@ async def test_a_finished_run_is_recorded_and_delivered(client, digest):
     assert run["status"] == "completed"
     assert run["result"] == {"summary": "all quiet"}
     chat_id = digest.db.workflow_settings("url_digest")["chat_id"]
-    assert digest.db.list_messages(chat_id)[0]["content"] == "all quiet"
+    assert digest.db.list_messages(chat_id)[-1]["content"] == "all quiet"
 
 
 async def test_a_failed_run_is_recorded_with_no_result(client, digest):
@@ -86,7 +86,7 @@ async def test_failure_summary_is_recorded_and_delivered_as_markdown(client, dig
     run = digest.db.list_runs("url_digest")[0]
     assert run["status"] == "failed"
     assert run["result"] == {"summary": summary}
-    message = digest.db.list_messages(digest.db.list_chats()[0]["id"])[0]
+    message = digest.db.list_messages(digest.db.list_chats()[0]["id"])[-1]
     assert summary in message["content"]
     assert "**Run failed**" in message["content"]
     assert workflow_id in message["content"]
@@ -128,7 +128,7 @@ async def test_unsuccessful_runs_show_their_actual_reason(
     assert run["status"] == status.lower()
     assert expected in run["result"]["summary"]
     chat_id = digest.db.workflow_settings("url_digest")["chat_id"]
-    assert expected in digest.db.list_messages(chat_id)[0]["content"]
+    assert expected in digest.db.list_messages(chat_id)[-1]["content"]
 
 
 def test_activity_failure_includes_the_nested_cause_without_arbitrary_details():

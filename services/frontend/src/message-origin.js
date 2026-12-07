@@ -19,6 +19,6 @@ export const triggerLabel = trigger => ({
 export function originLinks (origin) {
   if (!origin) return {}
   return origin.kind === 'workflow'
-    ? { workflow: `/workflows/${encodeURIComponent(origin.workflow)}`, run: origin.workflow_id ? `/runs/${encodeURIComponent(origin.workflow_id)}` : null }
+    ? { workflow: `/workflows/${encodeURIComponent(origin.workflow)}`, run: origin.workflow_id ? `/runs/${encodeURIComponent(origin.workflow_id)}` : null, ...(origin.chat_id ? { chat: `/chats/${encodeURIComponent(origin.chat_id)}` } : {}) }
     : { chat: origin.chat_id ? `/chats/${encodeURIComponent(origin.chat_id)}` : null }
 }

@@ -44,7 +44,10 @@ def legacy_history(chat_id: str, turn_id: str) -> list[dict[str, Any]]:
     messages = [
         m
         for m in db.list_messages(chat_id)
-        if m["id"] != turn_id and m["id"] not in external and not m["meta"].get("queued")
+        if m["id"] != turn_id
+        and m["id"] not in external
+        and not m["meta"].get("queued")
+        and not m["meta"].get("workflow_activity")
     ]
     all_attachments = [a for m in messages for a in m["meta"].get("attachments", [])]
     attachment_ids = {a["id"] for a in all_attachments}

@@ -23,7 +23,7 @@ from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
-from . import provenance, run_delivery, self_healing, system_workflows
+from . import provenance, run_delivery, self_healing, system_workflows, workflow_chats
 from .background import run_blocking, spawn
 from .clients import authoring, broker, temporal
 from .clients.temporal_server import TemporalExecutionDescription
@@ -84,9 +84,40 @@ async def discover_scheduled_runs() -> None:
                     },
                 )
             if row["status"] == "running":
+                if (
+                    execution.get("status") == "RUNNING"
+                    and not system_workflows.is_system(row["workflow"])
+                    and not workflow_chats.parent(workflow_id)
+                ):
+                    title = row["workflow"]
+                    with contextlib.suppress(Exception):
+                        title = (await authoring.get_workflow(title)).get("title") or title
+                    workflow_chats.ensure(workflow_id, title=title)
                 follow(row["workflow"], workflow_id)
         except Exception:  # noqa: BLE001 - retry this run next pass; do not block the others
             log.exception("Could not recover scheduled run %s", workflow_id)
+
+
+async def prepare_call_chat(origin: dict[str, Any]) -> str | None:
+    """An activity can enter before the scheduled-execution visibility scan."""
+    workflow_id, name = origin["workflow_id"], origin["workflow"]
+    if system_workflows.is_system(name):
+        return None
+    if parent := workflow_chats.parent(workflow_id):
+        return parent
+    async with workflow_lock(name):
+        row = stored_run(workflow_id)
+        if row is None and origin["trigger"] == "schedule":
+            payload = await temporal.execution_input(workflow_id, origin["run_id"])
+            row = db.record_run(name, workflow_id, origin["run_id"], "schedule", payload)
+            bus.publish("run.started", {"workflow": name, "workflow_id": workflow_id, "trigger": "schedule"})
+        if row is None or row["status"] != "running":
+            return None
+        title = name
+        with contextlib.suppress(Exception):
+            title = (await authoring.get_workflow(name)).get("title") or name
+        follow(name, workflow_id)
+        return workflow_chats.ensure(workflow_id, title=title)
 
 
 async def reconcile_schedule_timeouts() -> None:
@@ -148,11 +179,12 @@ async def start(
     trigger: str,
     *,
     owner_user_id: str | None = None,
+    retry_of: str | None = None,
 ) -> dict[str, Any]:
     if system_workflows.is_system(name):
         return await system_workflows.start(name, payload, trigger)
     async with workflow_lock(name):
-        return await _start(name, payload, trigger, owner_user_id=owner_user_id)
+        return await _start(name, payload, trigger, owner_user_id=owner_user_id, retry_of=retry_of)
 
 
 async def _start(
@@ -161,6 +193,7 @@ async def _start(
     trigger: str,
     *,
     owner_user_id: str | None = None,
+    retry_of: str | None = None,
 ) -> dict[str, Any]:
     from .access import require_execution
 
@@ -185,9 +218,16 @@ async def _start(
         owner_user_id=owner_user_id,
     )
     bus.publish("run.started", {"workflow": name, "workflow_id": workflow_id, "trigger": trigger})
+    chat_id = None
     if row["status"] == "running":
         follow(name, workflow_id)
-    return {"workflow": name, **started, "trigger": trigger}
+        try:
+            chat_id = workflow_chats.ensure(
+                workflow_id, title=workflow.get("title") or name, retry_of=retry_of
+            )
+        except Exception:  # noqa: BLE001 - Temporal accepted the start; never ask the caller to retry it
+            log.exception("Could not initialize workflow chat for %s", workflow_id)
+    return {"workflow": name, **started, "trigger": trigger, **({"chat_id": chat_id} if chat_id else {})}
 
 
 def render_result(result: Any) -> str:
@@ -329,6 +369,7 @@ async def complete_run(name: str, workflow_id: str, status: str, result: Any) ->
         "run.finished", {"workflow": name, "workflow_id": workflow_id, "status": sealed["status"].upper()}
     )
     self_healing.maybe_trigger(name, workflow_id, sealed["status"])
+    workflow_chats.status_changed(workflow_id)
 
 
 async def watch(name: str, workflow_id: str) -> None:

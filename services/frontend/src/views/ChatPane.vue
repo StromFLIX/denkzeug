@@ -8,14 +8,15 @@
         <span v-if="draftCount" class="pane-head__badge">{{ draftCount }}</span>
       </button>
       <button class="pane-head__preferences grow" type="button" :aria-label="`Chat settings for ${chat?.title || 'Chat'}`"
-        title="Chat settings" :aria-expanded="composer?.configurationOpen || false" :aria-controls="composer?.configurationId"
+        title="Chat settings" :disabled="workflowRunning" :aria-expanded="composer?.configurationOpen || false" :aria-controls="composer?.configurationId"
         @click="openChatSettings">
-        <AgentAvatar v-if="profile" :agent="profile" />
+        <AgentAvatar v-if="chat?.workflow_run" icon="account_tree" />
+        <AgentAvatar v-else-if="profile" :agent="profile" />
         <span v-else class="avatar-sm" :style="avatarStyle(chatId)">{{ initials(chat?.title || '?') }}</span>
         <span class="pane-head__identity grow">
-          <span class="pane-head__title truncate">{{ chat?.title || 'Chat' }}</span>
+          <span class="pane-head__title truncate" :class="{ 'workflow-chat-title': chat?.workflow_run }">{{ chat?.title || 'Chat' }}</span>
           <span class="caption dim truncate">
-            {{ messages.length }} messages · {{ chat?.agent_name || chat?.agent_set }}
+            {{ chat?.workflow_run ? `Workflow · ${workflowStatus}` : `${messages.length} messages · ${chat?.agent_name || chat?.agent_set}` }}
             <span v-if="chat?.timeout_exempt" title="Agent timeout disabled for newly sent messages in this chat"> · No agent timeout</span>
             <template v-if="chat?.promoted_to"> · → {{ chat.promoted_to }}</template>
           </span>
@@ -26,7 +27,7 @@
         {{ chat.promoted_to }}
       </RouterLink>
       <ConnectionStatus :status="connectionError ? 'failed' : reconnecting ? 'reconnecting' : 'connected'" :error="connectionError" @retry="retryConnection" />
-      <ContextRing :context="context" :model="chat?.model || store.catalog.default_model" />
+      <ContextRing v-if="!chat?.workflow_run || context" :context="context" :model="chat?.model || store.catalog.default_model" />
       <button v-if="chatId" class="btn btn--icon" aria-label="Chat options">
         <span class="material-icons">more_vert</span>
         <q-menu anchor="bottom right" self="top right" class="pick-menu">
@@ -115,8 +116,11 @@
       </button>
       <ProjectChanges v-if="chatId && chat?.project_ids?.length" :key="chatId"
         :chat-id="chatId" :project-ids="chat.project_ids" :running="streaming" />
+      <p v-if="workflowRunning" class="caption dim workflow-chat-note" role="status">Follow-up messages open when the run ends.</p>
       <Composer
         :key="composerKey"
+        :placeholder="chat?.workflow_run ? 'Ask about this run…' : 'Message…'"
+        :read-only="workflowRunning"
         ref="composer"
         v-model="draft"
         v-model:attachments="attachments"
@@ -188,6 +192,12 @@ const route = useRoute()
 const router = useRouter()
 
 const chat = ref(null)
+const workflowStatus = computed(() => {
+  const run = chat.value?.workflow_run
+  if (run?.status === 'running' && run.attempt > 1) return 'Retrying'
+  return ({ running: 'Running', healing: 'Self-healing', finishing: 'Saving result', completed: 'Completed', failed: 'Failed', timed_out: 'Timed out', canceled: 'Canceled', terminated: 'Terminated' })[run?.status] || 'Pending'
+})
+const workflowRunning = computed(() => ['running', 'healing', 'finishing'].includes(chat.value?.workflow_run?.status))
 const { branch, branchBusy } = useChatBranch(() => chat.value)
 const profile = computed(() => store.catalog.agents?.find(agent => agent.id === chat.value?.agent_id))
 const savedMessages = ref([])
@@ -510,7 +520,7 @@ async function start ({ text, configuration, attachments: images = [] }) {
 }
 
 async function send () {
-  if (sendingDraft.value || !chatId.value) return
+  if (sendingDraft.value || !chatId.value || workflowRunning.value) return
   const id = chatId.value
   const version = generation
   const original = draft.value
@@ -717,6 +727,8 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.workflow-chat-note { margin: 0 4px 6px; }
+@media (max-width: 480px) { .workflow-chat-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: .84rem; line-height: 1.2; } }
 .thread__branch { margin: 0; padding: 8px 16px; }
 .thread__branch a { color: inherit; text-decoration: underline; }
 .msg--search-match { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-sm); scroll-margin: 24px; }

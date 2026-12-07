@@ -534,6 +534,9 @@ async def submit_message(
     _require_chat_admission()
     if before_accept:
         before_accept(chat)
+    current_run = db.workflow_chat_state(chat_id)
+    if not existing and current_run and current_run["status"] in {"running", "healing", "finishing"}:
+        raise HTTPException(409, "Follow-up messages open when the run ends.")
     try:
         user_message, created = db.accept_chat_message(
             chat_id,

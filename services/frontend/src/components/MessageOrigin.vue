@@ -7,10 +7,11 @@
     </template>
     <template v-else>
       <span class="material-icons" aria-hidden="true">bolt</span>
-      <span>{{ origin.relation === 'result' ? 'Result from' : 'Called by workflow' }}</span>
-      <RouterLink :to="links.workflow" class="message-origin__link message-origin__name">{{ origin.workflow }}</RouterLink>
+      <span>{{ workflowLabel }}</span>
+      <RouterLink v-if="links.chat" :to="links.chat" class="message-origin__link message-origin__name">Workflow chat</RouterLink>
+      <RouterLink v-else-if="!['start', 'activity'].includes(origin.relation)" :to="links.workflow" class="message-origin__link message-origin__name">{{ origin.workflow }}</RouterLink>
       <span v-if="triggerLabel(origin.trigger)" class="message-origin__trigger">{{ triggerLabel(origin.trigger) }}</span>
-      <RouterLink v-if="links.run" :to="links.run" class="message-origin__link">View run<span class="material-icons" aria-hidden="true">arrow_outward</span></RouterLink>
+      <RouterLink v-if="links.run && origin.relation !== 'activity'" :to="links.run" class="message-origin__link">View run<span class="material-icons" aria-hidden="true">arrow_outward</span></RouterLink>
       <span v-if="origin.status" class="chip" :class="`chip--${RUN_TONE[origin.status] || ''}`">{{ origin.status }}</span>
     </template>
     <span v-if="root" class="message-origin__root">
@@ -31,6 +32,11 @@ import { originLinks, triggerLabel } from '../message-origin'
 
 const props = defineProps({ origin: { type: Object, required: true } })
 const links = computed(() => originLinks(props.origin))
+const workflowLabel = computed(() => {
+  const { relation, attempt } = props.origin
+  if (relation === 'activity' || relation === 'start') return `Attempt ${attempt || 1}`
+  return ({ result: 'Result from', recall: 'Recalled by', self_heal: 'Repair requested by' })[relation] || 'Called by workflow'
+})
 const root = computed(() => props.origin.root?.kind === 'workflow' ? props.origin.root : null)
 const rootLinks = computed(() => originLinks(root.value))
 const caller = computed(() => ({

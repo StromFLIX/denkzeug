@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from temporalio.service import RPCError, RPCStatusCode
 
-from .. import access, local_apps, run_statistics, runs, self_healing, system_workflows
+from .. import access, local_apps, run_statistics, runs, self_healing, system_workflows, workflow_chats
 from ..clients import temporal
 from ..db import db
 from ..events import bus
@@ -149,10 +149,12 @@ async def get_run(workflow_id: str) -> RunDetailResponse:
     view = local_apps.workflow_view(workflow_id, owner) if row and owner else {}
     is_system = bool(row and system_workflows.is_system(row["workflow"]))
     sh_view = self_healing.for_run(workflow_id, viewer_user_id=owner)
+    chat_id = workflow_chats.parent(workflow_id) if row and row.get("owner_user_id") == owner else None
     if info is None:
         return RunDetailResponse.model_validate(
             {
                 **view,
+                "chat_id": chat_id,
                 "run": row,
                 "system": is_system,
                 "temporal": None,
@@ -178,6 +180,7 @@ async def get_run(workflow_id: str) -> RunDetailResponse:
     return RunDetailResponse.model_validate(
         {
             **view,
+            "chat_id": chat_id,
             "run": row,
             "system": is_system,
             "temporal": info,

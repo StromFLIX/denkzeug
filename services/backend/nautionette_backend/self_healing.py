@@ -206,6 +206,11 @@ def _update_attempt(
         f"UPDATE workflow_self_heal_attempts SET {', '.join(sets)} WHERE id = ?",  # noqa: S608
         tuple(params),
     )
+    from . import workflow_chats
+
+    attempt = _get_attempt(attempt_id)
+    if attempt:
+        workflow_chats.status_changed(attempt["failed_workflow_id"])
 
 
 def _to_attempt_row(row: dict[str, Any]) -> SelfHealAttemptRow:
@@ -321,6 +326,7 @@ async def _finish_and_retry(attempt: SelfHealAttemptRow, ok: bool, error: str | 
             run_input,
             "self_heal",
             owner_user_id=original_owner if isinstance(original_owner, str) else None,
+            retry_of=failed_workflow_id,
         )
     except Exception as exc:  # noqa: BLE001 - record retry error durably
         reason = f"Automatic retry failed to start: {exc}"
@@ -413,7 +419,26 @@ async def _run_attempt(attempt_id: str) -> None:
                 run_id=(failed_run or {}).get("run_id"),
                 status=str((failed_run or {}).get("status") or "failed"),
             )
+            from . import workflow_chats
+
+            if failed_run and owner_user_id == failed_run.get("owner_user_id"):
+                if parent_id := workflow_chats.parent(failed_workflow_id):
+                    origin["chat_id"] = parent_id
             _update_attempt(attempt_id, status="healing", chat_id=chat_id, turn_id=turn_id)
+            workflow_chats.card(
+                failed_workflow_id,
+                {
+                    "id": attempt_id,
+                    "kind": "repair",
+                    "state": "Running",
+                    "name": "Workflow Self-Healer",
+                    "agent_id": agent_profiles.SYSTEM_WORKFLOW_HEALER_ID,
+                    "chat_id": chat_id,
+                    "summary": f"Repair {attempt['attempt']} of {attempt['max_attempts']}.",
+                },
+                turn_id=turn_id,
+                repair_id=attempt_id,
+            )
             await submit_message(chat_id, {"text": prompt, "message_id": turn_id}, origin=origin)
             bus.publish(
                 "workflow.self_heal.started",
@@ -510,6 +535,21 @@ def maybe_trigger(workflow_name: str, failed_workflow_id: str, status: str) -> S
 
     attempt = _get_attempt(attempt_id)
     if attempt is not None:
+        from . import workflow_chats
+
+        workflow_chats.card(
+            failed_workflow_id,
+            {
+                "id": attempt_id,
+                "kind": "repair",
+                "state": "Queued",
+                "name": "Workflow Self-Healer",
+                "agent_id": agent_profiles.SYSTEM_WORKFLOW_HEALER_ID,
+                "chat_id": None,
+                "summary": f"Repair {attempt_num} of {max_attempts}.",
+            },
+            repair_id=attempt_id,
+        )
         _spawn_attempt(attempt_id)
     return attempt
 

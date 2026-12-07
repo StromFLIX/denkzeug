@@ -268,8 +268,8 @@
         </q-dialog>
 
         <section v-if="account.user?.role === 'admin' && !isSystem" class="block">
-          <h2 class="section-label">Results go to</h2>
-          <p class="block__intro">Keep results together, or start a separate conversation for each run.</p>
+          <h2 class="section-label">Workflow chats</h2>
+          <p class="block__intro">Keep run activity and results together, or start a separate conversation for each run.</p>
           <div class="row segmented" style="margin-top: 8px">
             <button
               v-for="option in chatModes" :key="option.value" class="segment"
@@ -391,7 +391,7 @@ import { initialInputs, inputKey, runLocation } from '../workflow-inputs'
 import { nextWorkflowSchedule, workflowSchedules } from '../workflow-schedules'
 import { compareGraphs } from '../flow'
 import { RUN_TONE, diffLines, fullTime, scheduleTime } from '../format'
-import { backTo } from '../router'
+import { backTo, chatLocation } from '../router'
 import { actions, onLiveEvent, store } from '../store'
 import { api } from '../api'
 
@@ -650,7 +650,7 @@ async function run () {
     const started = await api.runWorkflow(target.name, inputs.value)
     if (version !== loadVersion) return
     initialManual.value = JSON.stringify(inputs.value)
-    router.push(runLocation(target.name, started.workflow_id))
+    router.push(started.chat_id ? chatLocation(started.chat_id) : runLocation(target.name, started.workflow_id))
   } catch (error) {
     runErrors.value = fieldErrors(error)
     runError.value = error.detail?.input?.join(' · ') || error.message

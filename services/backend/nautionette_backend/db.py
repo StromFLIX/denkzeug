@@ -249,6 +249,13 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS runs_workflow ON runs(workflow, created_at);
 CREATE INDEX IF NOT EXISTS runs_workflow_id ON runs(workflow_id);
 CREATE INDEX IF NOT EXISTS runs_created ON runs(created_at, workflow_id);
+CREATE TABLE IF NOT EXISTS workflow_run_chats (
+    run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    chat_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 1,
+    created_chat INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS workflow_run_chats_chat ON workflow_run_chats(chat_id);
 -- Completion and delivery are separate durable obligations. Old terminal runs
 -- are intentionally not backfilled: that would replay historical notifications.
 CREATE TABLE IF NOT EXISTS run_deliveries (
@@ -502,6 +509,7 @@ WORKFLOW_DEFAULTS = {
 # Only incoming, saved replies count as unread; queue edits and user messages do not.
 _CHAT_UNREAD = """(marked_unread = 1 OR EXISTS (
     SELECT 1 FROM messages m WHERE m.chat_id = chats.id AND m.role = 'assistant'
+    AND json_extract(m.meta, '$.workflow_activity') IS NULL
     AND m.rowid > COALESCE((SELECT rowid FROM messages WHERE id = chats.last_read_message_id), 0)
 )) AS unread"""
 
@@ -833,7 +841,25 @@ class Database:
             row["project_ids"] = json.loads(row["project_ids"])
             row["packages"] = json.loads(row["packages"])
             row["package_commands"] = json.loads(row["package_commands"])
+            workflow = self.workflow_chat_state(chat_id)
+            if workflow:
+                row["workflow_run"] = workflow
         return row
+
+    def workflow_chat_state(self, chat_id: str) -> dict[str, Any] | None:
+        return self.one(
+            "SELECT workflow,workflow_id,attempt,status FROM ("
+            "SELECT r.workflow,r.workflow_id,w.attempt,r.created_at,r.rowid AS position, CASE "
+            "WHEN EXISTS (SELECT 1 FROM workflow_self_heal_attempts h "
+            "WHERE h.failed_workflow_id=r.workflow_id "
+            "AND h.status IN ('pending','healing')) THEN 'healing' "
+            "WHEN d.state='pending' THEN 'finishing' ELSE r.status END AS status "
+            "FROM workflow_run_chats w JOIN runs r ON r.id=w.run_id JOIN chats c ON c.id=w.chat_id "
+            "AND c.owner_user_id IS r.owner_user_id LEFT JOIN run_deliveries d ON d.run_id=r.id "
+            "WHERE w.chat_id=?) ORDER BY (status IN ('running','healing','finishing')) DESC, "
+            "created_at DESC,position DESC LIMIT 1",
+            (chat_id,),
+        )
 
     def list_chats(self, limit: int = 200, *, owner_user_id: str | None = None) -> list[dict[str, Any]]:
         # Ownership is an explicit caller choice; background reconciliation still
@@ -869,6 +895,7 @@ class Database:
         answering = {
             turn["chat_id"] for turn in self.query("SELECT chat_id FROM chat_turns WHERE state = 'running'")
         }
+        answering.update(row["chat_id"] for row in self.active_workflow_chats())
         queued = {
             turn["chat_id"]: turn["n"]
             for turn in self.query(
@@ -918,6 +945,17 @@ class Database:
             )
         }
 
+    def active_workflow_chats(self) -> list[dict[str, Any]]:
+        return self.query(
+            "SELECT DISTINCT w.chat_id,c.agent_id,c.owner_user_id FROM workflow_run_chats w "
+            "JOIN runs r ON r.id=w.run_id "
+            "JOIN chats c ON c.id=w.chat_id AND c.owner_user_id IS r.owner_user_id "
+            "LEFT JOIN run_deliveries d ON d.run_id=r.id WHERE r.status='running' OR d.state='pending' OR "
+            "EXISTS (SELECT 1 FROM workflow_self_heal_attempts h "
+            "WHERE h.failed_workflow_id=r.workflow_id "
+            "AND h.status IN ('pending','healing'))"
+        )
+
     def chat_activity(self, *, owner_user_id: str | None = None) -> ChatActivity:
         """Count live turns across all chats, not just the recent sidebar page.
 
@@ -946,6 +984,12 @@ class Database:
                     counts["running"] += row["n"]
                 elif state == "queued":
                     counts["queued"] += row["n"]
+        for row in self.active_workflow_chats():
+            if owner_user_id is not None and row["owner_user_id"] != owner_user_id:
+                continue
+            activity["running"] += 1
+            if row["agent_id"]:
+                activity["agents"].setdefault(row["agent_id"], {"running": 0, "queued": 0})["running"] += 1
         return activity
 
     def set_chat_read_state(
@@ -1032,9 +1076,70 @@ class Database:
             "SELECT * FROM messages WHERE chat_id = ? ORDER BY rowid ASC LIMIT ?",
             (chat_id, limit if limit is not None else -1),
         )
+        cards = None
         for row in rows:
             row["meta"] = json.loads(row["meta"] or "{}")
+            call = row["meta"].get("workflow_call")
+            if not isinstance(call, dict):
+                continue
+            if cards is None:
+                cards = self.workflow_call_states(chat_id)
+            child, turn, repair = (call.pop(key, None) for key in ("chat_id", "turn_id", "repair_id"))
+            child_state = cards[0].get(child)
+            turn_state = cards[1].get((child, turn))
+            repair_state = cards[2].get(repair)
+            if child_state:
+                call["chat_id"] = child
+            if repair_state:
+                call["state"] = {
+                    "pending": "Queued",
+                    "healing": "Running",
+                    "completed": "Completed",
+                    "skipped": "Skipped",
+                }.get(repair_state, "Failed")
+            elif turn_state:
+                call["state"] = turn_state
+            elif child and not child_state:
+                call["state"] = "Unavailable"
         return rows
+
+    def workflow_call_states(
+        self, chat_id: str
+    ) -> tuple[dict[str, bool], dict[tuple[str, str], str], dict[str, str]]:
+        children = self.query(
+            "SELECT c.id,t.id AS turn_id,t.state, "
+            "EXISTS (SELECT 1 FROM chat_turn_events e WHERE e.turn_id=t.id "
+            "AND json_extract(e.payload,'$.type')='done' AND "
+            "(COALESCE(json_extract(e.payload,'$.message.meta.error'),'')!='' OR "
+            "json_extract(e.payload,'$.message.meta.interrupted') OR "
+            "json_extract(e.payload,'$.message.meta.stopped'))) AS failed "
+            "FROM chats p JOIN chats c ON c.delegated_parent_chat_id=p.id "
+            "AND c.owner_user_id IS p.owner_user_id "
+            "LEFT JOIN chat_turns t ON t.chat_id=c.id WHERE p.id=?",
+            (chat_id,),
+        )
+        repairs = self.query(
+            "SELECT h.id,h.status FROM workflow_self_heal_attempts h "
+            "JOIN runs r ON r.workflow_id=h.failed_workflow_id "
+            "JOIN workflow_run_chats w ON w.run_id=r.id WHERE w.chat_id=?",
+            (chat_id,),
+        )
+        return (
+            {row["id"]: True for row in children},
+            {
+                (row["id"], row["turn_id"]): "Failed"
+                if row["failed"]
+                else {
+                    "running": "Running",
+                    "queued": "Queued",
+                    "steered": "Completed",
+                    "completed": "Completed",
+                }.get(row["state"], "Interrupted")
+                for row in children
+                if row["turn_id"]
+            },
+            {row["id"]: row["status"] for row in repairs},
+        )
 
     # -------------------------------------------------------------------- runs
 
