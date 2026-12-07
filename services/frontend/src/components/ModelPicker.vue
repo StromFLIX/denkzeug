@@ -18,7 +18,10 @@
           <button v-for="tier in provider.options" :key="tier.id" type="button"
             class="picker__tier" :class="{ 'picker__tier--on': tier.id === modelValue }"
             :aria-pressed="tier.id === modelValue" :title="tierTooltip(tier)"
-            @click="choose(tier.id)">{{ tier.tier_label }}</button>
+            @click="choose(tier.id)">
+            <span>{{ tier.tier_label }}</span>
+            <span class="picker__tier-effort">{{ tierEffort(tier) }}</span>
+          </button>
         </div>
       </section>
 
@@ -79,6 +82,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { store } from '../store'
 import { formatUsd, groupTierOptions, modelCostPer100 } from '../model-tiers'
+import { effortLabel } from '../reasoning'
 
 const RECENT_KEY = 'nautionette.recentModels'
 const QUICK_COUNT = 5
@@ -143,7 +147,17 @@ const quick = computed(() => {
 function tierTooltip (tier) {
   const cost = modelCostPer100(tier)
   const pricePart = cost != null && Number.isFinite(cost) ? ` (${formatUsd(cost)}/100 req)` : ''
-  return `Primary: ${tier.primary_name}${pricePart} · Same-provider fallback`
+  const benchmark = tier.benchmark_reasoning_effort
+  const reasoning = tier.automatic_reasoning_effort
+    ? `Uses ${effortLabel(benchmark)} reasoning, as benchmarked.`
+    : benchmark
+      ? `Benchmarked at ${effortLabel(benchmark)}, which this route doesn’t advertise. Uses provider default.`
+      : 'Benchmark effort not reported. Uses provider default.'
+  return `Primary: ${tier.primary_name}${pricePart}. ${reasoning} Same-provider fallback.`
+}
+
+function tierEffort (tier) {
+  return tier.automatic_reasoning_effort ? `${effortLabel(tier.automatic_reasoning_effort)} reasoning` : 'Provider default'
 }
 
 function shortName (model) {
@@ -209,7 +223,8 @@ function onShow () {
 <style scoped>
 .picker__tiers { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .picker__tier-choices { display: flex; gap: 6px; padding: 0 12px; flex-wrap: wrap; }
-.picker__tier { flex: 1; min-height: 44px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-input); color: var(--text); font: inherit; font-size: 0.8125rem; cursor: pointer; }
+.picker__tier { flex: 1; display: grid; gap: 2px; align-content: center; min-height: 44px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-input); color: var(--text); font: inherit; font-size: 0.8125rem; cursor: pointer; }
+.picker__tier-effort { color: var(--text-muted); font-size: 0.6875rem; font-weight: 400; }
 .picker__tier:hover, .picker__tier:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
 .picker__tier--on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .picker__search {

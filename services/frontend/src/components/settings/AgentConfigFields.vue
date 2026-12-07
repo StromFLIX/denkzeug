@@ -9,7 +9,7 @@
             :aria-label="`Use global ${field.label.toLowerCase()}`" @click="inherit(field.key)">
             <span class="material-icons" aria-hidden="true">restart_alt</span>Use global
           </button>
-          <span v-else class="caption dim config-field__source">{{ field.key === 'reasoning_effort' && effective.model !== defaults.model ? 'Provider default' : 'Global default' }}</span>
+          <span v-else class="caption dim config-field__source">{{ field.key === 'reasoning_effort' && effective.model !== defaults.model ? defaultReasoningLabel(selectedModel) : 'Global default' }}</span>
         </template>
       </div>
       <button v-if="field.key === 'model'" :id="`${prefix}-input-model`" class="field field--button" type="button" :disabled="disabled">
@@ -42,9 +42,6 @@
       <p v-if="inheritable && Object.hasOwn(modelValue, field.key)" class="caption dim">Global default: {{ defaultLabel(field.key) }}.</p>
       <p v-if="field.key === 'tools'" class="caption dim">External tools and the separate Agents delegation group. Built-in tools follow account permissions. {{ effective.tools === null ? 'All tools includes tools connected later.' : 'Selected tools stay pinned.' }}</p>
       <p v-if="field.key === 'project_ids'" class="caption dim">Selected projects are writable.</p>
-      <p v-if="field.key === 'reasoning_effort' && inheritable && !Object.hasOwn(modelValue, field.key) && effective.model !== defaults.model" class="caption dim">
-        Provider default for this model.
-      </p>
     </section>
   </div>
 </template>
@@ -58,6 +55,7 @@ import ProjectPicker from '../ProjectPicker.vue'
 import { store } from '../../store'
 import { CONFIG_FIELDS, resolveAgentConfig, toolLabel, projectLabel } from '../../agent-config'
 import { tierLabelForId } from '../../model-tiers'
+import { defaultReasoningLabel, effortLabel } from '../../reasoning'
 
 const props = defineProps({
   modelValue: { type: Object, required: true }, defaults: { type: Object, required: true },
@@ -85,7 +83,7 @@ function defaultLabel (key) {
   if (key === 'model') return tierLabelForId(value, store.catalog.model_tiers) || store.catalog.models?.find(model => model.id === value)?.name || value || 'No model'
   if (key === 'tools') return toolLabel(value ?? null)
   if (key === 'project_ids') return projectLabel(value || [])
-  if (key === 'reasoning_effort') return value || 'Provider default'
+  if (key === 'reasoning_effort') return value ? effortLabel(value) : defaultReasoningLabel(store.catalog.model_tiers?.find(tier => tier.id === props.defaults.model))
   return value || 'Not configured'
 }
 function label (field) {

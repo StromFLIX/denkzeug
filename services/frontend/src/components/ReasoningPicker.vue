@@ -1,7 +1,7 @@
 <template>
   <button class="pick" type="button" :aria-label="ariaLabel" :disabled="busy || (!efforts.length && !modelValue)">
     <span aria-hidden="true" class="material-icons pick__icon">psychology</span>
-    <span class="truncate">{{ modelValue ? label(modelValue) : 'Provider default' }}</span>
+    <span class="truncate">{{ modelValue ? effortLabel(modelValue) : defaultLabel }}</span>
     <span aria-hidden="true" class="material-icons pick__caret">expand_more</span>
     <q-menu anchor="top left" self="bottom left" class="pick-menu">
       <div class="pick-menu__label section-label">Reasoning effort</div>
@@ -9,17 +9,19 @@
         <button v-for="effort in [null, ...efforts]" :key="effort || 'default'" v-close-popup
           class="pick-menu__item" type="button" role="menuitemradio"
           :aria-checked="modelValue === effort" @click="$emit('update:modelValue', effort)">
-          <span class="grow">{{ effort ? label(effort) : 'Provider default' }}</span>
+          <span class="grow">{{ effort ? effortLabel(effort) : defaultLabel }}</span>
           <span v-if="modelValue === effort" aria-hidden="true" class="material-icons pick-menu__check">check</span>
         </button>
       </div>
     </q-menu>
-    <q-tooltip>{{ efforts.length ? 'Reasoning effort for the next message. Higher levels may take longer and cost more. Default leaves the choice to the provider.' : 'No selectable effort levels advertised for this model/API route.' }}</q-tooltip>
+    <q-tooltip>{{ hint }}</q-tooltip>
   </button>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import { defaultReasoningLabel, effortLabel } from '../reasoning'
+
 const props = defineProps({
   modelValue: { type: String, default: null },
   capabilities: { type: Object, default: null },
@@ -28,7 +30,12 @@ const props = defineProps({
 })
 defineEmits(['update:modelValue'])
 const efforts = computed(() => props.capabilities?.reasoning_efforts || [])
-const label = (effort) => ({ none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' })[effort] || effort
+const defaultLabel = computed(() => defaultReasoningLabel(props.capabilities))
+const hint = computed(() => {
+  if (!efforts.value.length) return 'No selectable effort levels advertised for this model/API route.'
+  if (props.capabilities?.automatic_reasoning_effort) return 'Automatic uses the primary model’s benchmarked effort. You can override it here. Higher effort may take longer and cost more.'
+  return 'Reasoning effort for the next message. Higher levels may take longer and cost more. Provider default leaves the choice to the provider.'
+})
 </script>
 
 <style scoped>

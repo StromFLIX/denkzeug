@@ -140,6 +140,56 @@ test("pi-messages end-to-end streaming through gateway using real pi-ai client",
   }
 });
 
+test("pi-messages passes extended effort to newly discovered OpenRouter and Copilot models", async () => {
+  const dir = withTempDir();
+  const requests = [];
+  const upstream = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    requests.push(body);
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(`data: ${JSON.stringify({
+      id: "chatcmpl-effort", object: "chat.completion.chunk", created: 1700000000, model: body.model,
+      choices: [{ index: 0, delta: { role: "assistant", content: "Hi" }, finish_reason: "stop" }],
+    })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+  const gw = await startGateway({ port: 0, host: "127.0.0.1", healthPort: null, dbPath: join(dir, "gateway.db"), baselineTargets: [] });
+  try {
+    const base = `http://127.0.0.1:${gw.port}`;
+    const config = await fetch(`${base}/api/config/resources/llm.model`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ resources: ["openrouter", "copilot"].map(provider => ({ value: {
+        id: `test-${provider}`, name: `${provider}/*`, provider,
+        params: { apiKey: "test", host: `http://127.0.0.1:${upstream.address().port}/v1` },
+      } })) }),
+    });
+    assert.equal(config.status, 200);
+    for (const [provider, effort] of [["openrouter", "xhigh"], ["copilot", "max"]]) {
+      for (const reasoning of [effort, undefined]) {
+        const response = await fetch(`${base}/v1/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: `${provider}/unlisted-test-model`,
+            context: { messages: [{ role: "user", content: "Hi", timestamp: 0 }] }, options: { reasoning } }),
+        });
+        assert.match(await response.text(), /"type":"done"/);
+      }
+    }
+    assert.equal(requests.length, 4);
+    assert.deepEqual(requests[0].reasoning, { effort: "xhigh" });
+    assert.deepEqual(requests[1].reasoning, { effort: "none" }); // Existing OpenRouter adapter default.
+    assert.equal(requests[2].reasoning_effort, "max");
+    assert.equal(requests[3].reasoning_effort, undefined);
+  } finally {
+    await gw.close();
+    await new Promise(resolve => upstream.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("legacy agentgateway.db migration imports resources and strips old glue wrappers", async () => {
   const dir = withTempDir();
   const legacyPath = join(dir, "agentgateway.db");

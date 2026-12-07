@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import subagents
+from ..reasoning import InheritedEffort, ReasoningEffort
 from ..schemas import SubagentLimits, SubagentListResponse
 from ..security import require_user
 
@@ -26,6 +27,15 @@ class AgentCall(Capability):
     text: Annotated[str, Field(min_length=1, max_length=32000)]
     chat_id: str | None = None
     model: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+    reasoning_effort: Annotated[
+        ReasoningEffort | None,
+        Field(
+            description=(
+                "Turn-only effort advertised by the selected model. Omit to keep the target chat's effort "
+                "unless switching models; null uses provider default."
+            ),
+        ),
+    ] = None
     tools: Annotated[list[ToolName], Field(max_length=2000)] | None = None
 
 
@@ -54,6 +64,9 @@ async def call_subagent(body: AgentCall) -> dict[str, Any]:
         body.text,
         body.chat_id,
         model=body.model,
+        reasoning_effort=(
+            body.reasoning_effort if "reasoning_effort" in body.model_fields_set else InheritedEffort.INHERIT
+        ),
         tools=body.tools,
     )
 

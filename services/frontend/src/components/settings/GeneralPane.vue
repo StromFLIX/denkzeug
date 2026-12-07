@@ -14,7 +14,7 @@
 
   <section v-if="loaded && store.catalogLoaded" class="general-preview" aria-label="Starting configuration preview">
     <h3>{{ useLast && remembered ? 'Your next chat: remembered settings' : dirty ? 'Configured starting point (unsaved preview)' : 'Your next chat: configured defaults' }}</h3>
-    <p>{{ previewAgent }} · {{ modelLabel(preview.model) }} · {{ preview.reasoning_effort || 'Provider default reasoning' }} · {{ toolLabel(preview.tools) }} · {{ projectLabel(preview.project_ids || []) }}</p>
+    <p>{{ previewAgent }} · {{ modelLabel(preview.model) }} · {{ previewReasoning }} · {{ toolLabel(preview.tools) }} · {{ projectLabel(preview.project_ids || []) }}</p>
     <p v-if="useLast && !remembered" class="caption muted">No remembered configuration yet. Configured defaults are used until you start a chat.</p>
     <p v-if="dirty && !(useLast && remembered)" class="caption muted">Save shared changes before this preview affects new chats.</p>
   </section>
@@ -80,6 +80,7 @@ import { preferences, preferenceError } from '../../preferences'
 import { settingsSnapshot } from '../../settings-edit'
 import { useSettingsLeaveGuard } from '../../settings-leave-guard'
 import { tierLabelForId } from '../../model-tiers'
+import { defaultReasoningLabel, effortLabel } from '../../reasoning'
 import { api } from '../../api'
 
 const $q = useQuasar()
@@ -95,6 +96,9 @@ const remembered = ref(chatSettings.load())
 const selectedAgent = computed(() => store.catalog.agents?.find(agent => agent.id === form.default_agent_id))
 const configured = computed(() => resolveAgentConfig(selectedAgent.value?.config || {}, config.value))
 const preview = computed(() => useLast.value && remembered.value ? remembered.value : configured.value)
+const previewReasoning = computed(() => preview.value.reasoning_effort
+  ? `${effortLabel(preview.value.reasoning_effort)} reasoning`
+  : defaultReasoningLabel(store.catalog.model_tiers?.find(tier => tier.id === preview.value.model)))
 const previewAgent = computed(() => useLast.value && remembered.value ? store.catalog.agents?.find(agent => agent.id === remembered.value.agent_id)?.name || 'Last chat configuration' : selectedAgent.value?.name || 'Global defaults')
 function modelLabel (id) { return tierLabelForId(id, store.catalog.model_tiers) || store.catalog.models?.find(model => model.id === id)?.name || id || 'No model' }
 function apply (data) {

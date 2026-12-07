@@ -131,6 +131,40 @@ def test_extract_excludes_batches_and_uses_cache_weights():
     assert abs(haiku["composite_usd_per_million"] - expected) < 1e-6
 
 
+def _rankings(*rows: dict[str, Any]) -> dict[str, Any]:
+    return {"data": {"aaData": {"indexes": {"intelligence_index": list(rows)}}}}
+
+
+@pytest.mark.parametrize(
+    "changes,conflict,expected",
+    [
+        ({}, False, "max"),
+        ({"aa_name": "Test (High)"}, False, "high"),
+        ({"aa_name": "Test (Reasoning)"}, False, None),
+        ({"aa_name": "Test (Unreleased Max)"}, False, None),
+        ({"permaslug": "test/other-version"}, False, None),
+        ({"score": 55}, False, None),
+        ({"openrouter_slug": None, "heuristic_openrouter_slug": "test/model"}, False, None),
+        ({}, True, None),
+    ],
+)
+def test_only_unambiguous_effort_for_the_same_benchmark_is_used(changes, conflict, expected):
+    model = {
+        "id": "test/model",
+        "canonical_slug": "test/model-v1",
+        "pricing": {"prompt": "0.000002", "completion": "0.000010"},
+        "benchmarks": {"artificial_analysis": {"intelligence_index": 56}},
+    }
+    row = {"openrouter_slug": model["id"], "permaslug": model["canonical_slug"], "score": 56}
+    rows = [{**row, "aa_name": "Test (Max, Default Fallback)", **changes}]
+    if conflict:
+        rows.append({**row, "aa_name": "Test (Low)"})
+    extracted = model_tiers.extract_openrouter_models(
+        {"data": [model]}, model_tiers.DEFAULT_WEIGHTS, benchmarks_payload=_rankings(*rows)
+    )
+    assert extracted["models"][0]["benchmark_reasoning_effort"] == expected
+
+
 def test_pareto_order_peels_frontiers_correctly():
     models = [
         {"id": "a", "intelligence_index": 60.0, "composite_usd_per_million": 2.0},
@@ -215,9 +249,19 @@ async def test_refresh_and_resolve_same_provider_fallback_chain(client):
         },
     ]
 
+    primary = catalog_models[3]
+    primary.update(supports_reasoning=True, reasoning_efforts=["low", "high", "max"])
     result = await model_tiers.refresh(
         catalog_models=catalog_models,
         openrouter_payload=_sample_openrouter_payload(),
+        benchmarks_payload=_rankings(
+            {
+                "openrouter_slug": "openai/gpt-6.1-terra",
+                "permaslug": "openai/gpt-6.1-terra",
+                "score": 51.4,
+                "aa_name": "GPT-6.1 Terra (Max)",
+            }
+        ),
         force=True,
     )
     assert result["ready"] is True
@@ -229,6 +273,24 @@ async def test_refresh_and_resolve_same_provider_fallback_chain(client):
     assert resolved["tier"] == "smart"
     # Cheapest model meeting the Smart minimum leads; higher scores also qualify.
     assert resolved["primary_model"] == "copilot/gpt-6.1-terra"
+    assert resolved["automatic_reasoning_effort"] == "max"
+    option = next(
+        option for option in await model_tiers.tier_options(catalog_models) if option["tier"] == "smart"
+    )
+    assert option["benchmark_reasoning_effort"] == option["automatic_reasoning_effort"] == "max"
+    assert option["reasoning_efforts"] == ["low", "high", "max"]
+
+    primary["reasoning_efforts"] = ["low", "high"]
+    unsupported = await model_tiers.resolve_selection("tier:copilot:smart", catalog_models=catalog_models)
+    assert unsupported["automatic_reasoning_effort"] is None
+    assert unsupported["primary_model"] == resolved["primary_model"]
+    assert unsupported["fallbacks"] == resolved["fallbacks"]
+    option = next(
+        option for option in await model_tiers.tier_options(catalog_models) if option["tier"] == "smart"
+    )
+    assert option["benchmark_reasoning_effort"] == "max"
+    assert option["automatic_reasoning_effort"] is None
+
     # All fallbacks come from the same provider (copilot)
     fallback_ids = [fb["id"] for fb in resolved["fallbacks"]]
     assert all(fid.startswith("copilot/") for fid in fallback_ids)
@@ -595,10 +657,25 @@ def test_sticky_failover_resumes_from_working_model_until_window_expires(client,
     from nautionette_backend.db import db
 
     async def fake_payload(url: str) -> dict[str, Any]:
+        if url == model_tiers.OPENROUTER_BENCHMARKS_URL:
+            return _rankings(
+                *[
+                    {"openrouter_slug": model, "permaslug": model, "score": score, "aa_name": "Test (Max)"}
+                    for model, score in [
+                        ("openai/gpt-6.1-terra", 51.4),
+                        ("google/gemini-4-carbon", 60.1),
+                        ("openai/gpt-6.2-sol", 57.3),
+                        ("anthropic/claude-sonnet-5.5", 54.7),
+                    ]
+                ]
+            )
         return _sample_openrouter_payload()
 
     async def fake_catalog_models() -> list[dict[str, Any]]:
-        return _sample_copilot_catalog()
+        return [
+            {**model, "supports_reasoning": True, "reasoning_efforts": ["low", "max"]}
+            for model in _sample_copilot_catalog()
+        ]
 
     monkeypatch.setattr(model_tiers.model_catalog, "payload", fake_payload)
     monkeypatch.setattr(model_tiers, "_load_catalog_models", fake_catalog_models)
@@ -648,7 +725,10 @@ def test_sticky_failover_resumes_from_working_model_until_window_expires(client,
     r1 = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Turn 1"})
     assert r1.status_code == 200
     assert captured_jobs[0]["model"] == primary
+    assert captured_jobs[0]["reasoning_effort"] == "max"
+    assert captured_jobs[0]["model_reasoning"]["tier_auto"] is True
     assert [fb["id"] for fb in captured_jobs[0]["model_fallbacks"]] == chain[1:]
+    assert all("tier_auto" not in fb["reasoning"] for fb in captured_jobs[0]["model_fallbacks"])
     saved = client.get(f"/api/chats/{chat_id}").json()["messages"][-1]
     recovery_steps = [s for s in saved["meta"]["steps"] if s.get("kind") == "recovery"]
     assert recovery_steps[0]["detail"] == "503 Service Unavailable"
@@ -657,7 +737,14 @@ def test_sticky_failover_resumes_from_working_model_until_window_expires(client,
     r2 = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Turn 2"})
     assert r2.status_code == 200
     assert captured_jobs[1]["model"] == third
+    assert captured_jobs[1]["reasoning_effort"] is None
     assert captured_jobs[1]["model_tier"]["sticky_failover"] is True
+    queued_job = captured_jobs[0].copy()
+    assert model_tiers.apply_sticky_failover_to_job(chat_id, queued_job) is True
+    assert queued_job["reasoning_effort"] is None
+    assert queued_job["model"] == third
+    assert queued_job["model_fallbacks"][-2]["id"] == primary
+    assert "tier_auto" not in queued_job["model_fallbacks"][-2]["reasoning"]
     assert captured_jobs[1]["model_tier"]["tier_primary_model"] == primary
     expected_rotated = [*chain[3:], primary, second]
     assert [fb["id"] for fb in captured_jobs[1]["model_fallbacks"]] == expected_rotated
@@ -706,6 +793,13 @@ def test_sticky_failover_resumes_from_working_model_until_window_expires(client,
     r5 = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Turn 5"})
     assert r5.status_code == 200
     assert captured_jobs[4]["model"] == primary
+    assert captured_jobs[4]["reasoning_effort"] == "max"
+
+    # A saved override still wins over the benchmark recommendation.
+    db.update_chat(chat_id, {"reasoning_effort": "low"})
+    assert client.post(f"/api/chats/{chat_id}/messages", json={"text": "Turn 6"}).is_success
+    assert captured_jobs[5]["reasoning_effort"] == "low"
+    assert "tier_auto" not in captured_jobs[5]["model_reasoning"]
 
 
 def test_sticky_failover_skips_errored_message_and_updates_queued_job(client, monkeypatch):

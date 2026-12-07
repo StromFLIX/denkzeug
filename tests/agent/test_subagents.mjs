@@ -34,9 +34,13 @@ test('call exposes turn overrides and forwards an empty tool selection unchanged
   const requests = []
   const call = tools(async (_method, params) => { requests.push(params.arguments.body); return wire({ id: 'call' }) }).get('call_subagent')
   assert.equal(call.parameters.properties.model.type, 'string')
+  assert.deepEqual(call.parameters.properties.reasoning_effort.enum, ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', null])
   assert.equal(call.parameters.properties.tools.items.type, 'string')
-  await call.execute('call', { agent_id: 'research', text: 'Task', model: 'provider/model', tools: [] })
-  assert.deepEqual(requests[0], { ...grant, request_id: 'call', agent_id: 'research', text: 'Task', model: 'provider/model', tools: [] })
+  const args = { agent_id: 'research', text: 'Task', model: 'provider/model', tools: [] }
+  await call.execute('call', { ...args, reasoning_effort: 'high' })
+  assert.deepEqual(requests[0], { ...grant, request_id: 'call', ...args, reasoning_effort: 'high' })
+  await call.execute('default', { ...args, reasoning_effort: null })
+  assert.deepEqual(requests[1], { ...grant, request_id: 'default', ...args, reasoning_effort: null })
 })
 
 test('wait long polls in bounded chunks and can poll without waiting', async () => {

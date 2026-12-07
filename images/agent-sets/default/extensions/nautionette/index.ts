@@ -117,6 +117,22 @@ export default async function (pi: ExtensionAPI) {
     pi.setThinkingLevel(reasoning.level);
   });
 
+  // Model switch normally inherits the current thinking level when there is
+  // no Pi setting. Don't let an automatic benchmark effort change that
+  // fallback's previous default behavior. Explicit user effort is untouched.
+  const tierDefaultLevel = reasoning.tierDefaultLevel;
+  if (tierDefaultLevel !== null) {
+    pi.on("model_select", ({ model, previousModel }) => {
+      if (previousModel?.provider !== PROVIDER || previousModel.id !== MODEL ||
+          model.provider !== PROVIDER || !seenModels.has(model.id)) return;
+      const settings = pi.getSettings();
+      if (settings.modelThinkingLevels?.[`${PROVIDER}/${model.id}`] === undefined &&
+          settings.defaultThinkingLevel === undefined) {
+        pi.setThinkingLevel(tierDefaultLevel);
+      }
+    });
+  }
+
   // Local first-party tools hold a private, turn-scoped capability. The raw
   // transports must never be declared to the model or gated by MCP selection.
   const grant = loadOutputGrant();

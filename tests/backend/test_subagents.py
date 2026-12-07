@@ -6,7 +6,7 @@ from contextlib import contextmanager
 
 import pytest
 from fastapi import HTTPException
-from nautionette_backend import chat_outputs, subagents
+from nautionette_backend import chat_outputs, model_tiers, subagents
 from nautionette_backend.routers import chats
 
 
@@ -178,7 +178,7 @@ def test_overrides_apply_only_to_one_turn_including_continuations(client, db, sc
     async def model_info(model):
         return {
             "test/default": {"id": model, "reasoning_efforts": ["low"]},
-            "test/alternate": {"id": model, "reasoning_efforts": [], "api": "openai-completions"},
+            "test/alternate": {"id": model, "reasoning_efforts": ["high"], "api": "openai-completions"},
         }.get(model, {})
 
     monkeypatch.setattr(chats.catalog, "model_info", model_info)
@@ -207,10 +207,81 @@ def test_overrides_apply_only_to_one_turn_including_continuations(client, db, sc
     job = child_job(db, resumed.json())
     assert job["model"] == "test/default" and job["reasoning_effort"] == "low" and job["tools"] == ["shared"]
     finish(db, resumed.json())
-    overridden = start(client, scope, "override-again", chat_id=chat["id"], model="test/alternate", tools=[])
+    args = {"chat_id": chat["id"], "model": "test/alternate", "tools": []}
+    rejected = start(client, scope, "unsupported-effort", **args, reasoning_effort="low")
+    assert rejected.status_code == 422 and "not advertised" in rejected.json()["detail"]
+    assert len(db.list_messages(chat["id"])) == 4
+    overridden = start(client, scope, "override-again", **args, reasoning_effort="high")
     assert overridden.is_success, overridden.text
-    assert child_job(db, overridden.json())["model"] == "test/alternate"
-    assert child_job(db, overridden.json())["tools"] == []
+    job = child_job(db, overridden.json())
+    assert job["model"] == "test/alternate" and job["reasoning_effort"] == "high" and job["tools"] == []
+
+
+def test_reasoning_only_override_distinguishes_omission_and_provider_default(client, db, scope, monkeypatch):
+    async def model_info(model):
+        return {"id": model, "reasoning_efforts": ["none", "low", "high"]}
+
+    monkeypatch.setattr(chats.catalog, "model_info", model_info)
+    url = f"/api/agents/{scope['child']['id']}"
+    assert client.patch(url, json={"config": {"reasoning_effort": "low"}}).is_success
+    for invalid in ("", "off", "HIGH", [], False):
+        assert start(client, scope, reasoning_effort=invalid).status_code == 422
+    assert db.one("SELECT COUNT(*) AS n FROM agent_calls")["n"] == 0
+
+    override = start(client, scope, reasoning_effort="none")
+    assert override.is_success, override.text
+    child = override.json()
+    assert child_job(db, child)["reasoning_effort"] == "none"
+    assert start(client, scope, reasoning_effort="none").json()["id"] == child["id"]
+    assert start(client, scope, reasoning_effort="high").status_code == 409
+    assert start(client, scope).status_code == 409
+    finish(db, child)
+
+    args = {"chat_id": child["chat_id"]}
+    use_default = start(client, scope, "default", **args, reasoning_effort=None)
+    assert use_default.is_success, use_default.text
+    assert child_job(db, use_default.json())["reasoning_effort"] is None
+    assert (
+        start(client, scope, "default", **args, reasoning_effort=None).json()["id"]
+        == use_default.json()["id"]
+    )
+    assert start(client, scope, "default", **args).status_code == 409
+    finish(db, use_default.json())
+    inherited = start(client, scope, "inherit", **args)
+    assert inherited.is_success, inherited.text
+    assert child_job(db, inherited.json())["reasoning_effort"] == "low"
+    assert db.get_chat(child["chat_id"])["reasoning_effort"] == "low"
+    assert client.get(url).json()["config"]["reasoning_effort"] == "low"
+
+
+@pytest.mark.parametrize(
+    "effort,expected", [("high", "test/primary"), ("low", "test/fallback"), ("max", None)]
+)
+def test_sticky_route_does_not_silently_drop_explicit_reasoning(
+    client, db, scope, monkeypatch, effort, expected
+):
+    async def resolve(selection):
+        return {
+            "requested": selection,
+            "is_tier": True,
+            "integration": "test",
+            "tier": "smart",
+            "primary_model": "test/primary",
+            "model_info": {"id": "test/primary", "reasoning_efforts": ["low", "high"]},
+            "fallbacks": [{"id": "test/fallback", "name": "Fallback", "reasoning_efforts": ["low"]}],
+        }
+
+    monkeypatch.setattr(model_tiers, "resolve_selection", resolve)
+    monkeypatch.setattr(model_tiers, "sticky_failover_model", lambda *_: "test/fallback")
+    response = start(client, scope, model="tier:test:smart", reasoning_effort=effort)
+    if expected is None:
+        assert response.status_code == 422 and "not advertised" in response.json()["detail"]
+        assert db.one("SELECT COUNT(*) AS n FROM chat_turns")["n"] == 1
+    else:
+        assert response.is_success, response.text
+        job = child_job(db, response.json())
+        assert job["model"] == expected and job["reasoning_effort"] == effort
+        assert job["model_tier"]["sticky_failover"] == (expected == "test/fallback")
 
 
 def test_scope_cannot_be_forged_and_group_can_be_disabled(client, db, scope):
@@ -357,10 +428,29 @@ def test_target_tool_ceiling_cannot_change_during_discovery(client, db, scope, m
 
 
 @pytest.mark.asyncio
-async def test_child_executes_normal_pipeline_and_keeps_snapshot_identity(client, db, scope, backend):
-    from nautionette_backend import conversations
+async def test_child_executes_normal_pipeline_and_keeps_snapshot_identity(
+    client, db, scope, backend, monkeypatch
+):
+    from nautionette_backend import conversations, main
 
-    first = start(client, scope).json()
+    async def model_info(model):
+        return {"id": model, "supports_reasoning": True, "reasoning_efforts": ["low", "high"]}
+
+    monkeypatch.setattr(chats.catalog, "model_info", model_info)
+    call = await main.backend_mcp.call(
+        "call_subagent",
+        {
+            "body": {
+                "grant": scope["grant"],
+                "request_id": "one",
+                "agent_id": scope["child"]["id"],
+                "text": "Find facts",
+                "reasoning_effort": "high",
+            }
+        },
+    )
+    assert not call.is_error, call.content
+    first = json.loads(call.content[0].text)
     client.patch(f"/api/agents/{scope['child']['id']}", json={"name": "Renamed"})
     job = json.loads(db.one("SELECT job FROM chat_turns WHERE id=?", (first["turn_id"],))["job"])
     await conversations.run_turn(first["turn_id"], first["chat_id"], job)
@@ -371,6 +461,8 @@ async def test_child_executes_normal_pipeline_and_keeps_snapshot_identity(client
     assert (first["chat_id"], first["turn_id"]) in backend.broker.cleanups
     assert "not a new message from the human user" in backend.broker.jobs[-1]["prompt"]
     assert backend.broker.jobs[-1]["origin"]["agent_name"] == "Lead"
+    assert backend.broker.jobs[-1]["reasoning_effort"] == "high"
+    assert backend.broker.jobs[-1]["model_reasoning"]["efforts"] == ["low", "high"]
     assert answer["meta"]["origin"]["kind"] == "agent"
 
 

@@ -248,6 +248,7 @@ async function resolveRoute(
   modelsRegistry: MutableModels,
   credentialStore: CredentialStore,
   requestedModel: string,
+  requestedReasoning?: ThinkingLevel,
 ): Promise<ResolvedRoute> {
   const routes = store.allLlmModels().map((r) => r.value);
   const route = matchModelRoute(routes, requestedModel);
@@ -329,6 +330,13 @@ async function resolveRoute(
       provider: piProviderId,
       baseUrl,
       reasoning: true,
+      // A model can be discoverable before it ships in pi-ai's catalog.
+      // Copilot and OpenRouter validate these efforts upstream; avoid pi-ai
+      // silently clamping an explicit extended effort on the generic model.
+      ...((providerKey === "copilot" || providerKey === "openrouter") &&
+          (requestedReasoning === "max" || requestedReasoning === "xhigh")
+        ? { thinkingLevelMap: { [requestedReasoning]: requestedReasoning } }
+        : {}),
       input: ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: 200_000,
@@ -505,7 +513,7 @@ export async function handlePiMessages(
 
   let resolved: ResolvedRoute;
   try {
-    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model);
+    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model, body.options?.reasoning);
   } catch (error) {
     if (error instanceof EnvVarMissingError) {
       writeJsonError(res, 400, error.message, "missing_credential");

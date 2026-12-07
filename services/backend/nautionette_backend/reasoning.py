@@ -5,9 +5,16 @@ reasoning.supported_efforts. A reasoning boolean alone does not define levels.
 None is a provider default, never an instruction to disable reasoning.
 """
 
-from typing import Any
+from enum import Enum, auto
+from typing import Any, Literal, get_args
 
-EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+EFFORTS = get_args(ReasoningEffort)
+
+
+class InheritedEffort(Enum):
+    # None already means an explicit provider default.
+    INHERIT = auto()
 
 
 def reasoning_metadata(item: dict[str, Any], integration_type: str) -> dict[str, Any]:

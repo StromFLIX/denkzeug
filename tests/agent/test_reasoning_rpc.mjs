@@ -14,6 +14,71 @@ import { test } from 'node:test'
 
 const extension = fileURLToPath(new URL('../../images/agent-sets/default/extensions/nautionette/index.ts', import.meta.url))
 
+for (const configuredFallback of [undefined, 'medium']) {
+  test(`real Pi tier switch preserves ${configuredFallback || 'inherited'} fallback reasoning`, { timeout: 20000 }, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'reasoning-tier-'))
+    const requests = []
+    const server = createServer(async (req, res) => {
+      let raw = ''; for await (const chunk of req) raw += chunk
+      requests.push(JSON.parse(raw))
+      writePiText(res, 'OK')
+    })
+    try {
+      await writeFile(join(dir, 'settings.json'), JSON.stringify({
+        modelThinkingLevels: configuredFallback ? { 'nautionette/test/fallback': configuredFallback } : undefined,
+      }))
+      server.listen(0, '127.0.0.1'); await once(server, 'listening')
+      for (const tierAuto of [false, true]) {
+        const child = spawn('pi', ['--mode', 'rpc', '--no-session', '--provider', 'nautionette', '--model', 'test/primary',
+          '--no-extensions', '-e', extension, '--no-context-files', '--no-skills', '--no-prompt-templates'], {
+          cwd: dir, timeout: 10000, env: { ...process.env, HOME: dir, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: '1', PI_TELEMETRY: '0',
+            AGENTGATEWAY_URL: `http://127.0.0.1:${server.address().port}`, AGENT_MODEL: 'test/primary',
+            NAUTIONETTE_TOOLS_JSON: '[]',
+            NAUTIONETTE_REASONING_EFFORT: tierAuto ? 'max' : '',
+            NAUTIONETTE_MODEL_REASONING: JSON.stringify({ supported: true, efforts: ['low', 'max'], tier_auto: tierAuto }),
+            NAUTIONETTE_MODEL_FALLBACKS: JSON.stringify([{ id: 'test/fallback', reasoning: { supported: true, efforts: ['low', 'medium', 'max'] } }]),
+          }
+        })
+        let stderr = ''
+        child.stderr.on('data', chunk => { stderr += chunk })
+        try {
+          await new Promise((resolve, reject) => {
+            let phase = 'primary'
+            const send = command => child.stdin.write(JSON.stringify(command) + '\n')
+            child.once('error', reject)
+            child.once('exit', code => reject(new Error(`Pi exited ${code}: ${stderr}`)))
+            createInterface({ input: child.stdout }).on('line', line => {
+              try {
+                const event = JSON.parse(line)
+                if (event.type === 'response') assert.equal(event.success, true, line)
+                if (event.type === 'agent_settled' && phase === 'primary') {
+                  phase = 'switching'
+                  send({ id: 'switch', type: 'set_model', provider: 'nautionette', modelId: 'test/fallback' })
+                } else if (event.type === 'response' && event.id === 'switch') {
+                  phase = 'fallback'
+                  send({ id: 'next', type: 'prompt', message: 'Continue on the fallback.' })
+                } else if (event.type === 'agent_settled' && phase === 'fallback') resolve()
+              } catch (error) { reject(error) }
+            })
+            send({ id: 'first', type: 'prompt', message: 'Start on the primary.' })
+          })
+        } finally {
+          if (child.exitCode === null && child.signalCode === null) {
+            const closed = once(child, 'close'); child.kill(); await closed
+          }
+        }
+      }
+      assert.deepEqual(requests.map(r => r.model), ['test/primary', 'test/fallback', 'test/primary', 'test/fallback'])
+      assert.equal(requests[2].options?.reasoning, 'max')
+      assert.equal(requests[3].options?.reasoning, requests[1].options?.reasoning)
+      if (configuredFallback) assert.equal(requests[3].options?.reasoning, configuredFallback)
+    } finally {
+      server.closeAllConnections(); await new Promise(resolve => server.close(resolve))
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+}
+
 for (const trigger of ['manual', 'threshold', 'overflow']) {
   for (const effort of ['', 'high']) {
     test(`real Pi ${trigger} compaction: always-thinking model, ${effort || 'provider default'} reasoning`, { timeout: 30000 }, async () => {
