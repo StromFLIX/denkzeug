@@ -1,7 +1,7 @@
 <template>
   <section id="usage-overview" class="usage">
-    <header class="usage__head">
-      <div><h2 class="settings__title">Usage</h2><p class="usage__intro">Understand token consumption across chats, agents, workflows and models.</p></div>
+    <SettingsPageHeader title="Usage" description="Understand token consumption across chats, agents, workflows and models.">
+      <template #actions>
       <div class="usage__actions">
         <div class="usage__unit" role="group" aria-label="Usage unit">
           <button v-for="[key, label] in metrics" :key="key" type="button" :aria-pressed="metric === key" @click="chooseMetric(key)">{{ label }}</button>
@@ -11,7 +11,8 @@
         <button class="btn btn--icon" :disabled="loading" aria-label="Refresh usage" @click="load"><span class="material-icons" aria-hidden="true">refresh</span></button>
         <button class="btn btn--outline btn--sm usage__filter-toggle" aria-controls="usage-filters" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">Filters<span v-if="filterCount"> ({{ filterCount }})</span></button>
       </div>
-    </header>
+      </template>
+    </SettingsPageHeader>
     <div v-if="period === 'custom'" class="usage__dates">
       <label>From<input v-model="start" class="field" type="date" aria-label="Usage start date" @change="navigate()" /></label>
       <label>Through<input v-model="end" class="field" type="date" aria-label="Usage end date" @change="navigate()" /></label>
@@ -42,12 +43,11 @@
       <UsageTokenChart :chart="data.chart" :days="data.daily" :summary="data.summary" :groups="chartGroups" :grouping="chartGroup" :metric="metric" :pricing="data.pricing" :loading="loading" @group="chooseChartGroup" />
       <section id="usage-breakdown" class="usage__breakdown" aria-label="Usage breakdown">
         <div class="usage__table-toolbar">
-          <div class="usage__tabs" role="tablist" aria-label="Break down usage by"><button v-for="[key, label] in tabs" :id="`usage-tab-${key}`" :key="key" role="tab" :aria-selected="activeTab === key" aria-controls="usage-table" :tabindex="activeTab === key ? 0 : -1" @click="chooseGroup(key)" @keydown="tabKeys($event, key)">{{ label }}</button></div>
-          <label class="usage__mobile-breakdown">Break down by<select v-model="group" class="field" aria-label="Usage breakdown" @change="navigate()"><option v-for="[key, label] in tabs" :key="key" :value="key">{{ label }}</option><option v-if="filters.workflow" value="runs">Workflow runs</option></select></label>
+          <label class="usage__group-filter">Break down by<select :value="group" class="field" aria-label="Usage breakdown" @change="chooseGroup($event.target.value)"><option v-for="[key, label] in tabs" :key="key" :value="key">{{ label }}</option><option v-if="filters.workflow" value="runs">Workflow runs</option></select></label>
           <select v-model="sort" class="field usage__sort" aria-label="Sort usage" @change="navigate()"><option value="tokens">Most tokens</option><option value="cost">Highest cost</option><option value="newest">Newest first</option><option value="name">Name</option></select>
         </div>
         <p v-if="filters.workflow && executionView" class="usage__detail-title">{{ group === 'runs' ? 'Runs' : 'Executions' }} in {{ filters.workflow }}</p>
-        <div id="usage-table" class="usage__table-scroll" role="tabpanel" :aria-labelledby="`usage-tab-${activeTab}`" tabindex="0">
+        <div id="usage-table" class="usage__table-scroll" role="region" aria-label="Usage breakdown results" tabindex="0">
           <table class="usage__table">
             <thead><tr><th>{{ executionView ? 'Started' : tabs.find(([key]) => key === group)?.[1] }}</th><th v-if="executionView">Agent / model</th><th>{{ isCost ? 'Estimated cost' : 'Reported tokens' }}</th><th v-if="!executionView">Executions</th><th>Responses</th><th v-if="!executionView">Share</th><th><span class="sr-only">Open breakdown</span></th></tr></thead>
             <tbody><tr v-for="row in data.rows" :key="row.id">
@@ -66,7 +66,9 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
+
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api'
 import { account } from '../../auth-session'
@@ -82,7 +84,6 @@ const chartGroups = computed(() => CHART_GROUPS.filter(([key]) => admin.value ||
 const metrics = CHART_METRICS
 const categories = TOKEN_CATEGORIES
 const executionView = computed(() => ['executions', 'runs'].includes(group.value))
-const activeTab = computed(() => group.value === 'runs' ? 'workflows' : group.value)
 const filters = reactive({ user: '', model: '', agent: '', workload: '', workflow: '' })
 const period = ref('30'), start = ref(''), end = ref(''), group = ref('models'), sort = ref('tokens'), offset = ref(0)
 const chartGroup = computed(() => chartGroups.value.some(([key]) => key === route.query.chart_group) ? route.query.chart_group : 'models')
@@ -136,13 +137,6 @@ function drill (row) {
   if (key) filters[key] = row.id
   group.value = key === 'workflow' ? 'runs' : 'executions'; sort.value = 'newest'; navigate()
 }
-async function tabKeys (event, key) {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-  event.preventDefault()
-  const keys = tabs.value.map(([id]) => id), index = keys.indexOf(key)
-  const target = event.key === 'Home' ? keys[0] : event.key === 'End' ? keys.at(-1) : keys[(index + (event.key === 'ArrowRight' ? 1 : -1) + keys.length) % keys.length]
-  chooseGroup(target); await nextTick(); document.getElementById(`usage-tab-${target}`)?.focus()
-}
 async function exportRows () {
   exporting.value = true; error.value = ''; exportController = new AbortController()
   try {
@@ -186,7 +180,7 @@ onUnmounted(() => { generation++; controller?.abort(); exportController?.abort()
 .usage__unit button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .usage__filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .5rem; margin-top: 1.25rem; }
 .usage__filters .field { width: 100%; min-width: 0; font-size: .6875rem; }
-.usage__actions .usage__filter-toggle, .usage__mobile-breakdown { display: none; }
+.usage__actions .usage__filter-toggle { display: none; }
 .usage__dates { display: flex; gap: .75rem; margin-top: 1rem; font-size: .7rem; }.usage__dates label { display: grid; gap: .3rem; }
 .usage__range { justify-content: space-between; margin: .7rem 0 1.7rem; color: var(--text-muted); font-size: .625rem; flex-wrap: wrap; }
 .usage__link, .usage__row-link { border: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; padding: 0; text-align: left; }
@@ -204,6 +198,7 @@ onUnmounted(() => { generation++; controller?.abort(); exportController?.abort()
 .usage__tokens dt { display: flex; align-items: center; gap: .3rem; color: var(--text-muted); }
 .usage__tokens dd { margin: 0; font-weight: 550; white-space: nowrap; }
 .usage__tokens i { width: .35rem; height: .35rem; border-radius: 2px; flex: none; }
+.usage__group-filter { display: flex; align-items: center; gap: .5rem; }
 .usage__breakdown { margin-top: 1.5rem; }.usage__table-toolbar { justify-content: space-between; flex-wrap: wrap; }.usage__tabs { display: flex; gap: .3rem; flex-wrap: wrap; }.usage__tabs button { background: transparent; border: none; border-bottom: 2px solid transparent; padding: .65rem .5rem; font: inherit; font-size: .7rem; color: var(--text-muted); cursor: pointer; }.usage__tabs button[aria-selected=true] { color: var(--accent); border-color: var(--accent); font-weight: 600; }
 .usage__sort { width: auto; font-size: .625rem; min-height: 2rem; padding: .3rem .5rem; }
 .usage__table-scroll { position: relative; overflow-x: auto; }.usage__table { border-collapse: collapse; width: 100%; font-size: .6875rem; }.usage__table th { font-weight: 400; color: var(--text-muted); font-size: .6rem; white-space: nowrap; text-align: right; padding: .9rem .5rem; border-bottom: 1px solid var(--border); }.usage__table th:first-child, .usage__table td:first-child { text-align: left; }.usage__table td { padding: .85rem .5rem; border-bottom: 1px solid var(--border); }.usage__table small { display: block; color: var(--text-muted); font-size: .55rem; margin-top: .3rem; overflow-wrap: anywhere; }.usage__number { text-align: right; white-space: nowrap; }.usage__muted { color: var(--text-muted); }.usage__open { width: 2rem; text-align: right; }.usage__open a { color: var(--text-muted); display: inline-flex; padding: .4rem; }.usage__row-volume { width: 4rem; height: 3px; background: var(--border); margin: .35rem 0 0 auto; border-radius: 2px; overflow: hidden; }.usage__row-volume span { display: block; height: 100%; background: var(--accent); }
@@ -224,7 +219,7 @@ onUnmounted(() => { generation++; controller?.abort(); exportController?.abort()
   .usage__hero { grid-column: 1 / -1; justify-content: space-between; }
   .usage__tokens { width: min(58%, 10rem); padding-inline-start: .5rem; }
   .usage__dates { flex-wrap: wrap; }.usage__dates label { min-width: 0; max-width: 100%; }
-  .usage__tabs { display: none; }.usage__mobile-breakdown { display: flex; width: 100%; justify-content: space-between; align-items: center; font-size: .75rem; }.usage__mobile-breakdown .field { width: auto; font-size: .7rem; }
+  .usage__tabs { display: none; }.usage__group-filter { display: flex; width: 100%; justify-content: space-between; align-items: center; font-size: .75rem; }.usage__group-filter .field { width: auto; font-size: .7rem; }
   .usage__table { min-width: 29rem; }
 }
 </style>

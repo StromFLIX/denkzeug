@@ -1,7 +1,7 @@
 <template>
   <section id="skin-library" class="skin-library" aria-labelledby="skin-library-title">
     <div class="row"><h3 id="skin-library-title" class="grow">Skin packs</h3><span class="caption dim">{{ preferences.skins.length }} installed</span></div>
-    <p class="caption muted">Go beyond colors: custom layouts, typography, textures and controls. Try an example or import a pack below.</p>
+    <p class="caption muted">Go beyond colors: custom layouts, typography, textures and controls. Try an example or import a pack from Appearance → Import, export & recovery.</p>
     <div class="skin-library__grid">
       <article v-for="skin in designs" :key="skin.id" class="skin-card" :class="{ 'skin-card--selected': preferences.skin === skin.id }">
         <SkinPreview :skin="skin" />
@@ -11,26 +11,30 @@
           <p class="caption dim">{{ skin.author || 'Custom skin' }} · {{ installed(skin.id) ? 'Installed' : 'Example pack' }}</p>
           <div class="skin-card__actions">
             <button class="btn btn--outline btn--sm" :aria-label="`Use ${skin.name} skin`" :aria-pressed="preferences.skin === skin.id" @click="use(skin)">{{ preferences.skin === skin.id ? 'Active' : 'Use skin' }}</button>
-            <button class="btn btn--sm" :aria-label="`Download ${skin.name} skin`" @click="download(skin)">Download</button>
-            <button v-if="installed(skin.id)" class="btn btn--sm" :aria-label="`Remove ${skin.name} skin`" @click="removeSkin(skin.id)">Remove</button>
+            <SettingsActionsMenu :label="`Actions for ${skin.name}`">
+              <q-item clickable v-close-popup @click="download(skin)"><q-item-section>Download</q-item-section></q-item>
+              <q-item v-if="installed(skin.id)" clickable v-close-popup @click="removeSkin(skin.id)"><q-item-section>Remove</q-item-section></q-item>
+            </SettingsActionsMenu>
           </div>
         </div>
       </article>
     </div>
     <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }}</p>
-    <p id="skin-recovery" class="caption muted">Only use packs you trust: CSS can hide or move controls. To recover, press <kbd>Ctrl / Cmd + Alt + 0</kbd> or <a href="?safe-appearance=1">open appearance safe mode</a>. Your packs stay in the library.</p>
-    <button v-if="currentSkin" class="btn btn--sm" @click="recoverAppearance">Restore default appearance</button>
+    <p class="caption muted">Only use packs you trust: custom CSS can hide or move controls. <a href="?safe-appearance=1">Open appearance safe mode</a> if needed.</p>
   </section>
 </template>
 
 <script setup>
+import { QItem, QItemSection, ClosePopup as vClosePopup } from 'quasar'
+import SettingsActionsMenu from './SettingsActionsMenu.vue'
+
 import { computed, ref } from 'vue'
 import SkinPreview from './SkinPreview.vue'
 import winamp from '../../skin-examples/winamp-classic.skin.json'
 import xp from '../../skin-examples/windows-xp.skin.json'
 import { exportSkin } from '../../skins'
 import { downloadDesign } from '../../skin-download'
-import { applyImportedSkin, chooseSkin, currentSkin, preferences, recoverAppearance, removeSkin } from '../../preferences'
+import { applyImportedSkin, chooseSkin, preferences, removeSkin } from '../../preferences'
 
 const examples = [winamp, xp]
 const error = ref('')

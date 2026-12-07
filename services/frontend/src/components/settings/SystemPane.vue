@@ -1,14 +1,13 @@
 <template>
-  <section class="system-health" aria-labelledby="system-title" :aria-busy="loading">
-    <header class="system-health__header">
+  <section class="system-health" aria-label="System health" :aria-busy="loading">
+    <SettingsPageHeader title="System health"><template #actions>
       <div>
-        <h2 id="system-title" class="settings__title">System health</h2>
         <p class="caption dim" role="status">{{ loading ? 'Checking services...' : checkedAt ? `Last checked ${checkedAt}` : 'Not checked yet' }}</p>
       </div>
       <button class="btn btn--icon" title="Refresh system health" aria-label="Refresh system health" :disabled="loading" @click="refresh(true)">
         <span class="material-icons" :class="{ 'system-health__refreshing': loading }" aria-hidden="true">refresh</span>
       </button>
-    </header>
+    </template></SettingsPageHeader>
 
     <div v-if="error" class="system-health__error" role="alert">
       {{ error }}<span v-if="components.length"> Showing the last available results.</span>
@@ -42,10 +41,9 @@
           </div>
           <span class="system-health__badge" :data-tone="tone(component)">{{ statusLabel(component) }}</span>
         </header>
-        <details v-if="component.detail !== undefined && component.detail !== null && component.detail !== ''" class="system-service__diagnostics" :open="tone(component) !== 'success'">
-          <summary>Diagnostics</summary>
+        <SettingsDisclosure v-if="component.detail !== undefined && component.detail !== null && component.detail !== ''" class="system-service__diagnostics" title="Diagnostics">
           <HealthDetails :value="component.detail" />
-        </details>
+        </SettingsDisclosure>
         <p v-else class="caption dim">No diagnostics reported.</p>
       </article>
     </section>
@@ -60,14 +58,16 @@
       </div>
     </section>
 
-    <details id="system-raw" class="system-health__raw">
-      <summary>Raw system response</summary>
+    <SettingsDisclosure id="system-raw" class="system-health__raw" title="Raw system response">
       <pre>{{ JSON.stringify(store.system, null, 2) }}</pre>
-    </details>
+    </SettingsDisclosure>
   </section>
 </template>
 
 <script setup>
+import SettingsPageHeader from './SettingsPageHeader.vue'
+import SettingsDisclosure from './SettingsDisclosure.vue'
+
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../../api'
 import { store } from '../../store'

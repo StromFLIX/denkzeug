@@ -1,19 +1,14 @@
 <template>
-  <section id="model-tiers-overview" class="tiers">
-    <header class="tiers__head">
-      <div>
-        <h2 class="settings__title">Model tiers</h2>
-        <p class="tiers__intro">
-          Choose a level. Keep the provider. Let the model adapt.
-        </p>
-      </div>
-      <div class="tiers__actions">
+  <section :id="`model-tiers-${destination}`" class="tiers">
+    <SettingsPageHeader :title="destination === 'levels' ? 'Intelligence levels' : destination === 'failover' ? 'Session failover' : 'Model tiers overview'" scope="Model tiers">
+<template #actions>
+      <div v-if="destination === 'overview' && data?.ready && !error" class="tiers__actions">
         <button class="btn btn--outline btn--sm" :disabled="refreshing || loading" @click="refreshNow">
           <span class="material-icons" aria-hidden="true">refresh</span>
           {{ refreshing ? 'Refreshing…' : 'Refresh now' }}
         </button>
       </div>
-    </header>
+    </template></SettingsPageHeader>
 
     <div v-if="error" class="tiers__error" role="alert">
       <span>{{ error }}</span>
@@ -26,7 +21,7 @@
 
     <p v-if="loading && !data" class="caption dim tiers__loading" role="status">Loading model tier analysis…</p>
 
-    <div v-else-if="data && !data.ready" class="tiers__empty">
+    <div v-else-if="data && !data.ready && destination === 'overview'" class="tiers__empty">
       <p>No OpenRouter benchmark snapshot has been fetched yet.</p>
       <button class="btn btn--primary btn--sm" :disabled="refreshing" @click="refreshNow">
         {{ refreshing ? 'Fetching benchmarks…' : 'Fetch OpenRouter benchmarks' }}
@@ -34,8 +29,7 @@
     </div>
 
     <template v-else-if="data">
-      <details id="model-level-settings" class="settings-disclosure tiers__method">
-        <summary><span class="grow">Edit intelligence levels</span><span class="caption dim">Names &amp; minimum scores</span></summary>
+      <section v-if="destination === 'levels'" id="model-level-settings">
         <form class="tiers__level-form" @submit.prevent="saveLevels">
           <p class="caption dim">A minimum, not a ceiling. Higher-scoring models also qualify for lower levels.</p>
           <div v-for="(level, i) in levelDraft" :key="level.key" class="tiers__level-inputs">
@@ -43,13 +37,13 @@
             <label :for="`level-score-${i}`">Minimum intelligence<input :id="`level-score-${i}`" v-model.number="level.min_score" class="field" type="number" min="0" max="100" step="0.1" required :disabled="savingLevels" /></label>
           </div>
           <div class="tiers__form-actions"><button type="submit" class="btn btn--primary btn--sm" :disabled="savingLevels">{{ savingLevels ? 'Saving…' : 'Save levels' }}</button>
-            <button type="button" class="btn btn--outline btn--sm" :disabled="savingLevels" @click="resetLevels">Reset draft</button>
+            <button type="button" class="btn btn--outline btn--sm" :disabled="savingLevels || !levelsDirty" @click="resetLevels">Reset draft</button>
             <span v-if="levelsSaved" class="caption dim" role="status">Levels saved</span>
           </div>
         </form>
-      </details>
-      <details id="model-failover-settings" class="settings-disclosure tiers__method">
-        <summary><span class="grow">Session failover</span><span class="caption dim">{{ failoverSummary }}</span></summary>
+      </section>
+      <section v-else-if="destination === 'failover'" id="model-failover-settings">
+        <p class="caption dim">Current policy: {{ failoverSummary }}</p>
         <form class="tiers__level-form" @submit.prevent="saveFailover">
           <p class="caption dim">When a tier fails over to a working fallback model in a chat, start follow-up turns from that working model instead of retrying the failing primary first.</p>
           <div class="tiers__failover-fields">
@@ -68,9 +62,9 @@
             <span v-if="failoverSaved" class="caption dim" role="status">Failover settings saved</span>
           </div>
         </form>
-      </details>
-      <details class="settings-disclosure tiers__method">
-        <summary><span class="grow">How selection works</span><span class="caption dim">Updated {{ refreshedLabel }}</span></summary>
+      </section>
+      <template v-else>
+      <SettingsDisclosure title="How selection works" :meta="`Updated ${refreshedLabel}`">
         <div class="tiers__method-body">
           <p>Each level sets a minimum intelligence score. Start with the lowest-cost qualifying model per 100 requests; fallback moves to the next price on the same provider. Dot colors show the highest minimum each model meets.</p>
           <p v-if="costBasis === 'workspace_and_openrouter_tokens'">
@@ -94,7 +88,7 @@
           <p>OpenRouter reference rates and request telemetry, not provider bills. Verbose or heavy-reasoning models move right even when per-token rates look low. Missing cache rates use input price. {{ data.stats?.excluded_batch }} batch and {{ data.stats?.excluded_unscored }} unscored entries omitted. Next daily check {{ nextRefreshLabel }}.</p>
           <p>Fallback stays in the same provider and level. Authentication, billing and safety errors stop the request; completed tools are not replayed.</p>
         </div>
-      </details>
+      </SettingsDisclosure>
 
       <!-- Scatter plot section -->
       <section id="model-tiers-chart" class="tiers__section" aria-label="Intelligence vs cost per 100 requests scatter plot">
@@ -315,11 +309,17 @@
           </div>
         </div>
       </section>
+      </template>
     </template>
   </section>
 </template>
 
 <script setup>
+import SettingsPageHeader from './SettingsPageHeader.vue'
+import SettingsDisclosure from './SettingsDisclosure.vue'
+import { useSettingsDestination } from '../../settings-destination.js'
+const destination = useSettingsDestination()
+
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
 import { actions, onLiveEvent } from '../../store'

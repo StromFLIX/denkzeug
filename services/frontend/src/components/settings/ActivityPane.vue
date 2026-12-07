@@ -1,12 +1,12 @@
 <template>
-  <h2 class="settings__title">Activity</h2>
-  <p class="settings__intro">Recent instance changes and failures, newest first. <RouterLink to="/workflows?view=runs">Open Runs</RouterLink> for workflow execution history.</p>
+  <SettingsPageHeader title="Activity" description="Recent instance changes and failures, newest first." />
+  <p class="settings__intro"><RouterLink to="/workflows?view=runs">Open Runs</RouterLink> for workflow execution history.</p>
   <section id="activity-log" class="setting">
     <div class="activity-controls">
       <input v-model="query" class="field grow" type="search" placeholder="Filter events…" aria-label="Filter activity" />
-      <button class="btn btn--sm" :disabled="loading" @click="load">Refresh activity</button>
+      <button class="btn btn--sm" :disabled="loading" @click="load">{{ error ? 'Retry activity' : 'Refresh activity' }}</button>
     </div>
-    <p v-if="error" class="activity-error" role="alert">{{ error }} <button class="btn btn--sm" :disabled="loading" @click="load">Retry activity</button></p>
+    <p v-if="error" class="activity-error" role="alert">{{ error }}</p>
     <p v-if="loading" class="caption dim" role="status">Loading activity…</p>
     <article v-for="item in events" :key="item.event.id || JSON.stringify(item.event)" class="activity-event">
       <div class="activity-event__heading">
@@ -16,16 +16,18 @@
       </div>
       <p class="caption activity-resource"><RouterLink v-if="item.link" :to="item.link">{{ item.resource }}</RouterLink><span v-else>{{ item.resource }}</span></p>
       <p v-if="item.event.error || item.event.message" class="caption dim">{{ detail(item.event.error || item.event.message) }}</p>
-      <details class="settings-disclosure">
-        <summary>Raw event JSON</summary>
+      <SettingsDisclosure class="settings-disclosure" title="Raw event JSON">
         <pre>{{ JSON.stringify(item.event, null, 2) }}</pre>
-      </details>
+      </SettingsDisclosure>
     </article>
     <p v-if="!events.length && !loading && !error" class="caption dim activity-empty">{{ query ? 'No matching events. Try another filter.' : 'No recent activity. New instance events will appear here automatically.' }}</p>
   </section>
 </template>
 
 <script setup>
+import SettingsPageHeader from './SettingsPageHeader.vue'
+import SettingsDisclosure from './SettingsDisclosure.vue'
+
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
 import { onLiveEvent, store } from '../../store'

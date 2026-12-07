@@ -1,6 +1,6 @@
 <template>
-  <h2 class="settings__title">Appearance</h2>
-  <p class="settings__intro">{{ brand.name }} is the starting point. Your colors, spacing and saved designs are still yours.</p>
+  <SettingsPageHeader :title="destination === 'customize' ? 'Customize appearance' : destination === 'transfer' ? 'Import, export & recovery' : 'Themes and skins'" scope="Appearance" />
+  <template v-if="destination === 'themes'">
   <h3 class="setting__label">Built-in themes</h3>
 
   <section id="themes" class="theme-grid" aria-label="Color theme">
@@ -22,6 +22,8 @@
   </section>
 
   <SkinLibrary />
+  </template>
+  <template v-else-if="destination === 'customize'">
 
   <div class="appearance__quick">
     <div class="appearance__accent">
@@ -39,8 +41,8 @@
     </div>
   </div>
 
-  <details id="theme-editor" class="settings-disclosure appearance__editor">
-    <summary><span class="material-icons" aria-hidden="true">tune</span><span class="grow">Customize every detail</span><span class="caption dim">{{ THEME_TOKENS.length }} tokens</span></summary>
+  <section id="theme-editor" class="appearance__editor">
+    <h3 class="setting__label">Design tokens</h3>
     <div class="appearance__editor-body">
       <p class="caption muted">Hex colors support transparency. Sora is included; other font names use locally installed families. Sizes are in pixels at 100% interface size.</p>
       <div class="appearance__token-search">
@@ -48,8 +50,8 @@
         <label class="caption muted row"><input v-model="modifiedOnly" type="checkbox" />Modified only</label>
       </div>
       <p v-if="!visibleTokens.length" class="caption dim" role="status">No matching tokens.</p>
-      <details v-for="group in visibleGroups" :key="group" class="settings-disclosure token-group" :open="Boolean(tokenQuery) || modifiedOnly">
-        <summary><span class="grow">{{ group }}</span><span class="caption dim">{{ tokensIn(group).length }}</span></summary>
+      <section v-for="group in visibleGroups" :key="group" class="token-group">
+        <h4>{{ group }} <span class="caption dim">{{ tokensIn(group).length }}</span></h4>
         <div class="token-grid" :key="currentDesignKey">
           <div v-for="token in tokensIn(group)" :id="`token-${token.key}`" :key="token.key" class="token-field" :class="{ 'token-field--modified': hasOverride(token.key) }">
             <label :for="`theme-${token.key}`">{{ token.label }}<span v-if="hasOverride(token.key)" class="token-field__modified" title="Customized" aria-label="Customized" /></label>
@@ -69,11 +71,12 @@
             <p v-if="errors[token.key]" :id="`error-${token.key}`" class="caption field-hint--bad" role="alert">{{ errors[token.key] }}</p>
           </div>
         </div>
-      </details>
+      </section>
     </div>
-  </details>
+  </section>
 
-  <section id="theme-transfer" class="appearance__transfer">
+  </template>
+  <section v-else id="theme-transfer" class="appearance__transfer">
     <p class="caption muted">Import a .skin.json pack (up to 512 KB) or a legacy theme. Reimporting a pack replaces its matching id and resets its tweaks. Export shares only design files, never account or chat data.</p>
     <div class="row">
       <input ref="fileInput" type="file" accept=".json,application/json" hidden @change="upload" />
@@ -85,6 +88,8 @@
     </div>
     <p v-if="transferError" class="caption field-hint--bad" role="alert">{{ transferError }}</p>
     <p v-if="notice" class="caption muted" role="status">{{ notice }}</p>
+    <p id="skin-recovery" class="caption muted">If a skin hides controls, press <kbd>Ctrl / Cmd + Alt + 0</kbd> or <a href="?safe-appearance=1">open appearance safe mode</a>. Installed packs are kept.</p>
+    <button class="btn btn--outline btn--sm" @click="recoverAppearance">Restore default appearance</button>
   </section>
   <footer class="settings__footer">
     <span class="caption muted" :role="preferenceError ? 'alert' : 'status'">{{ preferenceError || 'Saved automatically on this device' }}</span>
@@ -93,6 +98,10 @@
 </template>
 
 <script setup>
+import SettingsPageHeader from './SettingsPageHeader.vue'
+import { useSettingsDestination } from '../../settings-destination.js'
+const destination = useSettingsDestination()
+
 import { computed, reactive, ref, watch } from 'vue'
 import BrandMark from '../BrandMark.vue'
 import { brand } from '../../brand'
@@ -100,7 +109,7 @@ import SkinLibrary from './SkinLibrary.vue'
 import { THEMES, THEME_TOKENS, TOKEN_GROUPS, contrastRatio, exportTheme, resolveTheme } from '../../themes'
 import { exportSkin, importDesign, MAX_SKIN_BYTES } from '../../skins'
 import { downloadDesign } from '../../skin-download'
-import { applyImportedSkin, applyImportedTheme, currentDesignKey, currentSkin, currentOverrides, currentTokens, preferenceError, preferences, resetTheme, resetToken, setToken } from '../../preferences'
+import { applyImportedSkin, applyImportedTheme, currentDesignKey, currentSkin, currentOverrides, currentTokens, preferenceError, preferences, recoverAppearance, resetTheme, resetToken, setToken } from '../../preferences'
 
 const fileInput = ref(null)
 const tokenQuery = ref('')
