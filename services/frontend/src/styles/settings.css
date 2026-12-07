@@ -159,7 +159,18 @@
   .settings--large-ui .settings__index { display: block; }
   .settings--large-ui .workspace-search.settings__index-search { display: flex; }
 }
-.settings__compact-head { align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; min-height: 56px; padding: 5px max(var(--settings-gutter), env(safe-area-inset-right)) 5px max(var(--settings-gutter), env(safe-area-inset-left)); border-bottom: 1px solid var(--border); background: var(--surface-panel); }
+.settings__compact-head {
+  /* Capacitor can also report the inset as a CSS property. Reserve it once. */
+  --settings-header-inset: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: calc(56px + var(--settings-header-inset));
+  padding: calc(5px + var(--settings-header-inset)) max(var(--settings-gutter), env(safe-area-inset-right)) 5px max(var(--settings-gutter), env(safe-area-inset-left));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-panel);
+}
 .settings .settings__parent { justify-content: flex-start; min-width: 0; min-height: 44px; padding: .3rem .35rem .3rem 0; text-align: start; white-space: normal; color: var(--accent); }
 .settings__brand { display: flex; align-items: center; gap: var(--space-2); font-weight: 650; }
 .settings__brand .brand-mark { width: 1.25rem; height: 1.25rem; }

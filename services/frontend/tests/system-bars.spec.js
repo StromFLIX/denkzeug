@@ -60,6 +60,38 @@ for (const theme of THEMES) {
   })
 }
 
+test('compact Settings headers clear the status bar without doubling its inset', async ({ page, context }) => {
+  await mockAndroid(context)
+  await page.setViewportSize({ width: 412, height: 900 })
+  const cdp = await context.newCDPSession(page)
+  await page.goto('/settings')
+
+  const header = page.locator('.settings__compact-head')
+  const brand = header.locator('.settings__brand')
+  const body = page.locator('.settings__body')
+  await expect(brand).toBeVisible()
+  await expect(header).toHaveCSS('padding-top', '5px')
+  const initialHeight = (await header.boundingBox()).height
+
+  // Capacitor can supply the inset as a CSS property even if env() is zero.
+  await page.locator('html').evaluate(el => el.style.setProperty('--safe-area-inset-top', '32px'))
+  await expect(header).toHaveCSS('padding-top', '37px')
+  expect((await brand.boundingBox()).y).toBeGreaterThanOrEqual(32)
+  expect((await header.boundingBox()).height).toBeCloseTo(initialHeight + 32)
+  expect((await body.boundingBox()).y).toBeGreaterThanOrEqual(initialHeight + 32)
+
+  // When both sources report the same inset, reserve it only once.
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 32 } })
+  await expect(header).toHaveCSS('padding-top', '37px')
+
+  await page.getByRole('navigation', { name: 'All settings' }).getByRole('link', { name: 'Appearance', exact: true }).click()
+  const back = header.getByRole('button', { name: 'Back to Settings' })
+  await expect(back).toBeVisible()
+  await page.locator('html').evaluate(el => el.style.removeProperty('--safe-area-inset-top'))
+  await expect(header).toHaveCSS('padding-top', '37px')
+  expect((await back.boundingBox()).y).toBeGreaterThanOrEqual(32)
+})
+
 test('Android bars follow live theme edits, reset, reload and cross-tab changes', async ({ page, context }) => {
   await mockAndroid(context)
   await page.setViewportSize({ width: 412, height: 900 })
