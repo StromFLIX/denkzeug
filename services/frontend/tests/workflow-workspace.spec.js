@@ -1,12 +1,16 @@
 import { expect, test } from './account-fixture.js'
 
-async function workspace (page) {
-  const state = { started: null, searches: [] }
+async function workspace (page, configurable = false) {
+  const state = { started: null, searches: [], writes: [] }
   const workflow = { name: 'weekly_summary', title: 'Weekly summary', description: 'Collect product updates.', settings: {}, runs: [], schedule: null, code: 'MANIFEST = {}', graph: { nodes: [], edges: [] }, manifest: { inputs: { type: 'object', properties: {
     mode: { title: 'Report type', type: ['string', 'null'], enum: ['weekly', 'release'], x_ui: { enum_labels: ['Weekly summary', 'Release notes'] } },
     agent: { title: 'Agent', type: 'string', x_resource: { kind: 'agent' } },
     zero: { title: 'Look back', type: 'integer' }, empty: { title: 'Notes', type: 'string' }, nil: { title: 'Destination', type: ['string', 'null'] }
   }, required: ['mode', 'agent'] } } }
+  if (configurable) workflow.workspace = { revision: 'a'.repeat(64), overrides: {}, steps: [
+    { id: 'collect', kind: 'agent', title: 'Collect activity', fields: { prompt: { title: 'Prompt', type: 'string' }, timeout: { title: 'Timeout', type: 'integer', minimum: 1 } } },
+    { id: 'save', kind: 'activity', title: 'Save report', after: ['collect'], fields: { content: { title: 'Content', type: 'string' } } }
+  ] }
   const agents = [{ value: 'release-a', label: 'Release assistant', description: 'Automation' }, { value: 'release-b', label: 'Release assistant', description: 'Docs team' }]
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname
@@ -19,6 +23,12 @@ async function workspace (page) {
     if (path === '/api/drafts') data = { drafts: [] }
     if (path === '/api/workflows') data = { workflows: [workflow] }
     if (path === '/api/workflows/weekly_summary') data = workflow
+    if (path.endsWith('/workspace')) {
+      const action = route.request().postDataJSON()
+      state.writes.push(action)
+      if (action.publish) workflow.workspace = { ...workflow.workspace, revision: 'b'.repeat(64), overrides: action.values }
+      data = action.publish ? { ready: true } : { diff: '+ New prompt' }
+    }
     if (path.endsWith('/input-options')) {
       state.searches.push(url.searchParams.get('q'))
       const selected = agents.find(item => item.value === url.searchParams.get('selected')) || null
@@ -35,6 +45,30 @@ async function workspace (page) {
   await expect(page.getByRole('button', { name: 'Run workflow', exact: true })).toBeVisible()
   return state
 }
+
+test('desktop reviews and publishes step settings, without changing run inputs', async ({ page }) => {
+  const state = await workspace(page, true)
+  await page.getByRole('button', { name: 'Definition', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Prompt source' }).selectOption('literal')
+  await page.getByRole('textbox', { name: 'Prompt', exact: true }).fill('New prompt')
+  await page.getByRole('combobox', { name: 'Timeout source' }).selectOption('input')
+  await page.getByRole('button', { name: 'Review changes' }).click()
+  await expect(page.locator('.workspace-editor pre')).toContainText('New prompt')
+  await page.getByRole('button', { name: 'Publish revision' }).click()
+  await expect(page.getByText('Definition · Revision bbbbbbbb')).toBeVisible()
+  expect(state.writes.map(item => item.publish)).toEqual([false, true])
+  expect(state.writes[1].values.collect).toEqual({ prompt: { source: 'literal', value: 'New prompt' }, timeout: { source: 'input', key: 'zero' } })
+  expect(state.started).toBeNull()
+})
+
+test('mobile shows the shared definition without exposing structural editing', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await workspace(page, true)
+  await page.getByRole('button', { name: 'Definition', exact: true }).click()
+  await expect(page.getByRole('button', { name: /Collect activity/ })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Prompt source' })).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
 
 test('human typed inputs, enums and searchable names submit stable references', async ({ page }) => {
   const state = await workspace(page)

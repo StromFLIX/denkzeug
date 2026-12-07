@@ -81,6 +81,7 @@ def execution_graph(
                     "workflow_id",
                     "run_id",
                     "reported_outcome",
+                    "workspace_branch",
                 )
                 if key in event
             }

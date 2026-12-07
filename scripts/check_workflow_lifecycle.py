@@ -19,6 +19,12 @@ def check(api):
     code = """from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from nautionette.workspace import Workspace
+WORKSPACE = {"steps": [{"id":"collect", "kind":"group", "title":"Check scoped tools"},
+ {"id":"wait", "kind":"timer", "title":"Wait briefly", "after":["collect"]},
+ {"id":"result", "kind":"transform", "title":"Prepare result", "after":["wait"],
+ "fields":{"label":{"type":"string", "title":"Result label"}}}]}
+WORKSPACE_OVERRIDES = {}
 MANIFEST = {"schema":1,"name":"__NAME__","title":"Disposable workflow lifecycle smoke",
  "inputs":{"type":"object","properties":{"silent":{"type":"boolean"},
  "mode":{"type":"string","enum":["preview","publish"]},"zero":{"type":"integer"},
@@ -28,12 +34,17 @@ MANIFEST = {"schema":1,"name":"__NAME__","title":"Disposable workflow lifecycle 
 class LifecycleSmoke:
  @workflow.run
  async def run(self, params: dict) -> dict:
-  for tool in ("backend_list_chat_sessions", "backend_search_chats", "workflows_list_runs"):
-   answer = await workflow.execute_activity("mcp_call", {"tool":tool,"arguments":{"limit":1}},
-    start_to_close_timeout=timedelta(seconds=30), retry_policy=RetryPolicy(maximum_attempts=1))
+  ws = await Workspace.open(WORKSPACE, WORKSPACE_OVERRIDES, params, globals().get("__denkzeug_revision__"))
+  for i, tool in enumerate(("backend_list_chat_sessions", "backend_search_chats", "workflows_list_runs"), 1):
+   with ws.iteration(i):
+    answer = await ws.activity("collect", "mcp_call", {"tool":tool,"arguments":{"limit":1}},
+     start_to_close_timeout=timedelta(seconds=30), retry_policy=RetryPolicy(maximum_attempts=1))
    if not answer.get("ok") or not isinstance(answer.get("json"), dict):
     raise ValueError("Scoped MCP lifecycle check failed")
-  return {"summary":"Lifecycle delivery verified", "notify":not params.get("silent",False)}
+  await ws.sleep("wait", 0.05)
+  label = ws.value("result", "label", "Lifecycle delivery verified")
+  await ws.observe("result", {"label": label}, {"summary": label})
+  return {"summary":label, "notify":not params.get("silent",False)}
 """.replace("__NAME__", name)
     created = False
     chat_id = None
@@ -106,6 +117,49 @@ class LifecycleSmoke:
             time.sleep(2)
         else:
             raise RuntimeError("Workflow result was not delivered to its chat")
+        first = api.call(f"/api/runs/{run_id}/graph?inspection=true")
+        old_revision = enabled["workspace"]["revision"]
+        if first.get("workspace", {}).get("revision") != old_revision:
+            raise RuntimeError("Worker revision does not match the recorded workflow map")
+        invocations = [node for node in first["nodes"] if node.get("step_id") == "collect"]
+        if [node["invocation"] for node in invocations] != [1, 2, 3] or [
+            node["iteration"] for node in invocations
+        ] != [[1], [2], [3]]:
+            raise RuntimeError("Repeated activities were not matched to their step and iteration")
+        if not any(node.get("step_id") == "wait" and node["kind"] == "timer" for node in first["nodes"]):
+            raise RuntimeError("Timer was not matched to its logical step")
+        change = {
+            "revision": old_revision,
+            "values": {"result": {"label": {"source": "literal", "value": "Configured result"}}},
+        }
+        preview = api.call(path + "/workspace", "POST", change)
+        if "Configured result" not in preview.get("diff", ""):
+            raise RuntimeError("Workspace diff does not show the proposed value")
+        saved = api.call(path + "/workspace", "POST", {**change, "publish": True})
+        if not saved.get("ready"):
+            raise RuntimeError("Configured workflow worker not ready")
+        new_run = api.call(path + "/run", "POST", {"input": {"silent": True}})["workflow_id"]
+        for _ in range(45):
+            current = api.call("/api/runs/" + new_run)
+            if (current.get("run") or {}).get("status") in {"completed", "failed", "timed_out", "terminated"}:
+                break
+            time.sleep(2)
+        if (
+            current["run"]["status"] != "completed"
+            or current["run"]["result"]["summary"] != "Configured result"
+        ):
+            raise RuntimeError("Configured value did not reach the next run")
+        latest = api.call(f"/api/runs/{new_run}/graph?inspection=true")
+        if latest.get("workspace", {}).get("revision") != preview["revision"]:
+            raise RuntimeError("New run did not pin the published revision")
+        retained = api.call(f"/api/runs/{run_id}/graph?inspection=true")
+        if retained["workspace"]["revision"] != old_revision:
+            raise RuntimeError("Publishing changed the historical run map")
+        node = next(node for node in latest["nodes"] if node.get("step_id") == "result")
+        segment = latest["nodes"][0]["run_id"]
+        data = api.call(f"/api/runs/{new_run}/steps/{node['id']}?run_id={segment}")
+        if data.get("result", {}).get("value") != {"summary": "Configured result"}:
+            raise RuntimeError("Step inspector did not return recorded output")
         print(
             json.dumps(
                 {
@@ -114,6 +168,7 @@ class LifecycleSmoke:
                     "chat_delivery": "verified",
                     "typed_input_admission": "verified",
                     "scoped_first_party_mcp": "verified",
+                    "workspace_revision_and_execution": "verified",
                 }
             )
         )

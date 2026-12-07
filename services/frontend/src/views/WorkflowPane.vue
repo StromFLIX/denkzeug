@@ -119,9 +119,12 @@
     </nav>
 
     <nav v-if="tab === 'Definition'" class="tabs definition-tabs" aria-label="Definition views">
-      <button v-for="item in ['Flow', 'Code']" :key="item" class="tab" :class="{ 'tab--active': definitionTab === item }" @click="definitionTab = item">{{ item }}</button>
+      <button v-for="item in workflow.workspace ? ['Steps', 'Flow', 'Code'] : ['Flow', 'Code']" :key="item" class="tab" :class="{ 'tab--active': definitionTab === item }" @click="definitionTab = item">{{ item }}</button>
     </nav>
-    <template v-if="tab === 'Definition' && definitionTab === 'Flow'">
+    <WorkflowWorkspaceEditor v-if="tab === 'Definition' && definitionTab === 'Steps' && workflow.workspace"
+      :key="workflow.workspace.revision" :workspace="workflow.workspace" :workflow="name" :inputs="inputSchema"
+      :admin="account.user?.role === 'admin'" @published="load" />
+    <template v-else-if="tab === 'Definition' && definitionTab === 'Flow'">
       <ExecutionFlow v-if="selectedRun" :key="selectedRun" :workflow-id="selectedRun" initial-view="Graph">
         <template #source>
           <select v-model="selectedRun" class="field flow-picker" aria-label="Flow source">
@@ -380,6 +383,7 @@ import CodeViewer from '../components/CodeViewer.vue'
 import EmptyState from '../components/EmptyState.vue'
 import TriggerSnippet from '../components/TriggerSnippet.vue'
 import WorkflowGraph from '../components/WorkflowGraph.vue'
+import WorkflowWorkspaceEditor from '../components/WorkflowWorkspaceEditor.vue'
 import ExecutionFlow from '../components/ExecutionFlow.vue'
 import ExecutionOutput from '../components/ExecutionOutput.vue'
 import WorkflowInputForm from '../components/WorkflowInputForm.vue'
@@ -412,7 +416,8 @@ const tab = computed({
   set: value => router.replace({ query: { ...route.query, tab: value === 'Overview' ? undefined : value } })
 })
 const definitionTab = computed({
-  get: () => route.query.tab === 'Code' || route.query.source === 'Code' ? 'Code' : 'Flow',
+  get: () => route.query.tab === 'Code' || route.query.source === 'Code' ? 'Code'
+    : route.query.tab === 'Flow' || route.query.source === 'Flow' || !workflow.value?.workspace ? 'Flow' : 'Steps',
   set: value => router.replace({ query: { ...route.query, tab: 'Definition', source: value } })
 })
 const runOpen = computed({

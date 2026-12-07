@@ -577,4 +577,10 @@ async def mcp_call(params: dict[str, Any]) -> dict[str, Any]:
                     _MCP_HELD_SESSIONS.add(-1)
 
 
-ALL = [agent_call, http_fetch, mcp_call, emit_event, save_artifact, read_artifact]
+@activity.defn(name="denkzeug_workspace_snapshot")
+async def workspace_snapshot(value: dict[str, Any]) -> dict[str, Any]:
+    # Pure receipt: Temporal persists the configuration and explicit decision evidence.
+    return value
+
+
+ALL = [agent_call, http_fetch, mcp_call, emit_event, save_artifact, read_artifact, workspace_snapshot]

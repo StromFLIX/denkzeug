@@ -30,6 +30,7 @@ from ..schemas import (
     WorkflowRunRequest,
 )
 from ..security import require_user
+from ..workspace_graph import project_workspace
 from .internal import internal_run
 
 router = APIRouter()
@@ -238,6 +239,7 @@ async def get_run_graph(
     graph = execution_graph(info, history[:2000], truncated=len(history) > 2000)
     graph["history_status"] = history_status
     if inspection:
+        project_workspace(history[:2000], graph)
         graph["observed_at"] = observed_at
         for node in graph["nodes"]:
             for field in ("input", "result", "details", "error", "reason"):

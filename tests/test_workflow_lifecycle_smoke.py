@@ -16,6 +16,7 @@ class API:
         self.schedule = None
         self.inputs = None
         self.manifest = None
+        self.revision = "a" * 64
 
     def call(self, path, method="GET", body=None, expected=200):
         self.calls.append((path, method, body))
@@ -29,7 +30,7 @@ class API:
             checked = run_checks(name, body["code"])
             assert checked["valid"], checked
             self.manifest = checked["manifest"]
-            assert 'execute_activity("mcp_call"' in body["code"]
+            assert 'ws.activity("collect", "mcp_call"' in body["code"]
             assert '"backend_list_chat_sessions"' in body["code"]
             assert "agent_call" not in body["code"]
             return {"ready": True}
@@ -50,6 +51,8 @@ class API:
                 return None
             if self.lost_start:
                 raise RuntimeError("Reply lost")
+            if self.revision.startswith("b"):
+                return {"workflow_id": "new-run"}
             self.inputs = body["input"]
             self.settings["chat_id"] = "owned-chat"
             return {"workflow_id": "owned-run"}
@@ -67,6 +70,27 @@ class API:
                     ]
                 },
             }
+        elif path.endswith("/workspace"):
+            assert body["revision"] == self.revision
+            if body.get("publish"):
+                self.revision = "b" * 64
+                return {"ready": True}
+            return {"diff": "+Configured result", "revision": "b" * 64}
+        elif path.endswith("/graph?inspection=true"):
+            if "/new-run/" in path:
+                return {
+                    "nodes": [{"run_id": "segment"}, {"id": "event-5", "step_id": "result"}],
+                    "workspace": {"revision": self.revision},
+                }
+            return {
+                "workspace": {"revision": "a" * 64},
+                "nodes": [{"step_id": "collect", "invocation": i, "iteration": [i]} for i in (1, 2, 3)]
+                + [{"step_id": "wait", "kind": "timer"}],
+            }
+        elif path == "/api/runs/new-run":
+            return {"run": {"status": "completed", "result": {"summary": "Configured result"}}}
+        elif path == "/api/runs/new-run/steps/event-5?run_id=segment":
+            return {"result": {"value": {"summary": "Configured result"}}}
         elif path == "/api/chats/owned-chat":
             return {
                 "messages": [
@@ -81,7 +105,11 @@ class API:
                     }
                 ]
             }
-        return {"settings": dict(self.settings), "schedule": self.schedule}
+        return {
+            "settings": dict(self.settings),
+            "schedule": self.schedule,
+            "workspace": {"revision": self.revision},
+        }
 
 
 def test_probe_checks_disable_reenable_and_delivery_and_cleans_only_its_resources():
@@ -90,7 +118,9 @@ def test_probe_checks_disable_reenable_and_delivery_and_cleans_only_its_resource
     assert api.calls[-2][:2] == ("/api/chats/owned-chat", "DELETE")
     assert api.calls[-1][1] == "DELETE"
     assert api.calls[-1][0].startswith("/api/workflows/lifecycle_smoke_")
-    assert len([c for c in api.calls if c[0].endswith("/run")]) == 3  # disabled, invalid enum, accepted
+    assert (
+        len([c for c in api.calls if c[0].endswith("/run")]) == 4
+    )  # disabled, invalid enum, original and configured
     assert api.inputs == {"mode": "preview", "zero": 0, "notes": None, "label": "", "silent": False}
 
 

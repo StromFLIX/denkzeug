@@ -246,6 +246,7 @@ export const api = {
 
   workflows: () => request('/api/workflows', { signal: AbortSignal.timeout(30000) }),
   workflow: (name) => request(`/api/workflows/${name}`),
+  editWorkflowWorkspace: (name, payload) => request(`/api/workflows/${encodeURIComponent(name)}/workspace`, { method: 'POST', ...json(payload) }),
   workflowInputOptions: (name, field, params = {}, signal) => request(
     `/api/workflows/${encodeURIComponent(name)}/input-options?${new URLSearchParams({ field, ...params })}`, { signal }),
   workflowSettings: (name, payload) =>

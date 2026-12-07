@@ -24,6 +24,7 @@ from nautionette.source import (
     parse_dependencies,
     parse_manifest,
 )
+from nautionette.workspace_definition import read_workspace
 
 CHECKER = str(Path(__file__).with_name("checker.py"))
 IMPORT_TIMEOUT_SECONDS = 120
@@ -60,6 +61,11 @@ def run_checks(name: str, code: str) -> dict[str, Any]:
     try:
         manifest = parse_manifest(code)
         problems = validate_manifest(manifest)
+        if not problems:
+            try:
+                read_workspace(code, manifest["inputs"].get("properties", {}))
+            except (ValueError, TypeError) as exc:
+                problems.append(f"Workspace definition: {exc}")
         if manifest.get("name") != name:
             problems.append(f"MANIFEST['name'] is {manifest.get('name')!r}, expected {name!r}")
         errors.extend(problems)

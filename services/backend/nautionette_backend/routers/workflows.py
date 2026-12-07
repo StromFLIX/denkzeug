@@ -2,17 +2,29 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from nautionette.ids import new_schedule_id
+from nautionette.manifest import NAME_RE
+from nautionette.source import parse_manifest, unified_diff
+from nautionette.workspace_definition import (
+    Bindings,
+    LiteralBinding,
+    read_workspace,
+    replace_overrides,
+    revision,
+    validate_bindings,
+)
+from pydantic import Field
 from temporalio.service import RPCError, RPCStatusCode
 
 from .. import access, local_apps, self_healing, system_workflows
 from ..clients import authoring, temporal
 from ..db import db
-from ..deployment import WorkflowSource, deploy
+from ..deployment import WorkflowSource, _deploy, deploy
 from ..events import bus
 from ..runs import restart_worker
 from ..schedules import ScheduleRequest, schedule_workflow_name, temporal_spec
@@ -103,7 +115,21 @@ async def get_workflow(
         )
     workflow = await authoring.get_workflow(name)
     if not compact:
-        workflow["graph"] = definition_graph(workflow.get("code", ""), name)
+        code = workflow.get("code", "")
+        workflow["graph"] = definition_graph(code, name)
+        try:
+            declaration = read_workspace(
+                code, (workflow.get("manifest") or {}).get("inputs", {}).get("properties", {})
+            )
+        except (ValueError, TypeError, SyntaxError):
+            declaration = None
+        if declaration:
+            definition, bindings = declaration
+            workflow["workspace"] = {
+                **definition.model_dump(exclude_none=True),
+                "revision": revision(code),
+                "overrides": bindings.values,
+            }
         owner = access.human_id()
         workflow["runs"] = db.list_runs(name, limit=25, owner_user_id=owner) if owner is not None else []
         if owner and workflow["runs"]:
@@ -129,6 +155,51 @@ async def get_workflow(
         except Exception:  # noqa: BLE001 - leave the workflow usable if Temporal is down
             workflow["schedule_status"] = "unavailable"
     return WorkflowDetailResponse.model_validate(workflow)
+
+
+class WorkspaceEdit(Bindings):
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    publish: bool = False
+
+
+@router.post("/api/workflows/{name}/workspace", include_in_schema=False)
+async def edit_workspace(name: str, payload: WorkspaceEdit) -> dict[str, Any]:
+    _reject_system_mutation(name)
+    who = access.principal()
+    if who is None or who.role != "admin" or who.service:
+        raise HTTPException(403, "Administrator required")
+    if not re.fullmatch(NAME_RE, name):
+        raise HTTPException(404, "Workflow not found")
+    access.require_resource("workflow", name)
+    async with workflow_lock(name):
+        current = await authoring.get_workflow(name)
+        code = current["code"]
+        if revision(code) != payload.revision:
+            raise HTTPException(409, "Definition changed. Reload before editing.")
+        try:
+            inputs = parse_manifest(code)["inputs"].get("properties", {})
+            declaration = read_workspace(code, inputs)
+            if declaration is None:
+                raise HTTPException(404, "This workflow has not exposed any workspace fields")
+            definition, _ = declaration
+            bindings = Bindings(values=payload.values)
+            validate_bindings(definition, bindings, inputs)
+            for step in definition.steps:
+                for key, binding in bindings.values.get(step.id, {}).items():
+                    if step.fields[key].type == "agent" and isinstance(binding, LiteralBinding):
+                        from ..agent_profiles import get_agent, is_system_agent
+
+                        if not isinstance(binding.value, str) or is_system_agent(binding.value):
+                            raise ValueError(f"{step.id}.{key}: choose an available saved agent")
+                        get_agent(binding.value)
+            proposed = replace_overrides(code, bindings)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not payload.publish:
+            return {"diff": unified_diff(code, proposed, f"{name}.py"), "revision": revision(proposed)}
+        if proposed == code:
+            return {"ready": True, "unchanged": True, "revision": revision(code)}
+        return await _deploy(name, proposed, "Update workflow step settings")
 
 
 @router.get(

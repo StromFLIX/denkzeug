@@ -55,9 +55,9 @@
             ]">
               <header class="flow-loop__header" :title="data.label">
                 <div class="flow-node__top">
-                  <span class="flow-node__kind"><span class="material-icons">repeat</span>Loop</span>
+                  <span class="flow-node__kind"><span class="material-icons">{{ data.category === 'Group' ? 'account_tree' : 'repeat' }}</span>{{ data.category || 'Loop' }}</span>
                   <span v-if="data.change" :class="`flow__change--${data.change}`">{{ data.change }}</span>
-                  <span v-else class="caption dim">{{ data.line ? `Line ${data.line}` : '' }}</span>
+                  <span v-else class="caption dim">{{ data.status || (data.line ? `Line ${data.line}` : '') }}</span>
                 </div>
                 <div class="flow-loop__name">{{ data.label }}</div>
               </header>

@@ -6,6 +6,7 @@ reported, never fatal: one bad draft must not take the worker down.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import importlib.util
 import logging
@@ -137,7 +138,9 @@ def _load_file(file: Path) -> tuple[list[type], str | None]:
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     try:
-        spec.loader.exec_module(module)
+        source = file.read_bytes()
+        module.__dict__["__denkzeug_revision__"] = hashlib.sha256(source).hexdigest()
+        exec(compile(source, str(file), "exec", dont_inherit=True), module.__dict__)  # noqa: S102
     except Exception as exc:  # noqa: BLE001 - a bad file is data, not a crash
         sys.modules.pop(module_name, None)
         return [], f"{type(exc).__name__}: {exc}"

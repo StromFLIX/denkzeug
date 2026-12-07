@@ -296,6 +296,7 @@ class TemporalGateway:
             return _clip(values[0] if len(values) == 1 else values)
 
         activities: dict[int, str] = {}
+        snapshot_event_id = None
         out: list[dict[str, Any]] = []
         async for event in handle.fetch_history_events():
             field = event.WhichOneof("attributes") or ""
@@ -305,6 +306,11 @@ class TemporalGateway:
             body = getattr(event, field)
             if field == "activity_task_scheduled_event_attributes":
                 activities[event.event_id] = body.activity_type.name
+                if (
+                    body.activity_type.name == "denkzeug_workspace_snapshot"
+                    and body.activity_id == "dz-workspace-v1"
+                ):
+                    snapshot_event_id = event.event_id
             entry: dict[str, Any] = {
                 "id": event.event_id,
                 "at": event.event_time.ToJsonString(),
@@ -338,6 +344,13 @@ class TemporalGateway:
             if activity := activities.get(getattr(body, "scheduled_event_id", 0) or event.event_id):
                 entry["activity"] = activity
             if inspection:
+                if label == "timer.started" and event.HasField("user_metadata"):
+                    try:
+                        (summary,) = await client.data_converter.decode([event.user_metadata.summary])
+                    except Exception:  # noqa: BLE001 - timer summary is optional
+                        summary = None
+                    if isinstance(summary, str) and summary.startswith("dz:") and len(summary) <= 110:
+                        entry["workspace_timer"] = summary
                 # Extract only bounded labels and a report status. Full payloads are loaded on demand.
                 if field == "activity_task_scheduled_event_attributes":
                     value = await self._decode_object(client, body.input)
@@ -350,6 +363,18 @@ class TemporalGateway:
                         }
                         if value.get("validate_only") is True and entry.get("activity") == "agent_call":
                             entry["validation_only"] = True
+                elif label == "activity.completed" and entry.get("activity") == "denkzeug_workspace_snapshot":
+                    value = await self._decode_object(client, body.result)
+                    if (
+                        value
+                        and entry.get("scheduled_event_id") == snapshot_event_id
+                        and "definition" in value
+                    ):
+                        entry["workspace"] = {key: value.get(key) for key in ("definition", "revision")}
+                    if value and value.get("observation") is True and isinstance(value.get("output"), dict):
+                        selected = value["output"].get("selected")
+                        if isinstance(selected, str) and re.fullmatch(r"[a-z0-9_-]{1,48}", selected):
+                            entry["workspace_branch"] = selected
                 elif label == "activity.completed" and entry.get("activity") == "agent_call":
                     value = await self._decode_object(client, body.result)
                     if isinstance(value, dict) and isinstance(report := value.get("output"), dict):
@@ -408,6 +433,7 @@ class TemporalGateway:
         }
         root_events = {"activity.scheduled", "child.scheduled", "timer.started", "signal.received"}
         pending_failure = None
+        is_observation = False
         async for event in handle.fetch_history_events():
             field = event.WhichOneof("attributes") or ""
             label = _HISTORY_EVENTS.get(field)
@@ -434,6 +460,19 @@ class TemporalGateway:
             if not matches:
                 continue
             found = True
+            if label == "activity.completed" and event.event_id != step_event_id:
+                observation = await self._decode_object(client, body.result) if is_observation else None
+                if observation and observation.get("observation") is True:
+                    data = {
+                        "input": recorded_value(observation.get("input")),
+                        "result": recorded_value(observation.get("output")),
+                    }
+                    break
+            if label == "activity.scheduled":
+                is_observation = (
+                    body.activity_type.name == "denkzeug_workspace_snapshot"
+                    and body.activity_id.startswith("dz:")
+                )
             for key in ("input", "result", "details"):
                 value = await self._inspect_value(client, getattr(body, key, None))
                 if value is not None:
