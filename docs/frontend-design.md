@@ -229,9 +229,12 @@ Adding a configurable field requires matching backend validation/defaults and ex
 
 Never infer inheritance from a falsy value: an omitted agent key inherits, while
 `tools: null` explicitly allows all MCP tools, `tools: []` allows none, and
-`reasoning_effort: null` requests provider default. An explicit tool list stays
-pinned, including unavailable names and lists matching the whole current catalog.
-Changing models resets effort; merely loading defaults must not reset it.
+`reasoning_effort: null` requests automatic effort for a tier, or provider default
+for a fixed model. An explicit tool list stays pinned, including unavailable
+names and lists matching the whole current catalog. Changing models resets effort
+unless another effort is chosen at the same time. Save a tier and its chosen effort
+in one update, even if the effort matches the one on the previous model. Merely
+loading defaults must not reset effort.
 
 `AgentProfiles.vue` manages presets, not container images. Existing agent sets remain
 under **Container environments**. `AgentPicker.vue` applies a whole preset explicitly;

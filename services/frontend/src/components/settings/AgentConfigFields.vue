@@ -15,7 +15,7 @@
       <button v-if="field.key === 'model'" :id="`${prefix}-input-model`" class="field field--button" type="button" :disabled="disabled">
         <span class="grow truncate">{{ selectedModelLabel }}</span>
         <span class="material-icons" aria-hidden="true">expand_more</span>
-        <ModelPicker :model-value="effective.model" @update:model-value="update('model', $event)" />
+        <ModelPicker :model-value="effective.model" :reasoning-effort="effective.reasoning_effort" @select="selectModel" />
       </button>
       <button v-else-if="field.key === 'agent_set'" :id="`${prefix}-input-agent`" class="field field--button" type="button" :disabled="disabled">
         <span class="grow truncate">{{ effective.agent_set }}</span><span class="material-icons" aria-hidden="true">expand_more</span>
@@ -89,10 +89,13 @@ function defaultLabel (key) {
 function label (field) {
   return props.global ? `Default ${field.key === 'agent_set' ? 'agent set' : field.label.toLowerCase()}` : field.label
 }
-function update (key, value) {
-  const next = { ...props.modelValue, [key]: value }
-  if (key === 'model' && value !== effective.value.model) next.reasoning_effort = null
+function selectModel (selection) {
+  const next = { ...props.modelValue, ...selection }
+  if (selection.model !== effective.value.model && !Object.hasOwn(selection, 'reasoning_effort')) next.reasoning_effort = null
   emit('update:modelValue', next)
+}
+function update (key, value) {
+  emit('update:modelValue', { ...props.modelValue, [key]: value })
 }
 function inherit (key) {
   const next = { ...props.modelValue }

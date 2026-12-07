@@ -128,6 +128,9 @@ async function persist (changes) {
 function saveSettings () {
   if (!loaded.value || !dirty.value) return
   const changes = Object.fromEntries(Object.entries(payload()).filter(([key, value]) => settingsSnapshot(value) !== settingsSnapshot(baseline.value[key])))
+  // Changing the model without an effort means reset on the server, even if
+  // the user explicitly chose the same effort for the new model.
+  if (Object.hasOwn(changes, 'default_model')) changes.default_reasoning_effort = config.value.reasoning_effort
   return persist(changes)
 }
 function discardChanges () {

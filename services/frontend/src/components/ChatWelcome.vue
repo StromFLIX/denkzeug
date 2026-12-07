@@ -22,7 +22,7 @@
         <Composer v-if="!account.ready || account.user?.role === 'admin' || !store.catalogLoaded || store.catalog.agents?.length" ref="composer" v-model="text" v-model:attachments="attachments" :agent-id="config.agent_id" :agent-name="config.agent_name || ''" :agent-customized="Boolean(config.agent_customized)" :system-prompt="config.system_prompt || ''"
           :agent-set="config.agent_set" :model="config.model" :reasoning-effort="config.reasoning_effort" :tools="config.tools" :project-ids="config.project_ids" :packages="config.packages || []"
           variant="welcome" :busy="busy" :configuration-ready="Boolean(account.user) && store.catalogLoaded" placeholder="Ask, build, or automate…"
-          @update:agent-id="chooseAgent" @update:agent-set="override('agent_set', $event)" @update:model="override('model', $event)"
+          @update:agent-id="chooseAgent" @update:agent-set="override('agent_set', $event)" @select-model="selectModel"
           @update:reasoning-effort="override('reasoning_effort', $event)" @update:tools="override('tools', $event)" @update:project-ids="override('project_ids', $event)"
           @update:packages="override('packages', $event)"
           @send="$emit('start', { text, configuration: config, attachments })" />
@@ -150,10 +150,14 @@ function pickQuickAgent (id) {
   chooseAgent(id)
   nextTick(() => composer.value?.focus())
 }
+function selectModel ({ model, reasoning_effort = model === config.value.model ? config.value.reasoning_effort : null }) {
+  if (model === config.value.model && reasoning_effort === config.value.reasoning_effort) return
+  overrides.value = { ...overrides.value, model, reasoning_effort }
+  customized.value = true
+}
 function override (key, value) {
   if (JSON.stringify(value) === JSON.stringify(config.value[key])) return
-  const changedModel = key === 'model' && value !== config.value.model
-  overrides.value = { ...overrides.value, [key]: value, ...(changedModel ? { reasoning_effort: null } : {}) }
+  overrides.value = { ...overrides.value, [key]: value }
   customized.value = true
 }
 </script>

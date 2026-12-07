@@ -1,24 +1,47 @@
 <template>
-  <q-menu ref="menu" anchor="top left" self="bottom left" class="picker" @show="onShow" @keydown.esc.stop.prevent="menu?.hide($event)">
-    <div class="picker__search">
+  <q-menu ref="menu" anchor="top left" self="bottom left" class="picker"
+    @before-show="reset" @show="onShow" @hide="clearTier" @keydown.esc.stop.prevent="menu?.hide($event)">
+    <section v-if="activeTier" class="picker__tier-detail" :aria-labelledby="tierHeadingId">
+      <header class="picker__tier-head">
+        <button type="button" class="btn btn--icon btn--sm" aria-label="Back to models" @click="backToModels">
+          <span class="material-icons" aria-hidden="true">arrow_back</span>
+        </button>
+        <div class="grow">
+          <h3 :id="tierHeadingId">Reasoning for {{ activeTier.tier_label }}</h3>
+          <p class="caption dim">{{ activeTier.primary_name }} · {{ activeTier.gateway }}</p>
+        </div>
+      </header>
+      <p class="picker__effort-note caption dim">{{ tierEffortNote }}</p>
+      <div ref="effortList" class="picker__scroll scroll-y">
+        <button v-for="effort in [null, ...activeTier.reasoning_efforts]" :key="effort ?? 'automatic'"
+          type="button" class="picker__row picker__effort"
+          :class="{ 'picker__row--on': isSelectedEffort(effort) }" :aria-pressed="isSelectedEffort(effort)"
+          @click="commitTier(activeTier.id, effort, $event)">
+          <span class="grow">{{ effort ? effortLabel(effort) : defaultReasoningLabel(activeTier) }}</span>
+          <span v-if="isSelectedEffort(effort)" class="material-icons picker__tick" aria-hidden="true">check</span>
+        </button>
+      </div>
+    </section>
+
+    <div v-show="!activeTier" class="picker__search">
       <span class="material-icons">search</span>
       <input
         ref="search" v-model="query" class="picker__search-input"
-        placeholder="Search models" @keydown.enter="chooseFirst"
+        placeholder="Search models" @keydown.enter.stop.prevent="chooseFirst"
       />
       <button v-if="query" class="btn btn--icon btn--sm" @click="query = ''">
         <span class="material-icons" style="font-size: 0.9375rem">close</span>
       </button>
     </div>
 
-    <div class="picker__scroll scroll-y">
+    <div v-show="!activeTier" class="picker__scroll scroll-y">
       <section v-for="provider in tierGroups" :key="provider.integration" class="picker__tiers" :aria-label="`${provider.label} smartness levels`">
         <div class="picker__label section-label">{{ provider.label }}</div>
         <div class="picker__tier-choices">
           <button v-for="tier in provider.options" :key="tier.id" type="button"
             class="picker__tier" :class="{ 'picker__tier--on': tier.id === modelValue }"
-            :aria-pressed="tier.id === modelValue" :title="tierTooltip(tier)"
-            @click="choose(tier.id)">
+            :aria-current="tier.id === modelValue ? 'true' : undefined" :title="tierTooltip(tier)"
+            @click="chooseTier(tier, $event)">
             <span>{{ tier.tier_label }}</span>
             <span class="picker__tier-effort">{{ tierEffort(tier) }}</span>
           </button>
@@ -79,20 +102,27 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 import { store } from '../store'
 import { formatUsd, groupTierOptions, modelCostPer100 } from '../model-tiers'
-import { effortLabel } from '../reasoning'
+import { defaultReasoningLabel, effortLabel } from '../reasoning'
 
 const RECENT_KEY = 'nautionette.recentModels'
 const QUICK_COUNT = 5
 
-const props = defineProps({ modelValue: { type: String, default: '' } })
-const emit = defineEmits(['update:modelValue'])
+const props = defineProps({
+  modelValue: { type: String, default: '' },
+  reasoningEffort: { type: String, default: null }
+})
+const emit = defineEmits(['select'])
 
 const query = ref('')
 const menu = ref(null)
 const search = ref(null)
+const effortList = ref(null)
+const tierHeadingId = useId()
+const tierId = ref(null)
+let tierTrigger = null
 const opened = ref(new Set())
 const recent = ref(JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'))
 
@@ -100,6 +130,13 @@ const models = computed(() => store.catalog.models || [])
 const modelTiers = computed(() => store.catalog.model_tiers || [])
 
 const tierGroups = computed(() => groupTierOptions(modelTiers.value, query.value))
+const activeTier = computed(() => modelTiers.value.find(tier => tier.id === tierId.value && tier.reasoning_efforts?.length))
+const tierEffortNote = computed(() => {
+  const benchmark = activeTier.value?.benchmark_reasoning_effort
+  if (!benchmark) return 'The benchmark doesn’t report an effort. Changing it may affect performance.'
+  if (!activeTier.value.automatic_reasoning_effort) return `Benchmarked at ${effortLabel(benchmark)}, which this route doesn’t advertise.`
+  return `Benchmarked at ${effortLabel(benchmark)}. Other efforts may perform differently.`
+})
 
 const filtered = computed(() => {
   const needle = query.value.trim().toLowerCase()
@@ -149,15 +186,51 @@ function tierTooltip (tier) {
   const pricePart = cost != null && Number.isFinite(cost) ? ` (${formatUsd(cost)}/100 req)` : ''
   const benchmark = tier.benchmark_reasoning_effort
   const reasoning = tier.automatic_reasoning_effort
-    ? `Uses ${effortLabel(benchmark)} reasoning, as benchmarked.`
+    ? `Automatic uses ${effortLabel(benchmark)} reasoning, as benchmarked.`
     : benchmark
-      ? `Benchmarked at ${effortLabel(benchmark)}, which this route doesn’t advertise. Uses provider default.`
-      : 'Benchmark effort not reported. Uses provider default.'
+      ? `Benchmarked at ${effortLabel(benchmark)}, which this route doesn’t advertise. Provider default is used unless you choose another effort.`
+      : 'Benchmark effort not reported.'
   return `Primary: ${tier.primary_name}${pricePart}. ${reasoning} Same-provider fallback.`
 }
 
 function tierEffort (tier) {
-  return tier.automatic_reasoning_effort ? `${effortLabel(tier.automatic_reasoning_effort)} reasoning` : 'Provider default'
+  const effort = (tier.id === props.modelValue ? props.reasoningEffort : null) ?? tier.automatic_reasoning_effort
+  return effort ? `${effortLabel(effort)} reasoning` : 'Provider default'
+}
+
+function isSelectedEffort (effort) {
+  return activeTier.value?.id === props.modelValue && props.reasoningEffort === effort
+}
+
+function chooseTier (tier, event) {
+  if (!tier.reasoning_efforts?.length) { commitTier(tier.id, null, event); return }
+  tierTrigger = event.currentTarget
+  tierId.value = tier.id
+  nextTick(() => {
+    menu.value?.updatePosition()
+    const row = effortList.value?.querySelector('[aria-pressed="true"]') || effortList.value?.querySelector('button')
+    row?.focus()
+  })
+}
+
+function clearTier () {
+  tierId.value = null
+  tierTrigger = null
+}
+
+function backToModels () {
+  const trigger = tierTrigger
+  clearTier()
+  nextTick(() => {
+    menu.value?.updatePosition()
+    const target = trigger?.isConnected ? trigger : search.value
+    target?.focus({ preventScroll: true })
+  })
+}
+
+function commitTier (model, reasoning_effort, event) {
+  menu.value?.hide(event)
+  emit('select', { model, reasoning_effort })
 }
 
 function shortName (model) {
@@ -203,20 +276,24 @@ function toggle (gateway, provider) {
 function choose (id) {
   recent.value = [id, ...recent.value.filter((item) => item !== id)].slice(0, QUICK_COUNT)
   localStorage.setItem(RECENT_KEY, JSON.stringify(recent.value))
-  emit('update:modelValue', id)
+  emit('select', { model: id })
 }
 
-function chooseFirst () {
-  if (tierGroups.value.length) { choose(tierGroups.value[0].options[0].id); return }
+function chooseFirst (event) {
+  if (tierGroups.value.length) { chooseTier(tierGroups.value[0].options[0], event); return }
   const first = groups.value[0]?.providers[0]?.models[0]
   if (first) choose(first.id)
 }
 
-function onShow () {
+function reset () {
+  clearTier()
   query.value = ''
   const current = models.value.find((model) => model.id === props.modelValue)
   opened.value = new Set(current ? [key(current.gateway, current.provider)] : [])
-  nextTick(() => search.value?.focus())
+}
+
+function onShow () {
+  search.value?.focus()
 }
 </script>
 
@@ -227,6 +304,14 @@ function onShow () {
 .picker__tier-effort { color: var(--text-muted); font-size: 0.6875rem; font-weight: 400; }
 .picker__tier:hover, .picker__tier:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
 .picker__tier--on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.picker__tier-head { display: flex; align-items: flex-start; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
+.picker__tier-head .grow { min-width: 0; padding-block: 4px; overflow-wrap: anywhere; }
+.picker__tier-head h3 { margin: 0; font: inherit; font-size: .875rem; font-weight: 600; }
+.picker__tier-head p { margin: 2px 0 0; }
+.picker__effort { min-height: 36px; border-radius: 0; }
+.picker__effort:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.picker__effort-note { margin: 0; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+@media (pointer: coarse) { .picker__effort { min-height: 44px; } }
 .picker__search {
   display: flex;
   align-items: center;

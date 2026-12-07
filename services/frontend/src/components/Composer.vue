@@ -96,7 +96,7 @@
             <span class="material-icons pick__icon" aria-hidden="true">memory</span>
             <span class="truncate">{{ shortModel }}</span>
             <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
-            <ModelPicker :model-value="model" @update:model-value="$emit('update:model', $event)" />
+            <ModelPicker :model-value="model" :reasoning-effort="reasoningEffort" @select="$emit('selectModel', $event)" />
             <q-tooltip>Model for this chat</q-tooltip>
           </button>
         </div>
@@ -189,7 +189,7 @@ const props = defineProps({
   context: { type: Object, default: null }, variant: { type: String, default: 'docked' },
   placeholder: { type: String, default: 'Message…' }, configurationReady: { type: Boolean, default: true }, configurationSaving: Boolean
 })
-const emit = defineEmits(['update:attachments', 'update:modelValue', 'update:agentId', 'update:agentSet', 'update:model', 'update:reasoningEffort', 'update:tools', 'update:projectIds', 'update:packages', 'send', 'stop'])
+const emit = defineEmits(['update:attachments', 'update:modelValue', 'update:agentId', 'update:agentSet', 'selectModel', 'update:reasoningEffort', 'update:tools', 'update:projectIds', 'update:packages', 'send', 'stop'])
 const input = ref(null)
 const focused = ref(false)
 const narrowMedia = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 900px)') : null

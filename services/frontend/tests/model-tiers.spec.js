@@ -28,7 +28,7 @@ async function setup(context, { unqualified = false } = {}) {
     tier_label: level.name, name: `${level.name} (GitHub Copilot)`, primary_name: tiers[level.key].primary.name,
     benchmark_reasoning_effort: level.key === 'cheap' ? null : 'max',
     automatic_reasoning_effort: level.key === 'smart' ? 'max' : null,
-    reasoning_efforts: level.key === 'smart' ? ['low', 'high', 'max'] : ['low', 'high'],
+    reasoning_efforts: { cheap: [], general: ['low', 'medium'], smart: ['low', 'medium', 'high', 'max'] }[level.key],
     usd_per_100_requests: tiers[level.key].primary.usd_per_100_requests
   }))
   const data = { ready: true, models, providers, levels, tier_labels: Object.fromEntries(levels.map(l => [l.key, l.name])),
@@ -80,7 +80,7 @@ for (const width of [1440, 390]) {
 }
 
 for (const width of [1440, 390]) {
-  test(`picker shows the default reasoning for eligible levels at ${width}px`, async ({ page, context }) => {
+  test(`tier and supported reasoning can be chosen together at ${width}px`, async ({ page, context }, testInfo) => {
     const state = await setup(context)
     await page.setViewportSize({ width, height: 1000 })
     await page.goto('/settings/general')
@@ -94,24 +94,88 @@ for (const width of [1440, 390]) {
     const smart = levels.getByRole('button', { name: 'Smart Max reasoning' })
     await expect(smart).toBeVisible()
     expect(await levels.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    await smart.click()
-    await page.keyboard.press('Escape')
-    const reasoning = page.getByLabel('Default reasoning', { exact: true })
-    await expect(reasoning).toContainText('Automatic (Max)')
-    await reasoning.click()
-    await page.getByRole('menuitemradio', { name: 'Low', exact: true }).click()
-    await expect(reasoning).toContainText('Low')
+    await smart.press('Enter')
+    const effortPanel = page.getByRole('region', { name: 'Reasoning for Smart' })
+    const automatic = effortPanel.getByRole('button', { name: 'Automatic (Max)', exact: true })
+    await expect(automatic).toBeFocused()
+    await expect(effortPanel.locator('.picker__effort')).toHaveText(['Automatic (Max)', 'Low', 'Medium', 'High', 'Max'])
+    await expect(effortPanel).toContainText('Benchmarked at Max. Other efforts may perform differently.')
+    await expect(effortPanel).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('.q-menu.picker')).toHaveCSS('opacity', '1')
+    await effortPanel.screenshot({ path: testInfo.outputPath('tier-reasoning.png') })
     const save = page.getByRole('button', { name: 'Save changes', exact: true })
+    await expect(save).toBeDisabled()
+    await effortPanel.getByRole('button', { name: 'Back to models' }).click()
+    await expect(smart).toBeFocused()
+    await levels.getByRole('button', { name: 'General Provider default' }).click()
+    const general = page.getByRole('region', { name: 'Reasoning for General' })
+    await expect(general.getByRole('button', { name: 'Provider default', exact: true })).toBeVisible()
+    await expect(general.getByRole('button', { name: /^(Max|High)$/ })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    const model = page.locator('#default-input-model')
+    await expect(model).toBeFocused()
+    await expect(save).toBeDisabled()
+    expect(state.writes).toEqual([])
+
+    await model.click()
+    await smart.click()
+    const reasoning = page.getByLabel('Default reasoning', { exact: true })
+    await effortPanel.getByRole('button', { name: 'Medium', exact: true }).click()
+    await expect(effortPanel).toHaveCount(0)
+    await expect(reasoning).toContainText('Medium')
     await save.click()
-    await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_model: 'tier:copilot:smart', default_reasoning_effort: 'low' })
-    await expect(reasoning).toBeEnabled()
-    await reasoning.click()
-    await page.getByRole('menuitemradio', { name: 'Automatic (Max)', exact: true }).click()
+    await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_model: 'tier:copilot:smart', default_reasoning_effort: 'medium' })
+    await model.click()
+    await levels.getByRole('button', { name: 'Smart Medium reasoning' }).click()
+    await expect(effortPanel.getByRole('button', { name: 'Medium', exact: true })).toBeFocused()
+    await automatic.click()
     await save.click()
     await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_reasoning_effort: null })
     await expect(reasoning).toContainText('Automatic (Max)')
   })
 }
+
+test('changing the default tier preserves the explicitly selected effort even if its value is unchanged', async ({ page, context }) => {
+  const state = await setup(context)
+  state.settings.default_reasoning_effort = 'low'
+  await page.goto('/settings/general')
+  await page.locator('#default-input-model').click()
+  await page.getByRole('button', { name: 'General Provider default' }).click()
+  await page.getByRole('region', { name: 'Reasoning for General' }).getByRole('button', { name: 'Low', exact: true }).click()
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_model: 'tier:copilot:general', default_reasoning_effort: 'low' })
+})
+
+test('a tier without advertised efforts is selected in one step', async ({ page, context }) => {
+  const state = await setup(context)
+  await page.goto('/settings/general')
+  await page.locator('#default-input-model').click()
+  await page.getByRole('button', { name: 'Basic Provider default' }).click()
+  await expect(page.getByPlaceholder('Search models')).toHaveCount(0)
+  await expect(page.getByLabel('Default reasoning', { exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_model: 'tier:copilot:cheap' })
+})
+
+test('workflow self-healing saves the selected tier and effort together', async ({ page, context }) => {
+  const state = await setup(context)
+  const model = 'tier:copilot:smart'
+  let saved
+  await context.route('**/api/workflows/digest/settings', async route => {
+    saved = route.request().postDataJSON()
+    Object.assign(state.workflow.settings, saved)
+    await route.fulfill({ json: state.workflow.settings })
+  })
+  await page.goto('/workflows/digest?tab=Settings')
+  const section = page.locator('#workflow-self-healing')
+  await section.getByLabel('Enable self-healing on failure').check()
+  await section.getByRole('button', { name: /Agent default/ }).click()
+  await page.getByRole('button', { name: 'Smart Max reasoning' }).click()
+  await page.getByRole('region', { name: 'Reasoning for Smart' }).getByRole('button', { name: 'High', exact: true }).click()
+  await expect(section.getByLabel('Self-healing reasoning level')).toContainText('High')
+  await section.getByRole('button', { name: 'Save self-healing' }).click()
+  await expect.poll(() => saved?.self_healing).toMatchObject({ enabled: true, model, reasoning_effort: 'high' })
+})
 
 test('below-minimum reference points keep theme colors and explain ineligibility', async ({ page, context }) => {
   await setup(context, { unqualified: true })
