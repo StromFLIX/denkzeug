@@ -14,13 +14,13 @@ import { test } from 'node:test'
 
 const extension = fileURLToPath(new URL('../../images/agent-sets/default/extensions/nautionette/index.ts', import.meta.url))
 
-for (const configuredFallback of [undefined, 'medium']) {
-  test(`real Pi tier switch preserves ${configuredFallback || 'inherited'} fallback reasoning`, { timeout: 20000 }, async () => {
+for (const [configuredFallback, benchmarkEffort] of [[undefined, undefined], ['medium', undefined], ['max', 'medium'], ['max', 'none']]) {
+  test(`real Pi tier switch uses ${benchmarkEffort || configuredFallback || 'inherited'} fallback reasoning${benchmarkEffort ? ' from the benchmark' : ''}`, { timeout: 20000 }, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'reasoning-tier-'))
     const requests = []
     const server = createServer(async (req, res) => {
       let raw = ''; for await (const chunk of req) raw += chunk
-      requests.push(JSON.parse(raw))
+      requests.push({ ...JSON.parse(raw), explicitOff: req.headers['x-denkzeug-explicit-off'] })
       writePiText(res, 'OK')
     })
     try {
@@ -36,7 +36,8 @@ for (const configuredFallback of [undefined, 'medium']) {
             NAUTIONETTE_TOOLS_JSON: '[]',
             NAUTIONETTE_REASONING_EFFORT: tierAuto ? 'max' : '',
             NAUTIONETTE_MODEL_REASONING: JSON.stringify({ supported: true, efforts: ['low', 'max'], tier_auto: tierAuto }),
-            NAUTIONETTE_MODEL_FALLBACKS: JSON.stringify([{ id: 'test/fallback', reasoning: { supported: true, efforts: ['low', 'medium', 'max'] } }]),
+            NAUTIONETTE_MODEL_FALLBACKS: JSON.stringify([{ id: 'test/fallback', reasoning_effort: tierAuto ? benchmarkEffort : undefined,
+              reasoning: { supported: true, efforts: ['none', 'low', 'medium', 'max'] } }]),
           }
         })
         let stderr = ''
@@ -70,8 +71,14 @@ for (const configuredFallback of [undefined, 'medium']) {
       }
       assert.deepEqual(requests.map(r => r.model), ['test/primary', 'test/fallback', 'test/primary', 'test/fallback'])
       assert.equal(requests[2].options?.reasoning, 'max')
-      assert.equal(requests[3].options?.reasoning, requests[1].options?.reasoning)
-      if (configuredFallback) assert.equal(requests[3].options?.reasoning, configuredFallback)
+      if (benchmarkEffort === 'none') {
+        assert.equal(requests[3].options?.reasoning, undefined)
+        assert.equal(requests[3].explicitOff, '1')
+      } else {
+        assert.equal(requests[3].options?.reasoning, benchmarkEffort || requests[1].options?.reasoning)
+        assert.equal(requests[3].explicitOff, undefined)
+      }
+      if (configuredFallback) assert.equal(requests[1].options?.reasoning, configuredFallback)
     } finally {
       server.closeAllConnections(); await new Promise(resolve => server.close(resolve))
       await rm(dir, { recursive: true, force: true })

@@ -326,11 +326,18 @@ class AccountBoundaryMiddleware:
                 except HTTPException as exc:
                     return await self.reject(request, exc.status_code, exc.detail, receive, send, exc.headers)
                 return await self.app(scope, receive, send)
-            credential_json = request.url.path.startswith(
-                ("/api/auth/", "/api/tokens")
-            ) or request.url.path.endswith("/webhook-token")
+            benchmark_key = request.url.path == "/api/model-tiers/benchmark"
+            credential_json = (
+                benchmark_key
+                or request.url.path.startswith(("/api/auth/", "/api/tokens"))
+                or request.url.path.endswith("/webhook-token")
+            )
             if credential_json and request.method in {"POST", "PUT", "PATCH"}:
-                maximum = 65536 if request.url.path.startswith("/api/auth/") else 1048576
+                maximum = (
+                    4096
+                    if benchmark_key
+                    else (65536 if request.url.path.startswith("/api/auth/") else 1048576)
+                )
                 # Bound credential-bearing JSON before FastAPI parses it, including
                 # chunked uploads without Content-Length. Other binary APIs retain
                 # their own larger, purpose-specific admission budgets.
@@ -422,9 +429,11 @@ class AccountBoundaryMiddleware:
                     who = getattr(request.state, "principal", None)
                     if who is not None and not who.service:
                         headers.append((b"x-denkzeug-account", who.user_id.encode("ascii")))
-                    if request.url.path.startswith(
-                        ("/api/auth/", "/api/tokens", "/api/triggers/")
-                    ) or request.url.path.endswith("/webhook-token"):
+                    if (
+                        request.url.path.startswith(("/api/auth/", "/api/tokens", "/api/triggers/"))
+                        or request.url.path.endswith("/webhook-token")
+                        or benchmark_key
+                    ):
                         headers.extend([(b"cache-control", b"no-store"), (b"pragma", b"no-cache")])
                     message["headers"] = headers
                 await send(message)

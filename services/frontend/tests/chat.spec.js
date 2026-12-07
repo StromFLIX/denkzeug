@@ -1839,7 +1839,7 @@ for (const width of [1440, 320]) {
   })
 }
 
-test('chat and welcome pick a tier and effort together', async ({ page, context }) => {
+test('chat and welcome pick a tier without an effort step', async ({ page, context }) => {
   const state = initial()
   state.models = reasoningModels()
   const tier = 'tier:copilot:smart'
@@ -1853,25 +1853,24 @@ test('chat and welcome pick a tier and effort together', async ({ page, context 
   await model.click()
   const search = page.getByPlaceholder('Search models')
   await search.fill('Smart')
-  await search.press('Enter')
-  const panel = page.getByRole('region', { name: 'Reasoning for Smart' })
-  await expect(panel).toBeVisible()
-  expect(state.chats.alpha.chat.model).toBe('test/model')
   const patch = page.waitForRequest(request => request.method() === 'PATCH' && new URL(request.url()).pathname === '/api/chats/alpha')
-  await panel.getByRole('button', { name: 'Medium', exact: true }).click()
-  expect((await patch).postDataJSON()).toEqual({ model: tier, reasoning_effort: 'medium' })
-  await expect(page.getByRole('button', { name: 'Reasoning effort', exact: true })).toContainText('Medium')
+  await search.press('Enter')
+  expect((await patch).postDataJSON()).toEqual({ model: tier, reasoning_effort: null })
+  await expect(search).toHaveCount(0)
+  const reasoning = page.getByRole('button', { name: 'Reasoning effort', exact: true })
+  await expect(reasoning).toContainText('Automatic (Max)')
+  await expect(reasoning).toBeDisabled()
 
   await page.goto('/chats?welcome=1')
   await openChatConfiguration(page)
   await model.click()
   await page.getByRole('button', { name: /^Smart .*reasoning$/ }).click()
-  await panel.getByRole('button', { name: 'High', exact: true }).click()
+  await expect(search).toHaveCount(0)
   await closeChatConfiguration(page)
-  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use this tier and effort')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use this tier')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page).toHaveURL(/\/chats\/created$/)
-  expect(state.chats.created.chat).toMatchObject({ model: tier, reasoning_effort: 'high' })
+  expect(state.chats.created.chat).toMatchObject({ model: tier, reasoning_effort: null })
 })
 
 test('welcome composer includes reasoning selection in chat creation', async ({ page, context }) => {

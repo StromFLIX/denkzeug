@@ -332,7 +332,8 @@ async def model_info(model: str | None) -> dict[str, Any]:
     if model_tiers.is_tier_selection(model):
         try:
             resolved = await model_tiers.resolve_selection(str(model), catalog_models=available)
-            return resolved["model_info"]
+            info = resolved["model_info"]
+            return {**info, "benchmark_routing": True} if resolved.get("benchmark_routing") else info
         except HTTPException:
             return {}
     return next((item for item in available if item["id"] == model), {})

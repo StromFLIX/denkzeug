@@ -921,6 +921,16 @@
     "authentication": "account",
     "resource": null
   },
+  "PUT /api/model-tiers/benchmark": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
+  "DELETE /api/model-tiers/benchmark": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
   "PUT /api/model-tiers/settings": {
     "scope": "integrations:manage",
     "authentication": "account",

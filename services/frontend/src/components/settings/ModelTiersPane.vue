@@ -15,8 +15,30 @@
       <button class="btn btn--sm btn--outline" @click="load">Retry</button>
     </div>
 
+    <section v-if="data && destination === 'overview'" id="model-tiers-benchmark" class="tiers__benchmark" aria-labelledby="benchmark-routing-title">
+      <h3 id="benchmark-routing-title">Benchmark routing</h3>
+      <p class="caption dim">{{ data.benchmark ? `On · Artificial Analysis · Updated ${refreshedLabel}` : 'Off · Using OpenRouter estimates.' }}</p>
+      <form v-if="isAdmin && (!data.benchmark || replacingKey)" :aria-busy="savingBenchmark" @submit.prevent="connectBenchmark">
+        <label for="tier-api-key" class="caption">Artificial Analysis API key</label>
+        <div class="tiers__key-row">
+          <input id="tier-api-key" v-model.trim="benchmarkKey" class="field" type="password" required maxlength="512"
+            autocomplete="off" autocapitalize="none" spellcheck="false" :disabled="savingBenchmark" aria-describedby="tier-api-key-help" />
+          <button type="submit" class="btn btn--primary" :disabled="!benchmarkKey || savingBenchmark || refreshing">
+            {{ savingBenchmark ? 'Checking key…' : replacingKey ? 'Save new key' : 'Enable routing' }}
+          </button>
+          <button v-if="replacingKey" type="button" class="btn btn--outline" :disabled="savingBenchmark" @click="cancelReplacement">Cancel</button>
+        </div>
+        <p id="tier-api-key-help" class="caption dim"><a href="https://artificialanalysis.ai/data-api#access" target="_blank" rel="noopener noreferrer">Get a free API key</a> for internal use. Use a key licensed for your deployment.</p>
+      </form>
+      <div v-else-if="isAdmin" class="tiers__key-row">
+        <button type="button" class="btn btn--outline btn--sm" :disabled="savingBenchmark || refreshing" @click="replaceKey">Replace key</button>
+        <button type="button" class="btn btn--outline btn--sm" :disabled="savingBenchmark || refreshing" @click="disconnectBenchmark">{{ savingBenchmark ? 'Disconnecting…' : 'Disconnect' }}</button>
+      </div>
+      <p v-if="benchmarkError" role="alert" class="caption field-hint--bad">{{ benchmarkError }}</p>
+    </section>
+
     <div v-if="data?.last_error" class="tiers__notice" role="status">
-      Last scheduled refresh failed ({{ data.last_error }}). Showing the previous snapshot.
+      {{ data.benchmark ? 'Benchmark refresh failed' : 'Last scheduled refresh failed' }} ({{ data.last_error }}). Using the previous snapshot.
     </div>
 
     <p v-if="loading && !data" class="caption dim tiers__loading" role="status">Loading model tier analysis…</p>
@@ -59,6 +81,8 @@
         </form>
       </section>
       <template v-else>
+      <BenchmarkTierChart v-if="data.benchmark" :benchmark="data.benchmark" :levels="data.levels" :providers="providerList" :source-url="data.source_url" />
+      <template v-else>
       <SettingsDisclosure title="How selection works" :meta="`Updated ${refreshedLabel}`">
         <div class="tiers__method-body">
           <p>Each level sets a minimum intelligence score. Start with the lowest-cost qualifying model per 100 requests; fallback moves to the next price on the same provider. Dot colors show the highest minimum each model meets.</p>
@@ -81,7 +105,7 @@
             <template v-else>Default mix until usage is reported.</template>
           </p>
           <p>OpenRouter reference rates and request telemetry, not provider bills. Verbose or heavy-reasoning models move right even when per-token rates look low. Missing cache rates use input price. {{ data.stats?.excluded_batch }} batch and {{ data.stats?.excluded_unscored }} unscored entries omitted. Next daily check {{ nextRefreshLabel }}.</p>
-          <p>The picker uses the primary model’s benchmarked reasoning effort when the route supports it. Otherwise it uses the provider default, which may not match the benchmark. Cost estimates are not specific to a reasoning effort.</p>
+          <p>New tier selections use the primary model’s benchmarked effort when supported, otherwise the provider default. These estimates are not specific to a reasoning effort.</p>
           <p>Fallback stays in the same provider and level. Authentication, billing and safety errors stop the request; completed tools are not replayed.</p>
         </div>
       </SettingsDisclosure>
@@ -249,7 +273,9 @@
         </div>
       </section>
 
-      <!-- Per-provider Pareto fallback mapping -->
+      </template>
+
+      <!-- Per-provider fallback mapping -->
       <section id="model-tiers-providers" class="tiers__section" aria-label="Per-provider tier mapping and fallback order">
         <div class="tiers__section-head">
           <div>
@@ -270,7 +296,7 @@
                 {{ prov.available_tiers.length }} available levels
               </span>
             </div>
-            <button
+            <button v-if="!data.benchmark"
               class="btn btn--sm btn--outline"
               type="button"
               @click="selectedProvider = selectedProvider === prov.integration ? '__all__' : prov.integration"
@@ -300,7 +326,7 @@
               <div v-else class="tiers__level-summary" aria-disabled="true">
                 <span class="tiers__level-heading">{{ TIER_META[tierKey].label }}</span>
                 <span v-if="prov.tiers[tierKey]?.disabled_reason === 'dominated'" class="caption dim">Better value in {{ prov.tiers[tierKey].dominated_by.map(t => TIER_META[t].label).join(', ') }}</span>
-                <span v-else class="caption dim">No matched models</span>
+                <span v-else class="caption dim">{{ data.benchmark ? 'No qualifying pair' : 'No matched models' }}</span>
               </div>
             </div>
           </div>
@@ -329,7 +355,7 @@
                   <span class="caption dim">{{ m.id }}</span>
                   <span class="caption dim">Index {{ formatScore(m.intelligence_index) }}<template v-if="m.benchmark_reasoning_effort"> at {{ effortLabel(m.benchmark_reasoning_effort) }}</template><template v-if="modelOutputTokensPerRequest(m) != null"> · {{ compact(modelOutputTokensPerRequest(m)) }} out/req</template></span>
                 </div>
-                <span class="tiers__chain-cost"><strong>{{ formatUsd(modelCostPer100(m)) }}</strong><span class="caption dim">/100 req</span></span>
+                <span class="tiers__chain-cost"><strong>{{ formatUsd(m.usd_per_100_tasks ?? modelCostPer100(m)) }}</strong><span class="caption dim">{{ data.benchmark ? '/100 tasks' : '/100 req' }}</span></span>
               </li>
             </ol>
           </div>
@@ -341,6 +367,7 @@
 </template>
 
 <script setup>
+import BenchmarkTierChart from './BenchmarkTierChart.vue'
 import SettingsPageHeader from './SettingsPageHeader.vue'
 import SettingsDisclosure from './SettingsDisclosure.vue'
 import SettingsSaveBar from './SettingsSaveBar.vue'
@@ -348,8 +375,9 @@ import { guardManagementDrafts } from './destination-pane-drafts.js'
 import { useSettingsDestination } from '../../settings-destination.js'
 const destination = useSettingsDestination()
 
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../../api'
+import { account } from '../../auth-session'
 import { actions, onLiveEvent } from '../../store'
 import { compactTokens } from '../../usage'
 import { effortLabel } from '../../reasoning'
@@ -368,6 +396,9 @@ import {
 const data = ref(null)
 const loading = ref(false)
 const refreshing = ref(false)
+const isAdmin = computed(() => account.user?.role === 'admin')
+const benchmarkKey = ref(''), benchmarkError = ref('')
+const replacingKey = ref(false), savingBenchmark = ref(false)
 const error = ref(''), saveError = ref('')
 const selectedProvider = ref('__all__')
 const hovered = ref(null)
@@ -454,6 +485,43 @@ const formatRelative = (epoch) => {
 const refreshedLabel = computed(() => formatRelative(data.value?.fetched_at))
 const nextRefreshLabel = computed(() => formatRelative(data.value?.next_refresh_at))
 
+function cancelReplacement () {
+  replacingKey.value = false
+  benchmarkKey.value = benchmarkError.value = ''
+}
+function replaceKey () {
+  benchmarkError.value = ''
+  replacingKey.value = true
+  nextTick(() => document.getElementById('tier-api-key')?.focus())
+}
+watch(destination, () => { if (!savingBenchmark.value) cancelReplacement() })
+async function connectBenchmark () {
+  if (!benchmarkKey.value || savingBenchmark.value || refreshing.value) return
+  savingBenchmark.value = true
+  benchmarkError.value = ''
+  const key = benchmarkKey.value
+  benchmarkKey.value = ''
+  try {
+    data.value = await api.connectTierBenchmarks(key)
+    cancelReplacement()
+    hovered.value = pinned.value = null
+    actions.loadCatalog(true).catch(() => {})
+  } catch (failure) {
+    benchmarkError.value = failure.message || 'Could not connect Artificial Analysis.'
+  } finally { savingBenchmark.value = false }
+}
+async function disconnectBenchmark () {
+  if (savingBenchmark.value || refreshing.value) return
+  savingBenchmark.value = true
+  benchmarkError.value = ''
+  try {
+    await api.disconnectTierBenchmarks()
+    await load()
+    actions.loadCatalog(true).catch(() => {})
+  } catch (failure) { benchmarkError.value = failure.message || 'Could not disconnect Artificial Analysis.' }
+  finally { savingBenchmark.value = false }
+}
+
 function resetLevels () { levelDraft.value = (data.value?.levels || []).map(level => ({ ...level })); levelsSaved.value = false; saveError.value = '' }
 function resetFailover () { failoverDraft.value = { ...savedFailover.value }; failoverSaved.value = false; saveError.value = '' }
 async function saveLevels () {
@@ -508,14 +576,14 @@ async function refreshNow () {
     if (!keepFailoverDraft && !failoverDirty.value) resetFailover()
     await actions.loadCatalog(true)
   } catch (err) {
-    error.value = err.message || 'Could not refresh OpenRouter benchmarks.'
+    error.value = err.message || 'Could not refresh benchmarks.'
   } finally {
     refreshing.value = false
   }
 }
 
 onMounted(load)
-const unsubscribe = onLiveEvent(event => { if (event.kind === 'model_tiers.changed' && !savingLevels.value && !savingFailover.value && !refreshing.value) load() })
+const unsubscribe = onLiveEvent(event => { if (event.kind === 'model_tiers.changed' && !savingLevels.value && !savingFailover.value && !refreshing.value && !savingBenchmark.value) load() })
 onUnmounted(unsubscribe)
 </script>
 
@@ -526,6 +594,14 @@ onUnmounted(unsubscribe)
 .tiers__actions { display: flex; gap: 8px; flex: none; }
 .tiers__actions .material-icons { font-size: 1rem; margin-right: 4px; }
 .tiers__error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--danger, #c43e3e); background: color-mix(in srgb, var(--danger, #c43e3e) 10%, transparent); font-size: 0.875rem; }
+.tiers__benchmark { border-bottom: 1px solid var(--border); padding-bottom: 14px; }
+.tiers__benchmark h3 { margin: 0 0 4px; font-size: 1rem; }
+.tiers__benchmark p { margin: 4px 0 0; }
+.tiers__benchmark form { margin-top: 10px; }
+.tiers__key-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; margin-top: 6px; }
+.tiers__key-row input { flex: 0 1 270px; min-width: 0; }
+.tiers__benchmark a { color: var(--accent); }
+@container settings-content (max-width: 420px) { .tiers__key-row input { flex-basis: 100%; } }
 .tiers__notice { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt, var(--surface)); font-size: 0.8125rem; color: var(--text-dim); }
 .tiers__empty { padding: 28px; border: 1px dashed var(--border); border-radius: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .tiers__method { margin: 0; }

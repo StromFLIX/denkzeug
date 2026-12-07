@@ -43,6 +43,10 @@ def validate_effort(value: Any, model: dict[str, Any]) -> str | None:
         return None
     if not isinstance(value, str) or value not in EFFORTS:
         raise ValueError("reasoning_effort must be null (provider default) or a supported effort level")
+    if model.get("benchmark_routing") is True:
+        # A saved override can outlive the route that originally advertised it.
+        # Benchmark routing always uses the pair's effort, not that override.
+        return None
     if value not in model.get("reasoning_efforts", []):
         raise ValueError("This reasoning effort is not advertised for the selected model/API route")
     return value

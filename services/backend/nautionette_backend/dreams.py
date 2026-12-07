@@ -489,10 +489,7 @@ async def reflect(
         if not model:
             raise DreamError("no_model_configured", "No model is configured for this agent.", retryable=False)
         resolved = await model_tiers.resolve_selection(model)
-        candidates: list[tuple[str, str | None]] = [
-            (resolved["primary_model"], resolved["model_info"].get("api")),
-            *((fb["id"], fb.get("api")) for fb in resolved["fallbacks"]),
-        ]
+        candidates = model_tiers.generation_candidates(resolved)
         source = {
             "agent_system_prompt": _scrub(profile["system_prompt"]),
             "prior_dream": _scrub(row["dream"]),
@@ -502,7 +499,7 @@ async def reflect(
         payload_json = json.dumps(source, ensure_ascii=False)
         deadline = time.monotonic() + 90
         text: str | None = None
-        for index, (candidate_model, candidate_api) in enumerate(candidates):
+        for index, (candidate_model, candidate_api, effort) in enumerate(candidates):
             model = candidate_model
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -517,6 +514,7 @@ async def reflect(
                         max_tokens=4096,
                         timeout=call_timeout,
                         api=candidate_api or None,
+                        reasoning_effort=effort,
                     )
                 raw = result.strip()
                 # Some providers wrap JSON in a Markdown fence despite the format request.

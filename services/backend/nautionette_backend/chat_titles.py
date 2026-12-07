@@ -89,14 +89,19 @@ async def rewrite_chat_title(
         async with asyncio.timeout(30):
             if model_tiers.is_tier_selection(model):
                 resolved = await model_tiers.resolve_selection(model)
-                candidates: list[tuple[str, str | None]] = [
-                    (resolved["primary_model"], resolved["model_info"].get("api")),
-                    *((fb["id"], fb.get("api")) for fb in resolved["fallbacks"]),
-                ]
+                candidates = model_tiers.generation_candidates(resolved)
                 generated = ""
-                for index, (candidate_model, candidate_api) in enumerate(candidates):
+                for index, (candidate_model, candidate_api, effort) in enumerate(candidates):
                     try:
-                        if candidate_api:
+                        if effort is not None:
+                            generated = await gateway.chat_title(
+                                candidate_model,
+                                TITLE_PROMPT,
+                                text,
+                                api=candidate_api,
+                                reasoning_effort=effort,
+                            )
+                        elif candidate_api:
                             generated = await gateway.chat_title(
                                 candidate_model, TITLE_PROMPT, text, api=candidate_api
                             )

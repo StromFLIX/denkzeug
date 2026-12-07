@@ -1089,6 +1089,7 @@ class ModelTiersViewResponse(BaseModel):
     clusters: list[dict[str, Any]]
     models: list[dict[str, Any]]
     providers: dict[str, Any]
+    benchmark: dict[str, Any] | None = None
 
 
 # ------------------------------------------------------------------ local MCP apps

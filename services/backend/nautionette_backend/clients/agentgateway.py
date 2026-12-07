@@ -11,6 +11,7 @@ from urllib.parse import quote
 import httpx
 
 from ..config import settings
+from ..reasoning import ReasoningEffort
 from .http import shared, upstream_problem
 
 
@@ -405,8 +406,18 @@ class GatewayClient:
             "message": upstream_problem(name, credential, response.status_code, response.text),
         }
 
-    async def chat_title(self, model: str, instructions: str, text: str, *, api: str | None = None) -> str:
-        return await self.text_completion(model, instructions, text, max_tokens=1024, timeout=30, api=api)
+    async def chat_title(
+        self,
+        model: str,
+        instructions: str,
+        text: str,
+        *,
+        api: str | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
+    ) -> str:
+        return await self.text_completion(
+            model, instructions, text, max_tokens=1024, timeout=30, api=api, reasoning_effort=reasoning_effort
+        )
 
     async def text_completion(
         self,
@@ -417,6 +428,7 @@ class GatewayClient:
         max_tokens: int,
         timeout: float,
         api: str | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> str:
         """One tool-free generation, without starting a coding-agent container."""
         use_responses = api == "openai-responses" if api is not None else model.startswith("copilot/")
@@ -436,6 +448,11 @@ class GatewayClient:
                 }
             ),
         }
+        if reasoning_effort is not None:
+            if use_responses:
+                request["reasoning"] = {"effort": reasoning_effort}
+            else:
+                request["reasoning_effort"] = reasoning_effort
         response = await shared().post(f"{self.base_url}/v1/{endpoint}", json=request, timeout=timeout)
         response.raise_for_status()
         payload = response.json()

@@ -486,8 +486,10 @@ async def submit_message(
                 resolved_model, sticky_model, require_images=has_images
             )
             # A previous failover must not silently drop a new explicit effort.
-            if not isinstance(reasoning_effort_override, str) or reasoning_effort_override in (
-                sticky_selection["model_info"].get("reasoning_efforts", [])
+            if (
+                resolved_model.get("benchmark_routing")
+                or not isinstance(reasoning_effort_override, str)
+                or reasoning_effort_override in (sticky_selection["model_info"].get("reasoning_efforts", []))
             ):
                 resolved_model = sticky_selection
         model_info = resolved_model["model_info"]
@@ -496,7 +498,12 @@ async def submit_message(
         raise HTTPException(422, "Unknown model ID; choose a model from the configured catalog")
     raw_effort = chat.get("reasoning_effort") if model_id == chat_model else None
     automatic_effort = None
-    if reasoning_effort_override is not InheritedEffort.INHERIT:
+    if resolved_model.get("benchmark_routing"):
+        # The benchmark score applies only at the winning effort. Existing
+        # overrides remain saved but do not alter a benchmark-routed turn.
+        automatic_effort = resolved_model.get("automatic_reasoning_effort")
+        effort = _effort(automatic_effort, model_info)
+    elif reasoning_effort_override is not InheritedEffort.INHERIT:
         effort = _effort(reasoning_effort_override, model_info)
     elif resolved_model.get("sticky_failover"):
         try:
@@ -624,6 +631,11 @@ async def submit_message(
                         "name": fb["name"],
                         "api": fb.get("api") or "openai-completions",
                         "supports_images": fb.get("supports_images"),
+                        **(
+                            {"reasoning_effort": fb["automatic_reasoning_effort"]}
+                            if "automatic_reasoning_effort" in fb
+                            else {}
+                        ),
                         "limits": {
                             "context_window": fb.get("context_length"),
                             "max_input_tokens": fb.get("max_input_tokens"),

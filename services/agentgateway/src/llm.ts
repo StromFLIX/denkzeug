@@ -431,10 +431,20 @@ function toPiMessagesEvent(event: AssistantMessageEvent, responseModel: string):
   }
 }
 
-function makeOnPayload(resolved: ResolvedRoute) {
+type RequestedEffort = ThinkingLevel | "none";
+
+function makeOnPayload(resolved: ResolvedRoute, effort?: RequestedEffort) {
   return (payload: unknown): unknown => {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
     const next = { ...(payload as Record<string, unknown>) };
+    if (effort === "none" && (resolved.providerKey === "copilot" || resolved.providerKey === "openrouter")) {
+      if (resolved.model.api === "openai-responses") {
+        next.reasoning = { effort: "none" };
+      } else if (resolved.model.api === "openai-completions") {
+        if (resolved.providerKey === "openrouter") next.reasoning = { effort: "none" };
+        else next.reasoning_effort = "none";
+      }
+    }
     if (
       resolved.model.api === "openai-responses" &&
       Array.isArray(next.tools)
@@ -484,7 +494,7 @@ export async function handlePiMessages(
   store: GatewayStore,
   modelsRegistry: MutableModels,
   credentialStore: CredentialStore,
-  _req: IncomingMessage,
+  req: IncomingMessage,
   res: ServerResponse,
   rawBody: Buffer,
 ): Promise<void> {
@@ -494,7 +504,7 @@ export async function handlePiMessages(
     options?: {
       temperature?: number;
       maxTokens?: number;
-      reasoning?: ThinkingLevel;
+      reasoning?: RequestedEffort;
       cacheRetention?: "none" | "short" | "long";
       sessionId?: string;
       toolChoice?: "auto" | "none" | "required" | { type: "function"; function: { name: string } };
@@ -511,9 +521,11 @@ export async function handlePiMessages(
     return;
   }
 
+  const effort = body.options?.reasoning ?? (req.headers["x-denkzeug-explicit-off"] === "1" ? "none" : undefined);
+  const reasoning = effort === "none" ? undefined : effort;
   let resolved: ResolvedRoute;
   try {
-    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model, body.options?.reasoning);
+    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model, reasoning);
   } catch (error) {
     if (error instanceof EnvVarMissingError) {
       writeJsonError(res, 400, error.message, "missing_credential");
@@ -541,11 +553,11 @@ export async function handlePiMessages(
       ...(resolved.env ? { env: resolved.env } : {}),
       temperature: body.options?.temperature,
       maxTokens: body.options?.maxTokens,
-      reasoning: body.options?.reasoning,
+      reasoning,
       cacheRetention: body.options?.cacheRetention,
       sessionId: body.options?.sessionId,
       signal: abortController.signal,
-      onPayload: makeOnPayload(resolved),
+      onPayload: makeOnPayload(resolved, effort),
     });
     for await (const event of stream) {
       const wire = toPiMessagesEvent(event, resolved.upstreamModelId);
@@ -672,6 +684,7 @@ export async function handleChatCompletions(
     tools?: Array<{ type?: string; function?: { name: string; description?: string; parameters?: unknown } }>;
     max_tokens?: number;
     max_completion_tokens?: number;
+    reasoning_effort?: RequestedEffort;
     temperature?: number;
     stream?: boolean;
   };
@@ -686,9 +699,11 @@ export async function handleChatCompletions(
     return;
   }
 
+  const effort = body.reasoning_effort;
+  const reasoning = effort === "none" ? undefined : effort;
   let resolved: ResolvedRoute;
   try {
-    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model);
+    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model, reasoning);
   } catch (error) {
     if (error instanceof EnvVarMissingError) {
       writeJsonError(res, 400, error.message, "missing_credential");
@@ -720,8 +735,9 @@ export async function handleChatCompletions(
         ...(resolved.env ? { env: resolved.env } : {}),
         temperature: body.temperature,
         maxTokens,
+        reasoning,
         signal: abortController.signal,
-        onPayload: makeOnPayload(resolved),
+        onPayload: makeOnPayload(resolved, effort),
       });
       for await (const event of stream) {
         if (event.type === "text_delta") {
@@ -767,8 +783,9 @@ export async function handleChatCompletions(
       ...(resolved.env ? { env: resolved.env } : {}),
       temperature: body.temperature,
       maxTokens,
+      reasoning,
       signal: abortController.signal,
-      onPayload: makeOnPayload(resolved),
+      onPayload: makeOnPayload(resolved, effort),
     });
     if (message.stopReason === "error") {
       writeJsonError(res, 502, message.errorMessage || "Upstream model request failed");
@@ -832,6 +849,7 @@ export async function handleResponses(
     instructions?: string;
     input?: unknown;
     max_output_tokens?: number;
+    reasoning?: { effort?: RequestedEffort };
     temperature?: number;
   };
   try {
@@ -845,9 +863,11 @@ export async function handleResponses(
     return;
   }
 
+  const effort = body.reasoning?.effort;
+  const reasoning = effort === "none" ? undefined : effort;
   let resolved: ResolvedRoute;
   try {
-    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model);
+    resolved = await resolveRoute(store, modelsRegistry, credentialStore, body.model, reasoning);
   } catch (error) {
     if (error instanceof EnvVarMissingError) {
       writeJsonError(res, 400, error.message, "missing_credential");
@@ -870,7 +890,8 @@ export async function handleResponses(
       ...(resolved.env ? { env: resolved.env } : {}),
       temperature: body.temperature,
       maxTokens: body.max_output_tokens,
-      onPayload: makeOnPayload(resolved),
+      reasoning,
+      onPayload: makeOnPayload(resolved, effort),
     });
     if (message.stopReason === "error") {
       writeJsonError(res, 502, message.errorMessage || "Upstream model request failed");

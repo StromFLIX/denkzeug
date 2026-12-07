@@ -75,13 +75,14 @@ const sections = [
   },
   {
     key: 'model-tiers', label: 'Model tiers', icon: 'scatter_plot', group: 'Build & connect', scope: 'Instance',
-    scopeNote: 'Shared intelligence minimums. Costs per 100 requests combine workspace usage with OpenRouter token telemetry; fallback stays on the selected provider.',
+    scopeNote: 'Shared intelligence minimums. Fallback stays on the selected provider.',
     load: () => import('./components/settings/ModelTiersPane.vue'),
     entries: [
-      entry('model-tiers-overview', 'Model tiers overview', 'Cheapest qualifying model per 100 requests, with same-provider fallback.', 'basic general smart genius pareto frontier fallback openrouter intelligence'),
+      entry('model-tiers-overview', 'Model tiers overview', 'Lowest-cost qualifying models, with same-provider fallback.', 'basic general smart genius fallback openrouter intelligence'),
+      entry('model-tiers-benchmark', 'Benchmark routing', 'Connect an Artificial Analysis API key to choose model and reasoning effort automatically.', 'artificial analysis benchmark api key reasoning effort'),
       entry('model-level-settings', 'Intelligence levels', 'Rename the four levels and choose their minimum intelligence scores.', 'breakpoints thresholds minimum configure'),
       entry('model-failover-settings', 'Session failover', 'Resume from the working fallback model while the last agent reply is recent.', 'failover fallback sticky retry window hour minutes session'),
-      entry('model-tiers-chart', 'Intelligence vs. cost per 100 requests scatter plot', 'Intelligence minimums, request costs and model verbosity for each provider.', 'scatter chart graph price composite 100 requests tokens'),
+      entry('model-tiers-chart', 'Intelligence vs. cost', 'Compare scores and costs, and see which model a tier picks.', 'scatter chart graph price 100 requests tasks tokens'),
       entry('model-tiers-providers', 'Per-provider tier mapping & fallback order', 'Inspect how each provider maps to tiers and the exact Pareto fallback sequence.', 'provider fallback retry order chain')
     ]
   },
@@ -219,7 +220,7 @@ const navigation = {
   'model-tiers': {
     description: 'Choose intelligence levels and how requests fall back to another model on the same provider.',
     destinations: [
-      page('overview', 'Overview', 'Compare model costs, intelligence and provider mappings.', 'scatter_plot', 'model-tiers-overview', ['model-tiers-chart', 'model-tiers-providers']),
+      page('overview', 'Overview', 'Compare model costs, intelligence and provider mappings.', 'scatter_plot', 'model-tiers-overview', ['model-tiers-benchmark', 'model-tiers-chart', 'model-tiers-providers']),
       page('levels', 'Intelligence levels', 'Names and minimum intelligence scores.', 'leaderboard', 'model-level-settings', [], ['level-name-', 'level-score-']),
       page('failover', 'Session failover', 'Decide when a session keeps using its working fallback.', 'swap_horiz', 'model-failover-settings', [], ['failover-'])
     ]

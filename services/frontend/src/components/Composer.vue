@@ -96,7 +96,7 @@
             <span class="material-icons pick__icon" aria-hidden="true">memory</span>
             <span class="truncate">{{ shortModel }}</span>
             <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
-            <ModelPicker :model-value="model" :reasoning-effort="reasoningEffort" @select="$emit('selectModel', $event)" />
+            <ModelPicker :model-value="model" @select="$emit('selectModel', $event)" />
             <q-tooltip>Model for this chat</q-tooltip>
           </button>
         </div>

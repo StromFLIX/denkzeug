@@ -15,7 +15,7 @@
       <button v-if="field.key === 'model'" :id="`${prefix}-input-model`" class="field field--button" type="button" :disabled="disabled">
         <span class="grow truncate">{{ selectedModelLabel }}</span>
         <span class="material-icons" aria-hidden="true">expand_more</span>
-        <ModelPicker :model-value="effective.model" :reasoning-effort="effective.reasoning_effort" @select="selectModel" />
+        <ModelPicker :model-value="effective.model" @select="selectModel" />
       </button>
       <button v-else-if="field.key === 'agent_set'" :id="`${prefix}-input-agent`" class="field field--button" type="button" :disabled="disabled">
         <span class="grow truncate">{{ effective.agent_set }}</span><span class="material-icons" aria-hidden="true">expand_more</span>

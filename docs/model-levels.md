@@ -13,12 +13,12 @@ model meets; provider summaries count qualifying models, so counts overlap.
 Models below the lowest configured minimum remain visible as unclassified
 reference points but are not eligible for automatic level selection.
 
-Within the selected integration, eligible models are ordered by estimated cost
-per 100 requests ascending, then intelligence descending, then stable model ID.
-The cheapest remaining eligible model is on that remaining set's Pareto
-frontier. If it fails, the next price is tried in the same live session. Prices
-never determine level membership. Expensive weak models cannot qualify for a
-higher minimum.
+Without a connected benchmark key, tiers use the OpenRouter estimates described
+below to rank qualifying models by cost per 100 requests. With benchmark routing
+on, tiers rank supported model–effort pairs by cost per 100 benchmark tasks.
+Both break cost ties by higher intelligence, then stable IDs. On fallback,
+Denkzeug tries the next qualifying model on the same provider, not a second
+reasoning effort on a route that just failed.
 
 Providers with no model reaching a minimum show a disabled level, which is
 omitted from model pickers. There is no provider-specific clustering or scaling
@@ -27,21 +27,34 @@ mapping; ambiguous or unmapped models are excluded from automatic levels.
 
 ## Reasoning effort
 
-Choose a tier, then choose Automatic or a reasoning effort advertised by its
-primary model’s route, such as Medium, High, or Max. Both choices are saved
-together. You can also change the effort later from the separate Reasoning
-picker. Fixed models still use provider defaults unless explicitly overridden.
+Choose just a tier. With benchmark routing on, the primary and each fallback
+run at their own benchmarked effort. Previously saved effort overrides do not
+apply to these runs. With benchmark routing off, the existing OpenRouter
+selection and saved settings still apply. Pick a specific model to set its
+reasoning effort yourself.
 
-Automatic uses the OpenRouter benchmark effort when it’s known for the exact
-reference model, version and score, and the serving route advertises it.
-Otherwise the picker offers Provider default instead. A manual effort does not
-change which models qualify for a tier, and the published score may not match
-the performance of that model at a different effort.
+## Connect Artificial Analysis
 
-This does not change model eligibility, cost order, or how same-provider
-fallback and sticky retries work. The automatic benchmark effort belongs to
-the primary and is not carried over to a fallback. Prices are model-level
-estimates, not measurements at the selected reasoning effort.
+In **Settings → Model tiers → Overview**, paste an [Artificial Analysis Data API
+key](https://artificialanalysis.ai/data-api#access) and choose **Enable routing**.
+The Free API is for internal use with attribution; use a license that covers
+any external use. The key stays encrypted in the backend data volume. Back up
+that volume, including `tier-benchmarks.key`, to retain the connection.
+
+Denkzeug enables routing only after fetching every page of the official Free API
+and finding a qualifying model and effort that a connected provider advertises.
+The chart uses the returned Intelligence Index version and **USD per 100
+benchmark tasks**, not the price of Denkzeug requests or provider bills. Points
+without a confirmed effort or route are reference only. The matcher uses
+OpenRouter's published ranking and catalog for exact model identity, not for
+Artificial Analysis costs. A provider with no compatible pair at a given score
+floor doesn't offer that tier in benchmark mode.
+
+Use **Replace key** to switch credentials after validation or **Disconnect** to
+remove the key and restore OpenRouter routing. Refreshes run daily and keep the
+last complete snapshot if the source is unavailable. The admin-session-only
+`PUT /api/model-tiers/benchmark` takes `{api_key: ...}`; `DELETE` disconnects.
+Neither the response nor subsequent reads return the key.
 
 ## Configuration and compatibility
 

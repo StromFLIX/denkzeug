@@ -90,11 +90,11 @@ export function convexHull (points) {
 }
 
 /** Map a positive price to a logarithmic x position, reserving a separate Free lane on the left. */
-export function scatterLayout (models, { width = 760, height = 400 } = {}) {
+export function scatterLayout (models, { width = 760, height = 400, reserveZeroLane = true } = {}) {
   const pad = { top: 24, right: 28, bottom: 44, left: 52 }
   const freeX = pad.left + 16
   const dividerX = pad.left + 44
-  const logLeft = pad.left + 64
+  const logLeft = pad.left + (reserveZeroLane ? 64 : 0)
   const plotRight = width - pad.right
   const plotBottom = height - pad.bottom
 
@@ -103,7 +103,7 @@ export function scatterLayout (models, { width = 760, height = 400 } = {}) {
   const rawMax = positives.length ? Math.max(...positives) : 15
   const minPos = Math.min(rawMin, rawMax / 10)
   const maxPos = Math.max(rawMax, rawMin * 10)
-  const logMin = Math.log10(Math.max(0.002, minPos * 0.85))
+  const logMin = Math.log10(minPos * 0.85)
   const logMax = Math.log10(maxPos * 1.18)
   const maxScore = Math.max(70, Math.ceil((Math.max(0, ...models.map(m => m.intelligence_index || 0)) + 5) / 10) * 10)
 
@@ -117,10 +117,14 @@ export function scatterLayout (models, { width = 760, height = 400 } = {}) {
     return plotBottom - ratio * (plotBottom - pad.top)
   }
 
-  const candidateTicks = [0.003, 0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100, 300]
-  const xTicks = candidateTicks
-    .filter(v => Math.log10(v) >= logMin && Math.log10(v) <= logMax)
-    .map(value => ({ value, x: px(value), label: `$${value}` }))
+  const xTicks = []
+  const step = Math.max(1, Math.ceil((logMax - logMin) / 8))
+  for (let power = Math.floor(logMin); power <= Math.ceil(logMax); power += step) {
+    for (const factor of step === 1 ? [1, 3] : [1]) {
+      const value = Number((factor * 10 ** power).toPrecision(2))
+      if (Math.log10(value) >= logMin && Math.log10(value) <= logMax) xTicks.push({ value, x: px(value), label: `$${value}` })
+    }
+  }
 
   const yTicks = []
   for (let s = 0; s <= maxScore; s += 10) yTicks.push({ value: s, y: py(s) })

@@ -55,7 +55,7 @@ async function setup(context, { unqualified = false, minimums = [0, 20, 40, 90] 
     }
     await route.fulfill({ json: data })
   })
-  return state
+  return { ...state, tiersView: data }
 }
 
 for (const width of [1440, 390]) {
@@ -123,7 +123,7 @@ for (const width of [1440, 390]) {
 }
 
 for (const width of [1440, 390]) {
-  test(`tier and supported reasoning can be chosen together at ${width}px`, async ({ page, context }, testInfo) => {
+  test(`tier selection takes one step at ${width}px`, async ({ page, context }) => {
     const state = await setup(context)
     await page.setViewportSize({ width, height: 1000 })
     await page.goto('/settings/general')
@@ -138,55 +138,23 @@ for (const width of [1440, 390]) {
     await expect(smart).toBeVisible()
     expect(await levels.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await smart.press('Enter')
-    const effortPanel = page.getByRole('region', { name: 'Reasoning for Smart' })
-    const automatic = effortPanel.getByRole('button', { name: 'Automatic (Max)', exact: true })
-    await expect(automatic).toBeFocused()
-    await expect(effortPanel.locator('.picker__effort')).toHaveText(['Automatic (Max)', 'Low', 'Medium', 'High', 'Max'])
-    await expect(effortPanel).toContainText('Benchmarked at Max. Other efforts may perform differently.')
-    await expect(effortPanel).toBeInViewport({ ratio: 1 })
-    await expect(page.locator('.q-menu.picker')).toHaveCSS('opacity', '1')
-    await effortPanel.screenshot({ path: testInfo.outputPath('tier-reasoning.png') })
-    const save = page.getByRole('button', { name: 'Save changes', exact: true })
-    await expect(save).toHaveCount(0)
-    await effortPanel.getByRole('button', { name: 'Back to models' }).click()
-    await expect(smart).toBeFocused()
-    await levels.getByRole('button', { name: 'General Provider default' }).click()
-    const general = page.getByRole('region', { name: 'Reasoning for General' })
-    await expect(general.getByRole('button', { name: 'Provider default', exact: true })).toBeVisible()
-    await expect(general.getByRole('button', { name: /^(Max|High)$/ })).toHaveCount(0)
-    await page.keyboard.press('Escape')
-    const model = page.locator('#default-input-model')
-    await expect(model).toBeFocused()
-    await expect(save).toHaveCount(0)
-    expect(state.writes).toEqual([])
-
-    await model.click()
-    await smart.click()
+    await expect(page.getByPlaceholder('Search models')).toHaveCount(0)
     const reasoning = page.getByLabel('Default reasoning', { exact: true })
-    await effortPanel.getByRole('button', { name: 'Medium', exact: true }).click()
-    await expect(effortPanel).toHaveCount(0)
-    await expect(reasoning).toContainText('Medium')
-    await save.click()
-    await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_model: 'tier:copilot:smart', default_reasoning_effort: 'medium' })
-    await model.click()
-    await levels.getByRole('button', { name: 'Smart Medium reasoning' }).click()
-    await expect(effortPanel.getByRole('button', { name: 'Medium', exact: true })).toBeFocused()
-    await automatic.click()
-    await save.click()
-    await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_reasoning_effort: null })
+    await expect(reasoning).toBeDisabled()
     await expect(reasoning).toContainText('Automatic (Max)')
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+    await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_model: 'tier:copilot:smart', default_reasoning_effort: null })
   })
 }
 
-test('changing the default tier preserves the explicitly selected effort even if its value is unchanged', async ({ page, context }) => {
+test('changing the default tier clears the previous effort', async ({ page, context }) => {
   const state = await setup(context)
   state.settings.default_reasoning_effort = 'low'
   await page.goto('/settings/general')
   await page.locator('#default-input-model').click()
   await page.getByRole('button', { name: 'General Provider default' }).click()
-  await page.getByRole('region', { name: 'Reasoning for General' }).getByRole('button', { name: 'Low', exact: true }).click()
   await page.getByRole('button', { name: 'Save changes', exact: true }).click()
-  await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_model: 'tier:copilot:general', default_reasoning_effort: 'low' })
+  await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_model: 'tier:copilot:general', default_reasoning_effort: null })
 })
 
 test('a tier without advertised efforts is selected in one step', async ({ page, context }) => {
@@ -200,7 +168,7 @@ test('a tier without advertised efforts is selected in one step', async ({ page,
   await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_model: 'tier:copilot:cheap' })
 })
 
-test('workflow self-healing saves the selected tier and effort together', async ({ page, context }) => {
+test('workflow self-healing saves only the selected tier', async ({ page, context }) => {
   const state = await setup(context)
   const model = 'tier:copilot:smart'
   let saved
@@ -214,11 +182,91 @@ test('workflow self-healing saves the selected tier and effort together', async 
   await section.getByLabel('Enable self-healing on failure').check()
   await section.getByRole('button', { name: /Agent default/ }).click()
   await page.getByRole('button', { name: 'Smart Max reasoning' }).click()
-  await page.getByRole('region', { name: 'Reasoning for Smart' }).getByRole('button', { name: 'High', exact: true }).click()
-  await expect(section.getByLabel('Self-healing reasoning level')).toContainText('High')
+  await expect(section.getByLabel('Self-healing reasoning level')).toBeDisabled()
+  await expect(section.getByLabel('Self-healing reasoning level')).toContainText('Automatic (Max)')
   await section.getByRole('button', { name: 'Save self-healing' }).click()
-  await expect.poll(() => saved?.self_healing).toMatchObject({ enabled: true, model, reasoning_effort: 'high' })
+  await expect.poll(() => saved?.self_healing).toMatchObject({ enabled: true, model, reasoning_effort: null })
 })
+
+for (const width of [1440, 390, 320]) {
+  test(`connect, inspect and disconnect live benchmark routing at ${width}px`, async ({ page, context }, testInfo) => {
+    const { tiersView } = await setup(context)
+    const legacy = { ...tiersView }
+    const points = [
+      { pair_id: 'p-low', model_key: 'terra', name: 'Terra', intelligence_index: 28, usd_per_100_tasks: 0.15, benchmark_reasoning_effort: 'low' },
+      { pair_id: 'p-high', model_key: 'terra', name: 'Terra', intelligence_index: 46, usd_per_100_tasks: 1.8, benchmark_reasoning_effort: 'high' },
+      { pair_id: 'p-max', model_key: 'terra', name: 'Terra', intelligence_index: 58, usd_per_100_tasks: 4.1, benchmark_reasoning_effort: 'max' },
+      { pair_id: 'p-other', model_key: 'sol', name: 'Sol', intelligence_index: 51, usd_per_100_tasks: 3.75, benchmark_reasoning_effort: 'medium' }
+    ]
+    const [low, high, , other] = points.map(p => ({ ...p, id: p.model_key === 'terra' ? 'copilot/terra' : 'copilot/sol' }))
+    const tiers = Object.fromEntries(legacy.levels.map(level => {
+      const pairs = level.key === 'genius' ? [] : [level.key === 'smart' ? high : low, other]
+      return [level.key, { available: !!pairs.length, primary: pairs[0], fallbacks: pairs.slice(1), models: pairs }]
+    }))
+    const connected = { ...legacy, source_url: 'https://artificialanalysis.ai/', benchmark: { version: 5, points },
+      providers: { copilot: { integration: 'copilot', label: 'GitHub Copilot', benchmark_pairs: [low, high, other],
+        available_tiers: ['cheap', 'general', 'smart'], tiers } } }
+    let writes = 0
+    await context.route('**/api/model-tiers/benchmark', async route => {
+      if (route.request().method() === 'DELETE') {
+        Object.assign(tiersView, legacy, { benchmark: null })
+        return route.fulfill({ status: 204 })
+      }
+      expect(route.request().method()).toBe('PUT')
+      const body = route.request().postDataJSON()
+      writes++
+      expect(body).toEqual({ api_key: writes === 2 ? 'test-fixture' : 'rejected-fixture' })
+      if (body.api_key === 'rejected-fixture') return route.fulfill({ status: 422, json: { detail: 'Artificial Analysis rejected the key.' } })
+      Object.assign(tiersView, connected)
+      return route.fulfill({ json: connected })
+    })
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/settings/model-tiers/overview')
+    const routing = page.getByRole('region', { name: 'Benchmark routing', exact: true })
+    const key = routing.getByLabel('Artificial Analysis API key', { exact: true })
+    const enable = routing.getByRole('button', { name: 'Enable routing' })
+    await expect(routing.getByRole('link', { name: 'Get a free API key' })).toHaveAttribute('href', 'https://artificialanalysis.ai/data-api#access')
+    await expect(key).toHaveAttribute('type', 'password')
+    await expect(enable).toBeDisabled()
+    await key.fill('rejected-fixture')
+    await enable.click()
+    await expect(routing.getByRole('alert')).toContainText('rejected the key')
+    await expect(routing).toContainText('Off · Using OpenRouter')
+    await expect(key).toHaveValue('')
+    await key.fill('test-fixture')
+    await enable.click()
+    await expect(routing).toContainText('On · Artificial Analysis')
+    await expect(key).toHaveCount(0)
+
+    const chart = page.getByRole('region', { name: 'Intelligence vs. cost by reasoning effort' })
+    const pick = chart.getByRole('complementary', { name: 'Automatic pick' })
+    await expect(pick).toContainText('High reasoning')
+    await expect(chart.getByRole('link', { name: 'Artificial Analysis · Index v5' })).toBeVisible()
+    await expect(chart.locator('.benchmark__point')).toHaveCount(points.length)
+    await expect(chart).toContainText('Benchmark costs are not what you pay for chats')
+    await chart.getByRole('button', { name: /Terra, Max reasoning.*reference only/ }).press('Enter')
+    await expect(chart.locator('.benchmark__inspect')).toContainText('Reference only')
+    await expect(chart.locator('.benchmark__trace')).toHaveCount(1)
+    await chart.getByRole('button', { name: /Genius/ }).click()
+    await expect(pick).toContainText('No supported pair')
+    await chart.getByRole('button', { name: /Smart/ }).click()
+    expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await chart.screenshot({ path: testInfo.outputPath('benchmark-chart.png') })
+
+    await routing.getByRole('button', { name: 'Replace key' }).click()
+    await expect(key).toBeFocused()
+    await key.fill('rejected-fixture')
+    await routing.getByRole('button', { name: 'Save new key' }).click()
+    await expect(routing.getByRole('alert')).toContainText('rejected the key')
+    await expect(chart).toBeVisible()
+    await routing.getByRole('button', { name: 'Cancel' }).click()
+    await routing.getByRole('button', { name: 'Disconnect' }).click()
+    await expect(chart).toHaveCount(0)
+    await expect(routing).toContainText('Off · Using OpenRouter')
+    await expect(key).toHaveValue('')
+    expect(writes).toBe(3)
+  })
+}
 
 test('below-minimum reference points keep theme colors and explain ineligibility', async ({ page, context }) => {
   await setup(context, { unqualified: true })

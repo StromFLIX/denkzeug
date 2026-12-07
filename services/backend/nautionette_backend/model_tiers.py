@@ -24,13 +24,16 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, NotRequired, TypedDict
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
-from . import model_levels
+from . import model_levels, tier_benchmarks
 from .clients import model_catalog
 from .db import db
 from .events import bus
 from .integrations.registry import instance_label, integration_type
+from .pi_package_secrets import seal, unseal
 from .reasoning import EFFORTS, ReasoningEffort
+from .runtime import forget_catalog
 from .usage import _facts, _metrics
 
 log = logging.getLogger("nautionette.model_tiers")
@@ -96,8 +99,9 @@ class TierOption(TypedDict):
     fallback_models: list[str]
     count: int
     intelligence_index: float
-    composite_usd_per_million: float
-    usd_per_100_requests: float
+    composite_usd_per_million: float | None
+    usd_per_100_requests: float | None
+    usd_per_100_tasks: NotRequired[float]
     supports_images: bool | None
     supports_reasoning: bool | None
     reasoning_efforts: list[str]
@@ -125,6 +129,7 @@ class FallbackModelInfo(TypedDict):
     usd_per_100_requests: NotRequired[float]
     pareto_rank: NotRequired[int]
     pareto_frontier: NotRequired[bool]
+    automatic_reasoning_effort: NotRequired[ReasoningEffort]
 
 
 class ResolvedModelSelection(TypedDict):
@@ -140,6 +145,7 @@ class ResolvedModelSelection(TypedDict):
     tier_primary_model: NotRequired[str]
     sticky_failover: NotRequired[bool]
     automatic_reasoning_effort: NotRequired[ReasoningEffort | None]
+    benchmark_routing: NotRequired[bool]
 
 
 class ModelTiersView(TypedDict):
@@ -162,10 +168,14 @@ class ModelTiersView(TypedDict):
     clusters: list[model_levels.TierLevelSummary]
     models: list[dict[str, Any]]
     providers: dict[str, dict[str, Any]]
+    benchmark: NotRequired[tier_benchmarks.BenchmarkSnapshot]
 
 
 SNAPSHOT_KEY = "model_tiers_snapshot_v1"
 SNAPSHOT_VERSION = 4
+BENCHMARK_KEY = "tier_benchmarks_v1"
+BENCHMARK_CREDENTIAL_KEY = "tier_benchmarks_credential"
+BENCHMARK_NAMESPACE = "tier-benchmarks"
 REFRESH_INTERVAL_SECONDS = 86_400.0  # 24 hours
 USAGE_LOOKBACK_DAYS = 30
 STICKY_FAILOVER_ENABLED_KEY = "model_failover_sticky_enabled"
@@ -1064,6 +1074,163 @@ def map_providers(
 # --------------------------------------------------------- persistence & refresh
 
 
+def benchmark_snapshot() -> tier_benchmarks.BenchmarkSnapshot | None:
+    raw = db.get_setting(BENCHMARK_KEY, None)
+    if raw is None:
+        return None
+    try:
+        return tier_benchmarks.snapshot_adapter.validate_python(raw, strict=True)
+    except ValidationError:
+        raise HTTPException(
+            503, "The benchmark snapshot is invalid. Refresh or reconnect Artificial Analysis."
+        ) from None
+
+
+def _benchmark_routes(
+    models: list[dict[str, Any]], benchmark: tier_benchmarks.BenchmarkSnapshot
+) -> dict[str, dict[str, Any]]:
+    by_reference: dict[str, list[tier_benchmarks.BenchmarkPoint]] = {}
+    for point in benchmark["points"]:
+        if point["reference_id"] and point["benchmark_reasoning_effort"] is not None:
+            for reference in {point["reference_id"], point["canonical_id"]}:
+                if reference:
+                    by_reference.setdefault(reference, []).append(point)
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    counts: dict[str, int] = {}
+    for model in models:
+        integration = model.get("integration")
+        if not integration:
+            continue
+        counts[integration] = counts.get(integration, 0) + 1
+        route_id = str(model["id"]).casefold()
+        if route_id.startswith("~") or ":" in route_id:
+            continue
+        _, _, bare = route_id.partition("/")
+        vendor = tier_benchmarks.vendor_id(str(model.get("provider") or ""))
+        # Only exact serving IDs or vendor + exact native ID; no date stripping,
+        # approximate names or cross-vendor matches for benchmark routing.
+        references = (route_id, bare) if "/" in bare else (route_id, f"{vendor}/{bare}")
+        mapped = next((by_reference[key] for key in references if key in by_reference), [])
+        for point in mapped:
+            effort = point["benchmark_reasoning_effort"]
+            if model.get("supports_reasoning") is False or effort not in (
+                model.get("reasoning_efforts") or []
+            ):
+                continue
+            grouped.setdefault(integration, []).append({**model, **point, "name": model["name"]})
+
+    providers: dict[str, dict[str, Any]] = {}
+    levels = model_levels.current()
+    for integration, total in sorted(counts.items()):
+        pairs = sorted(
+            grouped.get(integration, []),
+            key=lambda p: (p["usd_per_100_tasks"], -p["intelligence_index"], p["id"], p["pair_id"]),
+        )
+        tiers: dict[str, dict[str, Any]] = {}
+        for level in levels:
+            key = level["key"]
+            ordered: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for pair in pairs:
+                if pair["intelligence_index"] < level["min_score"] or pair["id"] in seen:
+                    continue
+                seen.add(pair["id"])
+                # A fallback is another route, not another attempt on a failed model.
+                ordered.append({**pair, "pareto_rank": len(ordered) + 1})
+            tiers[key] = {
+                "tier": key,
+                "label": level["name"],
+                "min_score": level["min_score"],
+                "selection_id": tier_selection_id(integration, key),
+                "available": bool(ordered),
+                "disabled_reason": None if ordered else "unmapped",
+                "count": len(ordered),
+                "primary": ordered[0] if ordered else None,
+                "fallbacks": ordered[1:],
+                "models": ordered,
+            }
+        matched = len({pair["id"] for pair in pairs})
+        providers[integration] = {
+            "integration": integration,
+            "label": instance_label(integration),
+            "total_models": total,
+            "matched_models": matched,
+            "unmatched_models": total - matched,
+            "benchmark_pairs": pairs,
+            "available_tiers": [key for key, tier in tiers.items() if tier["available"]],
+            "tiers": tiers,
+        }
+    return providers
+
+
+async def _fetch_benchmark(api_key: str) -> tier_benchmarks.BenchmarkSnapshot:
+    (version, rows), references, rankings = await asyncio.gather(
+        tier_benchmarks.fetch(api_key),
+        _optional_payload(OPENROUTER_MODELS_URL),
+        _optional_payload(OPENROUTER_BENCHMARKS_URL),
+    )
+    if references is None or not isinstance(references.get("data"), list) or rankings is None:
+        raise ValueError("Could not load OpenRouter model references. Try again.")
+    snapshot = tier_benchmarks.build_snapshot(rows, version, references["data"], rankings)
+    if not snapshot["points"]:
+        raise ValueError("Artificial Analysis returned no scores with benchmark costs.")
+    now = time.time()
+    return {**snapshot, "fetched_at": now, "last_attempt_at": now, "last_error": None}
+
+
+async def configure_benchmarks(api_key: str) -> ModelTiersView:
+    async with _refresh_lock:
+        try:
+            snapshot = await _fetch_benchmark(api_key)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        models = await _load_catalog_models()
+        if not any(provider["available_tiers"] for provider in _benchmark_routes(models, snapshot).values()):
+            raise HTTPException(
+                422, "No connected provider can run a benchmarked model and effort that meets a tier minimum."
+            )
+        db.save_settings(
+            {
+                BENCHMARK_KEY: snapshot,
+                BENCHMARK_CREDENTIAL_KEY: seal({"key": api_key}, namespace=BENCHMARK_NAMESPACE),
+            }
+        )
+        _notify_routing_changed()
+        return await view(catalog_models=models)
+
+
+async def disconnect_benchmarks() -> None:
+    async with _refresh_lock:
+        db.save_settings({BENCHMARK_KEY: None, BENCHMARK_CREDENTIAL_KEY: None})
+        _notify_routing_changed()
+
+
+def _notify_routing_changed() -> None:
+    forget_catalog()
+    bus.publish("model_tiers.changed", {})
+
+
+async def _refresh_benchmark(previous: tier_benchmarks.BenchmarkSnapshot) -> None:
+    # Called under the same lock as enable/disable, so a refresh cannot restore a removed key.
+    try:
+        sealed = db.get_setting(BENCHMARK_CREDENTIAL_KEY, None)
+        key = unseal(sealed, namespace=BENCHMARK_NAMESPACE).get("key") if isinstance(sealed, str) else None
+        if not isinstance(key, str) or not key:
+            raise ValueError("Add an Artificial Analysis API key again to refresh benchmarks.")
+        updated = await _fetch_benchmark(key)
+        if not any(p["reference_id"] and p["benchmark_reasoning_effort"] for p in updated["points"]):
+            raise ValueError("No benchmarked efforts could be matched to model references.")
+    except (ValueError, HTTPException) as exc:
+        updated = {
+            **previous,
+            "last_attempt_at": time.time(),
+            "last_error": str(exc.detail) if isinstance(exc, HTTPException) else str(exc),
+        }
+    db.set_setting(BENCHMARK_KEY, updated)
+    _notify_routing_changed()
+
+
 def stored_snapshot() -> dict[str, Any] | None:
     raw = db.get_setting(SNAPSHOT_KEY, None)
     return raw if isinstance(raw, dict) and isinstance(raw.get("models"), list) else None
@@ -1144,6 +1311,9 @@ async def refresh(
     """Fetch scored OpenRouter models + request telemetry, compute 100-request costs, and persist."""
     async with _refresh_lock:
         existing = stored_snapshot()
+        if benchmark := benchmark_snapshot():
+            if force or _benchmark_due(benchmark):
+                await _refresh_benchmark(benchmark)
         if not force and not snapshot_is_stale(existing):
             assert existing is not None
             return await view(catalog_models=catalog_models, snapshot=existing)
@@ -1185,6 +1355,8 @@ async def refresh(
                 }
                 db.save_settings({SNAPSHOT_KEY: updated})
                 return await view(catalog_models=catalog_models, snapshot=updated)
+            if benchmark_snapshot() is not None:
+                return await view(catalog_models=catalog_models)
             raise HTTPException(503, f"Could not fetch OpenRouter benchmark catalog: {exc}") from exc
 
         usage_info = {**usage_info, **extracted["pricing"]}
@@ -1213,7 +1385,7 @@ async def refresh(
             "models": tagged,
         }
         db.save_settings({SNAPSHOT_KEY: snapshot})
-        bus.publish("model_tiers.changed", {"fetched_at": now, "scored_models": len(tagged)})
+        _notify_routing_changed()
         return await view(catalog_models=catalog_models, snapshot=snapshot)
 
 
@@ -1235,6 +1407,30 @@ async def view(
     """Build the API view combining the stored global analysis with live per-provider mappings."""
     snap = snapshot if snapshot is not None else stored_snapshot()
     models = catalog_models if catalog_models is not None else await _load_catalog_models()
+    if benchmark := benchmark_snapshot():
+        fetched = benchmark.get("fetched_at")
+        next_refresh = benchmark.get("last_attempt_at", fetched or 0) + REFRESH_INTERVAL_SECONDS
+        return {
+            "ready": True,
+            "stale": bool(benchmark.get("last_error")) or _benchmark_due(benchmark),
+            "fetched_at": fetched,
+            "fetched_at_iso": datetime.fromtimestamp(fetched, tz=UTC).isoformat() if fetched else None,
+            "next_refresh_at": next_refresh,
+            "next_refresh_at_iso": datetime.fromtimestamp(next_refresh, tz=UTC).isoformat(),
+            "last_error": benchmark.get("last_error"),
+            "source_url": tier_benchmarks.SOURCE_URL,
+            "usage": None,
+            "method": None,
+            "stats": None,
+            "tiers": list(TIERS),
+            "tier_labels": model_levels.names(),
+            "levels": model_levels.current(),
+            "failover": failover_settings(),
+            "clusters": [],
+            "models": [],
+            "providers": _benchmark_routes(models, benchmark),
+            "benchmark": benchmark,
+        }
     if snap is None:
         return {
             "ready": False,
@@ -1294,11 +1490,14 @@ def _automatic_reasoning_effort(candidate: dict[str, Any]) -> ReasoningEffort | 
 
 async def tier_options(catalog_models: list[dict[str, Any]] | None = None) -> list[TierOption]:
     """Flat list of selectable provider/tier options for pickers and catalog API."""
-    snap = stored_snapshot()
-    if not snap:
-        return []
     models = catalog_models if catalog_models is not None else await _load_catalog_models()
-    providers = map_providers(models, snap["models"])
+    benchmark = benchmark_snapshot()
+    snap = stored_snapshot() if benchmark is None else None
+    providers = (
+        _benchmark_routes(models, benchmark)
+        if benchmark
+        else map_providers(models, (snap or {}).get("models", []))
+    )
     options: list[TierOption] = []
     for integration, provider in providers.items():
         for tier in TIERS:
@@ -1322,8 +1521,9 @@ async def tier_options(catalog_models: list[dict[str, Any]] | None = None) -> li
                     "fallback_models": [m["id"] for m in entry["fallbacks"]],
                     "count": entry["count"],
                     "intelligence_index": primary["intelligence_index"],
-                    "composite_usd_per_million": primary["composite_usd_per_million"],
-                    "usd_per_100_requests": effective_cost_per_100_requests(primary),
+                    "composite_usd_per_million": primary.get("composite_usd_per_million"),
+                    "usd_per_100_requests": None if benchmark else effective_cost_per_100_requests(primary),
+                    **({"usd_per_100_tasks": primary["usd_per_100_tasks"]} if benchmark else {}),
                     "supports_images": primary.get("supports_images"),
                     "supports_reasoning": primary.get("supports_reasoning"),
                     "reasoning_efforts": primary.get("reasoning_efforts", []),
@@ -1371,21 +1571,25 @@ async def resolve_selection(
         }
 
     integration, tier = parsed
+    benchmark = benchmark_snapshot()
     snap = stored_snapshot()
-    if snap is None:
+    if snap is None and not benchmark:
         try:
-            await refresh(catalog_models=catalog_models, force=True)
-            snap = stored_snapshot()
+            await refresh(catalog_models=catalog_models, force=False)
         except HTTPException:
-            snap = None
-    if snap is None:
-        raise HTTPException(
-            503,
-            "Model tier analysis is not available yet. Open Settings → Model tiers and refresh.",
-        )
-
+            pass
     models = catalog_models if catalog_models is not None else await _load_catalog_models()
-    providers = map_providers(models, snap["models"])
+    # Read again after discovery, which can yield to an enable/disable request.
+    benchmark = benchmark_snapshot()
+    if benchmark:
+        providers = _benchmark_routes(models, benchmark)
+    else:
+        snap = stored_snapshot()
+        if snap is None:
+            raise HTTPException(
+                503, "Model tier analysis is not available yet. Open Settings → Model tiers and refresh."
+            )
+        providers = map_providers(models, snap["models"])
     provider = providers.get(integration)
     if not provider:
         raise HTTPException(
@@ -1419,10 +1623,16 @@ async def resolve_selection(
                 "reasoning_efforts": info.get("reasoning_efforts", []),
                 "reasoning_format": info.get("reasoning_format", "openai"),
                 "intelligence_index": candidate["intelligence_index"],
-                "composite_usd_per_million": candidate["composite_usd_per_million"],
-                "usd_per_100_requests": effective_cost_per_100_requests(candidate),
                 "pareto_rank": candidate["pareto_rank"],
-                "pareto_frontier": candidate["pareto_frontier"],
+                **(
+                    {"automatic_reasoning_effort": candidate["benchmark_reasoning_effort"]}
+                    if benchmark
+                    else {
+                        "composite_usd_per_million": candidate["composite_usd_per_million"],
+                        "usd_per_100_requests": effective_cost_per_100_requests(candidate),
+                        "pareto_frontier": candidate["pareto_frontier"],
+                    }
+                ),
             }
         )
     return {
@@ -1435,10 +1645,25 @@ async def resolve_selection(
         "primary_model": primary_id,
         "tier_primary_model": primary_id,
         "sticky_failover": False,
+        "benchmark_routing": benchmark is not None,
         "automatic_reasoning_effort": _automatic_reasoning_effort(tier_group["primary"]),
         "model_info": primary_info,
         "fallbacks": fallbacks,
     }
+
+
+def generation_candidates(
+    resolved: ResolvedModelSelection,
+) -> list[tuple[str, str | None, ReasoningEffort | None]]:
+    """Keep the effort attached to its own route for tool-free tier requests too."""
+    return [
+        (
+            resolved["primary_model"],
+            resolved["model_info"].get("api"),
+            resolved.get("automatic_reasoning_effort") if resolved.get("benchmark_routing") else None,
+        ),
+        *((fb["id"], fb.get("api"), fb.get("automatic_reasoning_effort")) for fb in resolved["fallbacks"]),
+    ]
 
 
 def failover_settings() -> FailoverSettings:
@@ -1544,13 +1769,18 @@ def apply_sticky_failover(
         "reasoning_efforts": orig_info.get("reasoning_efforts", []),
         "reasoning_format": orig_info.get("reasoning_format", "openai"),
     }
+    if (
+        resolved.get("benchmark_routing")
+        and (effort := resolved.get("automatic_reasoning_effort")) is not None
+    ):
+        orig_primary["automatic_reasoning_effort"] = effort
     rotated_fallbacks: list[FallbackModelInfo] = [*fallbacks[idx + 1 :], orig_primary, *fallbacks[:idx]]
     updated: ResolvedModelSelection = {
         **resolved,
         "primary_model": target["id"],
         "tier_primary_model": resolved.get("tier_primary_model") or resolved["primary_model"],
         "sticky_failover": True,
-        "automatic_reasoning_effort": None,
+        "automatic_reasoning_effort": target.get("automatic_reasoning_effort"),
         "model_info": dict(target),
         "fallbacks": rotated_fallbacks,
     }
@@ -1595,7 +1825,10 @@ def apply_sticky_failover_to_job(
     job["model_limits"] = dict(target.get("limits") or {})
     target_reasoning = dict(target.get("reasoning") or {})
     job["model_reasoning"] = target_reasoning
-    if orig_primary["reasoning"].pop("tier_auto", None) is True:
+    if target.get("reasoning_effort") in EFFORTS:
+        orig_primary["reasoning_effort"] = job.get("reasoning_effort")
+        job["reasoning_effort"] = target["reasoning_effort"]
+    elif orig_primary["reasoning"].pop("tier_auto", None) is True:
         job["reasoning_effort"] = None  # The benchmark effort belongs to the original primary.
     else:
         try:
@@ -1620,15 +1853,20 @@ def apply_sticky_failover_to_job(
     return True
 
 
+def _benchmark_due(snapshot: tier_benchmarks.BenchmarkSnapshot) -> bool:
+    return time.time() >= snapshot.get("last_attempt_at", 0) + REFRESH_INTERVAL_SECONDS
+
+
 async def maintenance() -> None:
-    """Background loop that refreshes OpenRouter benchmarks once every 24 hours."""
+    """Check both feeds daily; keep the last complete snapshot on failure."""
     # Give integration bootstrap a brief head start on cold boot.
     await asyncio.sleep(10)
     while True:
         try:
             snap = stored_snapshot()
-            if snapshot_is_stale(snap):
-                await refresh(force=True)
+            benchmark = benchmark_snapshot()
+            if snapshot_is_stale(snap) or (benchmark and _benchmark_due(benchmark)):
+                await refresh(force=False)
         except asyncio.CancelledError:
             raise
         except Exception:

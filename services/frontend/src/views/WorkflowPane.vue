@@ -302,7 +302,7 @@
               <button type="button" class="field field--button" :disabled="selfHealSaving">
                 <span class="grow truncate">{{ selfHealModelLabel }}</span>
                 <span class="material-icons" aria-hidden="true">expand_more</span>
-                <ModelPicker :model-value="selfHealEffectiveModel" :reasoning-effort="selfHealDraft.reasoning_effort" @select="setSelfHealModel" />
+                <ModelPicker :model-value="selfHealEffectiveModel" @select="setSelfHealModel" />
               </button>
               <span class="caption dim">Choose a model level (Basic, General, Smart, Genius) or a specific model.</span>
             </div>

@@ -66,6 +66,11 @@ export default async function (pi: ExtensionAPI) {
   })();
 
   const seenModels = new Set<string>([MODEL]);
+  const pinnedLevels = new Map<string, typeof reasoning.level>();
+  if (reasoning.effort !== null) pinnedLevels.set(MODEL, reasoning.level);
+  // Pi omits reasoning from the payload in its off state. The model-local
+  // header distinguishes explicit "none" from a provider default, even during compaction.
+  const offHeaders = (effort: string | null) => effort === "none" ? { "X-Denkzeug-Explicit-Off": "1" } : undefined;
   const registeredModels: any[] = [
     {
       id: MODEL,
@@ -73,6 +78,7 @@ export default async function (pi: ExtensionAPI) {
       api,
       reasoning: reasoning.reasoning,
       thinkingLevelMap: reasoning.thinkingLevelMap,
+      headers: offHeaders(reasoning.effort),
       // Unknown catalogs must not cause Pi to silently strip image blocks.
       input: process.env.NAUTIONETTE_MODEL_IMAGES === "false" ? ["text"] : ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -84,8 +90,9 @@ export default async function (pi: ExtensionAPI) {
     seenModels.add(fb.id);
     const fbReasoning = reasoningConfig({
       NAUTIONETTE_MODEL_REASONING: JSON.stringify(fb.reasoning || {}),
-      NAUTIONETTE_REASONING_EFFORT: "",
+      NAUTIONETTE_REASONING_EFFORT: typeof fb.reasoning_effort === "string" ? fb.reasoning_effort : "",
     });
+    if (fbReasoning.effort !== null) pinnedLevels.set(fb.id, fbReasoning.level);
     const fbLimits = modelLimits({
       NAUTIONETTE_MODEL_LIMITS: JSON.stringify(fb.limits || {}),
     });
@@ -95,6 +102,7 @@ export default async function (pi: ExtensionAPI) {
       api,
       reasoning: fbReasoning.reasoning,
       thinkingLevelMap: fbReasoning.thinkingLevelMap,
+      headers: offHeaders(fbReasoning.effort),
       input: fb.supports_images === false ? ["text"] : ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       ...fbLimits,
@@ -117,14 +125,18 @@ export default async function (pi: ExtensionAPI) {
     pi.setThinkingLevel(reasoning.level);
   });
 
-  // Model switch normally inherits the current thinking level when there is
-  // no Pi setting. Don't let an automatic benchmark effort change that
-  // fallback's previous default behavior. Explicit user effort is untouched.
+  // Each benchmark fallback carries its own pinned effort. Legacy automatic
+  // tiers instead keep their old fallback defaults and per-model Pi settings.
   const tierDefaultLevel = reasoning.tierDefaultLevel;
-  if (tierDefaultLevel !== null) {
+  if (pinnedLevels.size > 1 || tierDefaultLevel !== null) {
     pi.on("model_select", ({ model, previousModel }) => {
-      if (previousModel?.provider !== PROVIDER || previousModel.id !== MODEL ||
-          model.provider !== PROVIDER || !seenModels.has(model.id)) return;
+      if (model.provider !== PROVIDER || !seenModels.has(model.id)) return;
+      if (pinnedLevels.size > 1) {
+        const level = pinnedLevels.get(model.id);
+        if (level !== undefined) pi.setThinkingLevel(level);
+        return;
+      }
+      if (tierDefaultLevel === null || previousModel?.provider !== PROVIDER || previousModel.id !== MODEL) return;
       const settings = pi.getSettings();
       if (settings.modelThinkingLevels?.[`${PROVIDER}/${model.id}`] === undefined &&
           settings.defaultThinkingLevel === undefined) {

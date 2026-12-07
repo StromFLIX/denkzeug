@@ -63,12 +63,14 @@ async def test_text_completion_honors_explicit_api_for_copilot_models(http, mode
         body = json.loads(request.content)
         assert body["model"] == model
         if endpoint == "responses":
+            assert body["reasoning"] == {"effort": "medium"}
             assert body["instructions"] == "System"
             assert body["input"] == "User"
             return httpx.Response(
                 200,
                 json={"output": [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}]},
             )
+        assert body["reasoning_effort"] == "medium"
         assert body["messages"] == [
             {"role": "system", "content": "System"},
             {"role": "user", "content": "User"},
@@ -78,7 +80,7 @@ async def test_text_completion_honors_explicit_api_for_copilot_models(http, mode
     http[f"http://gateway.test/v1/{endpoint}"] = respond
     assert (
         await GatewayClient("http://gateway.test").text_completion(
-            model, "System", "User", max_tokens=64, timeout=10, api=api
+            model, "System", "User", max_tokens=64, timeout=10, api=api, reasoning_effort="medium"
         )
         == "OK"
     )

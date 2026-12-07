@@ -19,9 +19,15 @@ from fastapi import HTTPException
 
 from .config import settings
 
+_LABELS = {
+    "pi-packages": "Package configuration",
+    "mcp-oauth": "OAuth credential",
+    "tier-benchmarks": "Artificial Analysis credential",
+}
+
 
 def _cipher(*, create: bool = False, namespace: str = "pi-packages") -> Fernet:
-    if namespace not in {"pi-packages", "mcp-oauth"}:
+    if namespace not in _LABELS:
         raise ValueError("Unknown managed secret namespace")
     key_file = Path(settings.data_dir) / f"{namespace}.key"
     if create and not key_file.exists():
@@ -44,7 +50,7 @@ def seal(value: Mapping[str, Any], *, namespace: str = "pi-packages") -> str:
     try:
         return _cipher(create=True, namespace=namespace).encrypt(json.dumps(value).encode()).decode()
     except (OSError, ValueError) as exc:
-        label = "OAuth credential" if namespace == "mcp-oauth" else "Package configuration"
+        label = _LABELS.get(namespace, "Managed secret")
         raise HTTPException(503, f"{label} encryption is unavailable") from exc
 
 
@@ -52,7 +58,7 @@ def unseal(value: str, *, namespace: str = "pi-packages") -> dict[str, Any]:
     try:
         return json.loads(_cipher(namespace=namespace).decrypt(value.encode()))
     except (OSError, ValueError, InvalidToken) as exc:
-        label = "OAuth credential" if namespace == "mcp-oauth" else "Package configuration"
+        label = _LABELS.get(namespace, "Managed secret")
         raise HTTPException(
             503, f"{label} key is missing or invalid; restore the backend data backup"
         ) from exc

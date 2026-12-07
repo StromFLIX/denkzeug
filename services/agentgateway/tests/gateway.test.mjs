@@ -183,6 +183,22 @@ test("pi-messages passes extended effort to newly discovered OpenRouter and Copi
     assert.deepEqual(requests[1].reasoning, { effort: "none" }); // Existing OpenRouter adapter default.
     assert.equal(requests[2].reasoning_effort, "max");
     assert.equal(requests[3].reasoning_effort, undefined);
+    const off = await fetch(`${base}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-denkzeug-explicit-off": "1" },
+      body: JSON.stringify({ model: "copilot/unlisted-test-model",
+        context: { messages: [{ role: "user", content: "Hi", timestamp: 0 }] } }),
+    });
+    assert.match(await off.text(), /"type":"done"/);
+    assert.equal(requests[4].reasoning_effort, "none");
+    const title = await fetch(`${base}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "copilot/unlisted-test-model", reasoning_effort: "high",
+        messages: [{ role: "user", content: "Write a title" }] }),
+    });
+    assert.equal(title.status, 200);
+    assert.equal(requests[5].reasoning_effort, "high");
   } finally {
     await gw.close();
     await new Promise(resolve => upstream.close(resolve));
