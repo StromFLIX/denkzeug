@@ -4,7 +4,7 @@
     <EnvironmentBanner />
     <AccountGate v-if="showAccountGate" :fragment="authFragment" @done="authFragment = null" />
     <ReauthDialog />
-  <div v-if="showShell" :key="shellKey" class="shell" data-skin-part="shell" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--collapsed': sideCollapsed }">
+  <div v-if="showShell" :key="shellKey" class="shell" data-skin-part="shell" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--settings-page': settingsPage, 'shell--collapsed': sideCollapsed }">
     <NavRail class="shell__rail" :mobile="mobile" :sidebar-collapsed="sideCollapsed" @open-sidebar="openSidebar" />
     <template v-if="!fullPage">
       <aside v-show="!sideCollapsed" data-skin-part="sidebar" id="shell-sidebar" class="shell__side" :style="{ width: `${sideWidth}px` }">
@@ -78,6 +78,7 @@ const welcomeOpen = computed(() => route.name === 'chats' && !route.params.id &&
 const hasSelection = computed(() => Boolean(route.params.id || route.params.name) || welcomeOpen.value || (route.name === 'workflows' && route.query.view === 'runs'))
 // Settings replaces the list, but keeps the main navigation in reach.
 const fullPage = computed(() => route.name === 'settings')
+const settingsPage = computed(() => fullPage.value && Boolean(route.params.tab))
 const mobileMedia = window.matchMedia('(max-width: 900px)')
 const mobile = ref(mobileMedia.matches)
 const updateMobile = event => { mobile.value = event.matches }
@@ -267,10 +268,12 @@ onUnmounted(() => {
     grid-template-rows: minmax(0, 1fr);
   }
 
-  /* Reserve space for the dock, including settings categories and deep links. */
-  .shell--full .shell__main {
+  /* The dock belongs to indexes. Inside settings, the parent control is the exit. */
+  .shell--full:not(.shell--settings-page) .shell__main {
     padding-bottom: calc(var(--mobile-nav-clearance) + 10px);
   }
+  .shell--settings-page .shell__main { padding-bottom: env(safe-area-inset-bottom); }
+  .shell--settings-page .shell__rail { display: none; }
 
   .shell__side {
     grid-row: 1;

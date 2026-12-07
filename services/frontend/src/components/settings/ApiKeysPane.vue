@@ -125,6 +125,7 @@ import SettingsActionsMenu from './SettingsActionsMenu.vue'
 import SettingsDisclosure from './SettingsDisclosure.vue'
 import SettingsPageHeader from './SettingsPageHeader.vue'
 import { backTo } from '../../router.js'
+import { useSettingsEditor } from '../../settings-destination.js'
 const route = useRoute(), router = useRouter(), $q = useQuasar()
 const catalog = ref(null), tokens = ref([]), loading = ref(true), busy = ref(false), error = ref(''), notice = ref('')
 const query = ref(''), filter = ref('all'), creating = ref(false), name = ref(''), days = ref(90), selected = reactive({}), scopeQuery = ref(''), createError = ref(''), secret = ref(null)
@@ -213,7 +214,8 @@ function selectFromRoute () {
   else if (!route.query.token) { detail.value = null; requests.value = []; usage.value = null; ++detailVersion; detailLoading.value = false }
 }
 function openDetail (token) { router.push({ query: { ...route.query, token: token.id }, hash: '' }) }
-function closeDetail () { backTo('/settings/api-keys') }
+function closeDetail () { return backTo('/settings/api-keys') }
+useSettingsEditor(computed(() => Boolean(route.query.token)), 'API keys', closeDetail)
 async function loadDetail () {
   if (!detail.value) return
   const version = ++detailVersion, id = detail.value.id

@@ -12,18 +12,26 @@
 
     <template v-if="editing">
     <div class="profile-editor">
-      <button class="btn settings-editor-back" type="button" aria-label="Back to saved agents" :disabled="busy || dreamBusy" @click="close"><span class="material-icons" aria-hidden="true">arrow_back</span>Saved agents</button>
-      <SettingsPageHeader :title="draft.id ? baseline.name || 'Edit agent' : 'New agent'" description="Configuration applies to new chats. Delegation permissions apply to the next call." />
-      <div class="profile-editor__grid">
-        <nav class="settings-jumps editor-jumps" aria-label="Jump to agent editor section">
-          <a v-for="section in editorSections" :key="section.key" :href="`#agent-editor-panel-${section.key}`" @click.prevent="jumpTo(section.key)">{{ section.label }}</a>
-        </nav>
-        <div class="profile-editor__main">
+      <button class="btn settings-editor-back" type="button" aria-label="Back to saved agents" :disabled="busy || dreamBusy || packageBusy" @click="close"><span class="material-icons" aria-hidden="true">arrow_back</span>Saved agents</button>
+      <SettingsPageHeader :title="draft.id ? baseline.name || 'Edit agent' : 'New agent'" description="Agent settings apply to new chats. Delegation changes apply on the next call.">
+        <template #actions>
+          <button class="btn btn--outline" type="button" aria-haspopup="true">
+            Jump to section <span class="material-icons" aria-hidden="true">expand_more</span>
+            <q-menu anchor="bottom left" self="top left" class="settings-actions-menu" @hide="jumpFromMenu">
+              <q-list aria-label="Agent sections">
+                <q-item v-for="section in editorSections" :key="section.key" clickable v-close-popup @click="pendingJump = section.key"><q-item-section>{{ section.label }}</q-item-section></q-item>
+              </q-list>
+            </q-menu>
+          </button>
+          <button v-if="dirty" class="btn btn--sm profile-editor__pending" type="button" @click="jumpToActions">Unsaved changes</button>
+        </template>
+      </SettingsPageHeader>
+      <div class="profile-editor__main">
       <form id="agent-configuration-form" aria-label="Agent configuration" @submit.prevent="save">
       <section id="agent-editor-panel-identity" tabindex="-1">
       <h3>Identity &amp; instructions</h3>
       <label class="profile-editor__label" for="profile-name">Agent name</label>
-      <input id="profile-name" ref="nameInput" v-model="draft.name" class="field" maxlength="80" required :disabled="busy" placeholder="e.g. Code review" />
+      <input id="profile-name" v-model="draft.name" class="field" maxlength="80" required :disabled="busy" placeholder="e.g. Code review" />
       <label class="profile-editor__label" for="profile-description">Description <span class="dim">optional</span></label>
       <input id="profile-description" v-model="draft.description" class="field" maxlength="500" :disabled="busy" placeholder="What this agent is for" />
       <label class="profile-editor__label" for="profile-image-file">Agent image <span class="dim">optional</span></label>
@@ -78,19 +86,16 @@
         <div v-if="!draft.system" id="agent-extensions"><AgentPackages :key="draft.id" :model-value="draft.config.packages || []" :disabled="busy" @update:model-value="draft.config.packages = $event" @busy="packageBusy = $event" /></div>
         <p v-else class="caption muted">System agents do not load custom extensions.</p>
       </section>
+      <SettingsSaveBar id="agent-form-actions" :dirty="dirty" :saving="busy" :status="notice" :error="error"
+        save-label="Save agent" :discard="discardAgent" :discard-disabled="dreamBusy || packageBusy" :disabled="packageBusy || imageBusy || dreamBusy || !draft.name.trim()">
+        <template #secondary><button class="btn" type="button" :disabled="busy || !dirty" @click="reviewOpen = true">Review changes</button></template>
+      </SettingsSaveBar>
       </form>
       <section id="agent-editor-panel-dream" aria-label="Private memory" tabindex="-1">
         <AgentDream v-if="draft.id" ref="dream" :key="draft.id" :id="draft.id" :disabled="busy" @busy="dreamBusy = $event" />
         <p v-else class="caption dim">Save this agent before configuring private memory.</p>
       </section>
-      </div></div>
-      <SettingsSaveBar class="profile-editor__actions" always :dirty="dirty" :saving="busy" :status="notice || 'No unsaved agent changes'" :error="error" :dirty-label="`${changes.length} unsaved change${changes.length === 1 ? '' : 's'}`">
-        <template #actions>
-          <button class="btn" type="button" :disabled="busy || !dirty" @click="reviewOpen = true">Review changes</button>
-          <button class="btn btn--outline" type="button" :disabled="busy || dreamBusy" @click="close">Cancel</button>
-          <button class="btn btn--primary" type="submit" form="agent-configuration-form" :disabled="busy || packageBusy || imageBusy || dreamBusy || !draft.name.trim() || !dirty">Save agent</button>
-        </template>
-      </SettingsSaveBar>
+      </div>
     </div>
     <q-dialog v-model="reviewOpen">
       <div class="settings-review" role="document" aria-labelledby="agent-review-title">
@@ -124,7 +129,7 @@
       </article>
       <article v-for="agent in filteredAgents" :key="agent.id" class="profile-card">
         <AgentAvatar :agent="agent" />
-        <button class="profile-card__info profile-card__open grow" type="button" :aria-label="`Edit ${agent.name}`" :disabled="busy" @click="open(agent)">
+        <button class="profile-card__info profile-card__open grow" type="button" :aria-label="`Edit ${agent.name}`" :disabled="busy" @click="open(agent, false, $event.currentTarget)">
           <span class="profile-card__title"><strong>{{ agent.name }}</strong><span v-if="agent.system" class="chip">System</span></span><span v-if="agent.description" class="caption dim">{{ agent.description }}</span>
           <span class="caption dim">{{ summary(agent.resolved || resolveAgentConfig(agent.config, globalConfig)) }}</span>
         </button>
@@ -149,6 +154,7 @@ import { useQuasar } from 'quasar'
 import { account } from '../../auth-session.js'
 import { AGENT_EDITOR_SECTIONS, agentDraftChanges, agentEditorSection } from '../../settings-edit'
 import { useSettingsLeaveGuard } from '../../settings-leave-guard'
+import { useSettingsEditor } from '../../settings-destination.js'
 import { tierLabelForId } from '../../model-tiers'
 import AgentConfigFields from './AgentConfigFields.vue'
 import AgentDream from './AgentDream.vue'
@@ -160,9 +166,8 @@ import { copyConfig, globalChatConfig, resolveAgentConfig, toolLabel, projectLab
 
 const $q = useQuasar()
 const route = useRoute(), router = useRouter()
-const emit = defineEmits(['editing'])
 const editing = ref(false), query = ref(''), reviewOpen = ref(false), notice = ref(''), dream = ref(null)
-const editorSections = [...AGENT_EDITOR_SECTIONS, { key: 'dream', label: 'Dreaming' }]
+const editorSections = AGENT_EDITOR_SECTIONS
 const baseline = ref({ name: '', description: '', image: '', config: {}, allowed_subagents: [] })
 const changes = computed(() => agentDraftChanges(baseline.value, draft))
 const dirty = computed(() => editing.value && changes.value.length > 0)
@@ -172,16 +177,14 @@ onBeforeRouteUpdate((to, from) => {
   if (to.params.tab !== from.params.tab || to.params.destination !== from.params.destination || to.query.edit === from.query.edit) return true
   if (busy.value || dreamBusy.value || packageBusy.value) return false
   if (!anyDirty.value) return true
-  const confirmed = window.confirm('Discard this agent’s unsaved changes and open another agent?')
-  if (confirmed) editing.value = false
-  return confirmed
+  return window.confirm('Discard this agent’s unsaved changes?')
 })
 watch(dirty, value => { if (value) notice.value = '' })
-watch(editing, value => emit('editing', value))
+useSettingsEditor(editing, 'Saved agents', () => close())
 const busy = ref(false), packageBusy = ref(false), dreamBusy = ref(false)
 const error = ref('')
 const showSystemAgents = ref(false), systemLoading = ref(false), systemSaving = ref(false), systemError = ref('')
-const nameInput = ref(null)
+let pendingJump = '', editorOpener = null
 const draft = reactive({ id: null, system: false, name: '', description: '', image: '', config: {}, allowed_subagents: [] })
 
 async function loadSystemAgentsSetting () {
@@ -252,7 +255,7 @@ function summary (config) {
   const model = store.catalog.models?.find(item => item.id === config.model)?.name || config.model?.split('/').pop() || 'No model'
   return `${model} · ${toolLabel(config.tools)} · ${projectLabel(config.project_ids)}${config.packages?.length ? ` · ${config.packages.length} packages` : ''}`
 }
-function open (agent = null, duplicate = false) {
+function open (agent = null, duplicate = false, opener = null) {
   if (packageBusy.value || dreamBusy.value) return
   if (editing.value && anyDirty.value && !window.confirm('Discard unsaved changes and edit another agent?')) return
   error.value = notice.value = ''
@@ -266,8 +269,12 @@ function open (agent = null, duplicate = false) {
   baseline.value = JSON.parse(JSON.stringify({ ...draft, name: duplicate ? '' : draft.name }))
   if (!agent) baseline.value = { name: '', description: '', image: '', config: {}, allowed_subagents: [] }
   imageGeneration++; imageBusy.value = false; imageError.value = ''
+  editorOpener = opener?.getAttribute('aria-label') || null
   editing.value = true
-  nextTick(() => { if (!route.hash || route.hash === '#agent-profiles') nameInput.value?.focus(); else revealSetting(route.hash.slice(1)) })
+  nextTick(() => {
+    if (!route.hash || route.hash === '#agent-profiles') document.querySelector('.profile-editor [data-settings-heading]')?.focus()
+    else revealSetting(route.hash.slice(1))
+  })
 }
 // Rail context menus can open a specific agent, even before discovery finishes.
 watch([() => route.query.edit, () => store.catalogLoaded], ([id, loaded]) => {
@@ -276,10 +283,23 @@ watch([() => route.query.edit, () => store.catalogLoaded], ([id, loaded]) => {
     if (agent) open(agent)
   }
 }, { immediate: true })
+function discardAgent () {
+  if (!draft.id) return close(true)
+  const saved = JSON.parse(JSON.stringify(baseline.value))
+  const id = draft.id
+  Object.assign(draft, { ...saved, id, system: Boolean(saved.system) })
+  imageGeneration++; imageBusy.value = false; imageError.value = ''; error.value = ''
+  notice.value = 'Draft discarded.'
+}
 function close (force = false) {
-  if (packageBusy.value || dreamBusy.value) return
+  if ((busy.value && force !== true) || packageBusy.value || dreamBusy.value) return
   if (force !== true && anyDirty.value && !window.confirm('Discard unsaved agent or memory changes?')) return
   imageGeneration++; imageBusy.value = false; editing.value = false; reviewOpen.value = false; error.value = ''
+  nextTick(() => {
+    const row = [...document.querySelectorAll('.profiles .profile-card__open')].find(button => button.getAttribute('aria-label') === editorOpener)
+    ;(row || document.querySelector('.profiles [data-settings-heading]'))?.focus()
+    editorOpener = null
+  })
   if (route.query.edit) {
     const query = { ...route.query }
     delete query.edit
@@ -298,7 +318,10 @@ async function save () {
     Object.assign(draft, { id: saved.id, name: saved.name, description: saved.description || '', image: saved.image || '', config: copyConfig(saved.config || {}), allowed_subagents: [...(saved.allowed_subagents || [])] })
     baseline.value = JSON.parse(JSON.stringify(draft))
     notice.value = 'Agent saved. Existing chats keep their configuration; delegation permissions apply to their next call.'
-    if (!dream.value?.isDirty) close(true)
+    if (!dream.value?.isDirty) {
+      busy.value = false
+      close(true)
+    }
     $q.notify({ type: 'positive', message: 'Agent saved' })
     actions.loadCatalog(true).then(refreshed => {
       if (!refreshed && store.catalogError && !editing.value) notice.value = 'Agent saved. Discovery could not refresh; the saved configuration is retained.'
@@ -319,6 +342,17 @@ async function makeDefault (id) {
 }
 function revealSetting (id) {
   if (editing.value && id !== 'agent-profiles' && !document.getElementById(id)?.getClientRects().length) jumpTo(id.startsWith('agent-dream') ? 'dream' : id.startsWith('agent-editor-panel-') ? id.slice(19) : agentEditorSection(id))
+}
+function jumpFromMenu () {
+  if (!pendingJump) return
+  const key = pendingJump
+  pendingJump = ''
+  jumpTo(key)
+}
+function jumpToActions () {
+  const footer = document.getElementById('agent-form-actions')
+  footer?.scrollIntoView({ block: 'center' })
+  footer?.querySelector('button[type="submit"]')?.focus({ preventScroll: true })
 }
 function jumpTo (key) {
   const target = document.getElementById(`agent-editor-panel-${key}`)
@@ -365,18 +399,12 @@ function remove (agent) {
 .profile-card__title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .profiles__search { display: grid; gap: 8px; margin: 4px 0 14px; font-size: .75rem; }
 .profiles__search .field { width: 100%; }
-.editor-jumps { display: flex; flex-wrap: wrap; gap: 12px 18px; }
-.profile-editor__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; margin-top: 24px; }
-.profile-editor__main { min-width: 0; }
+.profile-editor__pending { color: var(--warning); }
+.profile-editor__main { min-width: 0; max-width: 40rem; }
 .profile-editor__main h3 { margin: 0 0 14px; font-size: 1rem; font-weight: 600; }
 .profile-editor__main :deep(.config-fields) { grid-template-columns: minmax(0, 1fr); }
-.profile-editor__main > section { margin-top: 18px; }
-.profile-editor__head h2 { margin: 0 0 8px; font-size: 1.5rem; overflow-wrap: anywhere; }
-.profile-editor__head { flex-wrap: wrap; gap: 12px; }
-.profile-editor__head > .grow { min-width: 180px; }
-.profile-editor__head p { margin: 0; max-width: 68ch; }
-@media (max-width: 900px) { .profile-editor__grid {  gap: 20px; } }
-@media (max-width: 760px) { .profile-editor__grid { grid-template-columns: minmax(0, 1fr); } .profile-editor__head > .grow { flex-basis: calc(100% - 60px); } .profile-editor__head > .chip { display: none; } .profile-editor__head h2 { font-size: 1.25rem; } }
+.profile-editor__main section[id^='agent-editor-panel-'] { scroll-margin-block: var(--space-3); padding-block-start: var(--space-4); margin-block-start: var(--space-5); border-top: 1px solid var(--border); }
+.profile-editor__main #agent-editor-panel-identity { margin-block-start: 0; }
 .profiles__head h3 { margin: 0; }
 .profiles__head p { margin: 6px 0 0; }
 .profiles__head > .btn { flex: none; }
@@ -391,7 +419,6 @@ function remove (agent) {
 .profile-card__actions { display: flex; gap: 2px; margin-left: auto; }
 .profile-card__actions .material-icons { font-size: 1.0625rem; }
 .profile-editor { min-width: 0; padding: 0; background: transparent; }
-.profile-editor__head { margin-bottom: 16px; }
 .profile-editor__label { display: block; margin: 16px 0 8px; font-size: 0.75rem; }
 .profile-editor__label .dim { margin-left: 6px; font-size: 0.6875rem; }
 .profile-editor__portrait { gap: 16px; flex-wrap: wrap; --agent-avatar-size: 72px; }
@@ -416,16 +443,6 @@ function remove (agent) {
 .profile-subagents[disabled] .profile-subagents__option { opacity: .55; cursor: default; }
 @media (hover: hover) and (pointer: fine) { .profile-subagents__option:hover { border-color: var(--accent); } }
 @media (max-width: 760px) { .profile-subagents__choices { grid-template-columns: minmax(0, 1fr); } }
-.profile-editor__actions > .row { flex-wrap: wrap; gap: 8px; }
-.profile-editor__statusline { display: contents; }
-@media (max-width: 760px) {
-  .profile-editor__statusline { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
-  .profile-editor__actions .profile-editor__statusline .grow { min-width: 0; flex-basis: auto; }
-  .profile-editor__actions .profile-editor__statusline .btn { flex: none; font-size: .6875rem; }
-}
-.profile-editor__actions > p { margin: 0 0 10px; }
-.profile-editor__actions .btn { min-height: 44px; }
-.profile-editor__actions .grow { min-width: 140px; }
 .settings-review { width: 640px; max-width: calc(100vw - 32px); padding: 24px; border-radius: var(--radius-md); background: var(--surface-panel); color: var(--text); overflow-wrap: anywhere; }
 .settings-review h3 { font-size: 1.125rem; margin: 0 0 18px; }
 .settings-review dl > div { padding: 12px 0; border-bottom: 1px solid var(--border); }
@@ -434,8 +451,5 @@ function remove (agent) {
 .settings-review p { line-height: 1.7; margin: 18px 0; }
 @media (max-width: 640px) {
   .profile-card { padding: 12px; }
-  .profile-editor__actions .grow { flex-basis: 100%; margin-bottom: 4px; }
-  .profile-editor__actions .btn { flex: 1 1 auto; }
-  .profile-editor__actions .btn--primary { flex-grow: 2; }
 }
 </style>

@@ -35,12 +35,9 @@
           <p :id="`mention-access-${connection.id}`" class="caption dim">Use numeric IDs, not usernames. Leave empty to disable mentions. Authorized users can run the default agent with its tools and write access to the repository.</p>
           <label class="mention-checkbox"><input v-model="mentionForms[connection.id].acknowledge" :disabled="Boolean(busy)" type="checkbox" :aria-describedby="`mention-reply-${connection.id}`" @change="clearMentionError(connection.id)" /> Reply on GitHub with the chat link</label>
           <p :id="`mention-reply-${connection.id}`" class="caption dim">The link reveals your instance URL and requires sign-in.</p>
-          <SettingsSaveBar :dirty="mentionDirty(connection.id)" :saving="busy === `mentions-${connection.id}`" :error="mentionErrors[connection.id]">
-            <template #actions>
-              <button type="button" class="btn btn--outline" :disabled="Boolean(busy)" @click="discardMentions(connection.id)">Discard</button>
-              <button class="btn btn--primary" :disabled="Boolean(busy)">Save mention access</button>
-            </template>
-          </SettingsSaveBar>
+          <SettingsSaveBar save-label="Save mention access" :discard="() => discardMentions(connection.id)"
+            :dirty="mentionDirty(connection.id)" :saving="busy === `mentions-${connection.id}`" :error="mentionErrors[connection.id]"
+            :disabled="Boolean(busy)" :discard-disabled="Boolean(busy)" />
         </form>
       </SettingsDisclosure>
       <SettingsDisclosure title="Installation details" class="connection-disclosure">

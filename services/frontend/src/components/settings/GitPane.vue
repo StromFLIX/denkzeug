@@ -1,7 +1,7 @@
 <template>
   <SettingsPageHeader title="Git authorship" description="Attribution for new commits. Existing history and permissions stay unchanged." />
 
-  <form v-if="loaded" @submit.prevent="save(false)">
+  <form v-if="loaded" @submit.prevent="save">
     <div class="setting">
       <label for="git-mode" class="setting__label">Attribution</label>
       <select id="git-mode" v-model="form.git_authorship_mode" class="field" :disabled="saving">
@@ -44,13 +44,8 @@
       <div class="setting__label">Commit preview</div>
       <pre class="git-preview">{{ preview }}</pre>
     </div>
-    <SettingsSaveBar :dirty="dirty" :saving="saving" :status="status" :error="saveError">
-      <template #actions>
-      <button class="btn" type="button" :disabled="saving || !dirty" @click="Object.assign(form, baseline); status = ''; saveError = ''">Discard draft</button>
-      <button class="btn" type="button" :disabled="saving" @click="save(true)">Restore and save defaults</button>
-      <button class="btn btn--primary" type="submit" :disabled="saving || !dirty">{{ saving ? 'Saving…' : 'Save' }}</button>
-      </template>
-    </SettingsSaveBar>
+    <button class="btn btn--outline" type="button" :disabled="saving" @click="restoreDefaults">Restore defaults</button>
+    <SettingsSaveBar save-label="Save changes" :discard="discard" :dirty="dirty" :saving="saving" :status="status" :error="saveError" />
   </form>
   <p v-else class="caption dim">{{ loadError || 'Loading…' }}</p>
 </template>
@@ -67,8 +62,9 @@ import { brand } from '../../brand'
 const loaded = ref(false)
 const loadError = ref('')
 const saving = ref(false), baseline = ref(null), status = ref(''), saveError = ref('')
+const defaults = ref({})
 const dirty = computed(() => baseline.value !== null && JSON.stringify(form) !== JSON.stringify(baseline.value))
-guardManagementDrafts(dirty, '/settings/git')
+guardManagementDrafts(dirty, '/settings/git', saving)
 const form = reactive({
   git_authorship_mode: 'automation',
   git_human_name: '',
@@ -80,17 +76,30 @@ const needsHuman = computed(() => form.git_authorship_mode !== 'automation')
 const preview = computed(() => gitAuthorshipPreview(form))
 
 function apply (data) {
-  for (const key of Object.keys(form)) form[key] = data.settings[key]
+  const keys = Object.keys(form)
+  defaults.value = Object.fromEntries(keys.map(key => [key, data.defaults?.[key] ?? defaults.value[key] ?? form[key]]))
+  for (const key of keys) form[key] = data.settings[key]
   baseline.value = { ...form }
 }
 
-async function save (reset) {
-  if (saving.value) return
+function restoreDefaults () {
+  Object.assign(form, defaults.value)
+  status.value = dirty.value ? '' : 'Already using defaults.'
+  saveError.value = ''
+}
+function discard () {
+  Object.assign(form, baseline.value)
+  status.value = 'Draft discarded.'; saveError.value = ''
+}
+async function save () {
+  if (saving.value || !dirty.value) return
   saving.value = true; status.value = ''; saveError.value = ''
   try {
-    const payload = reset ? Object.fromEntries(Object.keys(form).map((key) => [key, null])) : { ...form }
+    const payload = Object.fromEntries(Object.keys(form)
+      .filter(key => form[key] !== baseline.value[key])
+      .map(key => [key, form[key] === defaults.value[key] ? null : form[key]]))
     apply(await api.saveSettings(payload))
-    status.value = reset ? 'Defaults restored and saved.' : 'Saved. Applies on the next agent call.'
+    status.value = 'Saved. Applies on the next agent call.'
   } catch (error) {
     saveError.value = error.message
   } finally {

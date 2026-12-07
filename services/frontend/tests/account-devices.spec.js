@@ -133,7 +133,7 @@ test('account drafts survive subviews, block accidental leave and logout, and re
   await tabs.getByRole('link', { name: 'Profile & security', exact: true }).click()
   page.once('dialog', dialog => dialog.dismiss())
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
-  await tabs.getByRole('link', { name: 'Profile', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Profile & security pages' }).getByRole('link', { name: /^Profile / }).click()
   expect(state.calls.some(call => call.path === '/api/auth/logout')).toBeFalsy()
   await page.getByRole('button', { name: 'Save profile', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Profile saved.' })).toBeVisible()

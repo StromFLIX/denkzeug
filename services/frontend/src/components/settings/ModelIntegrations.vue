@@ -95,18 +95,11 @@
             <p v-if="selected.fields?.length" class="caption dim">
               Credentials stay on agentgateway and are never returned to this page.
             </p>
-            <p v-if="formError" class="connection-error" role="alert">{{ formError }}</p>
-            <p v-if="busy && action === 'save'" class="caption" role="status">Saving {{ selected.name }} configuration to agentgateway…</p>
+            <SettingsSaveBar v-if="selected.fields?.length || !selected.oauth?.supported" :save-label="selected.configured ? 'Save configuration' : 'Add integration'"
+              :save="save" :discard="requestCancel" discard-label="Cancel" allow-pristine :dirty="dirty"
+              :disabled="Boolean(busy) || loginBusy || !draftValid || (selected.configured && !dirty)"
+              :saving="Boolean(busy) && action === 'save'" :saving-label="`Saving ${selected.name} configuration to agentgateway…`" :error="formError" />
           </div>
-          <footer class="provider-dialog__actions">
-            <button type="button" class="btn btn--sm" :disabled="Boolean(busy)" @click="requestCancel">Cancel</button>
-            <button
-              v-if="selected.fields?.length || !selected.oauth?.supported"
-              type="button" class="btn btn--sm btn--primary" :disabled="Boolean(busy) || loginBusy || !draftValid" @click="save"
-            >
-              {{ busy ? 'Saving…' : selected.configured ? 'Save configuration' : 'Add integration' }}
-            </button>
-          </footer>
         </div>
       </div>
     </q-dialog>
@@ -178,6 +171,7 @@
 import SettingsActionsMenu from './SettingsActionsMenu.vue'
 import SettingsDisclosure from './SettingsDisclosure.vue'
 import SettingsPageHeader from './SettingsPageHeader.vue'
+import SettingsSaveBar from './SettingsSaveBar.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import { checkedAt, modelConnectionState } from '../../connection-state.js'
 import { useConnectionDraft } from './connection-draft.js'
@@ -292,7 +286,7 @@ function restoreFocus () {
 }
 
 const draftValid = computed(() => !loading.value && state.writable && draftIsValid(selected.value?.fields, draft))
-const { markClean, discard } = useConnectionDraft(() => JSON.stringify(draft), () => adding.value && Boolean(selected.value), options => $q.dialog(options), () => loginBusy.value, () => Boolean(busy.value) && action.value !== 'test')
+const { dirty, markClean, discard } = useConnectionDraft(() => JSON.stringify(draft), () => adding.value && Boolean(selected.value), options => $q.dialog(options), () => loginBusy.value, () => Boolean(busy.value) && action.value !== 'test')
 const startProviderSignIn = item => item.type === 'copilot' ? signIn(item) : signInOAuth(item)
 const providerNeedsSignIn = item => !item.oauth?.connected && (!['oauth', 'stored', 'environment'].includes(item.credential?.mode) || [401, 403].includes(item.discovery?.status))
 const providerStatus = item => oauthAvailable(item) && providerNeedsSignIn(item) && !tests[item.instance] ? { label: 'Sign-in required', tone: 'warning' } : modelConnectionState(item, tests[item.instance])
@@ -436,7 +430,7 @@ function openPicker () {
 
 async function save () {
   const integration = selected.value
-  if (!integration || busy.value || loginBusy.value || !draftValid.value) return
+  if (!integration || busy.value || loginBusy.value || !draftValid.value || (integration.configured && !dirty.value)) return
   const current = capture('mutation')
   formError.value = ''
   busy.value = integration.instance || integration.type
@@ -631,7 +625,6 @@ onBeforeUnmount(clearDraft)
 .provider-dialog__setup { border-top: 1px solid var(--border); padding: var(--space-3) var(--provider-gutter); }
 .provider-dialog__setup > p { margin-top: var(--space-3); }
 .provider-dialog__setup :deep(.input) { min-width: 0; max-width: 100%; }
-.provider-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); padding: var(--space-3) var(--provider-gutter); border-top: 1px solid var(--border); }
 @media (max-width: 440px) {
   .provider-dialog { --provider-gutter: var(--space-2); }
   .provider-picker__row { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'mark name' 'mark description' 'mark auth'; }

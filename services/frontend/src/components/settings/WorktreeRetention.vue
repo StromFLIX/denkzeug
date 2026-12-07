@@ -38,12 +38,8 @@
           </div>
           <p class="caption dim">Checks rotate through worktrees and skip active agents, queued turns and branch snapshots. Publication is checked against local origin tracking refs.</p>
         </SettingsDisclosure>
-        <SettingsSaveBar :dirty="dirty" :saving="saving" :status="saved ? 'Worktree retention saved.' : ''" :error="error">
-          <template #actions>
-            <button type="button" class="btn btn--outline" :disabled="busy" @click="discard">Discard</button>
-            <button type="submit" class="btn btn--primary" :disabled="busy || !dirty">Save worktree retention</button>
-          </template>
-        </SettingsSaveBar>
+        <SettingsSaveBar save-label="Save worktree retention" :discard="discard" :dirty="dirty" :saving="saving"
+          :status="saved ? 'Worktree retention saved.' : ''" :error="error" :disabled="busy" :discard-disabled="busy" />
       </form>
       <section class="retention-review" aria-labelledby="retention-review-title">
         <div class="settings-section-heading">

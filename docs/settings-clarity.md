@@ -12,7 +12,7 @@ Settings keep their existing category URLs and permission boundaries. The cleare
 - Delegation and private memory
 - Container environment and extensions
 
-The editor's section links jump to visible form groups without switching pages or losing the in-memory draft. Review changes distinguishes an inherited value from an explicit override, including null and empty tool selections. Persistent actions show whether changes are unsaved, saving or saved. Cancelling or leaving with a draft asks before discarding it. Drafts and secrets are never saved to browser storage by these forms.
+The editor's section links jump to visible form groups without switching pages or losing the in-memory draft. Review changes distinguishes an inherited value from an explicit override, including null and empty tool selections. Actions sit at the end of the form, not over the content. They appear when there is a draft; the header’s Unsaved changes shortcut takes you to them. Leaving with a draft asks before discarding it. Drafts and secrets are never saved to browser storage by these forms.
 
 Model, instructions and tool/project configuration apply to new chats. Allowed-subagent changes affect the next delegation, including existing chats. Dreaming has a separate save boundary and schedule. The agent editor protects unsaved memory as well as agent configuration.
 
@@ -38,7 +38,7 @@ Activity uses readable resource/outcome summaries and date/time context, preserv
 
 ## Navigation and loading
 
-Search and legacy hashes resolve the correct destination before focusing a real field. Mobile shows a searchable Settings index, visible category destinations and a labelled parent button. Desktop shows the same hierarchy in a persistent rail. Search and destination changes participate in normal Back history; in-page jumps and category returns restore meaningful focus. Read [Settings contributions](frontend-design.md#settings-contributions) for shared component and disclosure rules. Chunk loading has explicit loading/error fallback UI. Core read-only discovery requests have bounded deadlines. Startup refreshes are deduplicated, retain successfully loaded sections and isolate stale responses after account changes.
+Search and legacy hashes resolve the correct destination before focusing a real field. Mobile shows a searchable Settings index, visible category destinations and a labelled parent button. The workspace dock stays on the index and gives the space back to the form inside Settings. On desktop the sidebar is the category index, and child links are shown in the rail only while reading a child page. Search and destination changes participate in normal Back history; in-page jumps and category returns restore meaningful focus. Read [Settings contributions](frontend-design.md#settings-contributions) for shared component and disclosure rules. Chunk loading has explicit loading/error fallback UI. Core read-only discovery requests have bounded deadlines. Startup refreshes are deduplicated, retain successfully loaded sections and isolate stale responses after account changes.
 
 ## Regression coverage
 

@@ -1,5 +1,5 @@
 <template>
-  <div class="settings" :class="{ 'settings--large-ui': preferences.interfaceSize >= 150 }" data-skin-part="settings">
+  <div class="settings" :class="{ 'settings--large-ui': preferences.interfaceSize >= 150, 'settings--editor': editorBack }" data-skin-part="settings">
     <header class="settings__compact-head">
       <button v-if="section" type="button" class="btn settings__parent" :aria-label="`Back to ${parentLabel}`" @click="goUp">
         <span class="material-icons" aria-hidden="true">arrow_back</span><span>{{ parentLabel }}</span>
@@ -9,7 +9,7 @@
     </header>
 
     <aside class="settings__rail" aria-label="Settings sidebar">
-      <RouterLink class="settings__rail-title" to="/settings" aria-label="Settings index">Settings</RouterLink>
+      <RouterLink class="settings__rail-title" to="/settings" aria-label="Settings index">Categories</RouterLink>
       <WorkspaceSearchButton class="settings__rail-search" label="Search settings" scope="settings" shortcut="/" />
       <nav ref="tree" class="settings__tree scroll-y" aria-label="Settings categories">
         <section v-for="group in groups" :key="group" class="settings__group">
@@ -21,7 +21,7 @@
                 <span class="material-icons" aria-hidden="true">{{ item.icon }}</span><span>{{ item.label }}</span>
                 <span v-if="item.key === 'system' && health === 'degraded'" class="settings__attention" aria-label="Needs attention" role="img" />
               </RouterLink>
-              <ul v-if="item.key === category && item.destinations" class="settings__nav-list settings__branch" :aria-label="item.label">
+              <ul v-if="item.key === category && destination && item.destinations" class="settings__nav-list settings__branch" :aria-label="item.label">
                 <li v-for="child in item.destinations" :key="child.key">
                   <RouterLink :to="settingsPath(item.key, child.key)" class="settings__child" :aria-current="child.key === destination ? 'page' : undefined">{{ child.label }}</RouterLink>
                 </li>
@@ -34,7 +34,7 @@
 
     <div ref="body" class="settings__body scroll-y" tabindex="-1" @scroll.passive="rememberScroll">
       <div class="settings__inner" :class="{ 'settings__inner--wide': wide }">
-        <nav v-if="section" class="settings__breadcrumbs" aria-label="Settings path">
+        <nav v-if="section && !editorBack" class="settings__breadcrumbs" aria-label="Settings path">
           <RouterLink to="/settings">Settings</RouterLink>
           <template v-if="destination">
             <span class="material-icons" aria-hidden="true">chevron_right</span><RouterLink :to="settingsPath(category)">{{ section.label }}</RouterLink>
@@ -44,6 +44,7 @@
 
         <template v-if="!section">
           <SettingsPageHeader title="Settings" :scope="false" />
+          <p class="settings__desktop-intro muted">Choose a category in the sidebar, or search for a setting.</p>
           <WorkspaceSearchButton class="settings__index-search" label="Find a setting" aria-label="Search settings" scope="settings" />
           <RouterLink v-if="health === 'degraded' && isAdmin" class="settings-state settings-state--warning settings__health" to="/settings/system">
             <span class="material-icons" aria-hidden="true">warning_amber</span><span>System needs attention</span><span class="material-icons" aria-hidden="true">chevron_right</span>
@@ -74,7 +75,7 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { actions, health, store } from '../store'
 import { SETTINGS_SECTIONS, settingsPath, settingsTargetId } from '../settings-registry.js'
@@ -102,20 +103,22 @@ const section = computed(() => allowed.value.find(item => item.key === route.par
 const category = computed(() => section.value?.key || '')
 const destination = computed(() => section.value?.destinations?.find(item => item.key === route.params.destination)?.key || '')
 const hub = computed(() => Boolean(section.value?.destinations && !destination.value))
-const parentLabel = computed(() => destination.value ? section.value.label : 'Settings')
-const wide = computed(() => ['usage', 'model-tiers', 'apps', 'api-keys'].includes(category.value) || ['outputs', 'providers'].includes(destination.value))
+const editorBack = shallowRef(null)
+const parentLabel = computed(() => editorBack.value?.label || (destination.value ? section.value.label : 'Settings'))
+const wide = computed(() => ['usage', 'apps', 'api-keys'].includes(category.value) || destination.value === 'providers' || (category.value === 'model-tiers' && destination.value === 'overview'))
 const lastLeafCategory = ref('')
 const hasVisited = computed(() => Boolean(!hub.value || section.value?.hubContent || lastLeafCategory.value === category.value))
 watch([category, hub], ([key, isHub], [previous] = []) => {
   if (key !== previous) lastLeafCategory.value = ''
   if (key && !isHub) lastLeafCategory.value = key
 }, { immediate: true, flush: 'sync' })
-provideSettingsContext({ section, destination })
+provideSettingsContext({ section, destination, editorBack })
 const panes = Object.fromEntries(SETTINGS_SECTIONS.map(item => [item.key, defineAsyncComponent({
   loader: item.load, loadingComponent: SettingsPaneFallback, errorComponent: SettingsPaneFallback, delay: 120, timeout: 20000
 })]))
 
 function goUp () {
+  if (editorBack.value) return editorBack.value.close()
   const parent = destination.value ? settingsPath(category.value) : '/settings'
   // Assigning location.hash can create a native entry before Vue Router
   // canonicalizes it. Its recorded predecessor may not be the actual parent.

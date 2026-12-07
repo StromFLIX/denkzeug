@@ -189,7 +189,7 @@ test('keyboard settings shortcut and workspace reset preserve the selected theme
   await page.keyboard.press('Control+,')
   await expect(page).toHaveURL(/\/settings$/)
   await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Appearance', exact: true }).click()
-  await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Themes & skins', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Appearance pages' }).getByRole('link', { name: /^Themes & skins/ }).click()
   await page.getByRole('button', { name: 'Sand theme', exact: true }).click()
   await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Workspace', exact: true }).click()
   await page.getByLabel('New chat settings', { exact: true }).selectOption('defaults')

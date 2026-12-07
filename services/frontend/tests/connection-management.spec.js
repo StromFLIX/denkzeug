@@ -157,7 +157,7 @@ for (const models of [false, true]) {
     state.saveFailure = true
     if (models) {
       await page.goto('/settings/agents')
-      await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Model providers', exact: true }).click()
+      await page.getByRole('navigation', { name: 'Agents & models pages' }).getByRole('link', { name: /^Model providers/ }).click()
     } else await page.goto(`/settings/${category}`)
     await settingsAction(page, page.locator('.integration-card'), models ? 'Configure' : 'Connection settings')
     const form = page.locator('.integration-add')

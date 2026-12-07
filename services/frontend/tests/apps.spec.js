@@ -107,7 +107,7 @@ test('failed publication retains draft; history refresh is explicit and archive 
   await page.getByRole('button', { name: /Report.*Archived/ }).click()
   await page.getByRole('button', { name: 'Unarchive app', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Publish new immutable revision', exact: true })).toBeEnabled()
-  await page.getByRole('button', { name: 'Discard draft', exact: true }).click()
+  await page.getByRole('button', { name: 'Discard', exact: true }).click()
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Report')
   expect(state.writes.at(-1)).toEqual({ id: 'report', archived: false, expected_revision: 1 })
 })

@@ -69,7 +69,10 @@ for (const width of [1440, 901, 320]) {
     }
     const rail = page.getByRole('navigation', { name: 'Settings categories' })
     if (width > 900) await expect(rail).toBeVisible()
-    else await expect(rail).toBeHidden()
+    else {
+      await expect(rail).toBeHidden()
+      await page.getByRole('button', { name: 'Back to Settings', exact: true }).click()
+    }
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Chats', exact: true }).click()
     await expect(page).toHaveURL(/\/chats$/)
     expect(errors).toEqual([])

@@ -29,10 +29,9 @@
         <textarea id="agent-dream-text" v-model="text" class="field dream__text" rows="7" :maxlength="saved.max_chars" :aria-describedby="saved.last_status ? 'dream-status' : undefined" :disabled="busy || disabled" placeholder="No dream yet. You can add notes here, or wait for the first night with chat activity." @input="notice = ''" />
         <p class="caption dim">The next dream can revise these notes. Turning dreaming off stops using them but keeps the text. Empty this field to clear it.</p>
         <div class="dream__actions">
-          <button class="btn btn--sm btn--outline" type="submit" :disabled="busy || running || disabled || !canSave">{{ busy ? 'Saving…' : 'Save dreaming' }}</button>
           <button v-if="saved.schedule" class="btn btn--sm btn--outline" type="button" :disabled="busy || running || disabled || dirty || conflict" @click="runNow">{{ running ? 'Starting…' : 'Run now' }}</button>
-          <span v-if="notice" class="caption dim" role="status">{{ notice }}</span>
         </div>
+        <SettingsSaveBar save-label="Save dreaming" :discard="discard" :dirty="Boolean(dirty)" :saving="busy" :status="notice" :disabled="running || disabled || !canSave" />
       </template>
       <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }}</p>
       <button v-if="reloadNeeded" class="btn btn--sm" type="button" :disabled="loading || disabled" @click="load">{{ conflict ? 'Reload saved dream' : 'Retry loading dream' }}</button>
@@ -43,6 +42,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
+import SettingsSaveBar from './SettingsSaveBar.vue'
 
 const props = defineProps({ id: { type: String, required: true }, disabled: Boolean })
 const emit = defineEmits(['busy'])
@@ -83,6 +83,11 @@ async function load () {
   } finally { loading.value = false }
 }
 onMounted(load)
+function discard () {
+  apply(saved.value)
+  error.value = ''
+  notice.value = 'Draft discarded.'
+}
 async function save () {
   if (!canSave.value || busy.value || props.disabled) return
   busy.value = true

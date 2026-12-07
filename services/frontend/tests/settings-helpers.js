@@ -1,7 +1,10 @@
 const agentSections = { identity: 'Identity & instructions', model: 'Model & reasoning', access: 'Tools & projects', delegation: 'Delegation & memory', advanced: 'Environment & extensions', dream: 'Dreaming' }
 
 export async function openAgentSection (page, section) {
-  await page.getByRole('navigation', { name: 'Jump to agent editor section' }).getByRole('link', { name: agentSections[section], exact: true }).click()
+  await page.getByRole('button', { name: 'Jump to section', exact: true }).click()
+  const list = page.getByRole('list', { name: 'Agent sections' })
+  await list.getByRole('button', { name: agentSections[section], exact: true }).click()
+  await list.waitFor({ state: 'detached' })
 }
 
 export const agentRow = (page, name) => page.locator('.profile-card').filter({ has: page.getByRole('button', { name: `Edit ${name}`, exact: true }) })
@@ -16,8 +19,9 @@ export async function settingsAction (page, row, name, options = {}) {
 export async function openSettingsDestination (page, label, parent) {
   const rail = page.getByRole('navigation', { name: 'Settings categories' })
   if (await rail.isVisible()) {
-    if (parent) await rail.getByRole('link', { name: parent, exact: true }).click()
-    return rail.getByRole('link', { name: label, exact: true }).click()
+    const direct = rail.getByRole('link', { name: label, exact: true })
+    if (!parent || await direct.isVisible()) return direct.click()
+    await rail.getByRole('link', { name: parent, exact: true }).click()
   }
   if (parent) {
     const back = page.getByRole('button', { name: `Back to ${parent}`, exact: true })

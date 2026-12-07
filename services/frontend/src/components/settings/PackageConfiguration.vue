@@ -22,13 +22,14 @@
       <p class="caption dim">Omit a type to load all; [] loads none. Patterns select individual resources within the manifest.</p>
       <textarea :id="`filters-${revision.id}`" v-model="filterText" class="field package-config__json" rows="4" :disabled="busy || disabled" spellcheck="false" />
     </div>
-    <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }}</p>
-    <button type="button" class="btn btn--sm btn--primary" :disabled="busy || disabled" @click="save">{{ busy ? 'Saving…' : library ? 'Save configuration' : 'Apply override' }}</button>
-    <p v-if="saved" class="caption" role="status">{{ library ? 'Saved for future selections. Existing agents and chats are unchanged.' : 'Override applied. Save the agent to keep it.' }}</p>
+    <SettingsSaveBar :save-label="library ? 'Save configuration' : 'Apply override'" :save="save" :discard="discard"
+      :dirty="dirty" :saving="busy" :disabled="disabled" :discard-disabled="disabled" :error="error"
+      :status="saved ? (library ? 'Saved for future selections. Existing agents and chats are unchanged.' : 'Override applied. Save the agent to keep it.') : ''" />
   </component>
 </template>
 <script setup>
 import SettingsDisclosure from './SettingsDisclosure.vue'
+import SettingsSaveBar from './SettingsSaveBar.vue'
 import { computed, ref, watch } from 'vue'
 import { useSettingsLeaveGuard } from '../../settings-leave-guard.js'
 import { useRoute, onBeforeRouteUpdate } from 'vue-router'
@@ -43,14 +44,18 @@ const groups = [
 const filterText = ref(''), entries = ref({ env: [], files: [] }), busy = ref(false), error = ref(''), saved = ref(false)
 const route = useRoute()
 const snapshot = () => JSON.stringify([filterText.value, entries.value])
-let baseline = ''
-const dirty = computed(() => baseline !== snapshot())
+const baseline = ref('')
+const dirty = computed(() => baseline.value !== snapshot())
 const confirmExit = useSettingsLeaveGuard(dirty, 'Discard unsaved package configuration?', busy, { destination: true })
 onBeforeRouteUpdate((to, from) => to.path !== from.path || to.query.package === from.query.package || !route.query.package || confirmExit())
 function reset (value) {
   filterText.value = JSON.stringify(value.filters, null, 2)
   entries.value = Object.fromEntries(groups.map(group => [group.key, Object.keys(value.configuration[group.key] || {}).map(key => ({ key, value: '', saved: true }))]))
-  baseline = snapshot()
+  baseline.value = snapshot()
+}
+function discard () {
+  reset(props.revision)
+  error.value = ''; saved.value = false
 }
 watch(() => props.revision, reset, { immediate: true })
 function enabled (kind) { try { const value = JSON.parse(filterText.value)[kind]; return !Array.isArray(value) || value.length > 0 } catch { return false } }
@@ -62,6 +67,7 @@ function toggle (kind, enabled) {
   } catch { error.value = 'Fix the resource filter JSON first.' }
 }
 async function save () {
+  if (busy.value || props.disabled || !dirty.value) return
   busy.value = true; emit('busy', true); error.value = ''; saved.value = false
   try {
     const configuration = {}

@@ -254,8 +254,11 @@ for (const width of [1440, 320]) {
     // A hash-only deep link opens its view without discarding this form.
     await page.evaluate(() => { location.hash = 'storage-outputs' })
     await expect(page.getByLabel('Search outputs', { exact: true })).toBeVisible()
-    // Route updates are used by the category shell, not route-leave alone.
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Settings', exact: true }).click()
+    // Leaving the storage category, not switching storage pages, prompts.
+    if (width <= 900) {
+      await page.getByRole('button', { name: 'Back to Storage', exact: true }).click()
+      await page.getByRole('button', { name: 'Back to Settings', exact: true }).click()
+    } else await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Settings', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toContainText('Discard unsaved changes?')
     await dialog.getByRole('button', { name: 'Keep editing' }).click()

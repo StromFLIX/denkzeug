@@ -25,8 +25,8 @@
             <p class="caption muted">Confirm your password to add, change or remove this optional address. Email recovery is available only after verification.</p>
             <label>Current password<input v-model="emailPassword" class="field" type="password" required autocomplete="current-password" :disabled="busy" /></label>
           </template>
-          <button class="btn btn--primary" :disabled="busy">Save profile</button>
           <button v-if="account.user.email && !account.user.email_verified && meta.mail_available" type="button" class="btn" :disabled="busy" @click="perform(() => accountApi.requestVerification(), 'Verification link queued. Your account works without verifying email.')">Verify recovery email</button>
+          <SettingsSaveBar save-label="Save profile" :dirty="profileDirty" :saving="savingProfile" :disabled="busy" :discard-disabled="busy" :discard="resetProfile" />
         </form>
       </section>
       <section v-if="subview === 'password'" id="account-password" class="account-section">
@@ -35,7 +35,7 @@
           <label>New password<input v-model="password" class="field" type="password" required minlength="15" autocomplete="new-password" :disabled="busy" /></label>
           <p class="caption muted">Use at least 15 characters and a password you don’t use elsewhere.</p>
           <label>Confirm new password<input v-model="confirmation" class="field" type="password" required autocomplete="new-password" :disabled="busy" /></label>
-          <button class="btn btn--primary" :disabled="busy">Change password</button>
+          <SettingsSaveBar save-label="Change password" :dirty="passwordDirty" :saving="savingPassword" :disabled="busy" :discard-disabled="busy" :discard="resetPassword" />
         </form>
       </section>
       <section v-if="subview === 'sessions'" id="account-sessions" class="account-section">
@@ -85,10 +85,10 @@
     </template>
     <template v-else-if="loaded && isAdmin && tab === 'access'">
       <section id="account-policy" class="account-section">
-        <form class="account-form" @submit.prevent="perform(async () => { policy = await accountApi.savePolicy({ registration_mode: registrationMode }); await load() }, 'Access policy saved.')">
+        <form class="account-form" @submit.prevent="saveRegistration">
           <label>Registration<select v-model="registrationMode" aria-label="Registration" class="field" :disabled="busy"><option value="invite_only">Invitation only</option><option value="paused">Paused</option></select></label>
           <p class="muted">There is no public sign-up. Invitation only lets invited people join. Paused stops new registrations; existing accounts can still sign in.</p>
-          <button class="btn btn--primary" :disabled="busy">Save access policy</button>
+          <SettingsSaveBar save-label="Save access policy" :dirty="policyDirty" :saving="savingRegistration" :disabled="busy" :discard-disabled="busy" :discard="resetRegistration" />
         </form>
         <h3>Email delivery</h3><p>{{ policy.mail_available ? 'Configured. Invitations, email verification and password resets are available.' : 'Not configured—and not required. Copy/paste invitation codes and administrator-issued reset codes work without email.' }}</p>
         <AccessSharing />
@@ -108,6 +108,7 @@ import { copyText } from '../../clipboard.js'
 import AccessSharing from './AccessSharing.vue'
 import SettingsPageHeader from './SettingsPageHeader.vue'
 import SettingsDisclosure from './SettingsDisclosure.vue'
+import SettingsSaveBar from './SettingsSaveBar.vue'
 const route = useRoute(), tab = computed(() => route.params.tab || 'account'), isAdmin = computed(() => account.user?.role === 'admin')
 const titles = { account: 'Profile & security', users: 'Users', invitations: 'Invitations', access: 'Access policies' }
 defineProps({ hub: Boolean })
@@ -123,12 +124,25 @@ const displayName = ref(account.user.display_name || ''), email = ref(account.us
 const inviteEmail = ref(''), inviteLabel = ref(''), inviteRole = ref('member'), sendEmail = ref(false), created = ref(null)
 const date = value => sessionDate(value)?.toLocaleString(undefined, { timeZoneName: 'short' }) || 'Unknown'
 // Drafts remain in memory when changing account subviews; never persist passwords.
-const dirty = computed(() => tab.value === 'account' && account.user && (displayName.value !== (account.user.display_name || '') || email.value !== (account.user.email || '') || emailPassword.value || currentPassword.value || password.value || confirmation.value))
-function confirmDiscard () { return !dirty.value || window.confirm('Discard unsaved profile or password changes?') }
-function clearDrafts () {
-  displayName.value = account.user?.display_name || ''; email.value = account.user?.email || ''
-  emailPassword.value = currentPassword.value = password.value = confirmation.value = ''
+const profileDirty = computed(() => Boolean(account.user && (displayName.value !== (account.user.display_name || '') || email.value !== (account.user.email || '') || emailPassword.value)))
+const passwordDirty = computed(() => Boolean(currentPassword.value || password.value || confirmation.value))
+const policyDirty = computed(() => tab.value === 'access' && loaded.value && registrationMode.value !== policy.value.registration_mode)
+const dirty = computed(() => policyDirty.value || (tab.value === 'account' && (profileDirty.value || passwordDirty.value)))
+const savingProfile = ref(false), savingPassword = ref(false), savingRegistration = ref(false)
+function confirmDiscard () { return !dirty.value || window.confirm(policyDirty.value ? 'Discard unsaved access policy changes?' : 'Discard unsaved profile or password changes?') }
+function resetProfile () {
+  displayName.value = account.user?.display_name || ''; email.value = account.user?.email || ''; emailPassword.value = ''
+  error.value = notice.value = ''
 }
+function resetPassword () {
+  currentPassword.value = password.value = confirmation.value = ''
+  error.value = notice.value = ''
+}
+function resetRegistration () {
+  registrationMode.value = policy.value.registration_mode
+  error.value = notice.value = ''
+}
+function clearDrafts () { resetProfile(); resetPassword() }
 function leaveAccount () { return !busy.value && confirmDiscard() }
 onBeforeRouteLeave(leaveAccount)
 onBeforeRouteUpdate(to => to.params.tab === 'account' && tab.value === 'account' ? true : leaveAccount())
@@ -153,10 +167,38 @@ async function perform (task, success = '') {
   busy.value = true; error.value = notice.value = ''
   try { const result = await task(); notice.value = success; return result } catch (e) { error.value = e.message } finally { busy.value = false }
 }
-function saveProfile () { return perform(async () => { const body = { display_name: displayName.value }; if (email.value !== (account.user.email || '')) Object.assign(body, { email: email.value, current_password: emailPassword.value }); await accountApi.profile(body); emailPassword.value = ''; displayName.value = account.user.display_name || ''; email.value = account.user.email || '' }, 'Profile saved. Recovery email is optional; verify it to enable email recovery.') }
-function changePassword () {
+async function saveProfile () {
+  if (busy.value || !profileDirty.value) return
+  savingProfile.value = true
+  try {
+    await perform(async () => {
+      const body = { display_name: displayName.value }
+      if (email.value !== (account.user.email || '')) Object.assign(body, { email: email.value, current_password: emailPassword.value })
+      await accountApi.profile(body)
+      resetProfile()
+    }, 'Profile saved. Recovery email is optional; verify it to enable email recovery.')
+  } finally { savingProfile.value = false }
+}
+async function changePassword () {
+  if (busy.value || !passwordDirty.value) return
   if (password.value !== confirmation.value) { error.value = 'Passwords do not match.'; return }
-  return perform(async () => { await accountApi.changePassword({ current_password: currentPassword.value, password: password.value }); currentPassword.value = password.value = confirmation.value = '' }, 'Password changed. Sign in again.')
+  savingPassword.value = true
+  try {
+    await perform(async () => {
+      await accountApi.changePassword({ current_password: currentPassword.value, password: password.value })
+      resetPassword()
+    }, 'Password changed. Sign in again.')
+  } finally { savingPassword.value = false }
+}
+async function saveRegistration () {
+  if (busy.value || !policyDirty.value) return
+  savingRegistration.value = true
+  try {
+    await perform(async () => {
+      policy.value = await accountApi.savePolicy({ registration_mode: registrationMode.value })
+      registrationMode.value = policy.value.registration_mode
+    }, 'Access policy saved.')
+  } finally { savingRegistration.value = false }
 }
 function signOut (allDevices = false) {
   if (busy.value || !confirmDiscard()) return

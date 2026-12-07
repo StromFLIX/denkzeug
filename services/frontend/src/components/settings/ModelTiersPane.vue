@@ -36,9 +36,8 @@
             <label :for="`level-name-${i}`">Name<input :id="`level-name-${i}`" v-model="level.name" class="field" required maxlength="32" :disabled="savingLevels" /></label>
             <label :for="`level-score-${i}`">Minimum intelligence<input :id="`level-score-${i}`" v-model.number="level.min_score" class="field" type="number" min="0" max="100" step="0.1" required :disabled="savingLevels" /></label>
           </div>
-          <SettingsSaveBar :dirty="levelsDirty" :saving="savingLevels" :status="levelsSaved ? 'Levels saved' : ''" :error="saveError">
-            <template #actions><button type="button" class="btn btn--outline" :disabled="savingLevels" @click="resetLevels">Discard</button><button type="submit" class="btn btn--primary" :disabled="savingLevels || !levelsDirty">Save levels</button></template>
-          </SettingsSaveBar>
+          <SettingsSaveBar save-label="Save levels" :discard="resetLevels" :dirty="levelsDirty" :saving="savingLevels"
+            :status="levelsSaved ? 'Levels saved' : ''" :error="saveError" />
         </form>
       </section>
       <section v-else-if="destination === 'failover'" id="model-failover-settings">
@@ -55,9 +54,8 @@
               <input id="failover-sticky-minutes" v-model.number="failoverDraft.sticky_minutes" class="field" type="number" min="1" max="10080" step="1" required :disabled="savingFailover || !failoverDraft.sticky_enabled" />
             </label>
           </div>
-          <SettingsSaveBar :dirty="failoverDirty" :saving="savingFailover" :status="failoverSaved ? 'Failover settings saved' : ''" :error="saveError">
-            <template #actions><button type="button" class="btn btn--outline" :disabled="savingFailover" @click="resetFailover">Discard</button><button type="submit" class="btn btn--primary" :disabled="savingFailover || !failoverDirty">Save failover</button></template>
-          </SettingsSaveBar>
+          <SettingsSaveBar save-label="Save failover" :discard="resetFailover" :dirty="failoverDirty" :saving="savingFailover"
+            :status="failoverSaved ? 'Failover settings saved' : ''" :error="saveError" />
         </form>
       </section>
       <template v-else>

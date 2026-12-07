@@ -95,12 +95,8 @@
       </div>
     </section>
 
-    <SettingsSaveBar :dirty="dirty" :saving="busy === 'save'" :status="policyNotice" :error="saveError">
-      <template #actions>
-        <button type="button" class="btn btn--outline" :disabled="!!busy" @click="discardPolicy">Discard</button>
-        <button type="submit" class="btn btn--primary" :disabled="!!busy || !dirty">Save changes</button>
-      </template>
-    </SettingsSaveBar>
+    <SettingsSaveBar save-label="Save changes" :discard="discardPolicy" :dirty="dirty" :saving="busy === 'save'"
+      :status="policyNotice" :error="saveError" :disabled="Boolean(busy)" :discard-disabled="Boolean(busy)" />
   </form>
 
   <div v-if="destination === 'outputs'" id="storage-outputs" class="storage-page">

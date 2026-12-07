@@ -58,12 +58,8 @@
     </SettingsDisclosure>
 
     <button class="btn btn--outline" type="button" :disabled="saving || !loaded" @click="resetSettings">Restore defaults</button>
-    <SettingsSaveBar class="settings__save" always :dirty="dirty" :saving="saving" :error="saveError" :status="notice" dirty-label="Unsaved shared changes">
-      <template #actions>
-        <button class="btn btn--outline" type="button" :disabled="saving" @click="discardChanges">Discard</button>
-        <button class="btn btn--primary" type="submit" :disabled="saving || !loaded || !dirty">Save changes</button>
-      </template>
-    </SettingsSaveBar>
+    <SettingsSaveBar class="settings__save" save-label="Save changes" :discard="discardChanges"
+      :dirty="dirty" :saving="saving" :error="saveError" :status="notice" :disabled="!loaded" />
   </form>
 </template>
 <script setup>

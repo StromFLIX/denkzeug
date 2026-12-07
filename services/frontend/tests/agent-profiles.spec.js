@@ -429,7 +429,7 @@ for (const [theme, width] of [['orbit', 1440], ['nebula', 320], ['daylight', 144
     await page.goto('/settings/agents/saved-agents')
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
     await page.getByRole('button', { name: /Edit A deliberately long agent/ }).click()
-    await expect(page.getByRole('button', { name: 'Save agent', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Save agent', exact: true })).toHaveCount(0)
     expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.screenshot({ path: `/tmp/nautionette-agents-${theme}.png`, fullPage: true })
     await openAgentSection(page, 'access')

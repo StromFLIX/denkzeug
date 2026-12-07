@@ -313,18 +313,14 @@
         If sign-in is required, your browser will open. Account access and tools are shared across this
         instance.
       </p>
-      <p v-if="stage && busy" class="caption" role="status">{{ stage }}</p>
+      <p v-if="stage && busy && !pendingWrite" class="caption" role="status">{{ stage }}</p>
       <p v-if="browserUrl && busy" class="caption">
         <a :href="browserUrl" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
         <span class="dim"> if your browser did not open.</span>
       </p>
-      <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }}</p>
-      <div class="row integration-actions">
-        <button class="btn btn--sm" :disabled="pendingWrite" @click="requestCancel">Cancel</button
-        ><button class="btn btn--sm btn--primary" :disabled="Boolean(busy) || !valid" @click="connect">
-          {{ busy && busy === draft.name ? (editing ? 'Saving…' : 'Connecting…') : error ? 'Try again' : editing ? 'Save connection' : 'Connect' }}
-        </button>
-      </div>
+      <SettingsSaveBar :save-label="error ? 'Try again' : editing ? 'Save connection' : 'Connect'" :save="connect"
+        :discard="requestCancel" discard-label="Cancel" allow-pristine :dirty="dirty" :saving="pendingWrite && operation === 'connect'"
+        :saving-label="stage" :disabled="Boolean(busy) || !valid" :discard-disabled="pendingWrite" :error="error" />
     </div>
 
     <p v-if="loadedAt && !loadError && !state.servers.length && !savedLogins.length && !loading" class="caption dim">
@@ -426,6 +422,7 @@
 import SettingsActionsMenu from './SettingsActionsMenu.vue'
 import SettingsDisclosure from './SettingsDisclosure.vue'
 import SettingsPageHeader from './SettingsPageHeader.vue'
+import SettingsSaveBar from './SettingsSaveBar.vue'
 import { useSettingsDestination } from '../../settings-destination.js'
 const destination = useSettingsDestination()
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
@@ -553,7 +550,7 @@ const toolGroups = computed(() => {
     }))
     .filter((group) => !query || group.tools.length)
 })
-const { markClean, discard } = useConnectionDraft(
+const { dirty, markClean, discard } = useConnectionDraft(
   () => JSON.stringify([draft, transport.value, authentication.value, httpConfig, authorizationParamsText.value, argsText.value, environment.value, loginArgsText.value, setupArgsText.value, oauthProvider.value, acceptEula.value]),
   () => adding.value, options => $q.dialog(options), () => oauthActive.value, () => pendingWrite.value,
 )

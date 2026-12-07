@@ -14,6 +14,8 @@
   overflow: hidden;
 }
 .settings__compact-head { display: none; }
+.settings__desktop-intro { margin: 0 0 var(--space-4); max-width: 62ch; font-size: .8125rem; }
+.settings :is(.settings__index, .settings__index-search) { display: none; }
 .settings__rail {
   display: flex;
   flex-direction: column;
@@ -77,7 +79,7 @@
 .settings__body {
   min-width: 0;
   padding: var(--space-5) max(var(--settings-gutter), env(safe-area-inset-right)) var(--settings-scroll-end) max(var(--settings-gutter), env(safe-area-inset-left));
-  scroll-padding: var(--space-3) var(--space-2) max(96px, var(--space-6));
+  scroll-padding: var(--space-3) var(--space-2) var(--space-6);
   overflow-wrap: anywhere;
 }
 .settings__inner { width: 100%; max-width: var(--settings-width); margin-inline: auto; container: settings-content / inline-size; }
@@ -145,11 +147,17 @@
   .settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings :is(.settings__rail, .settings__breadcrumbs) { display: none; }
   .settings .settings__compact-head { display: flex; }
+  .settings .settings__desktop-intro { display: none; }
+  .settings .settings__index { display: block; }
+  .settings .workspace-search.settings__index-search { display: flex; }
 }
 @media (900px < width <= 1024px) {
   .settings.settings--large-ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings--large-ui :is(.settings__rail, .settings__breadcrumbs) { display: none; }
   .settings--large-ui .settings__compact-head { display: flex; }
+  .settings--large-ui .settings__desktop-intro { display: none; }
+  .settings--large-ui .settings__index { display: block; }
+  .settings--large-ui .workspace-search.settings__index-search { display: flex; }
 }
 .settings__compact-head { align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; min-height: 56px; padding: 5px max(var(--settings-gutter), env(safe-area-inset-right)) 5px max(var(--settings-gutter), env(safe-area-inset-left)); border-bottom: 1px solid var(--border); background: var(--surface-panel); }
 .settings .settings__parent { justify-content: flex-start; min-width: 0; min-height: 44px; padding: .3rem .35rem .3rem 0; text-align: start; white-space: normal; color: var(--accent); }
@@ -228,6 +236,8 @@ select.field {
 .settings-field-row .field { width: 100%; min-width: 0; min-height: 44px; }
 .settings-section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .settings-editor-back.btn { min-height: 44px; padding-inline-start: 0; margin-bottom: var(--space-2); color: var(--accent); }
+@media (width <= 900px) { .settings--editor .settings-editor-back { display: none; } }
+@media (900px < width <= 1024px) { .settings--large-ui.settings--editor .settings-editor-back { display: none; } }
 .settings-action--danger { color: var(--danger); }
 @media (pointer: coarse) { .settings-jumps a { min-height: 44px; } }
 
@@ -266,8 +276,10 @@ select.field {
 .settings__target:not(:focus):not(:focus-within) { outline-color: var(--accent-soft); }
 .settings__footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--border); }
 
-/* Persistent editing actions stay above the mobile dock reserved by the shell. */
-.settings-savebar { position: sticky; bottom: 0; z-index: 2; background: var(--surface-app); border-top: 1px solid var(--border); padding: var(--space-3) 0; margin-top: var(--space-4); }
+/* Editing actions sit at the end of the form. Never cover fields or the app navigation. */
+.settings-savebar { border-top: 1px solid var(--border); padding-block: var(--space-3); margin-top: var(--space-5); scroll-margin-block: var(--space-3); }
+.settings-savebar:not(.settings-savebar--active) { border-top: 0; padding-block: 0; }
+.settings-savebar__status:empty { display: none; }
 .settings-savebar__line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .settings-savebar__status { flex: 1; min-width: min-content; color: var(--text-muted); }
 .settings-savebar__status--dirty { color: var(--warning); font-weight: 600; }
@@ -282,18 +294,11 @@ select.field {
   .settings-savebar__actions .btn { flex: 1 1 auto; white-space: normal; }
   .settings-savebar__actions .btn--primary { flex-grow: 2; }
 }
-.settings-savebar > .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .settings-savebar .btn { min-height: 44px; }
-.settings-savebar .grow { min-width: 120px; }
-.settings-savebar p { margin: 0 0 10px; }
+.settings-savebar p { margin: 0 0 var(--space-2); }
 .settings-state { padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-panel); margin: 18px 0; font-size: .8125rem; line-height: 1.65; }
 .settings-state--error { border-color: var(--danger); color: var(--danger); }
 .settings-state--warning { background: var(--warning-soft); color: var(--text); }
-@media (max-width: 760px) {
-  .settings-savebar .grow { flex-basis: 100%; }
-  .settings-savebar .btn { flex: 1 1 auto; }
-  .settings-savebar .btn--primary { flex-grow: 2; }
-}
 
 /* ----------------------------------------------------- integrations and MCP */
 

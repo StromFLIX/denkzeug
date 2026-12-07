@@ -1,5 +1,5 @@
 <template>
-  <button v-if="selectedPackage" class="btn settings-editor-back" type="button" @click="backTo('/settings/packages/installed')"><span class="material-icons" aria-hidden="true">arrow_back</span>Installed extensions</button>
+  <button v-if="selectedPackage" class="btn settings-editor-back" type="button" @click="closeConfiguration"><span class="material-icons" aria-hidden="true">arrow_back</span>Installed extensions</button>
   <SettingsPageHeader :title="selectedPackage ? selectedPackage.metadata?.resolved || selectedPackage.source : titles[destination]" :description="selectedPackage ? 'Configure this package for future selections. Existing chats and agents keep their pinned revisions.' : 'Install extensions, skills and prompts once, then enable them in agents or chats.'" />
   <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }} <button type="button" class="btn btn--sm" @click="load">Retry loading</button></p>
   <p v-if="loading" class="caption dim" role="status">Loading library…</p>
@@ -46,7 +46,7 @@
 </template>
 <script setup>
 import SettingsDisclosure from './SettingsDisclosure.vue'
-import { useSettingsDestination } from '../../settings-destination.js'
+import { useSettingsDestination, useSettingsEditor } from '../../settings-destination.js'
 import SettingsPageHeader from './SettingsPageHeader.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { backTo } from '../../router.js'
@@ -62,6 +62,8 @@ const route = useRoute()
 const router = useRouter()
 const installations = ref([]), revisions = ref({}), source = ref(''), allowScripts = ref(false), busy = ref(false), loading = ref(true), error = ref('')
 const selectedPackage = computed(() => destination.value === 'installed' && installations.value.find(item => item.id === route.query.package && item.status === 'ready'))
+function closeConfiguration () { return backTo('/settings/packages/installed') }
+useSettingsEditor(computed(() => Boolean(selectedPackage.value)), 'Installed extensions', closeConfiguration)
 let timer, disposed = false
 watch(() => route.query.source, value => { if (typeof value === 'string' && value) { source.value = value } }, { immediate: true })
 function resources (item) { return Object.keys(item.metadata?.resources || {}).join(' · ') || item.source }

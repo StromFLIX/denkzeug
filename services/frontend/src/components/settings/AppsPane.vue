@@ -65,13 +65,15 @@
           </div>
           <label v-if="!historical" class="apps-label" for="apps-note">Change note<input id="apps-note" v-model="displayed.change_note" class="field" placeholder="What changed in this revision?" maxlength="2000" /></label>
         </fieldset>
-        <div class="apps-actions apps-publish">
-          <button v-if="!historical" type="submit" class="btn btn--primary" :disabled="busy || reloadRequired || summary?.archived">{{ busy ? 'Saving…' : 'Publish new immutable revision' }}</button>
-          <button v-else type="button" class="btn btn--primary" :disabled="busy || reloadRequired || summary?.archived || dirty" @click="restore">Restore as new revision</button>
-          <button type="button" class="btn" :disabled="busy" @click="showPreview">Preview sample</button>
-          <button type="button" class="btn" :disabled="busy" @click="exportPackage">Export JSON</button>
-          <button v-if="dirty" type="button" class="btn" :disabled="busy" @click="discardDraft">Discard draft</button>
+        <div class="apps-actions">
+          <button type="button" class="btn btn--outline" :disabled="busy" @click="showPreview">Preview sample</button>
+          <button type="button" class="btn btn--outline" :disabled="busy" @click="exportPackage">Export JSON</button>
         </div>
+        <SettingsSaveBar v-if="!historical" save-label="Publish new immutable revision" :dirty="Boolean(dirty)" :saving="saving"
+          :disabled="busy || reloadRequired || Boolean(summary?.archived)" :discard-disabled="busy"
+          :allow-pristine="!selectedId || reloadRequired" :discard="dirty ? discardDraft : undefined" />
+        <SettingsSaveBar v-else save-label="Restore as new revision" :save="restore" allow-pristine :dirty="Boolean(dirty)" :saving="saving"
+          :disabled="busy || reloadRequired || Boolean(summary?.archived) || dirty" :discard-disabled="busy" :discard="dirty ? discardDraft : undefined" />
       </form>
       <p v-if="historical && dirty" class="caption">Your active-revision draft is preserved. Discard that draft before restoring a prior revision, or select the active revision to keep editing.</p>
       <p v-if="historical" class="caption dim">Restoring copies this source to a new active revision. Existing revisions and their references stay unchanged.</p>
@@ -88,10 +90,12 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { backTo } from '../../router.js'
+import { useSettingsEditor } from '../../settings-destination.js'
 import { api, request } from '../../api'
 import { appDraft, appPayload, exportAppPackage, importAppPackage, MAX_APP_PACKAGE_BYTES } from '../../apps.js'
 import McpAppView from '../McpAppView.vue'
 import SettingsPageHeader from './SettingsPageHeader.vue'
+import SettingsSaveBar from './SettingsSaveBar.vue'
 
 const apps = ref([]), loading = ref(true), loadFailed = ref(false), error = ref(''), notice = ref(''), sandboxStatus = ref('')
 const showArchived = ref(false), selectedId = ref(null), summary = ref(null), revisions = ref([])
@@ -105,7 +109,8 @@ function appLocation (panel) { return { path: '/settings/apps', query: panel ? {
 function hasUnsavedDrafts () {
   return dirty.value || [...drafts].some(([id, cached]) => (id !== (selectedId.value || '') || !draft.value) && JSON.stringify(cached.draft) !== cached.baseline)
 }
-function backToLibrary () { return backTo('/settings/apps') }
+function backToLibrary () { if (!saving.value) return backTo('/settings/apps') }
+useSettingsEditor(focused, 'App library', backToLibrary)
 function openEditor (id) { return router.push(appLocation(id || 'new')) }
 watch(focused, async value => {
   await nextTick()
@@ -224,7 +229,7 @@ async function save (payload) {
   if (published) await router.replace(appLocation(payload.id))
 }
 async function publish () {
-  if (reloadRequired.value || historical.value || busy.value || summary.value?.archived) return
+  if (!dirty.value || reloadRequired.value || historical.value || busy.value || summary.value?.archived) return
   try { await save(appPayload(draft.value, summary.value?.active_revision || 0)) }
   catch (failure) { error.value = failure.message }
 }
@@ -321,7 +326,6 @@ onMounted(() => {
 textarea.field { resize: vertical; }
 .apps-code { font-family: var(--font-mono); line-height: 1.6; tab-size: 2; }
 .apps-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.apps-publish { border-top: 1px solid var(--border); padding-top: 20px; }
 .apps-preview { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); min-width: 0; }
 input[type=checkbox] { accent-color: var(--accent); }
 @media (max-width: 640px) {

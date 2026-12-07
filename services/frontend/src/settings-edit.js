@@ -11,10 +11,11 @@ export function leavingSettingsPane (to, from) {
 
 export const AGENT_EDITOR_SECTIONS = [
   { key: 'identity', label: 'Identity & instructions' },
+  { key: 'delegation', label: 'Delegation & memory' },
   { key: 'model', label: 'Model & reasoning' },
   { key: 'access', label: 'Tools & projects' },
-  { key: 'delegation', label: 'Delegation & memory' },
-  { key: 'advanced', label: 'Environment & extensions' }
+  { key: 'advanced', label: 'Environment & extensions' },
+  { key: 'dream', label: 'Dreaming' }
 ]
 
 export function agentEditorSection (id) {

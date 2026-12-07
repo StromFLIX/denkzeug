@@ -51,7 +51,7 @@ Use these patterns consistently:
 | Show the page and its effect | `SettingsPageHeader` for one title, a short description, scope and an optional primary action. Use visible section headings and labelled inputs for the actual settings. |
 | Show supporting detail | `SettingsDisclosure` (a native `<details>` with a trailing chevron). Keep primary controls, warnings and errors visible; avoid nested disclosures. |
 | Act on an item | `SettingsActionsMenu` with Quasar items for routine actions. Keep a required sign-in or retry visible. |
-| Edit and save | `SettingsSaveBar` for explicit writes; include a distinct discard action and keep failed drafts. Clearly label immediate device preferences. Keep separate transactions separate. |
+| Edit and save | `SettingsSaveBar` at the end of the form, using `save-label` and `discard` for explicit writes. Nothing floats over the page. Show the actions only when there is a draft or write in progress; keep failed drafts. Clearly label immediate device preferences and keep separate transactions separate. |
 
 A child is used for work someone might navigate to independently. Group headings
 and data controls are not pages. Scope is presented as **Shared workspace**,
@@ -59,12 +59,15 @@ and data controls are not pages. Scope is presented as **Shared workspace**,
 next to the affected controls instead of labelling the whole page. Automation
 links to each workflow’s real settings rather than duplicating them here.
 
-`/settings` is the searchable index. Multi-page categories have a hub at
-`/settings/:tab` and child pages at `/settings/:tab/:destination`. The desktop
-rail shows the active branch. At or below 900 px (1024 px at 150% scaling), show
-one screen and a labelled parent control. Browser history stays chronological;
-the parent control always goes up one level. Returning restores the invoking row
-and scroll. Do not duplicate workspace navigation or hardcode theme colors.
+`/settings` is the searchable index. On desktop the sidebar is that index; do
+not repeat it in the content. Multi-page categories list their child pages in
+one place: on the category landing page, or in the active sidebar branch while
+reading a child, never both. At or below 900 px (1024 px at 150% scaling), show
+one screen and a labelled parent control. Keep the mobile workspace dock on the
+Settings index only. A focused editor can register its parent using
+`useSettingsEditor()`; do not stack two Back controls. Browser history stays
+chronological and returning restores the invoking row and scroll. Do not hardcode
+theme colors.
 
 Use a registry destination's `anchor` for a legacy view URL, `targets` or
 `prefixes` for actual searchable fields, and `queryDestinations` for legacy
