@@ -92,6 +92,7 @@
             <template v-else>Default mix until usage is reported.</template>
           </p>
           <p>OpenRouter reference rates and request telemetry, not provider bills. Verbose or heavy-reasoning models move right even when per-token rates look low. Missing cache rates use input price. {{ data.stats?.excluded_batch }} batch and {{ data.stats?.excluded_unscored }} unscored entries omitted. Next daily check {{ nextRefreshLabel }}.</p>
+          <p>The picker uses the primary model’s benchmarked reasoning effort when the route supports it. Otherwise it uses the provider default, which may not match the benchmark. Cost estimates are not specific to a reasoning effort.</p>
           <p>Fallback stays in the same provider and level. Authentication, billing and safety errors stop the request; completed tools are not replayed.</p>
         </div>
       </details>
@@ -225,6 +226,7 @@
               <strong>{{ inspected.name }}</strong>
               <span v-if="inspected.tier_disabled" class="caption dim">Level disabled for this provider</span>
               <span class="tiers__stat">Intelligence <strong>{{ formatScore(inspected.intelligence_index) }}</strong></span>
+              <span v-if="inspected.benchmark_reasoning_effort" class="tiers__stat">Benchmarked at <strong>{{ effortLabel(inspected.benchmark_reasoning_effort) }}</strong></span>
               <span class="tiers__stat">100 req <strong>{{ formatUsd(modelCostPer100(inspected)) }}</strong></span>
               <span v-if="modelOutputTokensPerRequest(inspected) != null" class="tiers__stat">
                 Avg output <strong>{{ compact(modelOutputTokensPerRequest(inspected)) }}</strong>/req
@@ -301,7 +303,7 @@
                   <li v-for="(m, idx) in prov.tiers[tierKey].models" :key="m.id" class="tiers__chain-item">
                     <span class="tiers__rank">{{ idx === 0 ? 'Primary' : `Retry ${idx}` }}</span>
                     <div class="tiers__chain-body"><span :title="m.id">{{ m.name }}</span>
-                      <span class="caption dim">Index {{ formatScore(m.intelligence_index) }} · {{ formatUsd(modelCostPer100(m)) }}/100 req<template v-if="modelOutputTokensPerRequest(m) != null"> · {{ compact(modelOutputTokensPerRequest(m)) }} out/req</template></span>
+                      <span class="caption dim">Index {{ formatScore(m.intelligence_index) }}<template v-if="m.benchmark_reasoning_effort"> at {{ effortLabel(m.benchmark_reasoning_effort) }}</template> · {{ formatUsd(modelCostPer100(m)) }}/100 req<template v-if="modelOutputTokensPerRequest(m) != null"> · {{ compact(modelOutputTokensPerRequest(m)) }} out/req</template></span>
                     </div>
                   </li>
                 </ol>
@@ -324,6 +326,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
 import { actions, onLiveEvent } from '../../store'
 import { compactTokens } from '../../usage'
+import { effortLabel } from '../../reasoning'
 import {
   TIER_META as DEFAULT_TIER_META,
   TIER_ORDER,

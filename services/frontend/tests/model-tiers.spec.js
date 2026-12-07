@@ -26,6 +26,9 @@ async function setup(context, { unqualified = false } = {}) {
   state.catalog.model_tiers = levels.slice(0, 3).map(level => ({
     id: `tier:copilot:${level.key}`, integration: 'copilot', gateway: 'GitHub Copilot', tier: level.key,
     tier_label: level.name, name: `${level.name} (GitHub Copilot)`, primary_name: tiers[level.key].primary.name,
+    benchmark_reasoning_effort: level.key === 'cheap' ? null : 'max',
+    automatic_reasoning_effort: level.key === 'smart' ? 'max' : null,
+    reasoning_efforts: level.key === 'smart' ? ['low', 'high', 'max'] : ['low', 'high'],
     usd_per_100_requests: tiers[level.key].primary.usd_per_100_requests
   }))
   const data = { ready: true, models, providers, levels, tier_labels: Object.fromEntries(levels.map(l => [l.key, l.name])),
@@ -76,16 +79,39 @@ for (const width of [1440, 390]) {
   })
 }
 
-test('picker groups eligible levels under provider and omits unavailable minimum', async ({ page, context }) => {
-  await setup(context)
-  await page.goto('/settings/general')
-  await page.locator('#default-input-model').click()
-  const levels = page.getByRole('region', { name: 'GitHub Copilot smartness levels' })
-  await expect(levels).toBeVisible()
-  await expect(levels.getByRole('button', { name: 'Genius', exact: true })).toHaveCount(0)
-  await expect(levels.getByRole('button')).toHaveCount(3)
-  await expect(levels.getByRole('button', { name: 'Basic', exact: true })).toBeVisible()
-})
+for (const width of [1440, 390]) {
+  test(`picker shows the default reasoning for eligible levels at ${width}px`, async ({ page, context }) => {
+    const state = await setup(context)
+    await page.setViewportSize({ width, height: 1000 })
+    await page.goto('/settings/general')
+    await page.locator('#default-input-model').click()
+    const levels = page.getByRole('region', { name: 'GitHub Copilot smartness levels' })
+    await expect(levels).toBeVisible()
+    await expect(levels.getByRole('button', { name: /Genius/ })).toHaveCount(0)
+    await expect(levels.getByRole('button')).toHaveCount(3)
+    await expect(levels.getByRole('button', { name: 'Basic Provider default' })).toBeVisible()
+    await expect(levels.getByRole('button', { name: 'General Provider default' })).toHaveAttribute('title', /Benchmarked at Max, which this route doesn’t advertise/)
+    const smart = levels.getByRole('button', { name: 'Smart Max reasoning' })
+    await expect(smart).toBeVisible()
+    expect(await levels.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await smart.click()
+    await page.keyboard.press('Escape')
+    const reasoning = page.getByLabel('Default reasoning', { exact: true })
+    await expect(reasoning).toContainText('Automatic (Max)')
+    await reasoning.click()
+    await page.getByRole('menuitemradio', { name: 'Low', exact: true }).click()
+    await expect(reasoning).toContainText('Low')
+    const save = page.getByRole('button', { name: 'Save changes', exact: true })
+    await save.click()
+    await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_model: 'tier:copilot:smart', default_reasoning_effort: 'low' })
+    await expect(reasoning).toBeEnabled()
+    await reasoning.click()
+    await page.getByRole('menuitemradio', { name: 'Automatic (Max)', exact: true }).click()
+    await save.click()
+    await expect.poll(() => state.writes.at(-1)).toMatchObject({ default_reasoning_effort: null })
+    await expect(reasoning).toContainText('Automatic (Max)')
+  })
+}
 
 test('below-minimum reference points keep theme colors and explain ineligibility', async ({ page, context }) => {
   await setup(context, { unqualified: true })

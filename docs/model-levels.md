@@ -25,6 +25,21 @@ omitted from model pickers. There is no provider-specific clustering or scaling
 of intelligence scores. Model identity mapping follows the existing reference
 mapping; ambiguous or unmapped models are excluded from automatic levels.
 
+## Reasoning effort
+
+The picker shows the default reasoning effort for the tier’s primary model.
+If the OpenRouter rankings name an effort for the exact reference model,
+version and intelligence score, and the serving route advertises it, tiered
+chat turns use that effort automatically. Otherwise they use the provider
+default; the score may not reflect that configuration. An explicit choice in
+the reasoning picker overrides automatic effort. Fixed models still use
+provider defaults unless explicitly overridden.
+
+This does not change model eligibility, cost order, or how same-provider
+fallback and sticky retries work. The automatic benchmark effort belongs to
+the primary and is not carried over to a fallback. Prices are model-level
+estimates, not measurements at the selected reasoning effort.
+
 ## Configuration and compatibility
 
 `GET /api/model-tiers` includes `levels` (key, name, min_score) and current

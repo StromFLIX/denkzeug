@@ -10,6 +10,7 @@ export type ReasoningConfig = {
   reasoning: boolean;
   thinkingLevelMap: Partial<Record<Level, string | null>>;
   level: Level;
+  tierDefaultLevel: Level | null;
 };
 
 export function reasoningConfig(env: NodeJS.ProcessEnv = process.env): ReasoningConfig {
@@ -28,5 +29,10 @@ export function reasoningConfig(env: NodeJS.ProcessEnv = process.env): Reasoning
     reasoning: metadata.supported === true || efforts.length > 0,
     thinkingLevelMap,
     level: (effort === null || effort === "none" ? "off" : effort) as Level,
+    // Pi clamps “off” to the first supported level when the model cannot
+    // switch reasoning off. Preserve that baseline for model switches.
+    tierDefaultLevel: effort !== null && metadata.tier_auto === true
+      ? LEVELS.find((level) => efforts.includes(level)) ?? "off"
+      : null,
   };
 }

@@ -30,6 +30,7 @@ from .clients import model_catalog
 from .db import db
 from .events import bus
 from .integrations.registry import instance_label, integration_type
+from .reasoning import EFFORTS, ReasoningEffort
 from .usage import _facts, _metrics
 
 log = logging.getLogger("nautionette.model_tiers")
@@ -65,6 +66,7 @@ class RequestTelemetryLookup(TypedDict):
     slug_to_perma: dict[str, str]
     analytics: dict[str, dict[str, float]]
     cost_per_100: dict[str, float]
+    benchmark_efforts: dict[tuple[str, str, float], set[ReasoningEffort | None]]
 
 
 class OpenRouterIndex(TypedDict):
@@ -89,6 +91,8 @@ class TierOption(TypedDict):
     name: str
     primary_model: str
     primary_name: str
+    benchmark_reasoning_effort: ReasoningEffort | None
+    automatic_reasoning_effort: ReasoningEffort | None
     fallback_models: list[str]
     count: int
     intelligence_index: float
@@ -135,6 +139,7 @@ class ResolvedModelSelection(TypedDict):
     tier_label: NotRequired[str]
     tier_primary_model: NotRequired[str]
     sticky_failover: NotRequired[bool]
+    automatic_reasoning_effort: NotRequired[ReasoningEffort | None]
 
 
 class ModelTiersView(TypedDict):
@@ -160,7 +165,7 @@ class ModelTiersView(TypedDict):
 
 
 SNAPSHOT_KEY = "model_tiers_snapshot_v1"
-SNAPSHOT_VERSION = 3
+SNAPSHOT_VERSION = 4
 REFRESH_INTERVAL_SECONDS = 86_400.0  # 24 hours
 USAGE_LOOKBACK_DAYS = 30
 STICKY_FAILOVER_ENABLED_KEY = "model_failover_sticky_enabled"
@@ -370,6 +375,17 @@ def request_bundle_cost(
     ) / 1_000_000.0
 
 
+# The rankings feed labels tested efforts in aa_name, e.g. “(Max, Default
+# Fallback)”. Other suffixes (including “Reasoning”) do not specify an effort.
+_BENCHMARK_EFFORT = re.compile(r"\(([^(),]+)(?:, Default Fallback)?\)\s*$", re.IGNORECASE)
+
+
+def _benchmark_effort(name: object) -> ReasoningEffort | None:
+    match = _BENCHMARK_EFFORT.search(name) if isinstance(name, str) else None
+    value = match[1].strip().lower() if match else None
+    return next((effort for effort in EFFORTS if effort != "none" and effort == value), None)
+
+
 def _build_request_telemetry_lookup(
     find_payload: dict[str, Any] | None,
     benchmarks_payload: dict[str, Any] | None,
@@ -378,6 +394,7 @@ def _build_request_telemetry_lookup(
     slug_to_perma: dict[str, str] = {}
     analytics_by_key: dict[str, dict[str, float]] = {}
     cpr_by_key: dict[str, float] = {}
+    benchmark_efforts: dict[tuple[str, str, float], set[ReasoningEffort | None]] = {}
 
     find_data = find_payload.get("data") if isinstance(find_payload, dict) else None
     if isinstance(find_data, dict):
@@ -419,14 +436,20 @@ def _build_request_telemetry_lookup(
     if isinstance(bench_data, dict):
         aa_data = bench_data.get("aaData")
         aa_indexes = aa_data.get("indexes") if isinstance(aa_data, dict) else None
-        if isinstance(aa_indexes, dict):
-            for row in aa_indexes.get("intelligence_index") or []:
+        rankings = aa_indexes.get("intelligence_index") if isinstance(aa_indexes, dict) else None
+        if isinstance(rankings, list):
+            for row in rankings:
                 if not isinstance(row, dict):
                     continue
                 or_slug = str(row.get("openrouter_slug") or "").strip().lower()
                 perma = str(row.get("permaslug") or "").strip().lower()
                 if or_slug and perma:
                     slug_to_perma.setdefault(or_slug, perma)
+                    score = row.get("score")
+                    if type(score) in (float, int) and 0 <= score <= 100:
+                        benchmark_efforts.setdefault((or_slug, perma, float(score)), set()).add(
+                            _benchmark_effort(row.get("aa_name"))
+                        )
         raw_cpr = bench_data.get("costPerRequest")
         if isinstance(raw_cpr, dict):
             for key, raw_val in raw_cpr.items():
@@ -438,6 +461,7 @@ def _build_request_telemetry_lookup(
         "slug_to_perma": slug_to_perma,
         "analytics": analytics_by_key,
         "cost_per_100": cpr_by_key,
+        "benchmark_efforts": benchmark_efforts,
     }
 
 
@@ -528,6 +552,10 @@ def extract_openrouter_models(
             weights=weights,
         )
         canonical_slug = str(item.get("canonical_slug") or model_id)
+        # Only attach the effort to the same reference version and score. Do
+        # not inherit it from similar names or from a different evaluation.
+        efforts = telemetry["benchmark_efforts"].get((model_id.lower(), canonical_slug.lower(), score), set())
+        benchmark_effort = next(iter(efforts)) if len(efforts) == 1 else None
         is_free = input_p == 0.0 and output_p == 0.0
         or_tokens, or_cpr = _lookup_telemetry(model_id, canonical_slug, is_free, telemetry)
         vendor, _, slug = model_id.partition("/")
@@ -538,6 +566,7 @@ def extract_openrouter_models(
                 "name": str(item.get("name") or model_id),
                 "provider": vendor if slug else "other",
                 "intelligence_index": round(score, 4),
+                "benchmark_reasoning_effort": benchmark_effort,
                 "input_usd_per_million": round(input_p, 6),
                 "output_usd_per_million": round(output_p, 6),
                 "reasoning_usd_per_million": round(reasoning_p, 6) if reasoning_p is not None else None,
@@ -997,6 +1026,7 @@ def map_providers(
                         "supports_reasoning": model.get("supports_reasoning"),
                         "reasoning_efforts": model.get("reasoning_efforts", []),
                         "reasoning_format": model.get("reasoning_format", "openai"),
+                        "benchmark_reasoning_effort": or_entry.get("benchmark_reasoning_effort"),
                     }
                 )
 
@@ -1253,6 +1283,15 @@ async def view(
     }
 
 
+def _automatic_reasoning_effort(candidate: dict[str, Any]) -> ReasoningEffort | None:
+    """Use the benchmark setting only if the serving route advertises it."""
+    if candidate.get("supports_reasoning") is False:
+        return None
+    benchmark = candidate.get("benchmark_reasoning_effort")
+    advertised = candidate.get("reasoning_efforts") or []
+    return next((effort for effort in EFFORTS if effort == benchmark and effort in advertised), None)
+
+
 async def tier_options(catalog_models: list[dict[str, Any]] | None = None) -> list[TierOption]:
     """Flat list of selectable provider/tier options for pickers and catalog API."""
     snap = stored_snapshot()
@@ -1278,6 +1317,8 @@ async def tier_options(catalog_models: list[dict[str, Any]] | None = None) -> li
                     "name": f"{entry['label']} ({provider['label']})",
                     "primary_model": primary["id"],
                     "primary_name": primary["name"],
+                    "benchmark_reasoning_effort": primary.get("benchmark_reasoning_effort"),
+                    "automatic_reasoning_effort": _automatic_reasoning_effort(primary),
                     "fallback_models": [m["id"] for m in entry["fallbacks"]],
                     "count": entry["count"],
                     "intelligence_index": primary["intelligence_index"],
@@ -1394,6 +1435,7 @@ async def resolve_selection(
         "primary_model": primary_id,
         "tier_primary_model": primary_id,
         "sticky_failover": False,
+        "automatic_reasoning_effort": _automatic_reasoning_effort(tier_group["primary"]),
         "model_info": primary_info,
         "fallbacks": fallbacks,
     }
@@ -1508,6 +1550,7 @@ def apply_sticky_failover(
         "primary_model": target["id"],
         "tier_primary_model": resolved.get("tier_primary_model") or resolved["primary_model"],
         "sticky_failover": True,
+        "automatic_reasoning_effort": None,
         "model_info": dict(target),
         "fallbacks": rotated_fallbacks,
     }
@@ -1552,16 +1595,19 @@ def apply_sticky_failover_to_job(
     job["model_limits"] = dict(target.get("limits") or {})
     target_reasoning = dict(target.get("reasoning") or {})
     job["model_reasoning"] = target_reasoning
-    try:
-        job["reasoning_effort"] = validate_effort(
-            job.get("reasoning_effort"),
-            {
-                "supports_reasoning": target_reasoning.get("supported"),
-                "reasoning_efforts": target_reasoning.get("efforts", []),
-            },
-        )
-    except ValueError:
-        job["reasoning_effort"] = None
+    if orig_primary["reasoning"].pop("tier_auto", None) is True:
+        job["reasoning_effort"] = None  # The benchmark effort belongs to the original primary.
+    else:
+        try:
+            job["reasoning_effort"] = validate_effort(
+                job.get("reasoning_effort"),
+                {
+                    "supports_reasoning": target_reasoning.get("supported"),
+                    "reasoning_efforts": target_reasoning.get("efforts", []),
+                },
+            )
+        except ValueError:
+            job["reasoning_effort"] = None
     job["model_fallbacks"] = [*fallbacks[idx + 1 :], orig_primary, *fallbacks[:idx]]
     job["model_tier"] = {
         **tier,
