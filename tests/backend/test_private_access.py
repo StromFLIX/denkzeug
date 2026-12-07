@@ -240,6 +240,7 @@ async def test_runs_background_inheritance_and_output_paths(private_db):
         f"/api/chats/{legacy['id']}/outputs/output/revisions/1/files/file",
         "/api/runs/scheduled-run/history",
         "/api/runs/scheduled-run/graph",
+        "/api/runs/scheduled-run/steps/event-3",
     ):
         request = Request({"type": "http", "path": path, "method": "GET", "headers": []})
         with pytest.raises(HTTPException) as caught:

@@ -36,7 +36,7 @@ for (const width of [1440, 320]) {
     await expect(page.getByText('Saved output', { exact: false })).toBeVisible()
     await expect(page.locator('.pane-head .chip')).toHaveText('completed')
     await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Flow', exact: true }).click()
+    await page.getByRole('button', { name: 'Execution', exact: true }).click()
     await expect(page.getByText('Execution history expired', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0)
     await expect(page.locator('.flow-node')).toHaveCount(0)

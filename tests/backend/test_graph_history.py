@@ -5,6 +5,7 @@ from google.protobuf.timestamp_pb2 import Timestamp
 from nautionette_backend.clients.temporal_server import TemporalGateway
 from temporalio.api.common.v1 import ActivityType, Payloads, WorkflowExecution, WorkflowType
 from temporalio.api.enums.v1 import PendingActivityState
+from temporalio.api.failure.v1 import Failure
 from temporalio.api.history.v1 import (
     ActivityTaskCompletedEventAttributes,
     ActivityTaskScheduledEventAttributes,
@@ -82,6 +83,67 @@ async def test_sdk_history_preserves_correlations_precision_payloads_and_run_id(
     assert result[3]["initiated_event_id"] == 8
     assert result[3]["workflow_id"] == "child-1"
     assert len(await gateway.history("demo", limit=2)) == 2
+
+
+async def test_selected_step_inspection_keeps_exact_null_and_last_known_retry_failure():
+    async def encode(value):
+        return Payloads(payloads=await DataConverter.default.encode([value]))
+
+    events = [
+        HistoryEvent(
+            event_id=1,
+            activity_task_scheduled_event_attributes=ActivityTaskScheduledEventAttributes(
+                activity_type=ActivityType(name="mcp_call"),
+                input=await encode({"tool": "test_lookup", "headers": {"Authorization": "mock-secret"}}),
+            ),
+        ),
+        HistoryEvent(
+            event_id=2,
+            activity_task_scheduled_event_attributes=ActivityTaskScheduledEventAttributes(
+                activity_type=ActivityType(name="mcp_call"), input=await encode({"other": True})
+            ),
+        ),
+        HistoryEvent(
+            event_id=3,
+            activity_task_completed_event_attributes=ActivityTaskCompletedEventAttributes(
+                scheduled_event_id=2, result=await encode("parallel result")
+            ),
+        ),
+        HistoryEvent(
+            event_id=4,
+            activity_task_started_event_attributes=ActivityTaskStartedEventAttributes(
+                scheduled_event_id=1, attempt=2, last_failure=Failure(message="temporary error")
+            ),
+        ),
+        HistoryEvent(
+            event_id=5,
+            activity_task_completed_event_attributes=ActivityTaskCompletedEventAttributes(
+                scheduled_event_id=1, started_event_id=4, result=await encode(None)
+            ),
+        ),
+    ]
+
+    async def history():
+        for item in events:
+            yield item
+
+    gateway = TemporalGateway()
+    gateway._client = SimpleNamespace(
+        get_workflow_handle=lambda workflow_id, run_id: SimpleNamespace(fetch_history_events=history),
+        data_converter=DataConverter.default,
+    )
+    summary = await gateway.history("demo", run_id="id", inspection=True)
+    assert summary[0]["input"] == {"tool": "test_lookup"}
+    assert all("result" not in entry for entry in summary)
+    assert await gateway.inspect_step("demo", "id", "event-1") == {
+        "input": {
+            "state": "redacted",
+            "value": {"tool": "test_lookup", "headers": {"Authorization": "[redacted]"}},
+        },
+        "result": {"state": "recorded", "value": None},
+        "previous_failure": {"state": "recorded", "value": {"message": "temporary error"}},
+    }
+    assert await gateway.inspect_step("demo", "id", "event-3") is None
 
 
 async def test_sdk_description_exposes_pending_activity_without_started_history_event():

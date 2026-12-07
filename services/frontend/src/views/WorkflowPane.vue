@@ -122,7 +122,7 @@
       <button v-for="item in ['Flow', 'Code']" :key="item" class="tab" :class="{ 'tab--active': definitionTab === item }" @click="definitionTab = item">{{ item }}</button>
     </nav>
     <template v-if="tab === 'Definition' && definitionTab === 'Flow'">
-      <ExecutionFlow v-if="selectedRun" :key="selectedRun" :workflow-id="selectedRun">
+      <ExecutionFlow v-if="selectedRun" :key="selectedRun" :workflow-id="selectedRun" initial-view="Graph">
         <template #source>
           <select v-model="selectedRun" class="field flow-picker" aria-label="Flow source">
             <option value="">Definition</option>

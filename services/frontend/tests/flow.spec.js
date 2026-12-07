@@ -103,6 +103,10 @@ async function mockApi (page, options = {}) {
       if (state.offline) return route.fulfill({ status: 503, json: { detail: 'Temporal unavailable' } })
       data = state.graph
     }
+    if (path.startsWith('/api/runs/digest-run/steps/')) {
+      const node = state.graph.nodes.find(item => item.id === path.split('/').at(-1))
+      data = Object.fromEntries(['input', 'result', 'error'].filter(key => Object.hasOwn(node || {}, key)).map(key => [key, { state: 'recorded', value: node[key] }]))
+    }
     return route.fulfill({ json: data })
   })
   return state
@@ -185,9 +189,46 @@ for (const width of [1440, 320]) {
   })
 }
 
+test('desktop timings preserve parallel overlap and open the failing run result on demand', async ({ page }) => {
+  const graph = { ...finishedGraph, status: 'failed', edges: finishedGraph.edges.filter(edge => ![edge.source, edge.target].includes('event-17')), nodes: [
+    { ...finishedGraph.nodes[0], status: 'failed' },
+    { ...finishedGraph.nodes.find(node => node.id === 'event-5'), started_at: at(2), finished_at: at(8), attempt: 1 },
+    { ...finishedGraph.nodes.find(node => node.id === 'event-10'), attempt: 2, reported_outcome: 'blocked' },
+    { ...finishedGraph.nodes.at(-1), label: 'Failed', status: 'failed', result: null, error: { message: 'Report blocked' } }
+  ] }
+  await mockApi(page, { graph })
+  const payloads = []
+  page.on('request', request => { if (request.url().includes('/steps/')) payloads.push(request.url()) })
+  await page.goto('/runs/digest-run')
+  await expect(page.getByRole('button', { name: 'Timings', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  const fetch = page.locator('[data-step=event-5] .run-mark--work')
+  const agent = page.locator('[data-step=event-10] .run-mark--work')
+  const start = async locator => Number.parseFloat(await locator.evaluate(el => el.style.left))
+  const end = (el) => Number.parseFloat(el.style.left) + Number.parseFloat(el.style.width)
+  expect(await start(agent)).toBeLessThan(await fetch.evaluate(end))
+  expect(await start(fetch)).toBeLessThan(await start(agent))
+  expect(payloads).toEqual([])
+  await page.getByRole('button', { name: 'Jump to failure' }).click()
+  const inspector = page.getByRole('complementary', { name: 'Step details' })
+  await expect(inspector.getByRole('heading', { name: 'Failed', exact: true })).toBeVisible()
+  await expect(inspector).toContainText('Report blocked')
+  await expect(inspector.locator('pre')).toHaveText(['{\n  "message": "Report blocked"\n}', 'null'])
+  expect(payloads[0]).toContain('/steps/outcome?run_id=temporal-run')
+  await page.locator('[data-step=event-10]').click()
+  await inspector.getByRole('button', { name: 'Timing', exact: true }).click()
+  await expect(inspector).toContainText('Unclassified interval')
+  await page.getByRole('button', { name: 'Zoom to step' }).click()
+  await expect(page.getByRole('button', { name: 'Reset time range' })).toBeVisible()
+  await page.getByRole('button', { name: 'Graph', exact: true }).click()
+  await expect(inspector).toContainText('Unclassified interval')
+  await page.getByRole('button', { name: 'Timings', exact: true }).click()
+  await page.getByRole('button', { name: 'Reset time range' }).click()
+  await page.screenshot({ path: test.info().outputPath('desktop-timings.png') })
+})
+
 test('live completion preserves selection and camera, then stops polling', async ({ page }) => {
   const state = await mockApi(page)
-  await page.goto('/runs/digest-run')
+  await page.goto('/runs/digest-run?tab=Flow')
   await expect(page.locator('.flow-node--running')).toHaveCount(2)
   await page.getByRole('button', { name: 'Focus active step' }).click()
   await page.locator('.flow-node').filter({ hasText: 'agent_call' }).click()
@@ -198,7 +239,6 @@ test('live completion preserves selection and camera, then stops polling', async
   state.graph = finishedGraph
   await expect(page.locator('.flow-node--running')).toHaveCount(0, { timeout: 8000 })
   await expect(page.getByRole('complementary', { name: 'Step details' })).toContainText('A coding agent toolkit.')
-  await expect(page.getByRole('complementary', { name: 'Step details' })).toContainText('Tools used')
   await expect(page.getByRole('complementary', { name: 'Step details' })).toContainText('github_search_issues')
   expect(await canvas.getAttribute('style')).toBe(camera)
   const requests = state.requests
@@ -225,23 +265,23 @@ test('draft review displays additions, changes, removals and both versions', asy
 })
 
 for (const width of [390, 320]) {
-  test(`mobile ${width}px keeps graph controls and inspector within the viewport`, async ({ page }) => {
+  test(`mobile ${width}px uses a compact list and full-width recorded input inspector`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 844 })
     await mockApi(page)
-    await page.goto('/runs/digest-run')
-    await expect(page.locator('.flow-node')).toHaveCount(3)
-    await expect(page.locator('.flow-node').filter({ hasText: 'agent_call' })).toBeInViewport({ ratio: fullyVisibleRatio })
-    await page.screenshot({ path: `/tmp/nautionette-flow-mobile-${width}.png` })
+    await page.goto('/runs/digest-run?tab=Flow')
+    const row = page.locator('[data-step=event-10]')
+    await expect(row).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Graph', exact: true })).toHaveCount(0)
+    await expect(page.locator('.run-workspace__track')).toHaveCount(0)
+    await row.click()
+    const inspector = page.getByRole('complementary', { name: 'Step details' })
+    await inspector.getByRole('button', { name: 'Input', exact: true }).click()
+    await expect(inspector).toContainText('Summarise the page')
+    await expect(row).toBeHidden()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    const toolbar = await page.locator('.flow__zoom').boundingBox()
-    expect(toolbar.x).toBeGreaterThanOrEqual(0)
-    expect(toolbar.x + toolbar.width).toBeLessThanOrEqual(width)
-    await page.getByRole('button', { name: 'Focus active step' }).click()
-    await page.locator('.flow-node').filter({ hasText: 'agent_call' }).click()
-    const inspector = await page.getByRole('complementary', { name: 'Step details' }).boundingBox()
-    expect(inspector.x).toBeGreaterThanOrEqual(0)
-    expect(inspector.width).toBeLessThanOrEqual(width)
-    await page.getByRole('button', { name: 'Close step details' }).click()
+    await page.screenshot({ path: test.info().outputPath('mobile-inspector.png') })
+    await inspector.getByRole('button', { name: 'Back to steps' }).click()
+    await expect(row).toBeFocused()
     await page.getByRole('button', { name: 'Details', exact: true }).click()
     await expect(page.getByText('Input', { exact: true })).toBeVisible()
   })
@@ -255,10 +295,10 @@ test('mobile new-flow review and live connection failure remain usable', async (
   await expect(page.getByRole('button', { name: 'Approve and deploy' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.goto('/runs/digest-run')
-  await expect(page.locator('.flow-node')).toHaveCount(3)
+  await expect(page.locator('[data-step]')).toHaveCount(3)
   state.offline = true
   await expect(page.getByRole('status').filter({ hasText: 'Live updates paused' })).toBeVisible({ timeout: 8000 })
-  await expect(page.locator('.flow-node')).toHaveCount(3)
+  await expect(page.locator('[data-step]')).toHaveCount(3)
   state.offline = false
   await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Live updates paused' })).toHaveCount(0)

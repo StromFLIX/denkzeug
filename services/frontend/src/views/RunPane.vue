@@ -25,9 +25,9 @@
     </div>
     <div class="run-context"><RouterLink :to="backLocation">{{ run?.workflow || 'Workflows' }} / Runs</RouterLink><RouterLink v-if="canRerun" class="btn btn--outline btn--sm" :to="{ path: `/workflows/${encodeURIComponent(run.workflow)}`, query: { run: 'new' } }" @click="prepareRerun">Run again…</RouterLink></div>
     <nav class="tabs" aria-label="Run views">
-      <button v-for="item in ['Flow', 'Details', 'Statistics']" :key="item" class="tab" :class="{ 'tab--active': tab === item }" @click="tab = item">{{ item }}</button>
+      <button v-for="item in ['Execution', 'Details', 'Statistics']" :key="item" class="tab" :class="{ 'tab--active': tab === item }" :aria-pressed="tab === item" @click="tab = item">{{ item }}</button>
     </nav>
-    <ExecutionFlow v-if="tab === 'Flow'" :key="id" :workflow-id="id" @status="updateStatus" @saved-details="tab = 'Details'" />
+    <ExecutionFlow v-if="tab === 'Execution'" :key="id" :workflow-id="id" :initial-view="route.query.tab === 'Flow' ? 'Graph' : 'Timings'" @status="updateStatus" @saved-details="tab = 'Details'" />
     <div v-else-if="tab === 'Statistics'" class="pane-body scroll-y grow">
       <RunStatistics :statistics="detail.statistics" />
     </div>
@@ -111,7 +111,7 @@ import RunStatistics from '../components/RunStatistics.vue'
 const $q = useQuasar()
 const route = useRoute()
 const detail = ref(null)
-const defaultTab = () => route.query.tab === 'Flow' || route.name === 'runs' ? 'Flow' : 'Details'
+const defaultTab = () => ['Flow', 'Execution', 'Timings'].includes(route.query.tab) || route.name === 'runs' ? 'Execution' : 'Details'
 const tab = ref(defaultTab())
 const cancelPending = ref(false)
 const loadError = ref('')
@@ -143,8 +143,9 @@ async function load () {
     const result = await api.run(id.value)
     if (version === loadVersion) {
       if (route.params.name && result.run?.workflow !== route.params.name) { loadError.value = 'This run does not belong to the selected workflow.'; return }
+      const firstLoad = !detail.value
       detail.value = result
-      if (result.history_status === 'expired' && tab.value === 'Flow') tab.value = 'Details'
+      if (firstLoad && result.history_status === 'expired' && tab.value === 'Execution') tab.value = 'Details'
     }
   } catch (error) {
     if (version === loadVersion) loadError.value = error.message

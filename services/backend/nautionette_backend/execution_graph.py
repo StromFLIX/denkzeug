@@ -73,7 +73,15 @@ def execution_graph(
         node.update(
             {
                 key: event[key]
-                for key in ("input", "result", "error", "attempt", "workflow_id", "run_id")
+                for key in (
+                    "input",
+                    "result",
+                    "error",
+                    "attempt",
+                    "workflow_id",
+                    "run_id",
+                    "reported_outcome",
+                )
                 if key in event
             }
         )
@@ -96,6 +104,10 @@ def execution_graph(
             if isinstance(payload, list) and len(payload) == 1:
                 payload = payload[0]
             node.update(activity_metadata(node["label"], payload, result=node.get("result")))
+            if node.get("validation_only"):
+                node["title"] = "Validate saved agent"
+            elif node["label"] == "agent_call" and not payload:
+                node["title"] = "Run agent"
         activity = pending.get(node.get("activity_id"))
         if activity and status == "running" and not node.get("finished_event_id"):
             state = activity["state"]
@@ -136,4 +148,11 @@ def execution_graph(
         warnings.append("Only the first 2,000 history events are shown. Later steps may be missing.")
     if not history:
         warnings.append("No execution history is available yet.")
-    return {"mode": "execution", "nodes": nodes, "edges": edges, "warnings": warnings, "status": status}
+    return {
+        "mode": "execution",
+        "nodes": nodes,
+        "edges": edges,
+        "warnings": warnings,
+        "status": status,
+        "history_truncated": truncated,
+    }

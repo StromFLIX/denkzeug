@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import timedelta
@@ -26,6 +27,7 @@ from temporalio.client import (
 from temporalio.service import RPCError, RPCStatusCode
 
 from ..config import settings
+from ..run_payloads import RecordedValue, recorded_value
 from ..schedules import schedule_summary, schedule_workflow_name
 
 # Ownership survives lost replies/backend restarts. Never resume an operator's pause.
@@ -276,7 +278,7 @@ class TemporalGateway:
         raise ValueError("Workflow start event is unavailable")
 
     async def history(
-        self, workflow_id: str, limit: int = 200, run_id: str | None = None
+        self, workflow_id: str, limit: int = 200, run_id: str | None = None, *, inspection: bool = False
     ) -> list[dict[str, Any]]:
         """One run's timeline: what each step was given, and what came back."""
         client = await self.client()
@@ -333,17 +335,123 @@ class TemporalGateway:
             # Every later activity event points back at the one that scheduled it.
             if activity := activities.get(getattr(body, "scheduled_event_id", 0) or event.event_id):
                 entry["activity"] = activity
-            for key in ("input", "result", "details"):
-                if (value := await decode(getattr(body, key, None))) is not None:
-                    entry[key] = value
+            if inspection:
+                # Extract only bounded labels and a report status. Full payloads are loaded on demand.
+                if field == "activity_task_scheduled_event_attributes":
+                    value = await self._decode_object(client, body.input)
+                    if value:
+                        entry["input"] = {
+                            key: value[key]
+                            for key in ("tool", "method")
+                            if isinstance(value.get(key), str)
+                            and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", value[key])
+                        }
+                        if value.get("validate_only") is True and entry.get("activity") == "agent_call":
+                            entry["validation_only"] = True
+                elif label == "activity.completed" and entry.get("activity") == "agent_call":
+                    value = await self._decode_object(client, body.result)
+                    if isinstance(value, dict) and isinstance(report := value.get("output"), dict):
+                        outcome = report.get("outcome")
+                        if isinstance(outcome, str) and outcome in {"blocked", "failed"}:
+                            entry["reported_outcome"] = outcome
+            else:
+                for key in ("input", "result", "details"):
+                    if (value := await decode(getattr(body, key, None))) is not None:
+                        entry[key] = value
             if reason := getattr(body, "reason", ""):
                 entry["reason"] = reason
-            if "failure" in body.DESCRIPTOR.fields_by_name and body.HasField("failure"):
+            if not inspection and "failure" in body.DESCRIPTOR.fields_by_name and body.HasField("failure"):
                 entry["error"] = _failure(body.failure)
             out.append(entry)
             if len(out) >= limit:
                 break
         return out
+
+    @staticmethod
+    async def _decode_object(client: Client, payloads: Any) -> dict[str, Any] | None:
+        if len(payloads.payloads) != 1:
+            return None
+        try:
+            (value,) = await client.data_converter.decode(list(payloads.payloads))
+        except Exception:  # noqa: BLE001 - missing optional metadata is not a history failure
+            return None
+        return value if isinstance(value, dict) else None
+
+    @staticmethod
+    async def _inspect_value(client: Client, payloads: Any) -> RecordedValue | None:
+        if not getattr(payloads, "payloads", None):
+            return None
+        try:
+            values = await client.data_converter.decode(list(payloads.payloads))
+        except Exception:  # noqa: BLE001 - unknown codecs are explicitly reported
+            return {"state": "undecodable"}
+        return recorded_value(values[0] if len(values) == 1 else values)
+
+    async def inspect_step(
+        self, workflow_id: str, run_id: str, step_id: str
+    ) -> dict[str, RecordedValue] | None:
+        """Decode only a selected step's recorded payloads for one Temporal execution."""
+        client = await self.client()
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
+        step_event_id = int(step_id.removeprefix("event-")) if step_id.startswith("event-") else None
+        found = False
+        data: dict[str, RecordedValue] = {}
+        terminal = {
+            "workflow.completed",
+            "workflow.failed",
+            "workflow.timed_out",
+            "workflow.terminated",
+            "workflow.canceled",
+            "workflow.continued_as_new",
+        }
+        root_events = {"activity.scheduled", "child.scheduled", "timer.started", "signal.received"}
+        pending_failure = None
+        async for event in handle.fetch_history_events():
+            field = event.WhichOneof("attributes") or ""
+            label = _HISTORY_EVENTS.get(field)
+            if label is None:
+                continue
+            body = getattr(event, field)
+            if step_id == "workflow":
+                matches = label == "workflow.started"
+            elif step_id == "outcome":
+                matches = label in terminal
+            elif event.event_id == step_event_id:
+                matches = label in root_events
+            else:
+                reference = (
+                    getattr(body, "scheduled_event_id", 0)
+                    or getattr(body, "initiated_event_id", 0)
+                    or getattr(body, "started_event_id", 0)
+                )
+                matches = (
+                    found
+                    and label.split(".")[0] in {"activity", "child", "timer"}
+                    and reference == step_event_id
+                )
+            if not matches:
+                continue
+            found = True
+            for key in ("input", "result", "details"):
+                value = await self._inspect_value(client, getattr(body, key, None))
+                if value is not None:
+                    data[key] = value
+            fields = body.DESCRIPTOR.fields_by_name
+            if "failure" in fields and body.HasField("failure"):
+                data["error"] = recorded_value(_failure(body.failure))
+            elif reason := getattr(body, "reason", ""):
+                data["error"] = recorded_value({"message": reason})
+            if label == "activity.started" and body.HasField("last_failure"):
+                pending_failure = recorded_value(_failure(body.last_failure))
+            if (
+                step_id in {"workflow", "outcome"}
+                or label == "signal.received"
+                or (event.event_id != step_event_id and not label.endswith(".started"))
+            ):
+                break
+        if pending_failure is not None:
+            data["previous_failure"] = pending_failure
+        return data if found else None
 
     async def cancel(self, workflow_id: str) -> None:
         client = await self.client()

@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+
 from nautionette_backend.execution_graph import execution_graph
 
 
@@ -119,6 +121,40 @@ def test_graph_endpoint_is_authenticated_and_reads_real_history(client, anonymou
     graph = client.get(f"/api/runs/{run_id}/graph").json()
     assert graph["status"] == "running"
     assert graph["nodes"][1]["label"] == "fetch"
+
+
+def test_inspection_graph_has_timestamps_but_no_payloads_and_step_requires_matching_segment(
+    client, anonymous, backend, live, monkeypatch
+):
+    backend.authoring.add_workflow("demo")
+    workflow_id = client.post("/api/workflows/demo/run", json={}).json()["workflow_id"]
+    backend.temporal.histories[workflow_id] = [
+        event(1, "workflow.started"),
+        event(5, "activity.scheduled", activity="agent_call", input={"prompt": "private prompt"}),
+        event(6, "activity.started", scheduled_event_id=5, attempt=2),
+        event(
+            7, "activity.completed", scheduled_event_id=5, reported_outcome="blocked", result="private result"
+        ),
+    ]
+    graph = client.get(f"/api/runs/{workflow_id}/graph?inspection=true").json()
+    assert graph["observed_at"]
+    step = graph["nodes"][1]
+    assert step["reported_outcome"] == "blocked"
+    assert step["attempt"] == 2
+    assert step["scheduled_at"] and step["started_at"] and step["finished_at"]
+    assert not {"input", "result", "error", "details"} & step.keys()
+    url = f"/api/runs/{workflow_id}/steps/event-5"
+    projected = AsyncMock(return_value={"result": {"state": "recorded", "value": None}})
+    monkeypatch.setattr(live.temporal, "inspect_step", projected)
+    assert anonymous.get(url, params={"run_id": "run-1"}).status_code == 401
+    assert client.get(url, params={"run_id": "old-segment"}).status_code == 409
+    projected.assert_not_awaited()
+    result = client.get(url, params={"run_id": "run-1"})
+    assert result.status_code == 200
+    assert result.json() == {"result": {"state": "recorded", "value": None}}
+    projected.assert_awaited_once_with(workflow_id, "run-1", "event-5")
+    projected.return_value = None
+    assert client.get(url, params={"run_id": "run-1"}).status_code == 404
 
 
 def test_draft_exposes_both_versions(client, backend):

@@ -308,7 +308,7 @@ class FakeTemporal:
         return [dict(item) for item in list(self.executions.values())[:limit]]
 
     async def history(
-        self, workflow_id: str, limit: int = 200, run_id: str | None = None
+        self, workflow_id: str, limit: int = 200, run_id: str | None = None, *, inspection: bool = False
     ) -> list[dict[str, Any]]:
         return list(self.histories.get(workflow_id, []))[:limit]
 

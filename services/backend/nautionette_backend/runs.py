@@ -404,12 +404,14 @@ async def describe_run(
 
 
 async def retained_history(
-    workflow_id: str, info: Mapping[str, Any] | None, limit: int
+    workflow_id: str, info: Mapping[str, Any] | None, limit: int, *, inspection: bool = False
 ) -> tuple[list[dict[str, Any]], str]:
     if info is None:
         return [], "expired"
     try:
-        events = await temporal.history(workflow_id, limit=limit, run_id=info.get("run_id"))
+        events = await temporal.history(
+            workflow_id, limit=limit, run_id=info.get("run_id"), inspection=inspection
+        )
     except RPCError as exc:
         # Retention can remove an execution between describe and fetching its history.
         if exc.status == RPCStatusCode.NOT_FOUND:

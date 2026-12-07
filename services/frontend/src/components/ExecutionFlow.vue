@@ -14,7 +14,10 @@
         <RouterLink class="btn btn--outline" :to="`/runs/${encodeURIComponent(workflowId)}`" @click="emit('saved-details')">View saved run details</RouterLink>
       </div>
     </template>
-    <WorkflowGraph v-else-if="graph" :key="graph.nodes[0]?.run_id || workflowId" :graph="graph" :live-paused="Boolean(error)"><template #source><slot name="source"><span class="caption muted">Execution history</span></slot></template></WorkflowGraph>
+    <template v-else-if="graph">
+      <div v-if="$slots.source" class="execution-flow__source"><slot name="source" /></div>
+      <RunExecutionWorkspace :key="graph.nodes[0]?.run_id || workflowId" :graph="graph" :workflow-id="workflowId" :live-paused="Boolean(error)" :initial-view="initialView" />
+    </template>
     <div v-else-if="!error" class="empty"><q-spinner size="24px" /><span>Loading execution…</span></div>
   </div>
 </template>
@@ -22,10 +25,11 @@
 <script setup>
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
+import { activeExecution } from '../run-timing'
 import { onLiveEvent } from '../store'
-import WorkflowGraph from './WorkflowGraph.vue'
+import RunExecutionWorkspace from './RunExecutionWorkspace.vue'
 
-const props = defineProps({ workflowId: { type: String, required: true } })
+const props = defineProps({ workflowId: { type: String, required: true }, initialView: String })
 const emit = defineEmits(['status', 'saved-details'])
 const graph = ref(null)
 const error = ref('')
@@ -51,7 +55,7 @@ async function refresh () {
   } finally {
     if (version === generation && !disposed) {
       controller = null
-      if (graph.value?.history_status !== 'expired' && (error.value || graph.value?.status === 'running')) timer = setTimeout(refresh, error.value ? 5000 : 3000)
+      if (graph.value?.history_status !== 'expired' && (error.value || activeExecution(graph.value?.status))) timer = setTimeout(refresh, error.value ? 5000 : 3000)
     }
   }
 }

@@ -14,7 +14,7 @@
     <p v-if="error" class="runs-error" role="alert">{{ error }} <button class="btn btn--sm" @click="load(false)">Retry</button></p>
     <div v-if="rows.length" class="runs-table">
       <div class="runs-row runs-row--head"><span>Outcome</span><span>{{ workflow ? 'Started' : 'Workflow / started' }}</span><span>Trigger</span><span>Duration</span><span /></div>
-      <RouterLink v-for="row in rows" :key="row.workflow_id" class="runs-row" :to="{ path: runLocation(row.workflow, row.workflow_id), query: { ...route.query, tab: undefined } }">
+      <RouterLink v-for="row in rows" :key="row.workflow_id" class="runs-row" :to="{ path: runLocation(row.workflow, row.workflow_id), query: { ...route.query, tab: 'Execution' } }">
         <span class="chip" :class="`chip--${RUN_TONE[row.status] || ''}`">{{ row.status.replaceAll('_', ' ') }}</span>
         <span class="run-name"><strong v-if="!workflow">{{ store.workflows.find(item => item.name === row.workflow)?.title || row.workflow }}</strong><span>{{ fullTime(row.created_at) }}</span></span>
         <span class="caption dim">{{ row.trigger }}</span><span class="caption dim">{{ duration(row) }}</span><span class="material-icons dim">chevron_right</span>

@@ -13,7 +13,7 @@
         <button class="btn btn--icon" aria-label="Change flow direction" @click="rotate">
           <span class="material-icons">{{ direction === 'TB' ? 'swap_horiz' : 'swap_vert' }}</span><q-tooltip>Change direction</q-tooltip>
         </button>
-        <button class="btn btn--icon" :aria-label="expanded ? 'Exit full screen' : 'Full screen'" @click="expanded = !expanded">
+        <button v-if="!externalInspector" class="btn btn--icon" :aria-label="expanded ? 'Exit full screen' : 'Full screen'" @click="expanded = !expanded">
           <span class="material-icons">{{ expanded ? 'fullscreen_exit' : 'fullscreen' }}</span><q-tooltip>{{ expanded ? 'Exit full screen' : 'Full screen' }}</q-tooltip>
         </button>
       </div>
@@ -107,7 +107,7 @@
         <div v-if="!graph?.nodes?.length" class="flow__empty"><strong>No diagram available</strong><span>Open the workflow’s Code view for its source, or the run’s Details view for saved inputs and results.</span></div>
       </div>
 
-      <aside v-if="selected" class="flow__inspector scroll-y" aria-label="Step details">
+      <aside v-if="selected && !externalInspector" class="flow__inspector scroll-y" aria-label="Step details">
         <header class="flow__inspector-head">
           <span class="flow__eyebrow">{{ selected.category || kindLabel(selected.kind) }}</span>
           <button class="btn btn--icon" aria-label="Close step details" @click="selectedId = null"><span class="material-icons">close</span></button>
@@ -148,13 +148,19 @@ import { preferences, reducedMotion } from '../preferences'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 
-const props = defineProps({ graph: { type: Object, default: null }, livePaused: Boolean })
+const props = defineProps({ graph: { type: Object, default: null }, livePaused: Boolean, inspectionSelection: { type: String, default: undefined } })
+const emit = defineEmits(['inspect'])
+const externalInspector = computed(() => props.inspectionSelection !== undefined)
 const flowId = useId()
 const { fitView, setViewport, zoomIn, zoomOut, viewport, dimensions } = useVueFlow({ id: flowId })
 const container = ref(null)
 const direction = ref(preferences.flowDirection)
 const expanded = ref(false)
-const selectedId = ref(null)
+const localSelection = ref(null)
+const selectedId = computed({
+  get: () => externalInspector.value ? props.inspectionSelection : localSelection.value,
+  set: id => { if (externalInspector.value) emit('inspect', id); else localSelection.value = id }
+})
 const searching = ref(false)
 const search = ref('')
 const now = ref(Date.now())
@@ -252,8 +258,9 @@ async function rotate () {
 
 function nextMatch () {
   const index = matches.value.indexOf(selectedId.value)
-  selectedId.value = matches.value[(index + 1) % matches.value.length]
-  focus(selectedId.value)
+  const match = matches.value[(index + 1) % matches.value.length]
+  selectedId.value = match
+  focus(match)
 }
 
 function escape (event) {

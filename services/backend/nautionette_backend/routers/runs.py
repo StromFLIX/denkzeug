@@ -5,15 +5,18 @@ from __future__ import annotations
 import base64
 import json
 import math
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from temporalio.service import RPCError, RPCStatusCode
 
 from .. import access, local_apps, run_statistics, runs, self_healing, system_workflows
 from ..clients import temporal
 from ..db import db
 from ..events import bus
 from ..execution_graph import execution_graph
+from ..run_payloads import RecordedValue
 from ..schemas import (
     LocalAppInstanceResponse,
     OkResponse,
@@ -209,10 +212,14 @@ async def get_run_graph(
             description="Keep graph structure and statuses without payloads. Set false for the full graph."
         ),
     ] = False,
+    inspection: Annotated[bool, Query(include_in_schema=False)] = False,
 ) -> RunGraphResponse:
-    """Read a run's execution graph. MCP defaults to structure, status and errors."""
+    """Read a run's graph. The workspace uses an envelope without recorded payloads."""
     row, info = await runs.describe_run(workflow_id)
-    history, history_status = await runs.retained_history(workflow_id, info, limit=2001)
+    observed_at = datetime.now(UTC).isoformat()
+    history, history_status = await runs.retained_history(
+        workflow_id, info, limit=2001, inspection=inspection
+    )
     if info is None:
         if row is None:
             raise HTTPException(404, f"Run {workflow_id!r} not found")
@@ -227,9 +234,14 @@ async def get_run_graph(
         }
     graph = execution_graph(info, history[:2000], truncated=len(history) > 2000)
     graph["history_status"] = history_status
+    if inspection:
+        graph["observed_at"] = observed_at
+        for node in graph["nodes"]:
+            for field in ("input", "result", "details", "error", "reason"):
+                node.pop(field, None)
     if history_status == "expired":
         graph["warnings"] = [runs.HISTORY_EXPIRED_NOTE]
-        if row and not compact:
+        if row and not compact and not inspection:
             graph["nodes"][0].update(input=row["input"], result=row["result"])
     if compact:
         fields = {
@@ -246,6 +258,36 @@ async def get_run_graph(
         }
         graph["nodes"] = [{key: node[key] for key in fields if key in node} for node in graph["nodes"]]
     return RunGraphResponse.model_validate(graph)
+
+
+@router.get(
+    "/api/runs/{workflow_id}/steps/{step_id}", dependencies=[Depends(require_user)], include_in_schema=False
+)
+async def get_run_step(
+    workflow_id: str,
+    step_id: str,
+    run_id: Annotated[str, Query(min_length=1, max_length=80)],
+) -> dict[str, RecordedValue]:
+    """Load one invocation's recorded values within the selected run segment."""
+    suffix = step_id.removeprefix("event-")
+    if step_id not in {"workflow", "outcome"} and not (
+        step_id.startswith("event-") and 0 < len(suffix) <= 19 and suffix.isascii() and suffix.isdecimal()
+    ):
+        raise HTTPException(404, "Execution step not found")
+    _, info = await runs.describe_run(workflow_id)
+    if info is None:
+        raise HTTPException(410, runs.HISTORY_EXPIRED_NOTE)
+    if run_id != info.get("run_id"):
+        raise HTTPException(409, "The active execution segment changed. Reopen the run to inspect its steps.")
+    try:
+        detail = await temporal.inspect_step(workflow_id, run_id, step_id)
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            raise HTTPException(410, runs.HISTORY_EXPIRED_NOTE) from exc
+        raise HTTPException(503, "Temporal is unavailable. Please retry.") from exc
+    if detail is None:
+        raise HTTPException(404, "Execution step not found")
+    return detail
 
 
 @router.get("/api/runs/{workflow_id}/history", dependencies=[Depends(require_user)])

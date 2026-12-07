@@ -264,7 +264,8 @@ export const api = {
 
   runs: (workflow, params = {}, signal) => request(`/api/runs?${new URLSearchParams({ ...(workflow ? { workflow } : {}), ...params })}`, { signal }),
   run: (id) => request(`/api/runs/${id}`),
-  runGraph: (id, signal) => request(`/api/runs/${encodeURIComponent(id)}/graph`, { signal }),
+  runGraph: (id, signal) => request(`/api/runs/${encodeURIComponent(id)}/graph?inspection=true`, { signal }),
+  runStep: (id, runId, stepId, signal) => request(`/api/runs/${encodeURIComponent(id)}/steps/${encodeURIComponent(stepId)}?${new URLSearchParams({ run_id: runId })}`, { signal }),
   cancelRun: (id) => request(`/api/runs/${id}/cancel`, { method: 'POST' }),
   terminateRun: (id) => request(`/api/runs/${id}/terminate`, { method: 'POST', ...json({}) })
 }

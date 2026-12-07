@@ -1,5 +1,13 @@
 # Workflow controls and result delivery
 
+## Debugging retained executions
+
+Open a run from **Workflows → Runs**. Desktop opens a wall-clock **Timings** view with a filter, failure shortcut and step zoom; **Graph** shows the observed execution graph. Narrow layouts use a compact **Steps** list instead. Both open the same recorded input, output/error, timing and attempts inspector. Inputs and outputs are loaded only for the selected step, correlated by Temporal execution and event ID rather than activity name.
+
+Live bars stop at the last observation. A gap before a later attempt can include earlier execution, queueing and retry delay; it is shown as **unclassified** unless history supports a more specific classification. An activity can complete successfully while its returned report is blocked. The workflow's terminal outcome is shown separately.
+
+The inspector shows retained values, not arbitrary Python locals. Recognized sensitive fields are masked (do not put secrets in workflow payloads), oversized values are marked as excerpts, and a retained JSON `null` is distinct from a missing value. Temporal history expiry leaves the saved run input and result available under **Details**. This feature doesn't infer named phases, loop boundaries or definition revisions from historical activity names; those need explicit workflow metadata.
+
 ## Schedules
 
 **Workflow → Settings** lists the saved schedules. Add or edit a schedule to set its
