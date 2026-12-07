@@ -514,4 +514,5 @@ def test_every_activity_a_workflow_may_name_is_registered():
         "emit_event",
         "save_artifact",
         "read_artifact",
+        "denkzeug_workspace_snapshot",
     }
