@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from nautionette.ids import new_schedule_id
@@ -89,16 +89,26 @@ async def list_workflows(include_system: bool | None = None) -> WorkflowsListRes
 
 
 @router.get("/api/workflows/{name}")
-async def get_workflow(name: str) -> WorkflowDetailResponse:
+async def get_workflow(
+    name: str,
+    compact: Annotated[
+        bool,
+        Query(description="Keep source, manifest and settings. Set false for the graph and recent runs."),
+    ] = False,
+) -> WorkflowDetailResponse:
+    """Read one workflow's source and manifest. MCP omits the graph and recent runs by default."""
     if system_workflows.is_system(name):
-        return WorkflowDetailResponse.model_validate(await system_workflows.get_workflow(name))
+        return WorkflowDetailResponse.model_validate(
+            await system_workflows.get_workflow(name, compact=compact)
+        )
     workflow = await authoring.get_workflow(name)
-    workflow["graph"] = definition_graph(workflow.get("code", ""), name)
-    owner = access.human_id()
-    workflow["runs"] = db.list_runs(name, limit=25, owner_user_id=owner) if owner is not None else []
-    if owner and workflow["runs"]:
-        latest = workflow["runs"][0]
-        latest.update(local_apps.workflow_view(latest["workflow_id"], owner))
+    if not compact:
+        workflow["graph"] = definition_graph(workflow.get("code", ""), name)
+        owner = access.human_id()
+        workflow["runs"] = db.list_runs(name, limit=25, owner_user_id=owner) if owner is not None else []
+        if owner and workflow["runs"]:
+            latest = workflow["runs"][0]
+            latest.update(local_apps.workflow_view(latest["workflow_id"], owner))
     workflow["settings"] = _private_settings(name)
     who = access.principal()
     workflow["schedules"] = []

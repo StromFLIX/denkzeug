@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import subagents
 from ..reasoning import InheritedEffort, ReasoningEffort
-from ..schemas import SubagentLimits, SubagentListResponse
+from ..schemas import SubagentLimits, SubagentListResponse, SubagentSummary
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -44,12 +44,25 @@ class AgentWait(Capability):
     timeout_seconds: Annotated[int, Field(ge=0, le=20)] = 20
 
 
+class ListSubagents(Capability):
+    compact: bool = True
+
+
 @router.post("/api/subagents/list")
-async def list_callable_agents(body: Capability) -> SubagentListResponse:
+async def list_callable_agents(body: ListSubagents) -> SubagentListResponse:
     """Private turn-scoped transport for list_subagents."""
     _, _, job = subagents.caller(body.grant, "list_subagents")
     return SubagentListResponse(
-        agents=subagents.available(job),
+        agents=[
+            SubagentSummary(
+                id=agent["id"],
+                name=agent["name"],
+                description=agent["description"][:239] + "…"
+                if body.compact and len(agent["description"]) > 240
+                else agent["description"],
+            )
+            for agent in subagents.available(job)
+        ],
         limits=SubagentLimits.model_validate({key: subagents.runtime(key) for key in subagents.LIMIT_KEYS}),
     )
 

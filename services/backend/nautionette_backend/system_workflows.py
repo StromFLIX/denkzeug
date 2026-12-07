@@ -136,7 +136,7 @@ async def list_workflows() -> list[dict[str, Any]]:
     return out
 
 
-async def get_workflow(name: str) -> dict[str, Any]:
+async def get_workflow(name: str, *, compact: bool = False) -> dict[str, Any]:
     owner = _require_admin_user()
     entry = _REGISTRY.get(name)
     if entry is None:
@@ -153,8 +153,8 @@ async def get_workflow(name: str) -> dict[str, Any]:
         "task_queue": dream_workflow.task_queue(),
         "manifest": entry["manifest"],
         "code": code,
-        "graph": definition_graph(code, name),
-        "runs": db.list_runs(name, limit=25, owner_user_id=owner),
+        "graph": None if compact else definition_graph(code, name),
+        "runs": [] if compact else db.list_runs(name, limit=25, owner_user_id=owner),
         "settings": {"name": entry["name"], "disabled": False, "chat_mode": "same"},
         "schedules": schedules,
         "schedule": schedules[0] if len(schedules) == 1 else None,

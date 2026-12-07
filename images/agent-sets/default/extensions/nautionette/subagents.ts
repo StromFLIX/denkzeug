@@ -4,6 +4,11 @@ import { publicationRequestId } from "./outputs.ts";
 import { EFFORTS } from "./reasoning.ts";
 
 type Rpc = (method: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, any>>;
+type SubagentSummary = { id: string; name: string; description: string };
+type SubagentList = {
+  agents: SubagentSummary[];
+  limits: { subagent_max_depth: number; subagent_max_width: number; subagent_max_parallel: number };
+};
 export const SUBAGENT_TOOLS = new Set([
   "list_subagents", "call_subagent", "wait_for_subagent",
   "backend_list_callable_agents", "backend_call_subagent", "backend_wait_for_subagent",
@@ -21,9 +26,18 @@ export function registerSubagentTools(pi: ExtensionAPI, rpc: Rpc, grant: { grant
   const response = (value: any) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], details: value });
   if (allowed === null || allowed.has("list_subagents")) pi.registerTool({
     name: "list_subagents", label: "Allowed subagents",
-    description: "List saved agents this turn may call and global tree limits. Allowlist is empty by default. Calls use the target's projects and instructions, its model by default, and only tools permitted by both agents' turn configurations.",
-    parameters: { type: "object", properties: {}, additionalProperties: false },
-    async execute(_id, _params, signal) { return response(await transport("backend_list_callable_agents", {}, signal)); },
+    description: "List allowed subagent IDs, names, short descriptions, and tree limits. Set compact=false for full descriptions. Avatars and profile configuration are never included.",
+    parameters: { type: "object", properties: { compact: { type: "boolean", default: true } }, additionalProperties: false },
+    async execute(_id, params: { compact?: boolean }, signal) {
+      // Omit the default flag so updated runners also work with an older backend.
+      const body = params.compact === false ? { compact: false } : {};
+      const listed: SubagentList = await transport("backend_list_callable_agents", body, signal);
+      const { subagent_max_depth, subagent_max_width, subagent_max_parallel } = listed.limits;
+      return response({
+        agents: listed.agents.map(({ id, name, description }) => ({ id, name, description })),
+        limits: { subagent_max_depth, subagent_max_width, subagent_max_parallel },
+      });
+    },
   });
   if (allowed === null || allowed.has("call_subagent")) pi.registerTool({
     name: "call_subagent", label: "Call agent",

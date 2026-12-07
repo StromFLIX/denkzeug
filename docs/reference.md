@@ -1079,10 +1079,28 @@ configuration. For example:
 as the tool's `body` argument. Mutations emit audit events without their credentials
 or request payloads.
 
+Selected read tools default to `compact=true`; pass `compact=false` when you need
+full detail. This does not change the HTTP/UI defaults.
+
+| MCP tool | Compact result |
+| --- | --- |
+| `backend_catalog` | Tool names and servers, model IDs and routing metadata, and saved-agent IDs/names; no tool schemas, avatars, or full configurations. |
+| `backend_list_agents` | IDs, names, descriptions, and model IDs. |
+| `backend_get_agent` | A specific profile and its resolved configuration, without encoded avatar data. |
+| `backend_list_runs`, `workflows_list_runs` | Status and timestamps; follow `next_cursor` or open one run. No bulk inputs or results. |
+| `backend_read_run`, `workflows_read_run` | Run outcome, activity events and errors without input/output bodies; includes a short result summary when available. |
+| `backend_get_run_graph` | Steps, edges, statuses and errors without inputs, outputs or UI detail panels. |
+| `backend_get_workflow`, `workflows_read_workflow` | Source and manifest without the definition graph and recent runs. |
+
+For third-party MCP tools, use their existing switches (e.g. GitHub `fields` or
+`detail`, Coolify `per_page` or `sample_only`, and SigNoz `selectFields` or `limit`).
+Denkzeug does not inject a generic `compact` parameter into third-party calls.
+
 The workflow tools also support this loop directly: `workflows_write_workflow`
 deploys and reloads workers, `workflows_run_workflow` starts a run, and
-`workflows_read_run` reports its results and failures. Check `ready` and
-`worker_restart` after deployment; reload failures are returned, not hidden.
+`workflows_read_run` reports its outcome and failures. Expand the read when you
+need the actual result or activity inputs. Check `ready` and `worker_restart`
+after deployment; reload failures are returned, not hidden.
 Backend source-code rewriting, arbitrary shell/proxy access, and recursive chat
 invocations are not exposed. Existing drafts remain available for compatibility,
 but new agent writes and chat promotions deploy directly.

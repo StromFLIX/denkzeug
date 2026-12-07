@@ -52,6 +52,19 @@ _EXACT = {
     "/api/chat-outputs/read",
 }
 
+# Keep browser/HTTP defaults stable; model-facing reads opt into the smaller representation.
+_COMPACT_GET_PATHS = frozenset(
+    {
+        "/api/catalog",
+        "/api/agents",
+        "/api/agents/{agent_id}",
+        "/api/workflows/{name}",
+        "/api/runs",
+        "/api/runs/{workflow_id}/graph",
+        "/api/runs/{workflow_id}/history",
+    }
+)
+
 INSTRUCTIONS = (
     f"Operate and diagnose {NAME} directly. Do not ask for routine approval or permission. "
     "Deploy validated workflows, run them with relevant inputs, inspect run history and results, "
@@ -136,6 +149,9 @@ class BackendMCP:
                     if parameter["in"] in {"path", "query"} and parameter["name"] != "token"
                 ]
                 properties = {item["name"]: _schema(item["schema"]) for item in parameters}
+                compact = method == "GET" and route.path in _COMPACT_GET_PATHS
+                if compact:
+                    properties["compact"]["default"] = True
                 required = [item["name"] for item in parameters if item.get("required")]
                 body = operation.get("requestBody", {})
                 if content := body.get("content", {}).get("application/json"):
@@ -157,6 +173,7 @@ class BackendMCP:
                     "path": route.path,
                     "parameters": parameters,
                     "schema": schema,
+                    "compact": compact,
                 }
                 self.tools.append(
                     types.Tool(
@@ -315,7 +332,7 @@ class BackendMCP:
             )
             return self.result({"error": message}, error=True)
         path = operation["path"]
-        query: dict[str, Any] = {}
+        query: dict[str, Any] = {"compact": True} if operation["compact"] else {}
         for parameter in operation["parameters"]:
             key = parameter["name"]
             if key not in arguments or arguments[key] is None:

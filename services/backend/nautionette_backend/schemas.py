@@ -302,8 +302,17 @@ class SubagentLimits(BaseModel):
     subagent_max_parallel: int
 
 
+class AgentIdentity(BaseModel):
+    id: str
+    name: str
+
+
+class SubagentSummary(AgentIdentity):
+    description: str
+
+
 class SubagentListResponse(BaseModel):
-    agents: list[dict[str, Any]]
+    agents: list[SubagentSummary]
     limits: SubagentLimits
 
 
@@ -475,6 +484,16 @@ class AgentsListResponse(BaseModel):
     default_agent_id: str | None = None
     global_chat_defaults: dict[str, Any] = Field(default_factory=dict)
     chat_defaults: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentSummary(SubagentSummary):
+    model: str | None = None
+    system: bool = False
+
+
+class CompactAgentsListResponse(BaseModel):
+    agents: list[AgentSummary]
+    default_agent_id: str | None = None
 
 
 class AgentDeleteResponse(BaseModel):
@@ -1213,6 +1232,41 @@ class ToolServerSummaryResponse(BaseModel):
     name: str
     host: str
     count: int
+
+
+class CatalogToolSummary(BaseModel):
+    name: str
+    server: str
+
+
+class CatalogModelSummary(BaseModel):
+    id: str
+    api: str | None = None
+    max_output_tokens: int | None = None
+    reasoning_efforts: list[str] | None = None
+
+
+class CatalogTierSummary(CatalogModelSummary):
+    primary_model: str | None = None
+    fallback_models: list[str] = Field(default_factory=list)
+    available: bool = True
+
+
+class CatalogServerSummary(BaseModel):
+    name: str
+    count: int
+
+
+class CompactCatalogResponse(BaseModel):
+    agent_sets: list[dict[str, Any]]
+    default_agent_set: str | None = None
+    models: list[CatalogModelSummary]
+    model_tiers: list[CatalogTierSummary]
+    default_model: str | None = None
+    tools: list[CatalogToolSummary]
+    tool_servers: list[CatalogServerSummary]
+    agents: list[AgentIdentity]
+    default_agent_id: str | None = None
 
 
 class CatalogResponse(BaseModel):

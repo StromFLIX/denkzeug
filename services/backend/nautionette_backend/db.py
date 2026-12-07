@@ -1478,6 +1478,7 @@ class Database:
         trigger: str = "",
         search: str = "",
         exclude_workflows: Iterable[str] = (),
+        include_payloads: bool = True,
     ) -> list[dict[str, Any]]:
         predicates, values = [], []
         if workflow:
@@ -1503,13 +1504,17 @@ class Database:
             predicates.append("instr(lower(workflow || ' ' || workflow_id), ?) > 0")
             values.append(search.lower())
         where = " WHERE " + " AND ".join(predicates) if predicates else ""
+        columns = (
+            "*" if include_payloads else "id, workflow_id, workflow, trigger, status, created_at, updated_at"
+        )
         rows = self.query(
-            "SELECT * FROM runs" + where + " ORDER BY created_at DESC, id DESC LIMIT ?",  # noqa: S608
+            f"SELECT {columns} FROM runs" + where + " ORDER BY created_at DESC, id DESC LIMIT ?",  # noqa: S608
             (*values, limit),
         )
-        for row in rows:
-            row["input"] = json.loads(row["input"] or "{}")
-            row["result"] = json.loads(row["result"]) if row["result"] else None
+        if include_payloads:
+            for row in rows:
+                row["input"] = json.loads(row["input"] or "{}")
+                row["result"] = json.loads(row["result"]) if row["result"] else None
         return rows
 
     # ------------------------------------------------------------------ events

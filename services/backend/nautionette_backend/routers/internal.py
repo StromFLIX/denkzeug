@@ -177,7 +177,7 @@ async def internal_runs(workflow: str | None = None, limit: int = 20) -> dict[st
 
 
 @router.get("/internal/runs/{workflow_id}")
-async def internal_run(workflow_id: str, limit: int = 200) -> dict[str, Any]:
+async def internal_run(workflow_id: str, limit: int = 200, compact: bool = False) -> dict[str, Any]:
     row, info = await runs.describe_run(workflow_id)
     events, history_status = await runs.retained_history(workflow_id, info, max(1, min(limit, 2000)))
     detail = {
@@ -190,6 +190,16 @@ async def internal_run(workflow_id: str, limit: int = 200) -> dict[str, Any]:
     }
     if info and info.get("status") == "COMPLETED" and detail["result"] is None:
         detail["result"] = await attempt(temporal.result(workflow_id, timeout=5), None)
+    if compact:
+        result = detail.pop("result")
+        detail.pop("input")
+        detail["has_result"] = result is not None
+        summary = result.get("summary") if isinstance(result, dict) else result
+        if isinstance(summary, str):
+            detail["result_summary"] = summary if len(summary) <= 500 else summary[:499] + "…"
+        detail["events"] = [
+            {key: value for key, value in event.items() if key not in {"input", "result"}} for event in events
+        ]
     if history_status == "expired":
         detail["note"] = runs.HISTORY_EXPIRED_NOTE
     elif not events:

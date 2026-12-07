@@ -88,6 +88,23 @@ def test_allowlist_defaults_validation_and_deletion_cleanup(client, scope):
     assert client.get(f"/api/agents/{scope['root']['id']}").json()["allowed_subagents"] == []
 
 
+def test_subagent_listing_is_text_only_even_with_full_descriptions(client, db, scope):
+    description, image = "Research the topic. " * 40, "data:image/webp;base64,IMAGE"
+    db.execute(
+        "UPDATE agent_profiles SET description=?, image=? WHERE id=?",
+        (description, image, scope["child"]["id"]),
+    )
+    body = {"grant": scope["grant"]}
+    compact = client.post("/api/subagents/list", json=body).json()
+    full = client.post("/api/subagents/list", json={**body, "compact": False}).json()
+    assert compact["agents"] == [
+        {"id": scope["child"]["id"], "name": "Research", "description": description[:239] + "…"}
+    ]
+    assert full["agents"] == [{"id": scope["child"]["id"], "name": "Research", "description": description}]
+    assert compact["limits"] == full["limits"]
+    assert image not in json.dumps(full)
+
+
 def test_roundtrip_idempotence_sender_wait_and_continuation(client, db, scope):
     listed = client.post("/api/subagents/list", json={"grant": scope["grant"]}).json()
     assert [agent["id"] for agent in listed["agents"]] == [scope["child"]["id"]]

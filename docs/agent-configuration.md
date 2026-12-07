@@ -193,7 +193,9 @@ explicit allowlist. The catalog groups `list_subagents`, `call_subagent`, and
 `wait_for_subagent` under `server: "Agents"`, not the backend administration group.
 Group selection uses the existing tool list contract: `null` includes it, `[]`
 disables it, and pinned lists must name its tools. Transport authorization checks
-the accepted turn's selection as well as local tool registration.
+the accepted turn's selection as well as local tool registration. `list_subagents`
+returns IDs, names, short descriptions, and tree limits. Use `compact=false` for
+full descriptions. Neither mode returns avatars or profile configuration.
 
 `POST/PATCH /api/agents` accepts top-level `allowed_subagents: ["<saved ID>", ...]`.
 It is not a config override, has no inherited default, and starts empty. Omitting it

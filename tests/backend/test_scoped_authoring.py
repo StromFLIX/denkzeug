@@ -99,6 +99,32 @@ def test_workflow_mcp_history_is_private_even_for_an_admin_agent(backend, db, mo
     assert expired.json()["result"]["isError"]
 
 
+def test_workflow_run_lists_page_and_expand_through_the_scoped_adapter(backend, db, monkeypatch):
+    bridge(monkeypatch)
+    for key in ("a-run", "b-run"):
+        db.record_run("job", key, None, "manual", {"owned": "input"})
+        db.update_run(key, "completed", {"summary": "Done", "data": "heavy" * 1000})
+    client = TestClient(authoring_main.app)
+
+    def read(tool, grant, **args):
+        result = call(client, tool, grant, args).json()["result"]
+        assert not result["isError"], result
+        return json.loads(result["content"][0]["text"])
+
+    with actor(db, ["workflows_list_runs", "workflows_read_run"]) as grant:
+        first = read("list_runs", grant, limit=1)
+        second = read("list_runs", grant, limit=1, cursor=first["next_cursor"])
+        assert not second["next_cursor"]
+        assert {first["runs"][0]["workflow_id"], second["runs"][0]["workflow_id"]} == {"a-run", "b-run"}
+        assert "result" not in first["runs"][0]
+        expanded = read("list_runs", grant, limit=1, compact=False)
+        assert expanded["runs"][0]["result"]["data"] == "heavy" * 1000
+        detail = read("read_run", grant, workflow_id="a-run")
+        assert detail["result_summary"] == "Done" and "result" not in detail
+        full = read("read_run", grant, workflow_id="a-run", compact=False)
+        assert full["result"]["data"] == "heavy" * 1000
+
+
 def test_workflow_mcp_cannot_escape_the_turn_tool_allowlist(backend, db, monkeypatch):
     bridge(monkeypatch)
     client = TestClient(authoring_main.app)
@@ -119,4 +145,8 @@ def test_scoped_workflow_mcp_still_deploys_for_an_authorized_admin(backend, db, 
         assert result["published"] and result["ready"]
         read = call(client, "read_workflow", grant, {"name": "safe"})
         assert not read.json()["result"]["isError"], read.text
-        assert "MANIFEST={}" in read.json()["result"]["content"][0]["text"]
+        compact = json.loads(read.json()["result"]["content"][0]["text"])
+        assert compact["code"] == "MANIFEST={}" and compact["graph"] is None
+        expanded = call(client, "read_workflow", grant, {"name": "safe", "compact": False})
+        assert not expanded.json()["result"]["isError"], expanded.text
+        assert json.loads(expanded.json()["result"]["content"][0]["text"])["graph"]["mode"] == "definition"

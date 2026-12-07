@@ -49,9 +49,13 @@ async def list_runs(
     status: Annotated[str, Query(max_length=32)] = "",
     trigger: Annotated[str, Query(max_length=32)] = "",
     q: Annotated[str, Query(max_length=120)] = "",
-    compact: bool = False,
+    compact: Annotated[
+        bool,
+        Query(description="Omit run inputs, results and duplicate Temporal rows. Set false for full rows."),
+    ] = False,
     include_system: bool | None = None,
 ) -> RunsListResponse:
+    """List runs; MCP defaults to summaries. Use get_run or read_run for a specific run."""
     owner = access.human_id()
     if owner is None:
         raise HTTPException(403, "User account required")
@@ -82,6 +86,7 @@ async def list_runs(
         trigger=trigger,
         search=q,
         exclude_workflows=exclude,
+        include_payloads=not compact,
     )
     more = len(local) > limit
     local = local[:limit]
@@ -95,12 +100,11 @@ async def list_runs(
     if compact:
         # Persisted states are also used for filters. Do not overlay a different
         # status from Temporal after filtering, or fetch histories per table row.
-        columns = {"workflow_id", "workflow", "trigger", "status", "created_at", "updated_at"}
         return RunsListResponse(
             runs=[
                 RunListItem.model_validate(
                     {
-                        **{key: value for key, value in row.items() if key in columns},
+                        **{key: value for key, value in row.items() if key != "id"},
                         "system": system_workflows.is_system(row["workflow"]),
                     }
                 )
@@ -197,7 +201,16 @@ def get_run_app(workflow_id: str) -> LocalAppInstanceResponse:
     response_model=RunGraphResponse,
     response_model_exclude_unset=True,
 )
-async def get_run_graph(workflow_id: str) -> RunGraphResponse:
+async def get_run_graph(
+    workflow_id: str,
+    compact: Annotated[
+        bool,
+        Query(
+            description="Keep graph structure and statuses without payloads. Set false for the full graph."
+        ),
+    ] = False,
+) -> RunGraphResponse:
+    """Read a run's execution graph. MCP defaults to structure, status and errors."""
     row, info = await runs.describe_run(workflow_id)
     history, history_status = await runs.retained_history(workflow_id, info, limit=2001)
     if info is None:
@@ -216,15 +229,36 @@ async def get_run_graph(workflow_id: str) -> RunGraphResponse:
     graph["history_status"] = history_status
     if history_status == "expired":
         graph["warnings"] = [runs.HISTORY_EXPIRED_NOTE]
-        if row:
+        if row and not compact:
             graph["nodes"][0].update(input=row["input"], result=row["result"])
+    if compact:
+        fields = {
+            "id",
+            "kind",
+            "label",
+            "status",
+            "event_id",
+            "started_at",
+            "finished_at",
+            "workflow_id",
+            "error",
+            "attempt",
+        }
+        graph["nodes"] = [{key: node[key] for key in fields if key in node} for node in graph["nodes"]]
     return RunGraphResponse.model_validate(graph)
 
 
 @router.get("/api/runs/{workflow_id}/history", dependencies=[Depends(require_user)])
-async def read_run(workflow_id: str, limit: int = Query(default=200, ge=1, le=2000)) -> RunHistoryResponse:
-    """Inspect a run's inputs, activity results, failures, and final result before repairing it."""
-    return RunHistoryResponse.model_validate(await internal_run(workflow_id, limit))
+async def read_run(
+    workflow_id: str,
+    limit: int = Query(default=200, ge=1, le=2000),
+    compact: Annotated[
+        bool,
+        Query(description="Keep status and failures. Set false for recorded inputs and outputs."),
+    ] = False,
+) -> RunHistoryResponse:
+    """Inspect workflow history. Set compact=false for activity inputs and results."""
+    return RunHistoryResponse.model_validate(await internal_run(workflow_id, limit, compact))
 
 
 @router.post("/api/runs/{workflow_id}/cancel", dependencies=[Depends(require_user)])

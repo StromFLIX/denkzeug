@@ -20,6 +20,24 @@ test('Agents tools are selectable independently, with no capability in schemas',
   assert.ok(SUBAGENT_TOOLS.has('backend_call_subagent'))
 })
 
+test('list never returns avatar data or extra fields, even in expanded mode', async () => {
+  const bodies = []
+  const limits = { subagent_max_depth: 3, subagent_max_width: 5, subagent_max_parallel: 4 }
+  const list = tools(async (_method, params) => {
+    bodies.push(params.arguments.body)
+    return wire({
+      agents: [{ id: 'research', name: 'Research', description: 'Find facts', image: 'data:image/png;base64,AVATAR', config: {} }],
+      limits: { ...limits, unused: 'field' },
+    })
+  }).get('list_subagents')
+  for (const args of [{}, { compact: false }]) {
+    const result = await list.execute('list', args)
+    assert.deepEqual(result.details, { agents: [{ id: 'research', name: 'Research', description: 'Find facts' }], limits })
+    assert.deepEqual(JSON.parse(result.content[0].text), result.details)
+  }
+  assert.deepEqual(bodies, [grant, { ...grant, compact: false }])
+})
+
 test('call injects private capability and stable request ID but never returns it', async () => {
   const requests = []
   const all = tools(async (method, params) => { requests.push({ method, params }); return wire({ id: 'call', state: 'running' }) })

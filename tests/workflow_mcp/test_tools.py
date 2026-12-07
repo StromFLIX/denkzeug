@@ -29,7 +29,10 @@ async def test_run_history_is_advertised_read_only():
     server = MCPServer("workflow-test")
     tools._register(server)
     catalog = {tool.name: tool for tool in await server.list_tools()}
-    assert catalog["list_runs"].annotations.read_only_hint is True
+    for name in ("list_runs", "read_run"):
+        assert catalog[name].annotations.read_only_hint is True
+        assert catalog[name].input_schema["properties"]["compact"]["default"] is True
+    assert "cursor" in catalog["list_runs"].input_schema["properties"]
     assert (
         catalog["run_workflow"].annotations is None or not catalog["run_workflow"].annotations.read_only_hint
     )

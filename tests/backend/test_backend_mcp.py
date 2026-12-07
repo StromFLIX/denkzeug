@@ -63,14 +63,23 @@ async def test_saved_agents_use_the_same_config_semantics_through_mcp(backend):
     configured = await main.backend_mcp.call("put_settings", {"body": {"default_agent_id": agent_id}})
     assert not configured.is_error
     listing = decoded(await main.backend_mcp.call("list_agents", {}))
+    assert listing["default_agent_id"] == agent_id
+    assert set(listing["agents"][0]) == {"id", "name", "description", "model", "system"}
+    assert "chat_defaults" not in listing
+    listing = decoded(await main.backend_mcp.call("list_agents", {"compact": False}))
     assert listing["chat_defaults"]["agent_id"] == agent_id
     assert listing["chat_defaults"]["tools"] == []
     invalid = await main.backend_mcp.call(
         "update_agent", {"agent_id": agent_id, "body": {"name": "Changed", "config": {"tools": "all"}}}
     )
     assert invalid.is_error
+    avatar = "data:image/webp;base64," + "A" * 10000
+    backend.db.execute("UPDATE agent_profiles SET image=? WHERE id=?", (avatar, agent_id))
     saved = decoded(await main.backend_mcp.call("get_agent", {"agent_id": agent_id}))
     assert saved["name"] == "Writer" and saved["config"]["tools"] == []
+    assert not saved["image"]
+    expanded = decoded(await main.backend_mcp.call("get_agent", {"agent_id": agent_id, "compact": False}))
+    assert expanded["image"] == avatar
     inherited = await main.backend_mcp.call("update_agent", {"agent_id": agent_id, "body": {"config": {}}})
     assert not inherited.is_error
     assert decoded(inherited)["resolved"]["tools"] is None
@@ -127,8 +136,44 @@ async def test_agent_can_run_and_read_results_without_an_approval(backend):
     backend.temporal.histories[workflow_id] = [
         {"id": 1, "event": "activity.failed", "error": {"message": "bad input"}}
     ]
-    detail = await main.backend_mcp.call("read_run", {"workflow_id": workflow_id})
-    assert decoded(detail)["events"][0]["error"]["message"] == "bad input"
+    backend.db.update_run(workflow_id, "failed", {"summary": "Run failed", "data": "heavy" * 2000})
+    detail = decoded(await main.backend_mcp.call("read_run", {"workflow_id": workflow_id}))
+    assert detail["events"][0]["error"]["message"] == "bad input"
+    assert detail["has_result"] and detail["result_summary"] == "Run failed"
+    assert not {"input", "result"} & detail.keys()
+    full = decoded(await main.backend_mcp.call("read_run", {"workflow_id": workflow_id, "compact": False}))
+    assert full["input"] == {"value": 3} and full["result"]["data"] == "heavy" * 2000
+
+
+async def test_run_list_mcp_defaults_to_database_summaries_and_can_expand(backend):
+    backend.db.record_run("demo", "demo-run", None, "manual", {"value": 3})
+    backend.db.update_run("demo-run", "completed", {"data": "heavy" * 2000})
+    tool = next(tool for tool in main.backend_mcp.tools if tool.name == "list_runs")
+    assert tool.input_schema["properties"]["compact"]["default"] is True
+    default = decoded(await main.backend_mcp.call("list_runs", {}))
+    compact = decoded(await main.backend_mcp.call("list_runs", {"compact": True}))
+    expanded = decoded(await main.backend_mcp.call("list_runs", {"compact": False}))
+    assert default == compact
+    assert default["runs"][0]["workflow_id"] == "demo-run"
+    assert not {"input", "result"} & default["runs"][0].keys()
+    assert expanded["runs"][0]["result"]["data"] == "heavy" * 2000
+
+
+async def test_run_graph_mcp_omits_payloads_without_hiding_failures(backend):
+    backend.authoring.add_workflow("demo")
+    started = decoded(await main.backend_mcp.call("run_workflow", {"name": "demo"}))
+    workflow_id = started["workflow_id"]
+    backend.temporal.histories[workflow_id] = [
+        {"id": 1, "at": "start", "event": "activity.scheduled", "activity": "fetch", "input": "payload"},
+        {"id": 2, "at": "finish", "event": "activity.failed", "scheduled_event_id": 1, "error": "failed"},
+    ]
+    args = {"workflow_id": workflow_id}
+    compact = decoded(await main.backend_mcp.call("get_run_graph", args))
+    expanded = decoded(await main.backend_mcp.call("get_run_graph", {**args, "compact": False}))
+    assert compact["edges"] == expanded["edges"]
+    assert compact["nodes"][1]["error"] == "failed"
+    assert "input" not in compact["nodes"][1]
+    assert expanded["nodes"][1]["input"] == "payload"
 
 
 @pytest.mark.parametrize("name", ["../system", "..", "demo/../../settings"])

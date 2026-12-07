@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 
 import pytest
 from fastapi import HTTPException
-from nautionette_backend import catalog, runtime
+from nautionette_backend import catalog, main, runtime
 
 OPENAI_ROUTE = {
     "id": "nautionette-integration-openai",
@@ -74,6 +75,34 @@ def test_tools_are_attributed_to_the_server_that_federated_them(client, stocked)
         {"name": "linear", "host": "https://mcp.linear.test/mcp", "count": 1},
         {"name": "Agents", "host": "", "count": 3},
     ]
+
+
+async def test_catalog_mcp_is_compact_without_changing_browser_catalog(stocked, monkeypatch):
+    asset = "data:image/webp;base64," + "A" * 10000
+    schema = {"type": "object", "description": "schema detail " * 1000}
+    snapshot = {
+        "agent_sets": [{"name": "default", "ready": True}],
+        "models": [{"id": "some-model", "api": "openai-responses", "max_output_tokens": 32768}],
+        "model_tiers": [{"id": "tier:test", "primary_model": "some-model", "fallback_models": ["backup"]}],
+        "agents": [{"id": "one", "name": "Writer", "image": asset, "config": {"system_prompt": "persona"}}],
+        "tools": [{"name": "linear_search", "server": "linear", "inputSchema": schema}],
+        "tool_servers": [{"name": "linear", "host": "https://mcp.linear.test/mcp", "count": 1}],
+    }
+
+    async def build(refresh=False):
+        return snapshot
+
+    monkeypatch.setattr(catalog, "build", build)
+    compact = json.loads((await main.backend_mcp.call("catalog", {})).content[0].text)
+    full = json.loads((await main.backend_mcp.call("catalog", {"compact": False})).content[0].text)
+    assert compact["agents"] == [{"id": "one", "name": "Writer"}]
+    assert compact["tools"] == [{"name": "linear_search", "server": "linear"}]
+    assert compact["models"][0]["api"] == "openai-responses"
+    assert compact["models"][0]["max_output_tokens"] == 32768
+    assert compact["model_tiers"][0]["fallback_models"] == ["backup"]
+    assert full["agents"][0]["image"] == asset
+    assert full["tools"][0]["inputSchema"] == schema
+    assert len(json.dumps(compact)) < len(json.dumps(full)) / 10
 
 
 def test_a_single_http_target_owns_unprefixed_tools_without_unauthenticated_probe(client, stocked):

@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from nautionette.ids import new_id
 
 from .. import agent_images, agent_profiles, catalog, dream_workflow, dreams
@@ -15,7 +15,14 @@ from ..db import db
 from ..events import bus
 from ..reasoning import validate_effort
 from ..runtime import forget_catalog
-from ..schemas import AgentConfigPayload, AgentProfileResponse, AgentsListResponse, OkResponse
+from ..schemas import (
+    AgentConfigPayload,
+    AgentProfileResponse,
+    AgentsListResponse,
+    AgentSummary,
+    CompactAgentsListResponse,
+    OkResponse,
+)
 from ..security import require_user
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -84,7 +91,14 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
 
 
 @router.get("/api/agents")
-async def list_agents(include_system: bool | None = None) -> AgentsListResponse:
+async def list_agents(
+    include_system: bool | None = None,
+    compact: Annotated[
+        bool,
+        Query(description="Return summaries. Set false for full profiles and defaults."),
+    ] = False,
+) -> AgentsListResponse | CompactAgentsListResponse:
+    """List saved agents. MCP defaults to compact summaries; use get_agent for a single profile."""
     from .. import access
 
     who = access.principal()
@@ -98,6 +112,20 @@ async def list_agents(include_system: bool | None = None) -> AgentsListResponse:
             result["default_agent_id"] = None
         result["global_chat_defaults"] = {}
         result["chat_defaults"] = {}
+    if compact:
+        return CompactAgentsListResponse(
+            agents=[
+                AgentSummary(
+                    id=agent["id"],
+                    name=agent["name"],
+                    description=agent["description"],
+                    model=agent["resolved"].get("model"),
+                    system=agent["system"],
+                )
+                for agent in result["agents"]
+            ],
+            default_agent_id=result["default_agent_id"],
+        )
     return AgentsListResponse.model_validate(result)
 
 
@@ -129,8 +157,15 @@ async def create_agent(payload: AgentConfigPayload = Body(...)) -> AgentProfileR
 
 
 @router.get("/api/agents/{agent_id}")
-async def get_agent(agent_id: str) -> AgentProfileResponse:
-    return _result(agent_profiles.get_agent(agent_id))
+async def get_agent(
+    agent_id: str,
+    compact: Annotated[bool, Query(description="Omit the encoded avatar. Set false to include it.")] = False,
+) -> AgentProfileResponse:
+    """Get a saved profile and its resolved configuration. MCP omits the avatar by default."""
+    profile = _result(agent_profiles.get_agent(agent_id))
+    if compact:
+        profile.image = ""
+    return profile
 
 
 @router.patch("/api/agents/{agent_id}")

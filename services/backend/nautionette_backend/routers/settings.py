@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
 from .. import agent_profiles, worktree_maintenance, worktree_policy
 from .. import catalog as catalog_service
@@ -14,6 +16,7 @@ from ..reasoning import validate_effort
 from ..runtime import defaults, forget_catalog, runtime
 from ..schemas import (
     CatalogResponse,
+    CompactCatalogResponse,
     SettingsResponse,
     SettingsUpdateRequest,
     WorktreeCleanupRequest,
@@ -144,21 +147,29 @@ async def cleanup_worktrees(
 
 
 @router.get("/api/catalog")
-async def catalog(refresh: bool = False) -> CatalogResponse:
+async def catalog(
+    refresh: bool = False,
+    compact: Annotated[
+        bool,
+        Query(
+            description="Return inventory and model routing fields. Set false for schemas and full profiles."
+        ),
+    ] = False,
+) -> CatalogResponse | CompactCatalogResponse:
+    """Discover models, tiers, tools and agents. MCP defaults to compact inventory."""
     from .. import access
 
     data = await catalog_service.build(refresh)
     who = access.principal()
-    if who is None or who.role == "admin":
-        return CatalogResponse.model_validate(data)
-    agents = access.visible("agent", data.get("agents", []))
-    selected = next(
-        (item for item in agents if item["id"] == data.get("default_agent_id")), agents[0] if agents else None
-    )
-    defaults = {**(selected.get("resolved", {}) if selected else {}), "tools": [], "packages": []}
-    model_ids = {agent.get("resolved", {}).get("model") for agent in agents}
-    return CatalogResponse.model_validate(
-        {
+    if who is not None and who.role != "admin":
+        agents = access.visible("agent", data.get("agents", []))
+        selected = next(
+            (item for item in agents if item["id"] == data.get("default_agent_id")),
+            agents[0] if agents else None,
+        )
+        defaults = {**(selected.get("resolved", {}) if selected else {}), "tools": [], "packages": []}
+        model_ids = {agent.get("resolved", {}).get("model") for agent in agents}
+        data = {
             **data,
             "agents": agents,
             "default_agent_id": selected["id"] if selected else None,
@@ -172,4 +183,4 @@ async def catalog(refresh: bool = False) -> CatalogResponse:
                 "agent_name": selected["name"] if selected else None,
             },
         }
-    )
+    return (CompactCatalogResponse if compact else CatalogResponse).model_validate(data)

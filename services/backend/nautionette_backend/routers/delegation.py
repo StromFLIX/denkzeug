@@ -117,13 +117,13 @@ async def workflow_call(body: WorkflowTool) -> dict[str, Any]:
 
     fields = {
         "list_workflows": set(),
-        "read_workflow": {"name"},
+        "read_workflow": {"name", "compact"},
         "validate_workflow": {"name", "code"},
         "write_workflow": {"name", "code", "message"},
         "run_workflow": {"name", "input"},
         "delete_workflow": {"name"},
-        "list_runs": {"workflow", "limit"},
-        "read_run": {"workflow_id", "limit"},
+        "list_runs": {"workflow", "limit", "compact", "cursor"},
+        "read_run": {"workflow_id", "limit", "compact"},
     }
     args = body.arguments
     if args.keys() - fields[body.tool]:
@@ -133,7 +133,7 @@ async def workflow_call(body: WorkflowTool) -> dict[str, Any]:
     if body.tool == "list_workflows":
         operation, mapped = "list_workflows", {}
     elif body.tool == "read_workflow":
-        operation, mapped = "get_workflow", {"name": args.get("name")}
+        operation, mapped = "get_workflow", args
     elif body.tool == "validate_workflow":
         operation, mapped = (
             "validate_workflow",
@@ -155,26 +155,12 @@ async def workflow_call(body: WorkflowTool) -> dict[str, Any]:
     elif body.tool == "delete_workflow":
         operation, mapped = "delete_workflow", {"name": args.get("name")}
     elif body.tool == "list_runs":
-        operation, mapped = "list_runs", {"workflow": args.get("workflow") or None}
+        operation, mapped = "list_runs", {"limit": 20, **args}
     else:
-        operation, mapped = (
-            "read_run",
-            {"workflow_id": args.get("workflow_id"), "limit": args.get("limit", 200)},
-        )
+        operation, mapped = "read_run", args
     result = await backend_mcp.call(
         operation, {**mapped, "__denkzeug_actor": body.grant}, selection_tool=f"workflows_{body.tool}"
     )
-    if not result.is_error and body.tool == "list_runs":
-        limit = args.get("limit", 20)
-        if type(limit) is not int or not 1 <= limit <= 200:
-            result = backend_mcp.result({"error": "Use a run limit between 1 and 200"}, error=True)
-        else:
-            first = result.content[0]
-            text = getattr(first, "text", None)
-            value = json.loads(text if isinstance(text, str) else "{}")
-            value["runs"] = value.get("runs", [])[:limit]
-            value["temporal"] = value.get("temporal", [])[:limit]
-            result = backend_mcp.result(value)
     if not result.is_error and body.tool == "list_workflows":
         first = result.content[0]
         text = getattr(first, "text", None)

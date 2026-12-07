@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from nautionette.brand import NAME
+from pydantic import Field
 
 from . import backend, store
 from .validate import run_checks
@@ -39,8 +40,10 @@ def _register(server: Any) -> None:
     def list_workflows() -> str:
         return json.dumps({"workflows": store.list_workflows(), "drafts": store.list_drafts()}, default=str)
 
-    @server.tool(description="Read one workflow file and its manifest.")
-    def read_workflow(name: str) -> str:
+    @server.tool(
+        description="Read workflow source and manifest. Use compact=false for the graph and recent runs."
+    )
+    def read_workflow(name: str, compact: bool = True) -> str:
         try:
             return json.dumps(store.read_workflow(name), default=str)
         except store.StoreError as exc:
@@ -110,12 +113,20 @@ def _register(server: Any) -> None:
 
     @server.tool(
         description=(
-            "List recent workflow runs, newest first, with how each one ended. Pass a workflow "
-            "name to see only its runs. Use it to find the workflow_id that read_run needs."
+            "List recent workflow run summaries, newest first. Pass a workflow name to filter. "
+            "Follow next_cursor for more. Use read_run for one run or compact=false to include "
+            "inputs, results and live execution metadata in the list."
         ),
         annotations=ToolAnnotations(read_only_hint=True),
     )
-    async def list_runs(workflow: str = "", limit: int = 20) -> str:
+    async def list_runs(
+        workflow: str = "",
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        compact: bool = True,
+        cursor: str = "",
+    ) -> str:
+        # ScopedWorkflowMCP dispatches all live calls through the account-scoped
+        # backend adapter; the SDK uses this signature for MCP discovery.
         try:
             return json.dumps(await backend.get("/internal/runs", workflow=workflow, limit=limit))
         except httpx.HTTPError as exc:
@@ -123,13 +134,20 @@ def _register(server: Any) -> None:
 
     @server.tool(
         description=(
-            "Read one run in full: the input it was given, every activity step with its result "
-            "or failure, and how the run ended. Read this before changing a workflow that failed."
-        )
+            "Read one run's timing, outcome and activity failures. Use compact=false to inspect "
+            "recorded inputs and results before changing a workflow that failed."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
     )
-    async def read_run(workflow_id: str, limit: int = 200) -> str:
+    async def read_run(
+        workflow_id: str,
+        limit: Annotated[int, Field(ge=1, le=2000)] = 200,
+        compact: bool = True,
+    ) -> str:
         try:
-            return json.dumps(await backend.get(f"/internal/runs/{workflow_id}", limit=limit))
+            return json.dumps(
+                await backend.get(f"/internal/runs/{workflow_id}", limit=limit, compact=compact)
+            )
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 return json.dumps({"error": f"no run with id {workflow_id}"})
