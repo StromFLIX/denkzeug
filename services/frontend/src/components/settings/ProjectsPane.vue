@@ -1,59 +1,90 @@
 <template>
   <SettingsPageHeader :title="titles[destination]" :description="descriptions[destination]" />
-  <p v-if="error" class="projects-error" role="alert">{{ error }}</p>
-  <p v-if="route.query.github === 'pending'" class="caption" role="status">Waiting for organization approval.</p>
-  <section v-show="destination === 'connections'" id="github-app" class="setting">
+  <p v-if="error && destination === 'repositories'" class="projects-error" role="alert">{{ error }}</p>
+  <section v-show="destination === 'connections'" id="github-app" class="setting connections">
+    <div v-if="app.connections?.length || appLoading || appError" class="settings-section-heading">
+      <h2 class="project-section-title">Accounts</h2>
+      <button type="button" class="btn btn--icon" aria-label="Refresh GitHub connections" :disabled="appLoading" @click="loadApp">
+        <span class="material-icons" aria-hidden="true">refresh</span><q-tooltip>Refresh connections</q-tooltip>
+      </button>
+    </div>
     <p v-if="appLoading" class="caption dim" role="status">Loading GitHub connections…</p>
     <p v-if="appError" class="projects-error" role="alert">{{ appError }} <button class="btn btn--sm" :disabled="appLoading" @click="loadApp">Retry connections</button></p>
-    <div class="row project-heading">
-      <div class="setting__label grow">GitHub connections</div>
-      <button class="btn btn--icon btn--sm" aria-label="Refresh GitHub connections" :disabled="appLoading" @click="loadApp">
-        <span class="material-icons">refresh</span><q-tooltip>Refresh connections</q-tooltip>
-      </button>
-    </div>
-    <p class="caption dim">Connect personal and organization accounts separately. Each project keeps its own connection.</p>
-    <div v-for="connection in app.connections" :key="connection.id" class="project-connection">
-      <div class="row project-heading">
-        <strong class="project-name grow">{{ connection.account || connection.slug || 'GitHub' }}</strong>
+    <article v-for="connection in app.connections" :key="connection.id" class="project-connection">
+      <div class="connection-row">
+        <span class="connection-icon material-icons" aria-hidden="true">account_circle</span>
+        <div class="connection-identity">
+          <h3>{{ connection.account || connection.slug || 'GitHub' }}</h3>
+          <span v-if="connection.slug" class="caption dim">@{{ connection.slug }}</span>
+        </div>
         <span class="chip" :class="connection.configured ? 'chip--success' : 'chip--warning'">{{ connectionState(connection) }}</span>
-      </div>
-      <span class="caption dim">{{ connection.slug }} · Installation {{ connection.installation_id }}</span>
-      <span v-if="connection.automatic" class="caption dim">{{ connection.webhook?.last_received_at ? `Webhook received ${new Date(connection.webhook.last_received_at * 1000).toLocaleString()}` : 'Awaiting first webhook' }}</span>
-      <p v-if="connection.mention_inbox?.pending" class="caption" role="status">{{ connection.mention_inbox.pending }} mention request(s) pending; {{ connection.mention_inbox.retrying }} retrying after a failure. Check App permissions and system events, then refresh to update.</p>
-      <form v-if="connection.automatic" class="project-form" @submit.prevent="saveMentions(connection)">
-        <label class="project-form__wide">Authorized GitHub user IDs
-          <input v-model="mentionForms[connection.id].ids" :disabled="Boolean(busy)" class="field" placeholder="123456, 789012" :aria-label="`Authorized GitHub user IDs for ${connection.slug}`" />
-        </label>
-        <p class="caption dim project-form__wide">Empty disables mentions. These users can run the default agent with its tools and this repository's write access. Use numeric IDs, not usernames. Type @{{ connection.slug }} in a new issue comment (GitHub autocomplete is not required; the [bot] suffix is optional). Follow-up mentions continue the same chat. Only added, ready repositories are accepted. Existing Apps must enable Issues: read/write and the Issue comment event in GitHub App settings, then approve the installation update.</p>
-        <label class="project-form__wide"><span><input v-model="mentionForms[connection.id].acknowledge" :disabled="Boolean(busy)" type="checkbox" /> Reply on GitHub with the chat link</span></label>
-        <p class="caption dim project-form__wide">The link requires instance sign-in but reveals your instance URL. Existing Apps need Issues: read and write permission and the Issue comment webhook event enabled in GitHub App settings, then installation approval.</p>
-        <button class="btn btn--sm" :disabled="Boolean(busy)">Save mention access</button>
-      </form>
-      <button v-if="connection.automatic" class="btn btn--sm" :aria-label="`Repository access for ${connection.account || connection.slug}`" :disabled="Boolean(busy) || appLoading" @click="connectApp(connection)">
-        <span class="material-icons">open_in_new</span>Repository access
-      </button>
-      <a v-else-if="connection.install_url" class="btn btn--sm" :href="connection.install_url" target="_blank" rel="noopener noreferrer">
-        <span class="material-icons">open_in_new</span>Repository access
-      </a>
-    </div>
-    <form class="project-form" @submit.prevent="connectApp()">
-      <label class="project-form__wide">Public instance URL
-        <input v-model="form.public_url" class="field" type="url" placeholder="https://nautionette.example.com" :readonly="resuming" :disabled="appLoading || Boolean(busy)" required />
-      </label>
-      <label v-if="!resuming">App owner
-        <select v-model="owner" class="field" :disabled="appLoading || Boolean(busy)"><option value="personal">Personal account</option><option value="organization">Organization</option></select>
-      </label>
-      <label v-if="!resuming && owner === 'organization'">Organization
-        <input v-model="form.organization" class="field" placeholder="your-organization" pattern="[A-Za-z0-9-]+" maxlength="39" :disabled="appLoading || Boolean(busy)" required />
-      </label>
-      <div class="project-form__wide row project-actions">
-        <button class="btn btn--primary btn--sm" :disabled="Boolean(busy) || appLoading">
-          <span class="material-icons">open_in_new</span>{{ busy === 'app' ? 'Connecting...' : resuming ? 'Complete installation' : app.connections?.length ? 'Add GitHub connection' : 'Connect GitHub' }}
+        <button v-if="connection.automatic" class="btn btn--outline connection-access" :aria-label="`Repository access for ${connection.account || connection.slug}`" :disabled="Boolean(busy) || appLoading" @click="connectApp(connection)">
+          {{ busy === `access-${connection.id}` ? 'Opening GitHub…' : 'Repository access' }} <span class="material-icons" aria-hidden="true">open_in_new</span>
         </button>
-        <button v-if="resuming" type="button" class="btn btn--sm" :disabled="Boolean(busy) || appLoading" @click="newApp = true">Connect another account</button>
-        <button v-else-if="app.registered" type="button" class="btn btn--sm" @click="newApp = false">Resume pending installation</button>
+        <a v-else-if="connection.install_url" class="btn btn--outline connection-access" :href="connection.install_url" target="_blank" rel="noopener noreferrer" :aria-label="`Repository access for ${connection.account || connection.slug}`">
+          Repository access <span class="material-icons" aria-hidden="true">open_in_new</span>
+        </a>
       </div>
-    </form>
+      <p v-if="connectErrors[connection.id]" class="projects-error" role="alert">{{ connectErrors[connection.id] }}</p>
+      <p v-if="connection.mention_inbox?.pending" class="caption connection-notice" role="status">{{ connection.mention_inbox.pending }} pending {{ connection.mention_inbox.pending === 1 ? 'mention' : 'mentions' }}<template v-if="connection.mention_inbox.retrying">, {{ connection.mention_inbox.retrying }} retrying after a failure. Check permissions and system events</template>.</p>
+      <SettingsDisclosure v-if="connection.automatic" title="Mention access" :meta="mentionMeta(connection)" class="connection-disclosure">
+        <form class="connection-editor" @submit.prevent="saveMentions(connection)">
+          <label class="connection-field">Authorized GitHub user IDs
+            <input v-model="mentionForms[connection.id].ids" :disabled="Boolean(busy)" class="field" placeholder="123456, 789012" :aria-label="`Authorized GitHub user IDs for ${connection.slug}`" :aria-describedby="`mention-access-${connection.id}`" @input="clearMentionError(connection.id)" />
+          </label>
+          <p :id="`mention-access-${connection.id}`" class="caption dim">Use numeric IDs, not usernames. Leave empty to disable mentions. Authorized users can run the default agent with its tools and write access to the repository.</p>
+          <label class="mention-checkbox"><input v-model="mentionForms[connection.id].acknowledge" :disabled="Boolean(busy)" type="checkbox" :aria-describedby="`mention-reply-${connection.id}`" @change="clearMentionError(connection.id)" /> Reply on GitHub with the chat link</label>
+          <p :id="`mention-reply-${connection.id}`" class="caption dim">The link reveals your instance URL and requires sign-in.</p>
+          <SettingsSaveBar :dirty="mentionDirty(connection.id)" :saving="busy === `mentions-${connection.id}`" :error="mentionErrors[connection.id]">
+            <template #actions>
+              <button type="button" class="btn btn--outline" :disabled="Boolean(busy)" @click="discardMentions(connection.id)">Discard</button>
+              <button class="btn btn--primary" :disabled="Boolean(busy)">Save mention access</button>
+            </template>
+          </SettingsSaveBar>
+        </form>
+      </SettingsDisclosure>
+      <SettingsDisclosure title="Installation details" class="connection-disclosure">
+        <div class="connection-details caption dim">
+          <p>Installation {{ connection.installation_id }}</p>
+          <template v-if="connection.automatic">
+            <p>{{ connection.webhook?.last_received_at ? `Last webhook: ${new Date(connection.webhook.last_received_at * 1000).toLocaleString()}` : 'Awaiting first webhook' }}</p>
+            <p>Mention <strong>@{{ connection.slug }}</strong> in a new issue comment on an added, ready repository. The [bot] suffix is optional. Follow-up mentions continue the same chat.</p>
+            <p>Existing Apps need Issues: read and write, the Issue comment event, and approval of the installation update.</p>
+          </template>
+        </div>
+      </SettingsDisclosure>
+    </article>
+    <div v-if="app.configured || (setupOptional && !appError)" class="settings-section-heading connections-footer">
+      <RouterLink v-if="app.configured" class="btn btn--sm connections-next" to="/settings/projects/repositories">Browse repositories <span class="material-icons" aria-hidden="true">chevron_right</span></RouterLink>
+      <button v-if="setupOptional && !appError" class="btn btn--outline" type="button" aria-controls="github-connection-setup" :aria-expanded="setupOpen" :disabled="Boolean(busy)" @click="setupOpen = !setupOpen">{{ setupOpen ? 'Hide setup' : 'Add GitHub connection' }}</button>
+    </div>
+    <div v-if="!appError && (!appLoading || app.connections?.length)" v-show="!setupOptional || setupOpen" class="connection-setup" :class="{ 'connection-setup--additional': app.connections?.length }">
+      <form id="github-connection-setup" class="project-form" @submit.prevent="connectApp()">
+        <div class="project-form__wide">
+          <h2 class="project-section-title">{{ resuming ? 'Finish setup' : app.connections?.length ? 'Connect another account' : 'Connect your first account' }}</h2>
+          <p v-if="resuming && route.query.github === 'pending'" class="caption connection-notice" role="status">Waiting for organization approval.</p>
+          <p class="caption dim">{{ resuming ? 'Return to GitHub to finish the installation.' : 'Create the App on GitHub, then choose the repositories it can write to. Connect each account separately.' }}</p>
+        </div>
+        <label v-if="!resuming">App owner
+          <select v-model="owner" class="field" :disabled="appLoading || Boolean(busy)"><option value="personal">Personal account</option><option value="organization">Organization</option></select>
+        </label>
+        <label v-if="!resuming && owner === 'organization'">Organization
+          <input v-model="form.organization" class="field" placeholder="your-organization" pattern="[A-Za-z0-9\-]+" maxlength="39" :disabled="appLoading || Boolean(busy)" required />
+        </label>
+        <label class="project-form__wide">Public instance URL
+          <input v-model="form.public_url" class="field" type="url" placeholder="https://denkzeug.example.com" :aria-describedby="resuming ? undefined : 'github-setup-url-hint'" :readonly="resuming" :disabled="appLoading || Boolean(busy)" required />
+        </label>
+        <p v-if="!resuming" id="github-setup-url-hint" class="caption dim project-form__wide">Use the public HTTPS address GitHub can reach.</p>
+        <p v-if="connectErrors.setup" class="projects-error project-form__wide" role="alert">{{ connectErrors.setup }}</p>
+        <div class="project-form__wide row project-actions">
+          <button class="btn btn--primary" :disabled="Boolean(busy) || appLoading">
+            {{ busy === 'app' ? 'Connecting…' : resuming ? 'Complete installation' : app.connections?.length ? 'Continue to GitHub' : 'Connect GitHub' }} <span class="material-icons" aria-hidden="true">open_in_new</span>
+          </button>
+          <button v-if="resuming" type="button" class="btn" :disabled="Boolean(busy) || appLoading" @click="setNewApp(true)">Connect another account</button>
+          <button v-else-if="app.registered" type="button" class="btn" :disabled="Boolean(busy) || appLoading" @click="setNewApp(false)">Resume pending installation</button>
+        </div>
+      </form>
+    </div>
   </section>
 
   <section v-show="destination === 'repositories'" id="repositories" class="setting">
@@ -129,11 +160,13 @@ import { useQuasar } from 'quasar'
 import { useRoute } from 'vue-router'
 import { api, server } from '../../api'
 import WorktreeRetention from './WorktreeRetention.vue'
+import SettingsDisclosure from './SettingsDisclosure.vue'
+import SettingsSaveBar from './SettingsSaveBar.vue'
 import { guardManagementDrafts } from './destination-pane-drafts.js'
 
 const destination = useSettingsDestination()
 const titles = { repositories: 'Repositories', connections: 'GitHub connections', retention: 'Worktree retention' }
-const descriptions = { repositories: 'Add repositories that agents can use as writable projects.', connections: 'Connect personal or organization accounts and manage mention access.', retention: 'Set when inactive worktrees are removed, without deleting their chats or outputs.' }
+const descriptions = { repositories: 'Add repositories that agents can use as writable projects.', connections: 'Choose which GitHub accounts and repositories Denkzeug can access.', retention: 'Delete inactive worktrees without deleting chats, attachments or outputs.' }
 
 const $q = useQuasar()
 const route = useRoute()
@@ -142,22 +175,42 @@ const app = ref({ configured: false, connections: [] })
 const selectedConnection = ref('')
 const mentionForms = reactive({})
 const mentionSaved = reactive({})
+const mentionErrors = reactive({})
+const connectErrors = reactive({})
 const connectionSaved = ref('')
 const connectionDraft = () => JSON.stringify({ ...form, owner: owner.value, newApp: newApp.value })
-const dirty = computed(() => Boolean(retention.value?.dirty) || Object.keys(mentionSaved).some(id => JSON.stringify(mentionForms[id]) !== mentionSaved[id]) || (connectionSaved.value && connectionDraft() !== connectionSaved.value))
+const dirty = computed(() => Boolean(retention.value?.dirty) || Object.keys(mentionSaved).some(mentionDirty) || (connectionSaved.value && connectionDraft() !== connectionSaved.value))
 guardManagementDrafts(dirty, '/settings/projects', computed(() => Boolean(busy.value || retention.value?.saving)))
 
+function mentionDirty (id) {
+  return JSON.stringify(mentionForms[id]) !== mentionSaved[id]
+}
+function mentionMeta (connection) {
+  if (mentionDirty(connection.id)) return 'Unsaved changes'
+  const count = (mentionForms[connection.id]?.ids || '').split(',').filter(Boolean).length
+  return count ? `${count} authorized` : 'Off'
+}
+function clearMentionError (id) {
+  delete mentionErrors[id]
+}
+function discardMentions (id) {
+  Object.assign(mentionForms[id], JSON.parse(mentionSaved[id]))
+  clearMentionError(id)
+}
+
 async function saveMentions (connection) {
+  if (busy.value || !mentionDirty(connection.id)) return
   busy.value = `mentions-${connection.id}`
-  error.value = ''
+  delete mentionErrors[connection.id]
   try {
     const form = mentionForms[connection.id]
     const parts = form.ids.trim() ? form.ids.trim().split(/[\s,]+/) : []
     if (parts.some((value) => !/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(Number(value)))) throw new Error('Enter positive numeric GitHub user IDs, separated by commas.')
     await api.configureMentions(connection.id, { user_ids: parts.map(Number), acknowledge: form.acknowledge })
+    form.ids = parts.join(', ')
     mentionSaved[connection.id] = JSON.stringify(form)
     $q.notify({ type: 'positive', message: 'GitHub mention access saved.' })
-  } catch (failure) { error.value = failure.message }
+  } catch (failure) { mentionErrors[connection.id] = failure.message }
   finally { busy.value = '' }
 }
 const availableConnections = computed(() => (app.value.connections || []).filter((connection) => connection.configured))
@@ -165,8 +218,14 @@ function connectionLabel (id) {
   const connection = (app.value.connections || []).find((item) => item.id === id)
   return connection ? `${connection.account || connection.slug} · ${connection.slug || connection.app_id} (${connection.installation_id})` : 'GitHub connection unavailable'
 }
+const setupOpen = ref(false)
 const newApp = ref(false)
 const resuming = computed(() => app.value.registered && !newApp.value)
+const setupOptional = computed(() => Boolean(app.value.connections?.length && !app.value.registered))
+function setNewApp (value) {
+  newApp.value = value
+  delete connectErrors.setup
+}
 const form = reactive({ public_url: server.url || location.origin, organization: '' })
 const owner = ref('personal')
 const appLoading = ref(true)
@@ -243,16 +302,18 @@ async function loadApp () {
 }
 
 async function connectApp (connection) {
-  busy.value = 'app'
-  error.value = ''
+  if (busy.value || appLoading.value) return
+  const key = connection?.id || 'setup'
+  busy.value = connection ? `access-${connection.id}` : 'app'
+  delete connectErrors[key]
   try {
     const payload = connection
       ? { public_url: connection.public_url || form.public_url, connection_id: connection.id }
       : { public_url: form.public_url, organization: !resuming.value && owner.value === 'organization' ? form.organization : '', new_app: newApp.value }
     const result = await api.connectProjectApp(payload)
-    connectionSaved.value = connectionDraft()
+    if (!connection) connectionSaved.value = connectionDraft()
     window.location.assign(result.start_url)
-  } catch (failure) { error.value = failure.message }
+  } catch (failure) { connectErrors[key] = failure.message }
   finally { busy.value = '' }
 }
 
@@ -287,8 +348,42 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
 .project-form__wide { grid-column: 1 / -1; }
 .project-actions { gap: 8px; flex-wrap: wrap; }
 .project-actions .btn { white-space: normal; text-align: left; }
-.project-connection { display: grid; gap: 6px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-.project-connection .project-heading { margin-bottom: 0; }
+.connections { display: grid; gap: 12px; }
+.project-section-title { margin: 0; font-size: .9375rem; font-weight: 650; line-height: 1.4; }
+.connections .btn { min-height: 44px; white-space: normal; }
+.connections .btn .material-icons { font-size: 1rem; }
+.connections-footer { padding-block: 4px; }
+.connections-footer > button { margin-inline-start: auto; }
+.connections-next { color: var(--accent); text-decoration: none; }
+.project-connection { padding: 14px 16px 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-panel); overflow-wrap: anywhere; }
+.connection-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding-bottom: 12px; }
+.connection-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; font-size: 1.25rem; border-radius: var(--radius-sm); color: var(--text-muted); background: var(--surface-hover); }
+.connection-identity { flex: 1; min-width: 7ch; }
+.connection-identity h3 { margin: 0; font-size: .875rem; font-weight: 650; line-height: 1.4; }
+.connection-access { flex: none; }
+.connection-disclosure + .connection-disclosure { margin-top: 0; }
+.connection-disclosure :deep(summary) { padding-block: 9px; min-height: 44px; }
+.connection-details, .connection-editor, .connection-field, .connection-setup { display: grid; gap: 8px; min-width: 0; }
+.connection-editor p, .connection-details p { max-width: 64ch; }
+.connection-field, .mention-checkbox { font-size: .8125rem; }
+.connection-field .field { width: 100%; }
+.mention-checkbox { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-height: 44px; }
+.mention-checkbox input { flex: none; margin: 0; }
+.project-connection .connection-notice, .connection-setup .connection-notice { margin-bottom: 8px; color: var(--warning); }
+.project-connection > .projects-error { margin-bottom: 8px; }
+.connection-setup--additional { padding-top: 12px; border-top: 1px solid var(--border); }
+.connection-setup h2 + p { margin-top: 4px; }
+#github-setup-url-hint { margin-top: -8px; }
+@container settings-content (width < 30rem) {
+  .connection-access { flex-basis: 100%; justify-content: space-between; }
+}
+@container settings-content (width < 22rem) {
+  .connection-icon { display: none; }
+  .connection-disclosure :deep(summary) { gap: 6px; }
+  .connection-disclosure :deep(.settings-disclosure__meta) { font-size: .625rem; }
+  .connections-footer > button { margin-inline-start: 0; }
+}
+
 .project-selector { display: grid; gap: 6px; margin-bottom: 12px; font-size: 0.8125rem; }
 .project-selector select { min-width: 0; width: 100%; }
 .project-row { display: flex; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--border); }
