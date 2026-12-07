@@ -42,8 +42,9 @@
           </div>
           <span class="system-health__badge" :data-tone="tone(component)">{{ statusLabel(component) }}</span>
         </header>
-        <SettingsDisclosure v-if="component.detail !== undefined && component.detail !== null && component.detail !== ''" class="system-service__diagnostics" title="Diagnostics">
-          <HealthDetails :value="component.detail" />
+        <p v-if="serviceError(component)" class="system-service__error caption">{{ serviceError(component) }}</p>
+        <SettingsDisclosure v-if="diagnostics(component) !== undefined && diagnostics(component) !== null && diagnostics(component) !== ''" class="system-service__diagnostics" title="Diagnostics">
+          <HealthDetails :value="diagnostics(component)" />
         </SettingsDisclosure>
         <p v-else class="caption dim">No diagnostics reported.</p>
       </article>
@@ -113,6 +114,16 @@ function statusLabel (component) {
   const value = status(component)
   return value === 'ok' ? 'Healthy' : value.charAt(0).toUpperCase() + value.slice(1)
 }
+function serviceError ({ detail }) {
+  return typeof detail?.error === 'string' ? detail.error.trim() : ''
+}
+function diagnostics (component) {
+  const detail = component.detail
+  if (!serviceError(component)) return detail
+  // Keep the summary problem visible even when supplementary diagnostics are closed.
+  const { error, ...rest } = detail
+  return Object.keys(rest).length ? rest : null
+}
 async function refresh (live = false) {
   if (loading.value) return
   loading.value = true
@@ -147,9 +158,9 @@ onMounted(() => refresh())
 .system-health__config dd { margin: 0; font-size: 0.8125rem; overflow-wrap: anywhere; }
 .system-health__section { margin-top: 24px; }
 .system-health h3 { display: flex; gap: 8px; margin: 0 0 12px; font-size: 0.8125rem; line-height: 1.4; font-weight: 650; letter-spacing: 0; }
-.system-service { border: 1px solid var(--border); border-radius: 8px; background: var(--surface-panel); padding: 16px; margin-top: 10px; min-width: 0; }
-.system-service__header { margin-bottom: 14px; flex-wrap: wrap; }
-.system-service__diagnostics > summary { color: var(--text-dim); font-size: 0.6875rem; cursor: pointer; margin-bottom: 12px; }
+.system-service { border-top: 1px solid var(--border); padding-block: var(--space-3); min-width: 0; }
+.system-service__header { margin-bottom: var(--space-2); flex-wrap: wrap; }
+.system-service .system-service__error { color: var(--danger); margin-bottom: var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .system-service__icon { color: var(--text-muted); font-size: 1.3125rem; }
 .system-service__name { flex: 1; min-width: 120px; overflow-wrap: anywhere; }
 .system-service h4 { margin: 0 0 3px; font-size: 0.875rem; line-height: 1.4; font-weight: 600; letter-spacing: 0; }
@@ -166,7 +177,6 @@ onMounted(() => refresh())
 @media (prefers-reduced-motion: reduce) { .system-health__refreshing { animation: none; } }
 @media (max-width: 420px) {
   .system-health__config { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .system-service { padding: 12px; }
   .system-service__header { gap: 8px; }
   .system-service__icon { display: none; }
 }

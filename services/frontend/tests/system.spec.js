@@ -49,6 +49,9 @@ for (const width of [1440, 320]) {
     await expect(page.getByText('Services need attention', { exact: true })).toBeVisible()
     await expect(page.getByText('provider/model-with-a-long-name', { exact: true })).toBeVisible()
     const broker = page.getByRole('article', { name: 'Docker broker' })
+    await expect(broker.getByText('Image build failed: registry unavailable', { exact: true })).toBeVisible()
+    await expect(broker.getByText('Docker reachable', { exact: true })).toBeHidden()
+    await broker.getByText('Diagnostics', { exact: true }).click()
     await expect(broker.getByText('Docker reachable', { exact: true })).toBeVisible()
     await expect(broker.getByText('0', { exact: true })).toBeVisible()
     await expect(broker.getByText('nautionette/agents/research-with-a-very-long-image-name:latest', { exact: true })).toBeVisible()
@@ -86,7 +89,10 @@ test('refresh preserves old diagnostics on failure and recovers', async ({ page,
   await liveRequest
   await expect(page.getByRole('alert')).toContainText('Showing the last available results.')
   await expect(page.getByText('Health check unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByText('Image build failed: registry unavailable', { exact: true })).toBeVisible()
+  const broker = page.getByRole('article', { name: 'Docker broker' })
+  await expect(broker.getByText('Image build failed: registry unavailable', { exact: true })).toBeVisible()
+  await broker.getByText('Diagnostics', { exact: true }).click()
+  await expect(broker.getByText('Docker reachable', { exact: true })).toBeVisible()
   state.fail = false
   state.payload.components = [{ name: 'temporal', status: 'ok', detail: 'temporal:7233' }]
   state.payload.auth_enabled = false

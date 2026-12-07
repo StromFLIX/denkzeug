@@ -73,6 +73,8 @@ test('Android bars follow live theme edits, reset, reload and cross-tab changes'
   await expect.poll(() => lastCall(page)).toEqual(appearance('#ffffff', '#ffffff', true))
   await page.getByRole('button', { name: 'Reset Canvas', exact: true }).click()
   await expect.poll(() => lastCall(page)).toEqual(appearance('#101517', '#101517', false))
+  await page.getByRole('button', { name: 'Back to Appearance', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Appearance pages' }).getByRole('link', { name: /^Themes & skins/ }).click()
   await page.getByRole('button', { name: 'Sand theme', exact: true }).click()
   await expect.poll(() => lastCall(page)).toEqual(appearance('#f7f4ee', '#f7f4ee', true))
   const second = await context.newPage()

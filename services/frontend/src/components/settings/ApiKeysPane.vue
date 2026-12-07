@@ -37,7 +37,6 @@
     </div>
 
     <section v-if="route.query.token" id="api-key-activity" class="api-keys__detail" aria-label="Key activity" :aria-busy="detailLoading">
-      <button class="btn" @click="closeDetail">← All API keys</button>
       <template v-if="detail">
         <div class="api-keys__head"><p class="caption muted grow">Created {{ tokenDate(detail.created_at) }} · {{ tokenExpiry(detail.expires_at) }}<template v-if="detail.revoked_at != null"> · Revoked {{ tokenDate(detail.revoked_at) }}</template></p>
           <SettingsActionsMenu v-if="detail.revoked_at == null" :label="`Actions for ${detail.name}`">
