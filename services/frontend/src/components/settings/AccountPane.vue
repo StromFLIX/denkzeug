@@ -4,7 +4,7 @@
     <p v-if="error" role="alert" class="account-error">{{ error }}</p>
     <div v-if="loadFailed" class="account-load-error"><p class="muted">Account settings could not be loaded. Your saved settings have not changed.</p><button class="btn" :disabled="loading || busy" @click="initialize">Retry loading</button></div>
     <p v-if="notice" role="status" class="account-notice">{{ notice }}</p>
-    <section v-if="tab === 'account'" class="account-section account-session">
+    <section v-if="tab === 'account' && (hub || subview === 'profile')" class="account-section account-session">
       <div class="account-identity"><h3>{{ account.user?.display_name || account.user?.username }}</h3>
       <p class="caption muted">@{{ account.user?.username }} · {{ account.user?.role }}</p></div>
       <div class="row account-session-actions">
@@ -12,11 +12,9 @@
         <button v-if="isNative" class="btn" :disabled="busy" @click="switchWorkspace">Switch workspace</button>
       </div>
     </section>
-    <nav v-if="tab === 'account'" class="account-subviews" aria-label="Profile and security">
-      <RouterLink v-for="view in subviews" :key="view.key" :to="{ name: route.name, params: route.params, hash: view.hash }" :aria-current="subview === view.key ? 'page' : undefined" :class="{ 'is-selected': subview === view.key }">{{ view.label }}</RouterLink>
-    </nav>
+
     <div v-if="loading" role="status">Loading account settings…</div>
-    <template v-else-if="loaded && tab === 'account'">
+    <template v-else-if="loaded && tab === 'account' && !hub">
       <section v-if="subview === 'profile'" id="account-profile" class="account-section">
         <h3>Profile</h3>
         <p class="caption muted">{{ !account.user.email ? 'No recovery email (optional)' : account.user.email_verified ? 'Recovery email verified' : 'Recovery email not verified' }}</p>
@@ -107,13 +105,15 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { account, isNative } from '../../auth-session.js'
 import { accountSubview, describeDevice, relativeActivity, sessionDate } from '../../account-devices.js'
 import { accountApi } from '../../account.js'
+import { useSettingsDestination } from '../../settings-destination.js'
 import { copyText } from '../../clipboard.js'
 import AccessSharing from './AccessSharing.vue'
 const route = useRoute(), tab = computed(() => route.params.tab || 'account'), isAdmin = computed(() => account.user?.role === 'admin')
 const titles = { account: 'Profile & security', users: 'Users', invitations: 'Invitations', access: 'Access policies' }
 const title = computed(() => titles[tab.value]), subtitle = computed(() => tab.value === 'account' ? 'Your identity, password and signed-in devices.' : 'Manage who can join and use this workspace.')
-const subviews = [{ key: 'profile', label: 'Profile', hash: '#account-profile' }, { key: 'password', label: 'Password', hash: '#account-password' }, { key: 'sessions', label: 'Devices', hash: '#account-sessions' }]
-const subview = computed(() => accountSubview(route.hash))
+defineProps({ hub: Boolean })
+const { destination } = useSettingsDestination()
+const subview = computed(() => ({ profile: 'profile', password: 'password', devices: 'sessions' })[destination.value] || accountSubview(route.hash))
 const now = ref(Date.now()), devices = computed(() => sessions.value.map(session => ({ ...session, label: describeDevice(session) })))
 const otherDevices = computed(() => sessions.value.some(session => !session.current))
 const meta = ref({}), recovery = ref(null)

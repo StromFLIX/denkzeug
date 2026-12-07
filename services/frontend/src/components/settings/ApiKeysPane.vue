@@ -7,7 +7,7 @@
     <p v-if="error" class="api-keys__error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status" class="api-keys__notice">{{ notice }}</p>
     <p v-if="catalog?.warnings?.length" role="status" class="caption api-keys__warning">{{ catalog.warnings.join(' ') }}</p>
-    <div id="api-keys" class="api-keys__inventory">
+    <div v-if="!route.query.token" id="api-keys" class="api-keys__inventory">
       <div class="api-keys__toolbar">
         <label class="grow">Find a key<input v-model="query" type="search" class="field" placeholder="Name or prefix" /></label>
         <label>Status<select v-model="filter" class="field"><option value="all">All keys</option><option value="Active">Active</option><option value="Expired">Expired</option><option value="Revoked">Revoked</option></select></label>
@@ -36,7 +36,8 @@
       </ul>
     </div>
 
-    <section id="api-key-activity" class="api-keys__detail" aria-label="Key activity" :aria-busy="detailLoading">
+    <section v-if="route.query.token" id="api-key-activity" class="api-keys__detail" aria-label="Key activity" :aria-busy="detailLoading">
+      <button class="btn" @click="closeDetail">← All API keys</button>
       <template v-if="detail">
         <div class="api-keys__head"><div class="grow"><h3>{{ detail.name }}</h3><p class="caption muted">Created {{ tokenDate(detail.created_at) }} · {{ tokenExpiry(detail.expires_at) }}<template v-if="detail.revoked_at != null"> · Revoked {{ tokenDate(detail.revoked_at) }}</template></p></div><button class="btn btn--icon" aria-label="Close key activity" @click="closeDetail"><span class="material-icons" aria-hidden="true">close</span></button></div>
         <details class="api-keys__grants"><summary>Granted permissions ({{ detail.grants.length }})</summary><ul><li v-for="grant in detail.grants" :key="grant.scope"><code>{{ grant.scope }}</code><p class="caption muted">{{ grant.resources === null ? scopeKind(grant.scope) ? 'All accessible resources, including future resources' : 'Account-level permission' : grant.resources.map(resourceName).join(', ') }}</p></li></ul></details>
@@ -63,7 +64,7 @@
           <div v-if="total > pageSize" class="api-keys__pagination"><button class="btn btn--sm" :disabled="offset === 0 || detailLoading" @click="changePage(-1)">Previous</button><span class="caption muted">{{ offset + 1 }}–{{ Math.min(offset + pageSize, total) }} of {{ total }}</span><button class="btn btn--sm" :disabled="offset + pageSize >= total || detailLoading" @click="changePage(1)">Next</button></div>
         </template>
       </template>
-      <p v-else class="caption muted">Select a key to review its permissions, daily usage and recent requests.</p>
+      <p v-else class="caption muted">{{ loading ? "Loading key…" : "API key not found or unavailable." }}</p>
     </section>
 
     <q-dialog v-model="creating" :persistent="busy">
@@ -203,7 +204,7 @@ function selectFromRoute () {
   if (token && detail.value?.id !== token.id) { detail.value = token; offset.value = 0; loadDetail() }
   else if (!route.query.token) { detail.value = null; requests.value = []; usage.value = null; ++detailVersion; detailLoading.value = false }
 }
-function openDetail (token) { router.replace({ query: { ...route.query, token: token.id }, hash: '#api-key-activity' }) }
+function openDetail (token) { router.push({ query: { ...route.query, token: token.id }, hash: '' }) }
 function closeDetail () { const { token, ...query } = route.query; router.replace({ query, hash: '' }) }
 async function loadDetail () {
   if (!detail.value) return

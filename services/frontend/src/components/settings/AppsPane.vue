@@ -2,7 +2,7 @@
   <h2 id="apps-library" class="settings__title">Apps</h2>
   <p class="settings__intro">Your private library of interactive HTML apps. Inspect source, try sample data, then publish a revision.</p>
   <p v-if="sandboxStatus" class="caption dim" role="status">{{ sandboxStatus }}</p>
-  <div class="apps-actions">
+  <div v-if="!focused" class="apps-actions">
     <button class="btn btn--primary" :disabled="busy" @click="create">Create app</button>
     <button class="btn" :disabled="busy" @click="importFile?.click()">Import package</button>
     <input ref="importFile" type="file" accept=".json,application/json" class="apps-file" aria-label="Import app package" @change="importPackage" />
@@ -11,9 +11,9 @@
   <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }} <button v-if="loadFailed" class="btn btn--sm" @click="loadLibrary">Retry loading</button></p>
   <p v-if="notice" class="caption" role="status">{{ notice }}</p>
   <p v-if="loading" class="caption dim" role="status">Loading apps…</p>
-  <p v-else-if="!apps.length && !loadFailed" class="apps-empty">No apps yet. Create an app or import a JSON package to start. Nothing runs until you choose a preview.</p>
-  <p v-else-if="!visibleApps.length && !loadFailed" class="caption dim">No active apps. Turn on Show archived to find archived apps.</p>
-  <ul v-if="visibleApps.length" class="apps-list" aria-label="App library">
+  <p v-else-if="!focused && !apps.length && !loadFailed" class="apps-empty">No apps yet. Create an app or import a JSON package to start. Nothing runs until you choose a preview.</p>
+  <p v-else-if="!focused && !visibleApps.length && !loadFailed" class="caption dim">No active apps. Turn on Show archived to find archived apps.</p>
+  <ul v-if="!focused && visibleApps.length" class="apps-list" aria-label="App library">
     <li v-for="item in visibleApps" :key="item.id">
       <button class="apps-item" :aria-pressed="selectedId === item.id" :disabled="busy" @click="openApp(item.id)">
         <span class="apps-item__name">{{ item.title }} <span v-if="item.archived" class="caption dim">Archived</span><span v-if="hasDraft(item.id)" class="caption">Unsaved draft</span></span>
@@ -22,11 +22,12 @@
       </button>
     </li>
   </ul>
-  <section id="apps-permissions" class="apps-permissions" aria-label="App permissions">
+  <section v-if="!focused" id="apps-permissions" class="apps-permissions" aria-label="App permissions">
     <h3>Permissions</h3>
     <p class="caption dim">Apps have no host tools or credentials. CSP restricts ordinary network requests, but a browser iframe is not a fully network-isolated runtime. Publish only code you trust to receive your workflow data. Preview uses sample data only and never runs a workflow; inspect imported code first.</p>
   </section>
-  <section id="apps-editor" class="apps-editor" aria-label="App source & revisions">
+  <section v-if="focused" id="apps-editor" class="apps-editor" aria-label="App source & revisions">
+    <button class="btn" :disabled="busy" @click="focused = false; preview = null">← App library</button>
     <p v-if="detailLoading" class="caption dim" role="status">Loading app source…</p>
     <p v-else-if="!draft" class="caption dim">Select an app to inspect its source and revision history, or create a new app.</p>
     <template v-else>
@@ -84,7 +85,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { api, request } from '../../api'
 import { appDraft, appPayload, exportAppPackage, importAppPackage, MAX_APP_PACKAGE_BYTES } from '../../apps.js'
 import McpAppView from '../McpAppView.vue'
@@ -95,6 +97,19 @@ const draft = ref(null), baseline = ref(''), selectedRevision = ref(null), histo
 const reloadRequired = ref(false), usage = ref(null)
 const detailLoading = ref(false), revisionLoading = ref(false), saving = ref(false), preview = ref(null), previewKey = ref(0), importFile = ref(null)
 const drafts = new Map()
+const focused = ref(false)
+const route = useRoute()
+function hasUnsavedDrafts () {
+  return dirty.value || [...drafts].some(([id, cached]) => id !== (selectedId.value || '') || !draft.value ? JSON.stringify(cached.draft) !== cached.baseline : false)
+}
+function mayExit () { return !saving.value && (!hasUnsavedDrafts() || window.confirm('Leave Apps and discard all unsaved app drafts?')) }
+function beforeUnload (event) {
+  if (!hasUnsavedDrafts() && !saving.value) return
+  event.preventDefault(); event.returnValue = ''
+}
+onBeforeRouteLeave(mayExit)
+onBeforeRouteUpdate(to => to.params.tab === route.params.tab && to.path === route.path || mayExit())
+onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
 let requestId = 0
 const busy = computed(() => saving.value || detailLoading.value || revisionLoading.value)
 const dirty = computed(() => draft.value && (!selectedId.value || JSON.stringify(draft.value) !== baseline.value))
@@ -117,6 +132,7 @@ async function loadLibrary () {
   finally { loading.value = false }
 }
 function create () {
+  focused.value = true
   remember(); requestId++; clearFeedback(); reloadRequired.value = false
   selectedId.value = null; summary.value = null; revisions.value = []; selectedRevision.value = null
   const cached = drafts.get('')
@@ -137,12 +153,13 @@ function acceptDetail (data, id, preserveDraft = false) {
   reloadRequired.value = false
 }
 async function openApp (id) {
+  if (selectedId.value === id) { focused.value = true; return }
   remember(); clearFeedback(); detailLoading.value = true
   const ticket = ++requestId
   try {
     const data = await api.app(id)
     if (ticket !== requestId) return
-    acceptDetail(data, id); selectedId.value = id
+    acceptDetail(data, id); selectedId.value = id; focused.value = true
   } catch (failure) { if (ticket === requestId) error.value = failure.message }
   finally { if (ticket === requestId) detailLoading.value = false }
 }
@@ -237,12 +254,13 @@ async function importPackage (event) {
     if (file.size > MAX_APP_PACKAGE_BYTES) throw new Error('App packages must be 2 MB or smaller.')
     const imported = importAppPackage(await file.text())
     remember(); requestId++; clearFeedback(); reloadRequired.value = false; selectedId.value = null; summary.value = null; revisions.value = []; selectedRevision.value = null
-    draft.value = imported; baseline.value = ''
+    focused.value = true; draft.value = imported; baseline.value = ''
     notice.value = 'Imported into an unsaved draft. Inspect the source before previewing or publishing. Choose a new slug to avoid replacing an existing app.'
   } catch (failure) { error.value = failure.message }
   finally { event.target.value = '' }
 }
 onMounted(() => {
+  window.addEventListener('beforeunload', beforeUnload)
   loadLibrary()
   request('/api/mcp-apps/runtime').then(config => {
     sandboxStatus.value = config.sandbox_url ? `Sandbox: ${config.sandbox_url}` : 'Preview requires a separate sandbox origin. Administrators: configure MCP_APPS_SANDBOX_URL and MCP_APPS_HOST_ORIGINS. Source management remains available.'
