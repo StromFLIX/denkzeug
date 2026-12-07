@@ -1,11 +1,10 @@
 <template>
-  <h2 class="settings__title">Git authorship</h2>
-  <p class="settings__intro">Attribution for new commits. Existing history and permissions stay unchanged.</p>
+  <SettingsPageHeader title="Git authorship" description="Attribution for new commits. Existing history and permissions stay unchanged." />
 
   <form v-if="loaded" @submit.prevent="save(false)">
     <div class="setting">
       <label for="git-mode" class="setting__label">Attribution</label>
-      <select id="git-mode" v-model="form.git_authorship_mode" class="field">
+      <select id="git-mode" v-model="form.git_authorship_mode" class="field" :disabled="saving">
         <option value="automation">Automation only (current default)</option>
         <option value="human_author">You as author · automation as committer</option>
         <option value="human_author_bot_coauthor">You as author · automation as co-author (recommended)</option>
@@ -16,12 +15,12 @@
 
     <div class="setting">
       <label for="git-human-name" class="setting__label">Your name</label>
-      <input id="git-human-name" v-model="form.git_human_name" class="field" autocomplete="name"
+      <input id="git-human-name" v-model="form.git_human_name" class="field" :disabled="saving" autocomplete="name"
         :required="needsHuman" maxlength="200" placeholder="Your name" />
     </div>
     <div class="setting">
       <label for="git-human-email" class="setting__label">Your Git email</label>
-      <input id="git-human-email" v-model="form.git_human_email" class="field" type="email"
+      <input id="git-human-email" v-model="form.git_human_email" class="field" :disabled="saving" type="email"
         :required="needsHuman" maxlength="254" placeholder="Your GitHub-associated email" />
       <p class="caption dim">
         Commit emails are visible in repository history. For privacy, use the exact noreply address from
@@ -30,11 +29,11 @@
     </div>
     <div class="setting">
       <label for="git-bot-name" class="setting__label">Automation name</label>
-      <input id="git-bot-name" v-model="form.git_automation_name" class="field" required maxlength="200" />
+      <input id="git-bot-name" v-model="form.git_automation_name" class="field" :disabled="saving" required maxlength="200" />
     </div>
     <div class="setting">
       <label for="git-bot-email" class="setting__label">Automation Git email</label>
-      <input id="git-bot-email" v-model="form.git_automation_email" class="field" type="email" required maxlength="254" />
+      <input id="git-bot-email" v-model="form.git_automation_email" class="field" :disabled="saving" type="email" required maxlength="254" />
       <p class="caption dim">
         GitHub links authors and co-authors to profiles only when their email matches a GitHub account.
         The default automation email is a label, not a guarantee of a linked bot profile.
@@ -45,26 +44,31 @@
       <div class="setting__label">Commit preview</div>
       <pre class="git-preview">{{ preview }}</pre>
     </div>
-    <div class="row">
-      <span class="caption dim grow">Instance-wide settings · applies on the next agent call</span>
-      <button class="btn" type="button" :disabled="saving" @click="save(true)">Reset</button>
-      <button class="btn btn--primary" type="submit" :disabled="saving">{{ saving ? 'Saving…' : 'Save' }}</button>
-    </div>
+    <SettingsSaveBar :dirty="dirty" :saving="saving" :status="status" :error="saveError">
+      <template #actions>
+      <button class="btn" type="button" :disabled="saving || !dirty" @click="Object.assign(form, baseline); status = ''; saveError = ''">Discard draft</button>
+      <button class="btn" type="button" :disabled="saving" @click="save(true)">Restore and save defaults</button>
+      <button class="btn btn--primary" type="submit" :disabled="saving || !dirty">{{ saving ? 'Saving…' : 'Save' }}</button>
+      </template>
+    </SettingsSaveBar>
   </form>
   <p v-else class="caption dim">{{ loadError || 'Loading…' }}</p>
 </template>
 
 <script setup>
+import SettingsSaveBar from './SettingsSaveBar.vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useQuasar } from 'quasar'
+import { guardManagementDrafts } from './destination-pane-drafts.js'
 import { api } from '../../api'
 import { gitAuthorshipPreview } from '../../git-authorship'
 import { brand } from '../../brand'
 
-const $q = useQuasar()
 const loaded = ref(false)
 const loadError = ref('')
-const saving = ref(false)
+const saving = ref(false), baseline = ref(null), status = ref(''), saveError = ref('')
+const dirty = computed(() => baseline.value !== null && JSON.stringify(form) !== JSON.stringify(baseline.value))
+guardManagementDrafts(dirty, '/settings/git')
 const form = reactive({
   git_authorship_mode: 'automation',
   git_human_name: '',
@@ -77,16 +81,18 @@ const preview = computed(() => gitAuthorshipPreview(form))
 
 function apply (data) {
   for (const key of Object.keys(form)) form[key] = data.settings[key]
+  baseline.value = { ...form }
 }
 
 async function save (reset) {
-  saving.value = true
+  if (saving.value) return
+  saving.value = true; status.value = ''; saveError.value = ''
   try {
     const payload = reset ? Object.fromEntries(Object.keys(form).map((key) => [key, null])) : { ...form }
     apply(await api.saveSettings(payload))
-    $q.notify({ type: 'positive', message: 'Git authorship saved. Applies on the next agent call.' })
+    status.value = reset ? 'Defaults restored and saved.' : 'Saved. Applies on the next agent call.'
   } catch (error) {
-    $q.notify({ type: 'negative', message: error.message })
+    saveError.value = error.message
   } finally {
     saving.value = false
   }

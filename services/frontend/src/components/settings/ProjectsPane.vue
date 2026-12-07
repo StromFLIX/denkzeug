@@ -1,10 +1,8 @@
 <template>
-  <h2 class="settings__title">Projects</h2>
-  <p class="settings__intro">Connect repositories for agents to work on. Access is shared by the instance; each chat selects its own writable projects.</p>
-  <ManagementViews :model-value="view" label="Project views" :views="views" @update:model-value="selectView" />
+  <SettingsPageHeader :title="titles[destination]" description="Connect repositories for agents to work on. Access is shared by the instance; each chat selects its own writable projects." />
   <p v-if="error" class="projects-error" role="alert">{{ error }}</p>
   <p v-if="route.query.github === 'pending'" class="caption" role="status">Waiting for organization approval.</p>
-  <section v-show="view === 'connections'" id="github-app" class="setting">
+  <section v-show="destination === 'connections'" id="github-app" class="setting">
     <p v-if="appLoading" class="caption dim" role="status">Loading GitHub connections…</p>
     <p v-if="appError" class="projects-error" role="alert">{{ appError }} <button class="btn btn--sm" :disabled="appLoading" @click="loadApp">Retry connections</button></p>
     <div class="row project-heading">
@@ -58,7 +56,7 @@
     </form>
   </section>
 
-  <section v-show="view === 'repositories'" id="repositories" class="setting">
+  <section v-show="destination === 'repositories'" id="repositories" class="setting">
     <div class="row project-heading">
       <div class="setting__label grow">Repositories</div>
       <span class="caption mono dim">/projects</span>
@@ -82,13 +80,11 @@
       <button v-if="project.status === 'failed'" class="btn btn--icon btn--sm" :aria-label="`Retry ${project.full_name}`" :disabled="Boolean(busy)" @click="add(project.full_name, project.connection_id)">
         <span class="material-icons">refresh</span><q-tooltip>Retry download</q-tooltip>
       </button>
-      <button class="btn btn--icon btn--sm" :aria-label="`Remove ${project.full_name}`" :disabled="Boolean(busy) || project.status === 'cloning'" @click="remove(project)">
-        <span class="material-icons">remove_circle_outline</span><q-tooltip>Remove from projects; keep files</q-tooltip>
-      </button>
+      <SettingsActionsMenu :label="`Actions for ${project.full_name}`"><q-item v-close-popup clickable :disable="Boolean(busy) || project.status === 'cloning'" @click="remove(project)"><q-item-section>Remove project</q-item-section></q-item></SettingsActionsMenu>
     </div>
   </section>
 
-  <section v-show="view === 'repositories'" id="available-repositories" class="setting">
+  <section v-show="destination === 'repositories'" id="available-repositories" class="setting">
     <div class="row project-heading">
       <div class="setting__label grow">Available repositories</div>
       <button v-if="app.configured" class="btn btn--icon btn--sm" aria-label="Refresh GitHub repositories" :disabled="repositoryLoading" @click="loadRepositories(1)">
@@ -105,7 +101,7 @@
     <p v-if="repositoryError" class="projects-error" role="alert">{{ repositoryError }} <button class="btn btn--sm" :disabled="repositoryLoading" @click="loadRepositories(page)">Retry repositories</button></p>
     <p v-if="appLoading" class="caption dim" role="status">Loading repository access…</p>
     <p v-else-if="appError" class="projects-error" role="alert">Repository access could not be loaded. {{ appError }} <button class="btn btn--sm" @click="loadApp">Retry repository access</button></p>
-    <p v-else-if="!app.configured" class="caption dim">Connect GitHub to browse available repositories. <button class="btn btn--sm" @click="selectView('connections')">Open GitHub connections</button></p>
+    <p v-else-if="!app.configured" class="caption dim">Connect GitHub to browse available repositories. <RouterLink class="btn btn--sm" to="/settings/projects/connections">Open GitHub connections</RouterLink></p>
     <p v-else-if="repositoryLoading" class="caption dim" role="status">Loading repositories...</p>
     <p v-else-if="!filtered.length && !repositoryError" class="caption dim">No matching repositories on this page.</p>
     <div v-for="repository in filtered" :key="repository.id" class="project-row">
@@ -121,36 +117,26 @@
       <button class="btn btn--icon btn--sm" aria-label="Next repositories" :disabled="page * 50 >= total || repositoryLoading" @click="loadRepositories(page + 1)"><span class="material-icons">chevron_right</span></button>
     </div>
   </section>
-  <WorktreeRetention v-show="view === 'retention'" ref="retention" />
+  <WorktreeRetention v-show="destination === 'retention'" ref="retention" />
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import SettingsActionsMenu from './SettingsActionsMenu.vue'
+import { useSettingsDestination } from '../../settings-destination.js'
+import SettingsPageHeader from './SettingsPageHeader.vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { api, server } from '../../api'
 import WorktreeRetention from './WorktreeRetention.vue'
-import ManagementViews from './ManagementViews.vue'
-import { guardManagementDrafts } from './management-drafts'
+import { guardManagementDrafts } from './destination-pane-drafts.js'
+
+const destination = useSettingsDestination()
+const titles = { repositories: 'Repositories', connections: 'GitHub connections & mentions', retention: 'Worktree retention' }
 
 const $q = useQuasar()
 const route = useRoute()
-const router = useRouter()
-const views = [{ id: 'repositories', label: 'Repositories' }, { id: 'connections', label: 'GitHub connections & mentions' }, { id: 'retention', label: 'Worktree retention' }]
-const view = ref('repositories')
 const retention = ref(null)
-function selectView (id) {
-  view.value = id
-  router.replace({ hash: { repositories: '#repositories', connections: '#github-app', retention: '#worktree-retention' }[id] })
-}
-function revealSetting (id) {
-  view.value = id === 'github-app' ? 'connections' : id === 'worktree-retention' ? 'retention' : 'repositories'
-}
-watch(() => route.hash, hash => {
-  if (!hash) return
-  try { revealSetting(decodeURIComponent(hash.slice(1))) } catch { /* Ignore malformed URL anchors. */ }
-}, { immediate: true, flush: 'sync' })
-defineExpose({ revealSetting })
 const app = ref({ configured: false, connections: [] })
 const selectedConnection = ref('')
 const mentionForms = reactive({})
@@ -158,7 +144,7 @@ const mentionSaved = reactive({})
 const connectionSaved = ref('')
 const connectionDraft = () => JSON.stringify({ ...form, owner: owner.value, newApp: newApp.value })
 const dirty = computed(() => Boolean(retention.value?.dirty) || Object.keys(mentionSaved).some(id => JSON.stringify(mentionForms[id]) !== mentionSaved[id]) || (connectionSaved.value && connectionDraft() !== connectionSaved.value))
-guardManagementDrafts(dirty)
+guardManagementDrafts(dirty, '/settings/projects')
 
 async function saveMentions (connection) {
   busy.value = `mentions-${connection.id}`

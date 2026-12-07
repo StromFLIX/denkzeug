@@ -1,17 +1,12 @@
 <template>
-  <h2 id="pi-packages" class="settings__title">Extension library</h2>
-  <p class="settings__intro">Install extensions, skills and prompts once for the workspace. Then enable them in an agent or in the chat’s configuration. No agent is needed to install.</p>
-  <div class="library-tabs" role="group" aria-label="Extension library view">
-    <button type="button" class="btn" :class="{ 'btn--primary': tab === 'installed' }" :aria-pressed="tab === 'installed'" @click="tab = 'installed'">Installed <span class="caption">{{ installations.filter(item => item.status === 'ready').length }}</span></button>
-    <button type="button" class="btn" :class="{ 'btn--primary': tab === 'discover' }" :aria-pressed="tab === 'discover'" @click="tab = 'discover'">Discover packages</button>
-  </div>
+  <SettingsPageHeader :title="titles[destination]" description="Install extensions, skills and prompts once for the workspace. Then enable them in an agent or in the chat’s configuration. No agent is needed to install." />
   <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }} <button type="button" class="btn btn--sm" @click="load">Retry loading</button></p>
   <p v-if="loading" class="caption dim" role="status">Loading library…</p>
-  <section v-show="tab === 'installed'" aria-label="Installed packages">
+  <section v-show="destination === 'installed'" aria-label="Installed packages">
     <div v-if="!loading && !error && !installations.length" class="library-empty">
       <span class="material-icons" aria-hidden="true">extension</span><h3>Your extension library is empty</h3>
       <p class="caption dim">Find a package or install from npm or a public GitHub URL. Installing does not enable it in any chat.</p>
-      <button type="button" class="btn btn--primary" @click="tab = 'discover'">Find extensions</button>
+      <RouterLink class="btn btn--primary" to="/settings/packages/discover">Find extensions</RouterLink>
     </div>
     <article v-for="item in installations" :key="item.id" class="library-card">
       <div class="library-card__head"><span class="material-icons" aria-hidden="true">extension</span>
@@ -25,40 +20,46 @@
         <p class="caption dim">Available in the extension picker. Not enabled automatically.</p>
         <PackageConfiguration v-if="revisions[item.default_revision_id]" :revision="revisions[item.default_revision_id]" library :disabled="busy" @replace="configured(item, $event)" @busy="busy = $event" />
         <button v-else type="button" class="btn btn--sm" @click="load">Reload configuration</button>
-        <details class="library-card__details"><summary>Installation details</summary><p class="caption dim">{{ item.source }} · {{ item.allow_scripts ? 'Install scripts allowed' : 'Install scripts disabled' }}</p>
+        <SettingsDisclosure class="library-card__details" title="Installation details"><p class="caption dim">{{ item.source }} · {{ item.allow_scripts ? 'Install scripts allowed' : 'Install scripts disabled' }}</p>
           <p class="caption dim">Installing another version keeps this one available for pinned agents and chats. Compatibility is not guaranteed by installation.</p>
           <pre v-if="item.metadata?.resources">{{ JSON.stringify(item.metadata.resources, null, 2) }}</pre>
-        </details>
+        </SettingsDisclosure>
       </template>
     </article>
     <p v-if="installations.length" class="caption dim library-next">Enable installed packages in <RouterLink to="/settings/agents#agent-profiles">Agents</RouterLink> or use <strong>Extensions</strong> alongside Tools and Projects below a message.</p>
   </section>
-  <section v-if="tab === 'discover'" aria-label="Discover packages">
+  <section v-show="destination === 'discover'" aria-label="Discover packages">
     <p class="caption library-warning">Third-party extensions run with the agent’s access to tools, projects and supplied secrets. Only install code you trust. Terminal-only UI, interactive setup and background work across turns are not supported.</p>
     <WorkspaceSearchButton label="Search Pi packages" scope="packages" />
     <PackageSearch action-label="Install" :disabled="busy" :installations="installations" @select="install($event)" />
-    <details class="settings-disclosure library-source" :open="Boolean(source)">
-      <summary>Install from npm or public GitHub</summary>
+    <SettingsDisclosure class="settings-disclosure library-source" :open="Boolean(source)" title="Install from npm or public GitHub">
       <div class="library-source__body">
         <label class="setting__label" for="package-source">Package source</label>
         <div class="library-source__input"><input id="package-source" v-model="source" class="field grow" placeholder="npm:package@version or https://github.com/owner/repo@ref" :disabled="busy" />
           <button type="button" class="btn btn--primary" :disabled="busy || !source.trim()" @click="install(source, allowScripts)">Install source</button></div>
         <label class="caption"><input v-model="allowScripts" type="checkbox" :disabled="busy" /> Allow installation scripts (executes third-party install code)</label>
       </div>
-    </details>
+    </SettingsDisclosure>
   </section>
 </template>
 <script setup>
+import SettingsDisclosure from './SettingsDisclosure.vue'
+import { useSettingsDestination } from '../../settings-destination.js'
+import SettingsPageHeader from './SettingsPageHeader.vue'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api'
 import PackageSearch from './PackageSearch.vue'
 import WorkspaceSearchButton from '../WorkspaceSearchButton.vue'
 import PackageConfiguration from './PackageConfiguration.vue'
+const destination = useSettingsDestination()
+const titles = { installed: 'Installed extensions', discover: 'Discover packages' }
+
 const route = useRoute()
-const tab = ref('installed'), installations = ref([]), revisions = ref({}), source = ref(''), allowScripts = ref(false), busy = ref(false), loading = ref(true), error = ref('')
+const router = useRouter()
+const installations = ref([]), revisions = ref({}), source = ref(''), allowScripts = ref(false), busy = ref(false), loading = ref(true), error = ref('')
 let timer, disposed = false
-watch(() => route.query.source, value => { if (typeof value === 'string' && value) { source.value = value; tab.value = 'discover' } }, { immediate: true })
+watch(() => route.query.source, value => { if (typeof value === 'string' && value) { source.value = value } }, { immediate: true })
 function resources (item) { return Object.keys(item.metadata?.resources || {}).join(' · ') || item.source }
 function configured (item, revision) { revisions.value[revision.id] = revision; item.default_revision_id = revision.id }
 async function load () {
@@ -79,7 +80,7 @@ async function install (value, scripts = false) {
   busy.value = true; error.value = ''
   try {
     await api.installPackage({ source: value.trim(), allow_scripts: scripts })
-    if (!disposed) { tab.value = 'installed'; await load() }
+    if (!disposed) { if (destination.value === 'discover') await router.push('/settings/packages/installed'); await load() }
   } catch (failure) { if (!disposed) error.value = failure.message }
   finally { busy.value = false }
 }
@@ -87,8 +88,6 @@ onMounted(load)
 onUnmounted(() => { disposed = true; clearTimeout(timer) })
 </script>
 <style scoped>
-.library-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0; }
-.library-tabs .btn { gap: 8px; }
 .library-empty { text-align: center; padding: 36px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); }
 .library-empty > .material-icons { color: var(--accent); font-size: 2rem; }
 .library-empty h3 { font-size: 1rem; }

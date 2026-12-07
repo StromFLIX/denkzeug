@@ -1,6 +1,6 @@
 <template>
   <section aria-label="Available Pi packages" class="package-search">
-    <h3>Available Pi packages</h3>
+    <h3>Search Pi packages</h3>
     <p class="caption dim">Public npm catalog · third-party code, not a compatibility or security review.</p>
     <p v-if="loading" role="status" class="caption">Searching npm…</p>
     <p v-if="error" role="alert" class="caption field-hint--bad">{{ error }} <button type="button" class="btn btn--sm" @click="search(0)">Retry</button></p>

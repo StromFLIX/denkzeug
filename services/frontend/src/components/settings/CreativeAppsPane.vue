@@ -1,18 +1,19 @@
 <template>
-  <h2 id="creative-apps" class="settings__title">Creative apps</h2>
-  <p class="settings__intro">Server-side tools for creative files. Apps start on demand; published results appear in the chat’s Workspace.</p>
+  <SettingsPageHeader title="Creative apps" description="Server-side tools for creative files. Apps start on demand; published results appear in the chat’s Workspace." />
   <section class="craft-updates" aria-label="App updates">
     <div class="craft-updates__head">
       <div class="grow">
         <h3>{{ loading ? 'Loading app status…' : !apps.length ? 'App status unavailable' : outdated.length ? `${outdated.length} app update${outdated.length === 1 ? '' : 's'} available` : updates.checking ? 'Checking for updates…' : unchecked ? 'Release status not yet known' : 'Your apps are up to date' }}</h3>
         <p class="caption dim">{{ summary }} <span v-if="updates.checked_at">Last checked {{ checkedAt }}.</span></p>
       </div>
-      <button type="button" class="btn btn--sm" :disabled="loading || action || updates.checking" @click="checkUpdates">{{ updates.checking ? 'Checking…' : 'Check for updates' }}</button>
-      <button type="button" class="btn btn--sm" :disabled="loading || action" @click="cleanupUnused">{{ cleaning ? 'Removing…' : 'Remove unused versions' }}</button>
+      <SettingsActionsMenu label="Creative app maintenance">
+        <q-item v-close-popup clickable :disable="loading || action || updates.checking" @click="checkUpdates"><q-item-section>Check for updates</q-item-section></q-item>
+        <q-item v-close-popup clickable :disable="loading || action" @click="cleanupUnused"><q-item-section>Remove unused versions</q-item-section></q-item>
+      </SettingsActionsMenu>
       <button type="button" class="btn btn--sm btn--primary" :disabled="loading || action || !outdated.some(item => item.status === 'ready')" @click="updateAll">Update all{{ outdated.length ? ` (${outdated.length})` : '' }}</button>
     </div>
     <label class="craft-auto"><input type="checkbox" :checked="updates.automatic" :disabled="loading || action" @change="setAutomatic($event)" /><span><strong>Automatically update all apps</strong><span class="caption dim">Hourly stable updates, even with Settings closed. Includes disabled apps and replaces version pins.</span></span></label>
-    <details class="craft-policy"><summary class="caption">How updates work</summary><p class="caption dim">Downloads are checksum-verified and tested before activation. Failed updates keep the working version; running turns retain their exact versions. Already queued updates continue if automatic updates are switched off. Unused older versions are cleaned up automatically during update checks and can also be removed manually without affecting active turns. Apps are prepared in read-only tool volumes, not inside the Pi image.</p></details>
+    <SettingsDisclosure class="craft-policy" title="How updates work"><p class="caption dim">Downloads are checksum-verified and tested before activation. Failed updates keep the working version; running turns retain their exact versions. Already queued updates continue if automatic updates are switched off. Unused older versions are cleaned up automatically during update checks and can also be removed manually without affecting active turns. Apps are prepared in read-only tool volumes, not inside the Pi image.</p></SettingsDisclosure>
     <p v-if="queued" class="caption" role="status">{{ queued }} Updates run two at a time. You can leave this page.</p>
     <p v-if="cleanupMessage" class="caption" role="status">{{ cleanupMessage }}</p>
   </section>
@@ -35,8 +36,7 @@
     <p v-if="item.status !== 'ready'" class="caption" role="status">{{ item.status === 'queued' ? 'Queued' : 'Installing and verifying' }} {{ item.pending_version }}… The active version stays available.</p>
     <p v-if="item.error || errors[item.id]" class="caption field-hint--bad" role="alert">{{ errors[item.id] || item.error }}</p>
     <p v-if="item.update_error" class="caption field-hint--bad" role="alert">{{ item.update_error }} <button type="button" class="btn btn--sm" :disabled="action || updates.checking" @click="checkUpdates">Retry release check</button></p>
-    <details class="craft-advanced">
-      <summary class="caption">Version options &amp; documentation</summary>
+    <SettingsDisclosure class="craft-advanced" title="Version options &amp; documentation">
       <div class="craft-app__version">
         <label class="caption" :for="`craft-version-${item.id}`">Exact version</label>
         <input :id="`craft-version-${item.id}`" v-model="draft[item.id]" class="field" :list="`craft-releases-${item.id}`" placeholder="0.8.0" :disabled="busy[item.id] || item.status !== 'ready'" autocapitalize="none" autocomplete="off" spellcheck="false" />
@@ -47,11 +47,14 @@
       </div>
       <p v-if="releases[item.id]" class="caption dim">{{ releases[item.id].length ? `Available: ${releases[item.id].join(', ')}.` : 'No verified stable releases found for this architecture.' }}</p>
       <a :href="item.repository" class="caption dim" target="_blank" rel="noopener noreferrer">Upstream releases &amp; documentation ↗</a>
-    </details>
+    </SettingsDisclosure>
   </article>
   <p class="caption dim">Updates run trusted upstream native code. These are early releases; desktop-only commands are unavailable. Disabling hides app tools, but is not a security boundary against an agent with shell access.</p>
 </template>
 <script setup>
+import SettingsDisclosure from './SettingsDisclosure.vue'
+import SettingsActionsMenu from './SettingsActionsMenu.vue'
+import SettingsPageHeader from './SettingsPageHeader.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
 import { onLiveEvent } from '../../store'

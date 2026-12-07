@@ -1,6 +1,5 @@
 <template>
   <section id="worktree-retention" class="setting">
-    <h3 class="setting__label">Worktree retention</h3>
     <p class="caption dim">Remove entire inactive per-chat worktrees, without scanning dependency directories. Chats, attachments, outputs and shared repository clones are kept. A worktree is recreated when the chat next uses its project.</p>
     <p v-if="error" role="alert" class="retention-error">{{ error }} <button v-if="!loaded" class="btn btn--sm" :disabled="loading" @click="load">Retry retention</button></p>
     <form v-if="loaded" class="retention-form" @submit.prevent="save">
@@ -29,7 +28,7 @@
       </label>
       <p class="caption dim">Age is measured from last worktree use, not creation. Active agents, queued turns and branch snapshots are protected. Settings apply without a redeploy. Checks rotate through larger collections using the configured batch size.</p>
       <div class="row retention-actions">
-        <button class="btn btn--primary btn--sm" :disabled="busy">Save worktree retention</button>
+        <button class="btn btn--primary btn--sm" :disabled="busy || !dirty">Save worktree retention</button>
         <button type="button" class="btn btn--sm" :disabled="busy" @click="preview">Preview saved policy</button>
       </div>
     </form>

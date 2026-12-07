@@ -1,6 +1,5 @@
 <template>
-  <details class="package-config">
-    <summary>Configuration & resources</summary>
+  <SettingsDisclosure class="package-config" title="Configuration & resources">
     <p class="caption dim">{{ library ? 'Defaults for future selections. Existing agents and chats keep their saved configuration.' : 'Optional override. Apply changes here, then save the agent. Existing chats stay unchanged.' }}</p>
     <div class="package-config__types">
       <label v-for="kind in kinds" :key="kind"><input type="checkbox" :checked="enabled(kind)" :disabled="busy || disabled" @change="toggle(kind, $event.target.checked)" /> {{ kind }}</label>
@@ -17,18 +16,18 @@
       </div>
     </section>
     <p class="caption dim">Values are encrypted and never displayed again. Remove a row to delete it from the new configuration. Older snapshots retain their values.</p>
-    <details class="package-config__advanced">
-      <summary>Advanced resource filters</summary>
+    <div class="package-config__advanced">
       <label :for="`filters-${revision.id}`">Resource filters (JSON)</label>
       <p class="caption dim">Omit a type to load all; [] loads none. Patterns select individual resources within the manifest.</p>
       <textarea :id="`filters-${revision.id}`" v-model="filterText" class="field package-config__json" rows="4" :disabled="busy || disabled" spellcheck="false" />
-    </details>
+    </div>
     <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }}</p>
     <button type="button" class="btn btn--sm btn--primary" :disabled="busy || disabled" @click="save">{{ busy ? 'Saving…' : library ? 'Save configuration' : 'Apply override' }}</button>
     <p v-if="saved" class="caption" role="status">{{ library ? 'Saved for future selections. Existing agents and chats are unchanged.' : 'Override applied. Save the agent to keep it.' }}</p>
-  </details>
+  </SettingsDisclosure>
 </template>
 <script setup>
+import SettingsDisclosure from './SettingsDisclosure.vue'
 import { ref, watch } from 'vue'
 import { api } from '../../api'
 const props = defineProps({ revision: { type: Object, required: true }, disabled: Boolean, library: Boolean })

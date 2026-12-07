@@ -1,17 +1,16 @@
 <template>
   <div class="storage-heading">
-    <h2 id="storage-overview" class="settings__title">Storage</h2>
+    <SettingsPageHeader :title="titles[destination]" />
     <button type="button" class="btn btn--sm btn--outline" :disabled="loading || !!busy" @click="load">Refresh usage</button>
   </div>
   <p class="settings__intro">Output files, editable sources and safe previews live in private S3-compatible storage. SQLite keeps the chat ownership and revision manifests, not new file bytes.</p>
-  <ManagementViews :model-value="view" label="Storage views" :views="views" @update:model-value="selectView" />
-  <p v-if="status?.policy.retention_days" class="caption storage-warning">Automatic permanent cleanup is enabled: revisions older than {{ status.policy.retention_days }} days are removed{{ status.policy.retention_keep_latest ? ', keeping current revisions' : ', including current revisions' }}. <button class="btn btn--sm" @click="selectView('limits')">Review retention</button></p>
-  <p v-if="status?.health.error || status?.maintenance.errors?.length || cleanupErrors.length" class="caption storage-warning" role="status">Storage needs attention. <button class="btn btn--sm" @click="selectView('maintenance')">Open maintenance</button></p>
+  <p v-if="status?.policy.retention_days" class="caption storage-warning">Automatic permanent cleanup is enabled: revisions older than {{ status.policy.retention_days }} days are removed{{ status.policy.retention_keep_latest ? ', keeping current revisions' : ', including current revisions' }}. <RouterLink class="btn btn--sm" to="/settings/storage/limits">Review retention</RouterLink></p>
+  <p v-if="status?.health.error || status?.maintenance.errors?.length || cleanupErrors.length" class="caption storage-warning" role="status">Storage needs attention. <RouterLink class="btn btn--sm" to="/settings/storage/maintenance">Open maintenance</RouterLink></p>
   <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }} <button type="button" class="btn btn--sm" @click="load">Retry loading</button></p>
   <p v-if="notice" class="caption storage-notice" role="status">{{ notice }}</p>
   <p v-if="loading && !status" class="caption dim" role="status">Loading storage usage…</p>
   <template v-if="status">
-    <div v-show="view === 'overview'">
+    <div v-show="destination === 'overview'">
     <section class="storage-box" aria-label="Output storage usage">
       <h3>{{ status.provider }}</h3>
       <p class="caption"><strong>{{ status.health.status === 'ok' ? 'Connected' : 'Unavailable' }}</strong> · {{ status.bucket }}</p>
@@ -46,8 +45,7 @@
     </div>
 
     </div>
-    <form v-show="view === 'limits'" class="storage-box" @submit.prevent="save">
-      <h3 id="storage-limits">Storage limits</h3>
+    <form v-show="destination === 'limits'" class="storage-box" @submit.prevent="save">
       <p class="caption dim">Enforced on prepare and commit, including simultaneous uploads. Limits can be lowered below current usage; further publications are blocked until space is freed. These settings do not delete files.</p>
       <div class="storage-fields">
         <label v-for="field in quotaFields" :key="field.key" class="caption" :for="`storage-${field.key}`">{{ field.label }} ({{ field.unit }})
@@ -69,7 +67,7 @@
       <button type="submit" class="btn btn--primary" :disabled="!!busy">{{ busy === 'save' ? 'Saving…' : 'Save storage settings' }}</button>
     </form>
 
-    <section v-show="view === 'maintenance'" id="storage-maintenance" class="storage-box" aria-label="Migration and maintenance">
+    <section v-show="destination === 'maintenance'" id="storage-maintenance" class="storage-box" aria-label="Migration and maintenance">
       <p v-if="status.health.error" class="caption field-hint--bad" role="alert">{{ message(status.health.error) }}</p>
       <h3>Migration &amp; maintenance</h3>
       <p class="caption">Legacy files still in SQLite: <strong>{{ status.usage.legacy_file_count }}</strong>. Each original and preview is copied and read back with checksum verification before its database bytes are released. Failed migrations retain the original data and retry.</p>
@@ -83,7 +81,7 @@
     </section>
   </template>
 
-  <div v-show="view === 'outputs'">
+  <div v-show="destination === 'outputs'">
   <h3 id="storage-outputs" class="storage-subtitle">Stored outputs</h3>
   <p class="caption dim">Every stored revision, including historical snapshots. Sort largest first to find big files. Deleting a whole output removes all its revisions; deleting its current revision falls back to the newest retained snapshot.</p>
   <form class="storage-filters" @submit.prevent="offset = 0; loadInventory()">
@@ -106,7 +104,7 @@
       <p class="caption dim"><RouterLink :to="`/chats/${row.chat_id}`">{{ row.chat_title }}</RouterLink> · {{ date(row.created_at) }} · {{ row.file_count }} files</p>
       <p class="caption storage-filenames">{{ row.files.map(file => `${file.name} (${bytes(file.size)})`).join(' · ') }}</p>
     </div>
-    <div class="storage-output__size"><strong>{{ bytes(row.total_bytes) }}</strong><p class="caption dim">incl. previews</p><button type="button" class="btn btn--sm" :disabled="!!busy" @click="preview({ output_ids: [row.output_id] })">Delete whole output</button></div>
+    <div class="storage-output__size"><strong>{{ bytes(row.total_bytes) }}</strong><p class="caption dim">incl. previews</p><SettingsActionsMenu :label="`Actions for ${row.title}`"><q-item v-close-popup clickable :disable="!!busy" @click="preview({ output_ids: [row.output_id] })"><q-item-section>Delete whole output</q-item-section></q-item></SettingsActionsMenu></div>
   </article>
   <div class="storage-actions storage-pages">
     <span class="caption dim">{{ total ? `${offset + 1}–${Math.min(offset + rows.length, total)} of ${total} revisions` : '0 revisions' }}</span>
@@ -114,7 +112,7 @@
     <button type="button" class="btn btn--sm" :disabled="offset + rows.length >= total || inventoryLoading" @click="offset += 50; loadInventory()">Next page</button>
   </div>
   </div>
-  <section v-show="view === 'maintenance'" class="storage-box" aria-label="Age-based cleanup">
+  <section v-show="destination === 'maintenance'" class="storage-box" aria-label="Age-based cleanup">
     <h3>Remove old outputs</h3>
     <p class="caption dim">Manual cleanup always previews the exact affected revisions and bytes before deletion. It does not change automatic retention.</p>
     <form class="storage-filters" @submit.prevent="preview({ older_than_days: ageDays, keep_latest: ageKeepLatest })">
@@ -140,25 +138,17 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import ManagementViews from './ManagementViews.vue'
-import { guardManagementDrafts } from './management-drafts'
+import SettingsActionsMenu from './SettingsActionsMenu.vue'
+import { useSettingsDestination } from '../../settings-destination.js'
+import SettingsPageHeader from './SettingsPageHeader.vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { guardManagementDrafts } from './destination-pane-drafts.js'
 import { api } from '../../api'
 import { onLiveEvent } from '../../store'
 
-const route = useRoute()
-const router = useRouter()
-const views = [{ id: 'overview', label: 'Overview' }, { id: 'limits', label: 'Limits & retention' }, { id: 'outputs', label: 'Stored outputs' }, { id: 'maintenance', label: 'Maintenance' }]
-const view = ref('overview')
-function selectView (id) {
-  view.value = id
-  router.replace({ hash: { overview: '#storage-overview', limits: '#storage-limits', outputs: '#storage-outputs', maintenance: '#storage-maintenance' }[id] })
-}
-function revealSetting (id) {
-  view.value = id.startsWith('storage-retention') || id === 'storage-limits' || quotaFields.some(field => id === `storage-${field.key}`) ? 'limits' : id === 'storage-maintenance' || id.startsWith('storage-cleanup') ? 'maintenance' : id === 'storage-outputs' || id === 'storage-search' || id === 'storage-sort' ? 'outputs' : 'overview'
-}
-defineExpose({ revealSetting })
+const destination = useSettingsDestination()
+const titles = { overview: 'Storage overview', limits: 'Limits & retention', outputs: 'Stored outputs', maintenance: 'Maintenance' }
+
 const MiB = 1024 * 1024, GiB = 1024 * MiB
 const quotaFields = [
   { key: 'global_limit_bytes', label: 'Instance output quota', unit: 'GiB', scale: GiB, min: 0.001, step: 'any' },
@@ -167,16 +157,12 @@ const quotaFields = [
   { key: 'max_publication_bytes', label: 'Maximum publication size', unit: 'MiB', scale: MiB, min: 0.001, max: 2048, step: 'any' },
   { key: 'minimum_free_bytes', label: 'Minimum free filesystem reserve', unit: 'MiB', scale: MiB, min: 0, step: 'any' }
 ]
-watch(() => route.hash, hash => {
-  if (!hash) return
-  try { revealSetting(decodeURIComponent(hash.slice(1))) } catch { /* Ignore malformed URL anchors. */ }
-}, { immediate: true, flush: 'sync' })
 const status = ref(null), loading = ref(true), busy = ref(''), error = ref(''), notice = ref('')
 const draft = ref({}), retentionEnabled = ref(false), retentionDays = ref(30), keepLatest = ref(true)
 const baseline = ref('')
 const draftSnapshot = () => JSON.stringify({ draft: draft.value, enabled: retentionEnabled.value, days: retentionDays.value, keepLatest: keepLatest.value })
 const dirty = computed(() => baseline.value && baseline.value !== draftSnapshot())
-guardManagementDrafts(dirty)
+guardManagementDrafts(dirty, '/settings/storage')
 const rows = ref([]), total = ref(0), offset = ref(0), sort = ref('largest'), search = ref(''), selected = ref([])
 const inventoryLoading = ref(false), inventoryError = ref(''), ageDays = ref(30), ageKeepLatest = ref(true)
 const plan = ref(null), showPlan = ref(false), deleteError = ref(''), cleanupErrors = ref([])
