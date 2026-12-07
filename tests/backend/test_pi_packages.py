@@ -207,9 +207,12 @@ def test_search_is_cached_and_filters_catalog_results(client, monkeypatch):
     class HTTP:
         async def get(self, url, **kwargs):
             calls.append((url, kwargs))
+            request = httpx.Request("GET", url)
+            if url.endswith("/example/latest"):
+                return httpx.Response(404, request=request)
             return httpx.Response(
                 200,
-                request=httpx.Request("GET", url),
+                request=request,
                 json={
                     "total": 25,
                     "objects": [
@@ -225,9 +228,68 @@ def test_search_is_cached_and_filters_catalog_results(client, monkeypatch):
     assert first["packages"] == [{"name": "example", "version": "1.2.3", "description": ""}]
     assert first["next_offset"] == 20
     assert client.get("/api/pi-packages/search?q=example").json() == first
+    assert len(calls) == 2
+    assert calls[0][0] == "https://registry.npmjs.org/example/latest"
+    assert calls[1][0] == "https://registry.npmjs.org/-/v1/search"
+    assert calls[1][1]["params"]["text"] == "keywords:pi-package example"
+
+
+@pytest.mark.parametrize(
+    ("query", "name", "manifest_path"),
+    [
+        (" pi-context-freehand ", "pi-context-freehand", "/pi-context-freehand/latest"),
+        ("npm:pi-context-freehand@0.1.2", "pi-context-freehand", "/pi-context-freehand/0.1.2"),
+        ("@community/context", "@community/context", "/%40community%2Fcontext/latest"),
+    ],
+)
+def test_search_finds_exact_package_without_the_search_index(client, monkeypatch, query, name, manifest_path):
+    calls: list[str] = []
+
+    class HTTP:
+        async def get(self, url: str, **kwargs: object) -> httpx.Response:
+            calls.append(url)
+            assert url == f"https://registry.npmjs.org{manifest_path}"
+            return httpx.Response(
+                200,
+                request=httpx.Request("GET", url),
+                json={"name": name, "version": "0.1.2", "keywords": ["pi-package"], "description": "Context"},
+            )
+
+    routes._search_cache.clear()
+    monkeypatch.setattr(routes, "shared", HTTP)
+    for _ in range(2):
+        response = client.get("/api/pi-packages/search", params={"q": query})
+        assert response.status_code == 200
+        assert response.json() == {
+            "packages": [{"name": name, "version": "0.1.2", "description": "Context"}],
+            "next_offset": None,
+        }
     assert len(calls) == 1
-    assert calls[0][0] == "https://registry.npmjs.org/-/v1/search"
-    assert calls[0][1]["params"]["text"] == "keywords:pi-package example"
+
+
+def test_exact_lookup_does_not_list_non_pi_packages_or_repeat_on_next_page(client, monkeypatch):
+    calls: list[str] = []
+
+    class HTTP:
+        async def get(self, url: str, **kwargs: object) -> httpx.Response:
+            calls.append(url)
+            request = httpx.Request("GET", url)
+            if url.endswith("/context/latest"):
+                return httpx.Response(200, request=request, json={"name": "context", "version": "1.0.0"})
+            assert url == "https://registry.npmjs.org/-/v1/search"
+            return httpx.Response(200, request=request, json={"total": 30, "objects": []})
+
+    routes._search_cache.clear()
+    monkeypatch.setattr(routes, "shared", HTTP)
+    response = client.get("/api/pi-packages/search", params={"q": "context"})
+    assert response.json() == {"packages": [], "next_offset": 20}
+    response = client.get("/api/pi-packages/search", params={"q": "context", "offset": 20})
+    assert response.json() == {"packages": [], "next_offset": None}
+    assert calls == [
+        "https://registry.npmjs.org/context/latest",
+        "https://registry.npmjs.org/-/v1/search",
+        "https://registry.npmjs.org/-/v1/search",
+    ]
 
 
 def test_configuration_is_encrypted_and_missing_or_corrupt_keys_fail_closed(
