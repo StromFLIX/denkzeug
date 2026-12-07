@@ -1,7 +1,5 @@
 <template>
-  <h2 class="settings__title">Tool connections</h2>
-  <p class="settings__intro">Connect external tools and services. Agents and chats choose which connected tools they can use.</p>
-  <section id="mcp-servers" class="setting connection-pane" aria-label="MCP connections">
+  <section v-if="destination === 'servers'" id="mcp-servers" class="setting connection-pane" aria-label="MCP connections">
     <div class="row integration-head">
       <div class="setting__label grow">Servers</div>
       <button class="btn btn--sm btn--outline" :disabled="loading || Boolean(busy)" @click="refresh">
@@ -71,8 +69,8 @@
             :credential="editingCredential"
             :disabled="Boolean(busy)"
           />
-          <details v-else :open="oauthOverrides" class="integration-details" @toggle="oauthOverrides = $event.target.open">
-            <summary>OAuth provider overrides</summary>
+          <section v-else class="integration-details">
+            <h3>OAuth provider overrides</h3>
             <p class="caption dim">
               Provider settings are detected automatically. Only override these if the provider requires a
               custom client.
@@ -213,7 +211,7 @@
               <span class="caption">Registration access token (write-only, optional)</span>
               <input v-model="httpConfig.registration_access_token" type="password" class="field" aria-label="Registration access token" autocomplete="new-password" :disabled="Boolean(busy)" placeholder="Leave blank to keep a stored token" />
             </label>
-          </details>
+          </section>
         </template>
         <template v-else>
           <label class="integration-field"
@@ -378,10 +376,10 @@
           Sign in again
         </button>
         <button class="btn btn--sm btn--primary" :disabled="Boolean(busy)" @click="test(server)">{{ busy === server.name && operation === 'test' ? 'Testing…' : tests[server.name]?.ok === false ? 'Retry test' : 'Test' }}</button>
-        <div v-if="server.managed" class="connection-secondary">
-          <button class="btn btn--sm btn--outline" :disabled="Boolean(busy) || !state.writable" @click="openForm(server)">Connection settings</button>
-          <button class="btn btn--sm btn--danger" :disabled="Boolean(busy) || !state.writable" @click="remove(server)">{{ busy === server.name && operation === 'remove' ? 'Removing…' : 'Remove' }}</button>
-        </div>
+        <SettingsActionsMenu v-if="server.managed" :label="`Actions for ${server.name}`">
+          <q-item clickable v-close-popup :disable="Boolean(busy) || !state.writable" @click="openForm(server)"><q-item-section>Connection settings</q-item-section></q-item>
+          <q-item clickable v-close-popup :disable="Boolean(busy) || !state.writable" @click="remove(server)"><q-item-section>{{ busy === server.name && operation === 'remove' ? 'Removing…' : 'Remove' }}</q-item-section></q-item>
+        </SettingsActionsMenu>
       </div>
     </div>
     <div v-for="item in savedLogins" :key="item.name" class="integration-card">
@@ -410,7 +408,7 @@
       </div>
     </div>
   </section>
-  <div id="tool-catalog" class="setting connection-pane">
+  <div v-else-if="destination === 'catalog'" id="tool-catalog" class="setting connection-pane">
     <div class="setting__label">Tool catalog</div>
     <input
       v-model="toolQuery"
@@ -447,6 +445,9 @@
 </template>
 
 <script setup>
+import SettingsActionsMenu from './SettingsActionsMenu.vue'
+import { useSettingsDestination } from '../../settings-destination.js'
+const destination = useSettingsDestination()
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { checkedAt, mcpConnectionState } from '../../connection-state.js'
 import { useConnectionDraft } from './connection-draft.js'
@@ -471,7 +472,7 @@ const adding = ref(false),
   busy = ref('')
 const loadedAt = ref(0), loadError = ref(''), capabilityError = ref(''), checkFailedAt = ref(0)
 const catalogLoading = ref(!store.catalogLoaded), catalogAt = ref(0)
-const operation = ref(''), rowErrors = reactive({}), oauthOverrides = ref(false), oauthActive = ref(false)
+const operation = ref(''), rowErrors = reactive({}), oauthActive = ref(false)
 const changedConnections = reactive(new Set())
 const pendingWrite = computed(() => Boolean(busy.value) && (operation.value === 'remove' || operation.value === 'connect' && !oauthActive.value))
 const error = ref(''),
@@ -622,7 +623,6 @@ async function openForm(server) {
   transport.value = server?.transport || 'http'
   authentication.value = server?.oauth ? 'oauth' : server?.credential?.mode === 'stored' ? 'token' : 'auto'
   advanced.value = server?.transport === 'stdio'
-  oauthOverrides.value = false
   error.value = stage.value = browserUrl.value = ''
   resetDraft(draft, [...state.fields, ...state.stdio_fields], server || {})
   storedOAuth.value = {
@@ -752,7 +752,6 @@ async function connect() {
       if (failure.detail?.code === 'oauth_client_required') {
         authentication.value = 'oauth'
         advanced.value = true
-        oauthOverrides.value = true
       }
     }
   } finally {

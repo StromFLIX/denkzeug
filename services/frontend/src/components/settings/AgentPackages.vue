@@ -7,17 +7,17 @@
       <PackagePicker :model-value="modelValue" :disabled="disabled || busy" @update:model-value="$emit('update:modelValue', $event)" />
     </button>
     <p v-if="error" role="alert" class="caption field-hint--bad">{{ error }}</p>
-    <details v-if="modelValue.length" class="agent-packages__overrides">
-      <summary>Agent-specific configuration</summary>
+    <SettingsDisclosure v-if="modelValue.length" title="Agent-specific configuration" class="agent-packages__overrides">
       <p class="caption dim">Optional overrides for this agent only. Save the agent to apply them. Existing chats stay unchanged.</p>
       <article v-for="id in modelValue" :key="id" class="agent-packages__card">
         <strong>{{ title(revisions[id]?.installation_id) }}</strong>
         <PackageConfiguration v-if="revisions[id]" :revision="revisions[id]" :disabled="disabled || busy" @replace="replace(id, $event)" @busy="busy = $event" />
       </article>
-    </details>
+    </SettingsDisclosure>
   </section>
 </template>
 <script setup>
+import SettingsDisclosure from './SettingsDisclosure.vue'
 import { onUnmounted, ref, useId, watch } from 'vue'
 import { api } from '../../api'
 import PackagePicker from '../PackagePicker.vue'

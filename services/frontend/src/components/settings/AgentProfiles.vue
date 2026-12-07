@@ -18,10 +18,12 @@
         <button class="btn btn--icon btn--sm" type="button" aria-label="Close agent editor" :disabled="busy || dreamBusy" @click="close"><span class="material-icons" aria-hidden="true">close</span></button>
       </div>
       <div class="profile-editor__grid">
-        <SettingsSectionNav v-model="editorSection" :items="editorSections" label="Agent editor section" nav-id="agent-editor" vertical />
+        <nav class="editor-jumps" aria-label="Jump to agent editor section">
+          <a v-for="section in editorSections" :key="section.key" :href="`#agent-editor-panel-${section.key}`" @click.prevent="jumpTo(section.key)">{{ section.label }}</a>
+        </nav>
         <div class="profile-editor__main">
       <form id="agent-configuration-form" aria-label="Agent configuration" @submit.prevent="save">
-      <section v-show="editorSection === 'identity'" id="agent-editor-panel-identity" role="tabpanel" aria-labelledby="agent-editor-identity">
+      <section id="agent-editor-panel-identity" tabindex="-1">
       <h3>Identity &amp; instructions</h3>
       <label class="profile-editor__label" for="profile-name">Agent name</label>
       <input id="profile-name" ref="nameInput" v-model="draft.name" class="field" maxlength="80" required :disabled="busy" placeholder="e.g. Code review" />
@@ -45,7 +47,7 @@
       <textarea id="profile-prompt" class="field profile-editor__prompt" :value="draft.config.system_prompt || ''" rows="5" maxlength="32000" :disabled="busy" placeholder="How should this agent think, speak and help?" @input="setPrompt($event.target.value)" />
       <p class="caption dim">Additional instructions for new chats. The app’s core operating rules still apply.</p>
       </section>
-      <section v-show="editorSection === 'delegation'" id="agent-editor-panel-delegation" role="tabpanel" aria-labelledby="agent-editor-delegation">
+      <section id="agent-editor-panel-delegation" tabindex="-1">
       <h3>Delegation &amp; memory</h3>
       <p v-if="draft.system" class="caption muted">System agents cannot delegate to subagents.</p>
       <fieldset v-else id="profile-subagents" :disabled="busy" class="profile-subagents" aria-describedby="profile-subagents-help">
@@ -61,11 +63,11 @@
         <p v-else class="caption dim">Save another agent first.</p>
       </fieldset>
       </section>
-      <section v-show="editorSection === 'model'" id="agent-editor-panel-model" role="tabpanel" aria-labelledby="agent-editor-model">
+      <section id="agent-editor-panel-model" tabindex="-1">
         <h3>Model &amp; reasoning</h3><p class="caption dim">Keep following global defaults, or override a value for this agent.</p>
         <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['model', 'reasoning_effort']" inheritable :disabled="busy" />
       </section>
-      <section v-show="editorSection === 'access'" id="agent-editor-panel-access" role="tabpanel" aria-labelledby="agent-editor-access">
+      <section id="agent-editor-panel-access" tabindex="-1">
         <h3>Tools &amp; projects</h3>
         <p v-if="draft.system" class="caption muted">This system agent is restricted to workflow tools only and cannot access writable projects.</p>
         <template v-else>
@@ -73,14 +75,14 @@
           <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['tools', 'project_ids']" inheritable :disabled="busy" />
         </template>
       </section>
-      <section v-show="editorSection === 'advanced'" id="agent-editor-panel-advanced" role="tabpanel" aria-labelledby="agent-editor-advanced">
+      <section id="agent-editor-panel-advanced" tabindex="-1">
         <h3>Environment &amp; extensions</h3>
         <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['agent_set']" inheritable :disabled="busy" />
         <div v-if="!draft.system" id="agent-extensions"><AgentPackages :key="draft.id" :model-value="draft.config.packages || []" :disabled="busy" @update:model-value="draft.config.packages = $event" @busy="packageBusy = $event" /></div>
         <p v-else class="caption muted">System agents do not load custom extensions.</p>
       </section>
       </form>
-      <section v-show="editorSection === 'delegation'" aria-label="Private memory">
+      <section aria-label="Private memory">
         <AgentDream v-if="draft.id" ref="dream" :key="draft.id" :id="draft.id" :disabled="busy" @busy="dreamBusy = $event" />
         <p v-else class="caption dim">Save this agent before configuring private memory.</p>
       </section>
@@ -133,22 +135,22 @@
           <span class="caption dim">{{ summary(agent.resolved || resolveAgentConfig(agent.config, globalConfig)) }}</span>
         </button>
         <span v-if="defaultId === agent.id" class="chip chip--accent">Default</span>
-        <div class="profile-card__actions">
-          <button v-if="!agent.system" class="btn btn--icon btn--sm" type="button" :aria-label="`Make ${agent.name} the default agent`" :disabled="busy || defaultId === agent.id" @click="makeDefault(agent.id)"><span class="material-icons" aria-hidden="true">star_outline</span><q-tooltip>Use for new chats</q-tooltip></button>
-          <button class="btn btn--icon btn--sm" type="button" :aria-label="`Duplicate ${agent.name}`" :disabled="busy" @click="open(agent, true)"><span class="material-icons" aria-hidden="true">content_copy</span><q-tooltip>Duplicate agent</q-tooltip></button>
-          <button v-if="!agent.system" class="btn btn--icon btn--sm" type="button" :aria-label="`Delete ${agent.name}`" :disabled="busy" @click="remove(agent)"><span class="material-icons" aria-hidden="true">delete_outline</span><q-tooltip>Delete agent</q-tooltip></button>
-        </div>
+        <SettingsActionsMenu :label="`Actions for ${agent.name}`">
+          <q-item clickable v-close-popup v-if="!agent.system" :aria-label="`Make ${agent.name} the default agent`" :disable="busy || defaultId === agent.id" @click="makeDefault(agent.id)"><q-item-section>Use for new chats</q-item-section></q-item>
+          <q-item clickable v-close-popup :aria-label="`Duplicate ${agent.name}`" :disable="busy" @click="open(agent, true)"><q-item-section>Duplicate agent</q-item-section></q-item>
+          <q-item clickable v-close-popup v-if="!agent.system" :aria-label="`Delete ${agent.name}`" :disable="busy" @click="remove(agent)"><q-item-section>Delete agent</q-item-section></q-item>
+        </SettingsActionsMenu>
       </article>
     </div>
   </section>
 </template>
 
 <script setup>
+import SettingsActionsMenu from './SettingsActionsMenu.vue'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { account } from '../../auth-session.js'
-import SettingsSectionNav from './SettingsSectionNav.vue'
 import { AGENT_EDITOR_SECTIONS, agentDraftChanges, agentEditorSection } from '../../settings-edit'
 import { useSettingsLeaveGuard } from '../../settings-leave-guard'
 import { tierLabelForId } from '../../model-tiers'
@@ -163,7 +165,7 @@ import { copyConfig, globalChatConfig, resolveAgentConfig, toolLabel, projectLab
 const $q = useQuasar()
 const route = useRoute(), router = useRouter()
 const emit = defineEmits(['editing'])
-const editing = ref(false), editorSection = ref('identity'), query = ref(''), reviewOpen = ref(false), notice = ref(''), dream = ref(null)
+const editing = ref(false), query = ref(''), reviewOpen = ref(false), notice = ref(''), dream = ref(null)
 const editorSections = AGENT_EDITOR_SECTIONS
 const baseline = ref({ name: '', description: '', image: '', config: {}, allowed_subagents: [] })
 const changes = computed(() => agentDraftChanges(baseline.value, draft))
@@ -269,9 +271,8 @@ function open (agent = null, duplicate = false) {
   baseline.value = JSON.parse(JSON.stringify({ ...draft, name: duplicate ? '' : draft.name }))
   if (!agent) baseline.value = { name: '', description: '', image: '', config: {}, allowed_subagents: [] }
   imageGeneration++; imageBusy.value = false; imageError.value = ''
-  editorSection.value = route.hash && route.hash !== '#agent-profiles' ? agentEditorSection(route.hash.slice(1)) : 'identity'
   editing.value = true
-  nextTick(() => { if (editorSection.value === 'identity') nameInput.value?.focus() })
+  nextTick(() => { if (!route.hash || route.hash === '#agent-profiles') nameInput.value?.focus(); else revealSetting(route.hash.slice(1)) })
 }
 // Rail context menus can open a specific agent, even before discovery finishes.
 watch([() => route.query.edit, () => store.catalogLoaded], ([id, loaded]) => {
@@ -322,9 +323,14 @@ async function makeDefault (id) {
   finally { busy.value = false }
 }
 function revealSetting (id) {
-  if (editing.value && id !== 'agent-profiles') editorSection.value = agentEditorSection(id)
+  if (editing.value && id !== 'agent-profiles') jumpTo(id.startsWith('agent-editor-panel-') ? id.slice(19) : agentEditorSection(id))
 }
-defineExpose({ revealSetting })
+function jumpTo (key) {
+  const target = document.getElementById(`agent-editor-panel-${key}`)
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView?.({ block: 'start' })
+}
+watch(() => route.hash, hash => { if (hash) nextTick(() => revealSetting(hash.slice(1))) })
 function changeLabel (change, side) {
   const value = change[side]
   if (change[`inherited${side === 'before' ? 'Before' : 'After'}`]) return 'Global default'
@@ -364,7 +370,8 @@ function remove (agent) {
 .profile-card__title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .profiles__search { display: grid; gap: 8px; margin: 4px 0 14px; font-size: .75rem; }
 .profiles__search .field { width: 100%; }
-.profile-editor__grid { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 28px; margin-top: 24px; }
+.editor-jumps { display: flex; flex-wrap: wrap; gap: 12px 18px; }
+.profile-editor__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; margin-top: 24px; }
 .profile-editor__main { min-width: 0; }
 .profile-editor__main h3 { margin: 0 0 14px; font-size: 1rem; font-weight: 600; }
 .profile-editor__main :deep(.config-fields) { grid-template-columns: minmax(0, 1fr); }
@@ -373,7 +380,7 @@ function remove (agent) {
 .profile-editor__head { flex-wrap: wrap; gap: 12px; }
 .profile-editor__head > .grow { min-width: 180px; }
 .profile-editor__head p { margin: 0; max-width: 68ch; }
-@media (max-width: 900px) { .profile-editor__grid { grid-template-columns: 160px minmax(0, 1fr); gap: 20px; } }
+@media (max-width: 900px) { .profile-editor__grid {  gap: 20px; } }
 @media (max-width: 760px) { .profile-editor__grid { grid-template-columns: minmax(0, 1fr); } .profile-editor__head > .grow { flex-basis: calc(100% - 60px); } .profile-editor__head > .chip { display: none; } .profile-editor__head h2 { font-size: 1.25rem; } }
 .profiles__head h3 { margin: 0; }
 .profiles__head p { margin: 6px 0 0; }

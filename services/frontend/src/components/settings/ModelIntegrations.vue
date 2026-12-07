@@ -136,10 +136,10 @@
         >
           {{ busy === item.instance && action === 'test' ? 'Testing…' : tests[item.instance]?.ok === false ? 'Retry test' : 'Test' }}
         </button>
-        <div class="connection-secondary">
-          <button v-if="item.fields?.length" class="btn btn--sm btn--outline" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="choose(item)">Configure</button>
-          <button class="btn btn--sm btn--danger" :disabled="Boolean(busy) || loginBusy || !state.writable" @click="remove(item)">{{ busy === item.instance && action === 'remove' ? 'Removing…' : 'Remove' }}</button>
-        </div>
+        <SettingsActionsMenu :label="`Actions for ${item.instance}`">
+          <q-item clickable v-close-popup v-if="item.fields?.length" :disable="Boolean(busy) || loginBusy || !state.writable" @click="choose(item)"><q-item-section>Configure</q-item-section></q-item>
+          <q-item clickable v-close-popup :disable="Boolean(busy) || loginBusy || !state.writable" @click="remove(item)"><q-item-section>{{ busy === item.instance && action === 'remove' ? 'Removing…' : 'Remove' }}</q-item-section></q-item>
+        </SettingsActionsMenu>
         </div>
       </details>
     </div>
@@ -171,6 +171,7 @@
 </template>
 
 <script setup>
+import SettingsActionsMenu from './SettingsActionsMenu.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { checkedAt, modelConnectionState } from '../../connection-state.js'
 import { useConnectionDraft } from './connection-draft.js'
