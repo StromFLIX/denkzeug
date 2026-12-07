@@ -276,7 +276,10 @@ export function settingsTargetId (hash = '') {
 }
 
 export function settingsDestinationFor (section, id) {
-  return id ? section?.destinations?.find(destination => destination.anchor === id || destination.targets.includes(id) || destination.prefixes.some(prefix => id.startsWith(prefix))) : undefined
+  if (!id) return undefined
+  const destinations = section?.destinations || []
+  return destinations.find(destination => destination.anchor === id || destination.targets.includes(id))
+    || destinations.find(destination => destination.prefixes.some(prefix => id.startsWith(prefix)))
 }
 
 export function settingsLocation (section, id = '', query = {}) {

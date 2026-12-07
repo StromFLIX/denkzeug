@@ -138,9 +138,9 @@ server.serve_forever()
   await expect(page.getByRole('region', { name: 'Run statistics' })).toBeVisible()
   await capture('statistics', 'Run statistics', [{ id: 'statistics-details', label: 'Show Runs screenshot', target: 'runs', locator: page.getByRole('button', { name: 'Details', exact: true }), selector: 'button[name=Details]' }])
   await nav('Settings').click()
-  await page.getByRole('link', { name: 'General', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
-  await capture('settings', 'Settings', [{ id: 'back-workspace', label: 'Show Statistics screenshot', target: 'statistics', locator: page.getByRole('button', { name: 'Back to workspace', exact: true }), selector: 'button[name="Back to workspace"]' }])
+  await page.getByRole('navigation', { name: 'Settings categories', exact: true }).getByRole('link', { name: 'Chat defaults', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Chat defaults', exact: true })).toBeVisible()
+  await capture('settings', 'Settings')
   for (const scene of scenes) for (const hotspot of scene.hotspots) expect(scenes.some(target => target.id === hotspot.target)).toBe(true)
   // Refresh fallback and phone screenshots too: they must not advertise removed UI.
   for (const [id, width, height, dpr] of [['desktop', 1280, 840, 1.5], ['desktop-small', 1280, 840, 1], ['phone', 390, 844, 2]]) {
