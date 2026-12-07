@@ -1839,6 +1839,41 @@ for (const width of [1440, 320]) {
   })
 }
 
+test('chat and welcome pick a tier and effort together', async ({ page, context }) => {
+  const state = initial()
+  state.models = reasoningModels()
+  const tier = 'tier:copilot:smart'
+  state.model_tiers = [{ id: tier, integration: 'copilot', gateway: 'GitHub Copilot', tier: 'smart',
+    tier_label: 'Smart', name: 'Smart (GitHub Copilot)', primary_name: 'Astra',
+    benchmark_reasoning_effort: 'max', automatic_reasoning_effort: 'max', reasoning_efforts: ['medium', 'high', 'max'] }]
+  await mockChats(context, state)
+  await page.goto('/chats/alpha')
+  await openChatConfiguration(page)
+  const model = page.getByRole('button', { name: 'Select model', exact: true })
+  await model.click()
+  const search = page.getByPlaceholder('Search models')
+  await search.fill('Smart')
+  await search.press('Enter')
+  const panel = page.getByRole('region', { name: 'Reasoning for Smart' })
+  await expect(panel).toBeVisible()
+  expect(state.chats.alpha.chat.model).toBe('test/model')
+  const patch = page.waitForRequest(request => request.method() === 'PATCH' && new URL(request.url()).pathname === '/api/chats/alpha')
+  await panel.getByRole('button', { name: 'Medium', exact: true }).click()
+  expect((await patch).postDataJSON()).toEqual({ model: tier, reasoning_effort: 'medium' })
+  await expect(page.getByRole('button', { name: 'Reasoning effort', exact: true })).toContainText('Medium')
+
+  await page.goto('/chats?welcome=1')
+  await openChatConfiguration(page)
+  await model.click()
+  await page.getByRole('button', { name: /^Smart .*reasoning$/ }).click()
+  await panel.getByRole('button', { name: 'High', exact: true }).click()
+  await closeChatConfiguration(page)
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use this tier and effort')
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+  await expect(page).toHaveURL(/\/chats\/created$/)
+  expect(state.chats.created.chat).toMatchObject({ model: tier, reasoning_effort: 'high' })
+})
+
 test('welcome composer includes reasoning selection in chat creation', async ({ page, context }) => {
   const state = initial()
   state.models = reasoningModels()

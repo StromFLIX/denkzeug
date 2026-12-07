@@ -302,7 +302,7 @@
               <button type="button" class="field field--button" :disabled="selfHealSaving">
                 <span class="grow truncate">{{ selfHealModelLabel }}</span>
                 <span class="material-icons" aria-hidden="true">expand_more</span>
-                <ModelPicker :model-value="selfHealEffectiveModel" @update:model-value="setSelfHealModel" />
+                <ModelPicker :model-value="selfHealEffectiveModel" :reasoning-effort="selfHealDraft.reasoning_effort" @select="setSelfHealModel" />
               </button>
               <span class="caption dim">Choose a model level (Basic, General, Smart, Genius) or a specific model.</span>
             </div>
@@ -518,9 +518,10 @@ const selfHealModelLabel = computed(() => {
   if (fallbackTier) return fallbackTier
   return selfHealSelectedModel.value?.name || selfHealDraft.value.model
 })
-function setSelfHealModel (model) {
-  if (model !== selfHealDraft.value.model) selfHealDraft.value.reasoning_effort = null
-  selfHealDraft.value.model = model
+function setSelfHealModel (selection) {
+  const next = { ...selfHealDraft.value, ...selection }
+  if (selection.model !== selfHealDraft.value.model && !Object.hasOwn(selection, 'reasoning_effort')) next.reasoning_effort = null
+  selfHealDraft.value = next
 }
 function resetSelfHealModel () {
   selfHealDraft.value.model = null

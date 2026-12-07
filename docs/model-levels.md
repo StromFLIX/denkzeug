@@ -27,13 +27,16 @@ mapping; ambiguous or unmapped models are excluded from automatic levels.
 
 ## Reasoning effort
 
-The picker shows the default reasoning effort for the tier’s primary model.
-If the OpenRouter rankings name an effort for the exact reference model,
-version and intelligence score, and the serving route advertises it, tiered
-chat turns use that effort automatically. Otherwise they use the provider
-default; the score may not reflect that configuration. An explicit choice in
-the reasoning picker overrides automatic effort. Fixed models still use
-provider defaults unless explicitly overridden.
+Choose a tier, then choose Automatic or a reasoning effort advertised by its
+primary model’s route, such as Medium, High, or Max. Both choices are saved
+together. You can also change the effort later from the separate Reasoning
+picker. Fixed models still use provider defaults unless explicitly overridden.
+
+Automatic uses the OpenRouter benchmark effort when it’s known for the exact
+reference model, version and score, and the serving route advertises it.
+Otherwise the picker offers Provider default instead. A manual effort does not
+change which models qualify for a tier, and the published score may not match
+the performance of that model at a different effort.
 
 This does not change model eligibility, cost order, or how same-provider
 fallback and sticky retries work. The automatic benchmark effort belongs to

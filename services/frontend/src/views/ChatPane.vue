@@ -139,7 +139,7 @@
         :context="context"
         @update:agent-id="patch({ agent_id: $event })"
         @update:agent-set="patch({ agent_set: $event })"
-        @update:model="patch({ model: $event, reasoning_effort: null })"
+        @select-model="patch({ reasoning_effort: null, ...$event })"
         @update:reasoning-effort="patch({ reasoning_effort: $event })"
         @update:tools="patch({ tools: $event })"
         @update:project-ids="patch({ project_ids: $event })"
