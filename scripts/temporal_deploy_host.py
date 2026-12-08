@@ -102,18 +102,39 @@ def start(stack: dict, only: set[str] | None = None):
     storage.start(stack, only)
 
 
+def fence_path(app: str) -> Path:
+    return ROOT / "fences" / storage.checked_id(app)
+
+
+def write_fence(app: str, commit: str, phase: str):
+    destination = fence_path(app)
+    destination.parent.mkdir(exist_ok=True, mode=0o755)
+    destination.parent.chmod(0o755)
+    temporary = destination.with_suffix(".tmp")
+    temporary.write_text(commit + "\n" + phase + "\n")
+    temporary.chmod(0o644)  # Only source revision/phase, never private backup data.
+    temporary.replace(destination)
+    os.sync()
+
+
 def save(path: Path, state: dict):
     storage.save(path, state)
     if path.parent == ROOT / "runs" and state.get("app") and state.get("commit"):
-        folder = ROOT / "fences"
-        folder.mkdir(exist_ok=True, mode=0o755)
-        folder.chmod(0o755)
-        destination = folder / storage.checked_id(state["app"])
-        temporary = folder / (destination.name + ".tmp")
-        temporary.write_text(state["commit"] + "\n" + state["status"] + "\n")
-        temporary.chmod(0o644)  # Only source revision/phase, never private backup data.
-        temporary.replace(destination)
-        os.sync()
+        write_fence(state["app"], state["commit"], state["status"])
+
+
+def current_fence(stack: dict, app: str) -> list[str] | None:
+    temporal = json.loads(docker("inspect", member(stack, "temporal")))[0]
+    env = storage.env(temporal)
+    if not env.get("TEMPORAL_MAINTENANCE_APP"):
+        return None  # A legacy/unmanaged server does not use the fence.
+    commit = env.get("TEMPORAL_DEPLOY_COMMIT", "")
+    if env["TEMPORAL_MAINTENANCE_APP"] != app or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise RuntimeError("Cannot establish the original Temporal fence identity")
+    fence = fence_path(app).read_text().splitlines()
+    if len(fence) != 2 or fence[0] != commit or fence[1] not in {"current", "prepared", "completed"}:
+        raise RuntimeError("Original Temporal fence does not authorize the running revision")
+    return fence
 
 
 def load(path: Path) -> dict:
@@ -282,15 +303,18 @@ def remove(path: Path, kind: str):
         docker("rm", "-f", container)
 
 
-def probe(path: Path, stack: dict, server: str, mode: str, version: str, network: str | None = None):
+def probe(path: Path, stack: dict, server: str, mode: str, version: str):
     remove(path, "probe")
     server = docker("inspect", "--format", "{{.Name}}", server).lstrip("/")
+    # The disposable restore/intermediate server owns only an isolated data
+    # network. Probe the same loopback endpoint its readiness check verified.
+    isolated = server == name(path, "server")
     args = [
         "create",
         "--name",
         name(path, "probe"),
         "--network",
-        network or stack["data_network"],
+        "container:" + server if isolated else stack["data_network"],
         "--user",
         "0:0",
         "--entrypoint",
@@ -300,7 +324,7 @@ def probe(path: Path, stack: dict, server: str, mode: str, version: str, network
         "--mount",
         f"type=bind,src={path},dst=/migration",
         "-e",
-        f"TEMPORAL_ADDRESS={server}:7233",
+        f"TEMPORAL_ADDRESS={'127.0.0.1' if isolated else server}:7233",
         "-e",
         f"TEMPORAL_NAMESPACE={stack['namespace']}",
         "-e",
@@ -337,6 +361,11 @@ def server(path: Path, stack: dict, image: str, network: str | None = None) -> s
         image,
         path=path,
     )
+    wait_for_server(container, path=path)
+    return container
+
+
+def wait_for_server(container: str, *, path: Path):
     deadline = time.monotonic() + 180
     while True:
         try:
@@ -352,7 +381,7 @@ def server(path: Path, stack: dict, image: str, network: str | None = None) -> s
                 "cluster",
                 "health",
             )
-            return container
+            return
         except RuntimeError:
             if time.monotonic() >= deadline:
                 docker("logs", container, path=path)
@@ -465,11 +494,25 @@ def restore_check(path: Path, stack: dict):
         path=path,
     )
     server_id = server(path, stack, stack["temporal_image"], network)
-    probe(path, stack, server_id, "check", "restored", network)
+    probe(path, stack, server_id, "check", "restored")
     remove(path, "server")
     remove(path, "restore-pg")
     docker("network", "rm", network)
     docker("volume", "rm", volume)
+
+
+def wait_for_schemas(stack: dict, expected: tuple[str, str] | None = None):
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            observed = schemas(stack)
+            break
+        except RuntimeError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(2)
+    if expected is not None and observed != expected:
+        raise RuntimeError("Original Temporal schema versions are not intact; refusing recovery")
 
 
 def run(path: Path):
@@ -505,15 +548,7 @@ def run(path: Path):
         state["restore_verified"] = True
         save(path, state)
         start(stack, {"postgres"})
-        deadline = time.monotonic() + 120
-        while True:
-            try:
-                schemas(stack)
-                break
-            except RuntimeError:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(2)
+        wait_for_schemas(stack)
         previous = state["from"]
         for row in releases[start_index + 1 :]:
             version = row["version"]
@@ -560,7 +595,11 @@ def run(path: Path):
 
 def recover(path: Path, boot: bool = False):
     state = load(path)
-    if state["status"] == "completed" or (state["status"] == "prepared" and not boot):
+    if (
+        state["status"] == "completed"
+        or state.get("safe_to_retry") is True
+        or (state["status"] == "prepared" and not boot)
+    ):
         return
     helper = "nautionette-refresh-" + path.name
     if docker("ps", "-aq", "--filter", "name=^/" + helper + "$"):
@@ -584,14 +623,27 @@ def recover(path: Path, boot: bool = False):
             state["status"] = "needs_recovery"
         save(path, state)
         return
+    original = state.get("original_fence")
     if state.get("stopping"):
+        if original:
+            # Never re-authorize the old revision based only on a run flag.
+            start(state["stack"], {"postgres"})
+            release = next(row for row in plan(path)["releases"] if row["version"] == state["from"])
+            wait_for_schemas(state["stack"], expected=(release["core"], release["visibility"]))
+            write_fence(state["app"], *original)
         start(state["stack"], {"postgres", "temporal"})
+        temporal = member(state["stack"], "temporal")
+        wait_for_server(temporal, path=path)
         if (path / "probe.json").exists():
-            probe(path, state["stack"], member(state["stack"], "temporal"), "resume", state["from"])
+            probe(path, state["stack"], temporal, "resume", state["from"])
         start(state["stack"])
+    elif original:
+        write_fence(state["app"], *original)
     state["status"] = "failed"
     state["safe_to_retry"] = True
-    save(path, state)
+    # A failed candidate is not an authorization to start either version. Keep
+    # the restored original fence separate from the candidate's audit trail.
+    storage.save(path, state)
 
 
 def finish(path: Path):
@@ -635,7 +687,9 @@ def launch(path: Path, app: str, environment: str, commit: str):
     except Exception:
         with (path / "preflight.log").open("a") as log:
             traceback.print_exc(file=log)
-        save(
+        # No live changes were made. A failed preflight must not fence the
+        # running revision if its Temporal container restarts later.
+        storage.save(
             path, {"status": "failed", "safe_to_retry": True, "app": app, "commit": commit, "target": target}
         )
         print(json.dumps({"status": "failed", "safe_to_retry": True}))
@@ -670,6 +724,7 @@ def launch(path: Path, app: str, environment: str, commit: str):
     storage.health(metadata["stack"], environment, attempts=1, migration_preflight=True)
     # Reserve conservative backup capacity using the existing volume sizing check.
     free_space(path, metadata["stack"])
+    state["original_fence"] = current_fence(metadata["stack"], app)
     save(path, state)
     active.write_text(path.name)
     run(path)

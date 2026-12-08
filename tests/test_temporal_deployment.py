@@ -384,6 +384,7 @@ def operation(tmp_path, monkeypatch):
         host, "probe", lambda path, stack, server, mode, version: calls.append(("probe", mode, version))
     )
     monkeypatch.setattr(host, "server", lambda *args: "temporary-server")
+    monkeypatch.setattr(host, "wait_for_server", lambda *args, **kwargs: calls.append(("ready",)))
     monkeypatch.setattr(host, "remove", lambda *args: None)
     monkeypatch.setattr(host, "schemas", lambda stack: ("1.18", "1.9"))
     monkeypatch.setattr(host.time, "sleep", lambda seconds: None)
@@ -441,7 +442,72 @@ def test_failure_before_schema_writes_can_restore_original_stack(operation):
     assert host.load(path)["status"] == "failed"
     assert host.load(path)["safe_to_retry"] is True
     assert calls.count(("start",)) == 2
-    assert ("probe", "resume", "1.29.0") in calls
+    assert calls.index(("ready",)) < calls.index(("probe", "resume", "1.29.0"))
+
+
+@pytest.mark.parametrize("schemas_intact", [True, False])
+def test_guarded_recovery_restores_only_the_verified_prior_fence(operation, monkeypatch, schemas_intact):
+    path, calls, state = operation
+    root = path / "maintenance"
+    root.mkdir()
+    monkeypatch.setattr(host, "ROOT", root)
+    monkeypatch.setattr(host.os, "sync", lambda: None)
+    state.update(status="backing_up", stopping=True, original_fence=["a" * 40, "completed"])
+    host.save(path, state)
+    host.write_fence("app", COMMIT, "backing_up")
+    monkeypatch.setattr(
+        host, "schemas", lambda stack: ("1.18", "1.9") if schemas_intact else ("1.19", "1.14")
+    )
+
+    def start(stack, only=None):
+        calls.append(("start", only))
+        if only != {"postgres"}:
+            assert host.fence_path("app").read_text().splitlines() == state["original_fence"]
+
+    monkeypatch.setattr(host, "start", start)
+    if not schemas_intact:
+        with pytest.raises(RuntimeError, match="schema versions are not intact"):
+            host.recover(path)
+        assert host.fence_path("app").read_text().splitlines() == [COMMIT, "backing_up"]
+        assert [call for call in calls if call[0] == "start"] == [("start", {"postgres"})]
+        return
+    host.recover(path)
+    assert host.load(path)["safe_to_retry"] is True
+    assert host.fence_path("app").read_text().splitlines() == state["original_fence"]
+
+
+def test_preflight_failure_leaves_the_original_fence_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setattr(host, "ROOT", tmp_path)
+    monkeypatch.setattr(host.os, "sync", lambda: None)
+    host.write_fence("app", "a" * 40, "completed")
+    path = tmp_path / "runs" / "candidate"
+    path.mkdir(parents=True)
+    monkeypatch.setattr(host, "plan", lambda _: {"target": "1.32.3"})
+    monkeypatch.setattr(host, "preflight", Mock(side_effect=RuntimeError("unavailable")))
+    host.launch(path, "app", "staging", COMMIT)
+    assert host.load(path)["safe_to_retry"] is True
+    assert host.fence_path("app").read_text().splitlines() == ["a" * 40, "completed"]
+
+
+@pytest.mark.parametrize("temporary", [True, False])
+def test_private_probe_uses_the_same_endpoint_as_the_temporary_servers_health_check(
+    tmp_path, monkeypatch, temporary
+):
+    server = host.name(tmp_path, "server") if temporary else "original"
+    docker = Mock(side_effect=lambda *args, **kwargs: "/" + server if args[0] == "inspect" else "0")
+    monkeypatch.setattr(host, "docker", docker)
+    monkeypatch.setattr(host, "remove", Mock())
+    host.save(tmp_path, {"shards": "4"})
+    host.probe(
+        tmp_path,
+        {"data_network": "data", "worker_image": "worker", "namespace": "default"},
+        server,
+        "check",
+        "1.32.3",
+    )
+    cmd = docker.call_args_list[1].args
+    assert cmd[cmd.index("--network") + 1] == (f"container:{server}" if temporary else "data")
+    assert ("TEMPORAL_ADDRESS=127.0.0.1:7233" if temporary else "TEMPORAL_ADDRESS=original:7233") in cmd
 
 
 # Broker completion/cleanup health fences are exercised against the Rust Engine

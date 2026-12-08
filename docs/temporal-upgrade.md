@@ -237,9 +237,12 @@ Only fixed status/verification operations are exposed internally; do not make a
 public generic execution endpoint to control it. Private run state/logs/backups
 are in `/var/lib/nautionette-temporal/runs/<run-id>`.
 
-- **Before any schema writes:** if writers were stopped, recovery resumes the
-  unchanged old stack and original schedule states. A verified safe preflight
-  failure can be retried with a new controller; no backup is overwritten.
+- **Before any schema writes:** if writers were stopped, recovery verifies both
+  original PostgreSQL schema versions, restores the previously valid startup fence,
+  and waits for the old Temporal server before resuming saved schedule states and
+  restarting writers. The failed candidate stays recorded separately. Preflight
+  failures leave the running revision's fence unchanged; verified safe failures
+  can be retried with a new controller without overwriting a backup.
 - **After any possible schema write:** stop/fence the old server; record
   `needs_recovery`. Do not automatically start auto-setup, downgrade schemas or
   retry a partly applied schema command. Inspect `schema_update_history`, the
