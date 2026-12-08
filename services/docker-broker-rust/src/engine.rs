@@ -114,7 +114,7 @@ impl DockerEndpoint {
             return Err(EndpointError("invalid Docker context name"));
         }
         let root = root.ok_or(EndpointError("Docker context directory is unavailable"))?;
-        let key = format!("{:x}", Sha256::digest(name.as_bytes()));
+        let key = hex::encode(Sha256::digest(name.as_bytes()));
         let meta = read_small(&root.join("contexts/meta").join(&key).join("meta.json"))
             .map_err(|_| EndpointError("Docker context metadata is unavailable"))?;
         let meta = parse_json(&meta)?;
@@ -466,7 +466,7 @@ mod tests {
     fn env_and_cli_context_precedence_use_pinned_metadata_and_fail_closed() {
         let root = tempfile::tempdir().unwrap();
         let name = "dev-context";
-        let digest = format!("{:x}", Sha256::digest(name));
+        let digest = hex::encode(Sha256::digest(name));
         let meta = root.path().join("contexts/meta").join(digest);
         std::fs::create_dir_all(&meta).unwrap();
         std::fs::write(

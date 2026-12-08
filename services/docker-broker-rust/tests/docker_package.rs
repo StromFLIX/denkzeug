@@ -47,7 +47,7 @@ async fn public_npm_install_is_immutable_reaped_and_mounted_readonly() {
         .as_nanos();
     let namespace = format!("dz-rust-npm-{now}");
     let revision = format!("{now:032x}");
-    let hash = format!("{:x}", Sha256::digest(namespace.as_bytes()));
+    let hash = hex::encode(Sha256::digest(namespace.as_bytes()));
     let volume = format!("nautionette-package-{}-{revision}", &hash[..12]);
     struct Cleanup {
         host: String,

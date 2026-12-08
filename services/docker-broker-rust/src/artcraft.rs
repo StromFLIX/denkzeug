@@ -296,7 +296,7 @@ impl DownloadIntegrity {
         Ok(())
     }
     fn verify(self, expected: &str) -> Result<(), InstallerError> {
-        if format!("{:x}", self.digest.finalize()) != expected {
+        if hex::encode(self.digest.finalize()) != expected {
             return Err(InstallerError::Invalid("Release checksum mismatch"));
         }
         Ok(())
@@ -979,11 +979,11 @@ mod tests {
                 spec.version, spec.version, spec.arch
             )
         );
-        let expected = format!("{:x}", Sha256::digest(b"archive"));
+        let expected = "0eb3e36bfb24dcd9bb1d1bece1531216b59539a8fde17ee80224af0653c92aa3";
         let mut valid = DownloadIntegrity::new(1024);
         valid.push(b"arc").unwrap_or_else(|_| panic!());
         valid.push(b"hive").unwrap_or_else(|_| panic!());
-        assert!(valid.verify(&expected).is_ok());
+        assert!(valid.verify(expected).is_ok());
         let mut wrong = DownloadIntegrity::new(1024);
         wrong.push(b"archive").unwrap_or_else(|_| panic!());
         assert!(wrong.verify(&spec.sha256).is_err());
@@ -1043,7 +1043,7 @@ mod tests {
             .into_iter()
             .find(|spec| spec.app == "cadcraft")
             .unwrap();
-        spec.sha256 = format!("{:x}", Sha256::digest(b"archive"));
+        spec.sha256 = hex::encode(Sha256::digest(b"archive"));
         let direct = archive_url(&spec);
         let metadata_url = format!(
             "https://api.github.com/repos/storytold/cadcraft/releases/tags/v{}",
@@ -1187,8 +1187,16 @@ mod tests {
         let size = file.metadata().unwrap().len();
         assert!(size > 0 && size <= MAX_ARCHIVE as u64);
         file.seek(SeekFrom::Start(0)).unwrap();
+        use std::io::Read as _;
         let mut digest = Sha256::new();
-        std::io::copy(&mut file, &mut digest).unwrap();
-        assert_eq!(format!("{:x}", digest.finalize()), spec.sha256);
+        let mut buffer = [0; 16 * 1024];
+        loop {
+            let read = file.read(&mut buffer).unwrap();
+            if read == 0 {
+                break;
+            }
+            digest.update(&buffer[..read]);
+        }
+        assert_eq!(hex::encode(digest.finalize()), spec.sha256);
     }
 }

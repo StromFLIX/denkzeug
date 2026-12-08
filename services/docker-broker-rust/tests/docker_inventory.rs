@@ -836,7 +836,7 @@ async fn docker_real_artcraft_probe_reuses_release_and_preserves_a_referenced_fa
             .as_nanos()
     );
     let id = "c".repeat(32);
-    let prefix = format!("{:x}", Sha256::digest(scope.as_bytes()));
+    let prefix = hex::encode(Sha256::digest(scope.as_bytes()));
     let name = format!("nautionette-artcraft-{}-{id}", &prefix[..12]);
     let mut fixtures = Fixtures {
         host: format!("unix://{}", socket.display()),
