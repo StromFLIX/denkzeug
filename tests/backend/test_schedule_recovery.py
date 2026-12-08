@@ -1,6 +1,8 @@
 """Schedule actions bypass the HTTP start route; discover and deliver them anyway."""
 
 import asyncio
+import time
+from unittest.mock import AsyncMock
 
 import pytest
 from nautionette_backend import background, runs
@@ -46,7 +48,19 @@ async def test_closed_run_recovers_full_input_start_time_and_chat_once(backend):
     assert row["input"] == {"text": "x" * 5000}
     assert row["status"] == "completed"
     chat = backend.db.workflow_settings("digest")["chat_id"]
-    assert [m["content"] for m in backend.db.list_messages(chat)] == ["Actual result"]
+    [message] = backend.db.list_messages(chat)
+    assert message["content"] == "Actual result"
+    assert message["meta"]["origin"]["trigger"] == "schedule"
+    assert message["meta"]["workflow_attempt"] == {
+        "root_id": workflow_id,
+        "attempt": 1,
+        "status": "completed",
+        "healing": False,
+        "finishing": False,
+        "started_at": row["created_at"],
+        "ended_at": row["updated_at"],
+    }
+    assert backend.db.one("SELECT * FROM workflow_run_chats") is None
     assert not background._running
 
 
@@ -80,6 +94,42 @@ async def test_discovery_is_not_capped_at_the_recent_runs_page(backend):
     await runs.discover_scheduled_runs()
     await settle()
     assert len(backend.db.list_runs(limit=200)) == 125
+
+
+async def test_recent_and_full_discovery_overlap_without_duplicate_cards(backend):
+    old = scheduled(backend, "older")
+    recent = scheduled(backend, "recent", status="RUNNING")
+    now = time.time()
+    backend.temporal.executions[recent]["start_time"] = now - 2
+    await asyncio.gather(*(runs.discover_scheduled_runs(started_since=now - 300) for _ in range(2)))
+    assert runs.stored_run(old) is None
+    chat = backend.db.workflow_settings("digest")["chat_id"]
+    [start] = backend.db.list_messages(chat)
+    assert start["meta"]["origin"]["relation"] == "start"
+    assert start["meta"]["workflow_attempt"]["status"] == "running"
+    backend.temporal.executions[recent]["status"] = "COMPLETED"
+    await runs.discover_scheduled_runs()
+    await settle()
+    assert len(backend.db.list_runs()) == 2
+    messages = backend.db.list_messages(chat)
+    assert [m["meta"]["origin"]["relation"] for m in messages].count("start") == 1
+    for message in messages:
+        assert message["meta"]["workflow_attempt"]["status"] == "completed"
+
+
+async def test_fast_discovery_retries_without_running_schedule_maintenance(monkeypatch):
+    discover = AsyncMock(side_effect=[RuntimeError("Temporal starting"), asyncio.CancelledError])
+    maintenance = AsyncMock()
+    sleep = AsyncMock()
+    monkeypatch.setattr(runs, "discover_scheduled_runs", discover)
+    monkeypatch.setattr(runs, "reconcile_schedule_timeouts", maintenance)
+    monkeypatch.setattr(runs.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await runs.poll_scheduled_runs()
+    assert discover.await_count == 2
+    assert all(0 <= time.time() - 300 - call.kwargs["started_since"] < 5 for call in discover.await_args_list)
+    maintenance.assert_not_awaited()
+    sleep.assert_awaited_once_with(5)
 
 
 async def test_restart_and_discovery_share_a_watcher(backend):

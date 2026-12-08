@@ -46,7 +46,10 @@ visible in the app and contains the full progress and diagnostic history.
 
 Workflow calls and results use the same server-owned `origin` metadata as agent
 delegation. A call says **Called by workflow** and links to both the workflow and
-the exact run; result delivery says **Result from**. Scheduled, human/manual,
+the exact run. Delivered results with a recorded run appear under its run card,
+even when the run finished before discovery. The backend checks Temporal for
+recent scheduled starts every five seconds and scans retained runs separately
+for recovery. This adds no activity to the workflow. Scheduled, human/manual,
 agent-started and webhook runs remain distinct. The trigger comes from the
 recorded run or Temporal, not from workflow inputs or model output. An unknown
 trigger is never guessed to be scheduled.

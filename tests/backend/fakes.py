@@ -388,10 +388,11 @@ class FakeTemporal:
         key = schedule_id.removeprefix("schedule-") if schedule_id else workflow
         self.schedule_specs[key]["timeout_minutes"] = timeout_minutes
 
-    async def scheduled_executions(self):
+    async def scheduled_executions(self, *, started_since: float | None = None):
         for item in self.executions.values():
-            if item.get("scheduled"):
-                yield {**item, "start_time": 1788782400.0}
+            start_time = item.get("start_time", 1788782400.0)
+            if item.get("scheduled") and (started_since is None or start_time >= started_since):
+                yield {**item, "start_time": start_time}
 
     async def execution_input(self, workflow_id: str, run_id: str) -> dict[str, Any]:
         return self.histories[workflow_id][0]["input"]

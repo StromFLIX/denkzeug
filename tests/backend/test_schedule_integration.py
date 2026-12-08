@@ -5,6 +5,7 @@ The SDK downloads a local dev server. No production services or models are used.
 
 import asyncio
 import os
+import time
 from datetime import timedelta
 
 import pytest
@@ -51,7 +52,7 @@ async def test_real_schedule_is_discovered_and_delivered(backend, monkeypatch):
             try:
                 async with asyncio.timeout(45):
                     while not backend.db.list_runs():
-                        await runs.discover_scheduled_runs()
+                        await runs.discover_scheduled_runs(started_since=time.time() - 300)
                         await asyncio.sleep(0.1)
                     await handle.pause()
                     await asyncio.gather(*background._running)
@@ -64,7 +65,9 @@ async def test_real_schedule_is_discovered_and_delivered(backend, monkeypatch):
                 started = history.events[0].workflow_execution_started_event_attributes
                 assert started.workflow_execution_timeout.ToTimedelta() == timedelta(minutes=2)
                 chat = backend.db.workflow_settings("schedule_probe")["chat_id"]
-                assert backend.db.list_messages(chat)[0]["content"] == "Received 5000 characters"
+                result = backend.db.list_messages(chat)[-1]
+                assert result["content"] == "Received 5000 characters"
+                assert result["meta"]["workflow_attempt"]["status"] == "completed"
                 # Real SDK updates decode/encode args differently from the test fake.
                 before = await handle.describe()
                 await gateway.ensure_schedule_timeout("schedule_probe", 3)

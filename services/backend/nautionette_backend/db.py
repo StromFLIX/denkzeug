@@ -267,6 +267,7 @@ CREATE TABLE IF NOT EXISTS run_deliveries (
     retry_at REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS run_deliveries_pending ON run_deliveries(state, retry_at);
+CREATE INDEX IF NOT EXISTS run_deliveries_chat ON run_deliveries(chat_id) WHERE state = 'delivered';
 -- Server-originated messages enter native context only at the next safe turn
 -- boundary. Keep the source identity when copying a branched conversation.
 CREATE TABLE IF NOT EXISTS chat_context_messages (
@@ -1129,16 +1130,25 @@ class Database:
         return rows
 
     def workflow_chat_attempts(self, chat_id: str) -> dict[str, ChatWorkflowAttempt]:
+        # Fast or recovered runs may have a delivered result but no live chat
+        # linkage. The delivery receipt is enough to group the existing result
+        # under a run card, without inserting a retroactive start message.
         rows = self.query(
+            "WITH links AS ("
+            "SELECT run_id,chat_id,attempt,root_workflow_id FROM workflow_run_chats WHERE chat_id=? "
+            "UNION ALL "
+            "SELECT d.run_id,d.chat_id,1,NULL FROM run_deliveries d "
+            "WHERE d.chat_id=? AND d.state='delivered' "
+            "AND NOT EXISTS (SELECT 1 FROM workflow_run_chats w WHERE w.run_id=d.run_id)) "
             "SELECT r.workflow_id, COALESCE(w.root_workflow_id,h.root_workflow_id,r.workflow_id) AS root_id, "
             "w.attempt,r.status,r.created_at,r.updated_at,d.state='pending' AS finishing, "
             "EXISTS (SELECT 1 FROM workflow_self_heal_attempts repair "
             "WHERE repair.failed_workflow_id=r.workflow_id "
             "AND repair.status IN ('pending','healing')) AS healing "
-            "FROM workflow_run_chats w JOIN runs r ON r.id=w.run_id JOIN chats c ON c.id=w.chat_id "
+            "FROM links w JOIN runs r ON r.id=w.run_id JOIN chats c ON c.id=w.chat_id "
             "AND c.owner_user_id IS r.owner_user_id LEFT JOIN run_deliveries d ON d.run_id=r.id "
-            "LEFT JOIN workflow_self_heal_attempts h ON h.retry_workflow_id=r.workflow_id WHERE w.chat_id=?",
-            (chat_id,),
+            "LEFT JOIN workflow_self_heal_attempts h ON h.retry_workflow_id=r.workflow_id",
+            (chat_id, chat_id),
         )
         return {
             row["workflow_id"]: {

@@ -97,6 +97,7 @@ def run():
     main.bootstrap = noop
     main.github_mentions.consume = noop
     main.mcp_servers.bootstrap_backend = noop
+    main.runs.poll_scheduled_runs = noop
     main.runs.reconcile_schedules = noop
     DrainingServer(
         uvicorn.Config(main.app, host="127.0.0.1", port=int(PORT), timeout_graceful_shutdown=0.2)

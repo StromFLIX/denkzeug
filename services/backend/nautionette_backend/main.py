@@ -89,6 +89,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     spawn(model_tiers.maintenance(), name="model-tiers-maintenance")
     runs.resume_unfinished()
     self_healing.resume_pending()
+    spawn(runs.poll_scheduled_runs(), name="schedule-discovery")
     spawn(runs.reconcile_schedules(), name="schedule-reconciliation")
     spawn(dream_workflow.serve(), name="dream-system-worker")
     spawn(runs.reconcile_deliveries(), name="workflow-result-delivery")

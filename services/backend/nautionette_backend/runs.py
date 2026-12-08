@@ -26,7 +26,7 @@ from temporalio.service import RPCError, RPCStatusCode
 from . import provenance, run_delivery, self_healing, system_workflows, workflow_chats
 from .background import run_blocking, spawn
 from .clients import authoring, broker, temporal
-from .clients.temporal_server import TemporalExecutionDescription
+from .clients.temporal_server import ScheduledExecutionInfo, TemporalExecutionDescription
 from .db import db
 from .events import bus
 from .runtime import runtime
@@ -39,6 +39,8 @@ WATCH_CEILING_SECONDS = 25 * 60 * 60
 POLL_FLOOR_SECONDS = 5.0
 POLL_CEILING_SECONDS = 60.0
 RECONCILE_SECONDS = 60.0
+SCHEDULE_DISCOVERY_SECONDS = 5.0
+SCHEDULE_DISCOVERY_LOOKBACK_SECONDS = 300.0
 log = logging.getLogger(__name__)
 _watchers: dict[str, asyncio.Task[Any]] = {}
 
@@ -58,44 +60,53 @@ def follow(name: str, workflow_id: str) -> None:
     task.add_done_callback(finished)
 
 
-async def discover_scheduled_runs() -> None:
-    async for execution in temporal.scheduled_executions():
-        workflow_id = execution["workflow_id"]
+async def discover_scheduled_runs(*, started_since: float | None = None) -> None:
+    async for execution in temporal.scheduled_executions(started_since=started_since):
         try:
-            row = stored_run(workflow_id)
-            if row is None:
-                name = execution["workflow_type"]
-                payload = await temporal.execution_input(workflow_id, execution["run_id"])
-                # Another discovery may have inserted it while decoding history.
-                row = db.record_run(
-                    name,
-                    workflow_id,
-                    execution["run_id"],
-                    "schedule",
-                    payload,
-                    created_at=execution["start_time"],
-                )
-                bus.publish(
-                    "run.started",
-                    {
-                        "workflow": name,
-                        "workflow_id": workflow_id,
-                        "trigger": "schedule",
-                    },
-                )
-            if row["status"] == "running":
-                if (
-                    execution.get("status") == "RUNNING"
-                    and not system_workflows.is_system(row["workflow"])
-                    and not workflow_chats.parent(workflow_id)
-                ):
-                    title = row["workflow"]
-                    with contextlib.suppress(Exception):
-                        title = (await authoring.get_workflow(title)).get("title") or title
-                    workflow_chats.ensure(workflow_id, title=title)
-                follow(row["workflow"], workflow_id)
+            await _discover_scheduled_run(execution)
         except Exception:  # noqa: BLE001 - retry this run next pass; do not block the others
-            log.exception("Could not recover scheduled run %s", workflow_id)
+            log.exception("Could not recover scheduled run %s", execution["workflow_id"])
+
+
+async def _discover_scheduled_run(execution: ScheduledExecutionInfo) -> None:
+    name, workflow_id = execution["workflow_type"], execution["workflow_id"]
+    # The fast scan, full recovery, and worker attribution can see the same start.
+    async with workflow_lock(name):
+        row = db.one("SELECT status FROM runs WHERE workflow_id=?", (workflow_id,))
+        if row is None:
+            payload = await temporal.execution_input(workflow_id, execution["run_id"])
+            row = db.record_run(
+                name,
+                workflow_id,
+                execution["run_id"],
+                "schedule",
+                payload,
+                created_at=execution["start_time"],
+            )
+            bus.publish("run.started", {"workflow": name, "workflow_id": workflow_id, "trigger": "schedule"})
+        if row["status"] != "running":
+            return
+        if (
+            execution["status"] == "RUNNING"
+            and not system_workflows.is_system(name)
+            and not workflow_chats.parent(workflow_id)
+        ):
+            title = name
+            with contextlib.suppress(Exception):
+                title = (await authoring.get_workflow(name)).get("title") or name
+            workflow_chats.ensure(workflow_id, title=title)
+        follow(name, workflow_id)
+
+
+async def poll_scheduled_runs() -> None:
+    # An overlapping time window tolerates eventual consistency without keeping
+    # a cursor or rescanning the entire retention window every five seconds.
+    while True:
+        try:
+            await discover_scheduled_runs(started_since=time.time() - SCHEDULE_DISCOVERY_LOOKBACK_SECONDS)
+        except Exception:  # noqa: BLE001 - the next poll or full recovery will retry
+            log.exception("Recent scheduled-run discovery failed")
+        await asyncio.sleep(SCHEDULE_DISCOVERY_SECONDS)
 
 
 async def prepare_call_chat(origin: dict[str, Any]) -> str | None:

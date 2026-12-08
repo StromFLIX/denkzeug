@@ -8,7 +8,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, NotRequired, TypedDict
 
 from nautionette.telemetry import temporal_interceptors
@@ -246,15 +246,20 @@ class TemporalGateway:
                 break
         return out
 
-    async def scheduled_executions(self) -> AsyncIterator[ScheduledExecutionInfo]:
-        """Scan retained scheduled runs, not just the latest UI page.
+    async def scheduled_executions(
+        self, *, started_since: float | None = None
+    ) -> AsyncIterator[ScheduledExecutionInfo]:
+        """Scan recent starts for live updates, or all retained runs for recovery.
 
-        Visibility is eventually consistent. Rescanning also recovers runs after
-        backend downtime and runs whose schedules have since been deleted.
+        Both include closed runs. Visibility is eventually consistent; the full
+        scan also recovers runs after downtime or after their schedule is deleted.
         """
         client = await self.client()
         queue = settings.temporal_task_queue.replace("'", "''")
         query = f"TaskQueue = '{queue}' AND TemporalScheduledById IS NOT NULL"
+        if started_since is not None:
+            since = datetime.fromtimestamp(started_since, tz=UTC).isoformat()
+            query += f" AND StartTime >= '{since}'"
         async for execution in client.list_workflows(query=query, page_size=100):
             yield {
                 "workflow_id": execution.id,
