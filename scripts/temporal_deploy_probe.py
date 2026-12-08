@@ -11,7 +11,9 @@ import hashlib
 import json
 import os
 import sys
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 
 from temporalio import activity, workflow
@@ -64,27 +66,31 @@ def fingerprints(history) -> list[str]:
     ]
 
 
-async def checkpoint(handle):
+async def ready_read[T](read: Callable[[], Awaitable[T]], *, ready: Callable[[T], bool] | None = None) -> T:
     # Frontend health can precede matching/history membership after a restore.
-    # Retry only this read, never repeat a workflow/schedule mutation ourselves.
+    # Retry read-only RPCs, never replay a workflow or schedule mutation here.
     async with asyncio.timeout(180):
         while True:
             try:
-                if await handle.query(MigrationProbe.checkpoint):
-                    return
+                value = await read()
+                if ready is None or ready(value):
+                    return value
             except RPCError as error:
                 if error.status not in {RPCStatusCode.UNAVAILABLE, RPCStatusCode.DEADLINE_EXCEEDED}:
                     raise
             await asyncio.sleep(2)
 
 
+async def checkpoint(handle):
+    await ready_read(lambda: handle.query(MigrationProbe.checkpoint), ready=bool)
+
+
 async def namespaces(client):
     result = {}
     token = b""
     while True:
-        page = await client.workflow_service.list_namespaces(
-            ListNamespacesRequest(page_size=100, next_page_token=token)
-        )
+        request = ListNamespacesRequest(page_size=100, next_page_token=token)
+        page = await ready_read(partial(client.workflow_service.list_namespaces, request))
         for item in page.namespaces:
             if item.namespace_info.name != "temporal-system":
                 result[item.namespace_info.name] = {
@@ -99,7 +105,7 @@ async def namespaces(client):
 async def probe(mode: str):
     address, namespace = os.environ["TEMPORAL_ADDRESS"], os.environ["TEMPORAL_NAMESPACE"]
     client = await Client.connect(address, namespace=namespace)
-    cluster = await client.workflow_service.get_cluster_info(GetClusterInfoRequest())
+    cluster = await ready_read(lambda: client.workflow_service.get_cluster_info(GetClusterInfoRequest()))
     cluster_identity = {"id": cluster.cluster_id, "shards": cluster.history_shard_count}
     if mode == "capture":
         if cluster.history_shard_count != int(os.environ["PROBE_SHARDS"]):
@@ -119,12 +125,14 @@ async def probe(mode: str):
             scoped = await Client.connect(address, namespace=name)
             state["schedules"][name] = {}
             async for row in await scoped.list_schedules():
-                description = await scoped.get_schedule_handle(row.id).describe()
+                description = await ready_read(scoped.get_schedule_handle(row.id).describe)
                 state["schedules"][name][row.id] = description.schedule.state.paused
             async for row in scoped.list_workflows('ExecutionStatus = "Running"'):
                 if row.workflow_type.startswith("temporal-sys-"):
                     continue
-                history = await scoped.get_workflow_handle(row.id, run_id=row.run_id).fetch_history()
+                history = await ready_read(
+                    scoped.get_workflow_handle(row.id, run_id=row.run_id).fetch_history
+                )
                 state["histories"].append(
                     {"namespace": name, "id": row.id, "run_id": row.run_id, "events": fingerprints(history)}
                 )
@@ -166,18 +174,25 @@ async def probe(mode: str):
             raise RuntimeError("Namespace identity/retention changed")
         for item in state["histories"]:
             scoped = await Client.connect(address, namespace=item["namespace"])
-            history = await scoped.get_workflow_handle(item["id"], run_id=item["run_id"]).fetch_history()
+            history = await ready_read(
+                scoped.get_workflow_handle(item["id"], run_id=item["run_id"]).fetch_history
+            )
             if fingerprints(history)[: len(item["events"])] != item["events"]:
                 raise RuntimeError("Retained workflow history changed or disappeared")
         for name, schedules in state["schedules"].items():
             scoped = await Client.connect(address, namespace=name)
-            actual = {row.id async for row in await scoped.list_schedules()}
+
+            async def schedule_ids(scoped=scoped):
+                return {row.id async for row in await scoped.list_schedules()}
+
+            actual = await ready_read(schedule_ids)
             if actual - {state["queue"]} != set(schedules):
                 raise RuntimeError("Schedule identities changed")
             for id in schedules:
-                if not (await scoped.get_schedule_handle(id).describe()).schedule.state.paused:
+                description = await ready_read(scoped.get_schedule_handle(id).describe)
+                if not description.schedule.state.paused:
                     raise RuntimeError("A schedule resumed during maintenance")
-        history = await client.get_workflow_handle(state["queue"]).fetch_history()
+        history = await ready_read(client.get_workflow_handle(state["queue"]).fetch_history)
         await Replayer(
             workflows=[MigrationProbe], workflow_runner=UnsandboxedWorkflowRunner()
         ).replay_workflow(history)
@@ -218,7 +233,9 @@ async def probe(mode: str):
             scoped = await Client.connect(address, namespace=name)
             for id, paused in schedules.items():
                 if not paused:
-                    await scoped.get_schedule_handle(id).unpause(note="Temporal deployment verified")
+                    handle = scoped.get_schedule_handle(id)
+                    if (await ready_read(handle.describe)).schedule.state.paused:
+                        await handle.unpause(note="Temporal deployment verified")
         return
     raise ValueError("Unknown probe operation")
 

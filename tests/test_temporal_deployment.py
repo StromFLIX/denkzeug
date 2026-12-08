@@ -607,3 +607,44 @@ async def test_readiness_waits_for_matching_membership_but_does_not_hide_other_r
     handle.query.side_effect = probe.RPCError("Denied", probe.RPCStatusCode.PERMISSION_DENIED, b"")
     with pytest.raises(probe.RPCError):
         await probe.checkpoint(handle)
+
+
+@pytest.mark.asyncio
+async def test_recovery_waits_for_schedule_host_membership_before_unpausing_once(monkeypatch, tmp_path):
+    for key, value in {"TEMPORAL_ADDRESS": "127.0.0.1:7233", "TEMPORAL_NAMESPACE": "default"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(probe, "STATE", tmp_path / "probe.json")
+    namespaces = {"default": {"id": "ns", "retention": 604800}}
+    probe.STATE.write_text(
+        json.dumps(
+            {
+                "cluster": {"id": "cluster", "shards": 4},
+                "namespaces": namespaces,
+                "histories": [],
+                "schedules": {"default": {"saved-schedule": False}},
+                "queue": "probe",
+            }
+        )
+    )
+    schedule = SimpleNamespace(
+        describe=AsyncMock(
+            side_effect=[
+                probe.RPCError("Not enough hosts to serve the request", probe.RPCStatusCode.UNAVAILABLE, b""),
+                SimpleNamespace(schedule=SimpleNamespace(state=SimpleNamespace(paused=True))),
+            ]
+        ),
+        unpause=AsyncMock(),
+    )
+    client = SimpleNamespace(
+        workflow_service=SimpleNamespace(
+            get_cluster_info=AsyncMock(
+                return_value=SimpleNamespace(cluster_id="cluster", history_shard_count=4),
+            )
+        ),
+        get_schedule_handle=Mock(return_value=schedule),
+    )
+    monkeypatch.setattr(probe.Client, "connect", AsyncMock(return_value=client))
+    monkeypatch.setattr(probe.asyncio, "sleep", AsyncMock())
+    await probe.probe("resume")
+    assert schedule.describe.await_count == 2
+    schedule.unpause.assert_awaited_once()
