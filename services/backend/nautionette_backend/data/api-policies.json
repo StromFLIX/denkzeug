@@ -1146,6 +1146,11 @@
     "authentication": "session",
     "resource": "agent:agent_id"
   },
+  "PUT /api/agents/{agent_id}/visibility": {
+    "scope": "settings:write",
+    "authentication": "session",
+    "resource": null
+  },
   "PUT /api/artcraft/apps/{app}": {
     "scope": "artcraft:manage",
     "authentication": "account",

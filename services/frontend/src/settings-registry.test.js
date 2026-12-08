@@ -7,7 +7,7 @@ const resolve = (tab, hash = '', query = {}, destination = '') => canonicalSetti
 test('Settings has one map of categories, destinations, and member access', () => {
   assert.deepEqual(SETTINGS_GROUPS, ['Account & access', 'Preferences', 'Build & connect', 'Run & manage'])
   assert.equal(SETTINGS_SECTIONS.length, new Set(SETTINGS_SECTIONS.map(item => item.key)).size)
-  assert.deepEqual([...memberSettingKeys].sort(), ['account', 'api-keys', 'appearance', 'apps', 'usage', 'workspace'])
+  assert.deepEqual([...memberSettingKeys].sort(), ['account', 'agents', 'api-keys', 'appearance', 'apps', 'usage', 'workspace'])
   for (const section of SETTINGS_SECTIONS) {
     assert.equal(findSettingsSection(section.key), section)
     const childKeys = new Set((section.destinations || []).map(item => item.key))

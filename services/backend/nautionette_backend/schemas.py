@@ -479,8 +479,15 @@ class AgentProfileResponse(BaseModel):
     updated_at: float
 
 
+class AgentVisibilityUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hidden: StrictBool
+
+
 class AgentsListResponse(BaseModel):
     agents: list[AgentProfileResponse]
+    hidden_agent_ids: list[str] = Field(default_factory=list)
     default_agent_id: str | None = None
     global_chat_defaults: dict[str, Any] = Field(default_factory=dict)
     chat_defaults: dict[str, Any] = Field(default_factory=dict)

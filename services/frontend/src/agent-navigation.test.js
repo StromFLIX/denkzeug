@@ -82,6 +82,26 @@ test('backend switches and credential changes clear navigation and ignore in-fli
   assert.deepEqual(nav.state.agents, [])
 })
 
+test('visibility persists in the account cache and a late response cannot undo a saved change', async () => {
+  const f = fixture(), nav = f.create()
+  nav.sync([agent])
+  const stale = nav.load()
+  nav.setHidden(agent.id, true)
+  f.pending[0].resolve({ agents: [agent], hidden_agent_ids: [] })
+  await stale
+  assert.equal(nav.state.hiddenIds.has(agent.id), true)
+  assert.equal(f.create().state.hiddenIds.has(agent.id), true)
+  assert.equal(f.create().state.agents[0].id, agent.id)
+  const updated = nav.load()
+  f.pending[1].resolve({ agents: [agent], hidden_agent_ids: [] })
+  await updated
+  assert.equal(nav.state.hiddenIds.size, 0)
+  f.setScope('another-account')
+  nav.reset({ restoreCached: true })
+  assert.equal(nav.state.hiddenIds.size, 0)
+  assert.deepEqual(nav.state.agents, [])
+})
+
 test('invalid caches and unavailable storage never block navigation', async () => {
   const f = fixture()
   const key = `${AGENT_NAVIGATION_KEY}:${encodeURIComponent('https://one.example')}`

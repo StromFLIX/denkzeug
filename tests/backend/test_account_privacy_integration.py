@@ -65,6 +65,47 @@ def test_member_private_chats_granted_agents_and_admin_separation(client, member
     assert member.post(f"/api/chats/{chat['id']}/messages", json={"text": "run"}).status_code == 403
 
 
+def test_agent_visibility_is_private_reversible_and_does_not_revoke_access(client, member, db):
+    private = client.post("/api/agents", json={"name": "Private assistant"}).json()["id"]
+    shared = [
+        client.post("/api/agents", json={"name": name, "config": {"tools": []}}).json()["id"]
+        for name in ("Ada", "Bert")
+    ]
+    assert client.put("/api/settings", json={"default_agent_id": shared[0]}).status_code == 200
+    for agent_id in shared:
+        assert (
+            client.put(
+                "/api/access/grants", json={"kind": "agent", "resource_id": agent_id, "user_id": "member"}
+            ).status_code
+            == 200
+        )
+    path = f"/api/agents/{shared[0]}/visibility"
+    assert TestClient(main.app).put(path, json={"hidden": True}).status_code == 401
+    assert member.put(f"/api/agents/{private}/visibility", json={"hidden": True}).status_code == 404
+    assert member.put(path, json={"hidden": True, "user_id": "test-admin"}).status_code == 422
+    assert member.put(path, json={"hidden": "yes"}).status_code == 422
+    assert member.put(path, json={"hidden": True}).json() == {"hidden": True}
+    assert member.put(path, json={"hidden": True}).status_code == 200
+    assert member.get("/api/agents").json()["hidden_agent_ids"] == [shared[0]]
+    assert "hidden_agent_ids" not in member.get("/api/agents?compact=true").json()
+    assert client.get("/api/agents").json()["hidden_agent_ids"] == []
+    assert client.post("/api/chats").json()["agent_id"] == shared[0]
+    assert member.post("/api/chats").json()["agent_id"] == shared[1]
+    assert member.post("/api/chats", json={"agent_id": shared[0]}).json()["agent_id"] == shared[0]
+    assert member.put(f"/api/agents/{shared[1]}/visibility", json={"hidden": True}).status_code == 200
+    assert member.post("/api/chats").status_code == 409
+    assert member.put(path, json={"hidden": False}).json() == {"hidden": False}
+    assert member.post("/api/chats").json()["agent_id"] == shared[0]
+    assert client.put(path, json={"hidden": True}).status_code == 200
+    assert client.post("/api/chats").json()["agent_id"] is None
+    assert client.get("/api/settings").json()["settings"]["default_agent_id"] == shared[0]
+    assert client.delete(f"/api/agents/{shared[1]}").status_code == 200
+    assert db.one("SELECT 1 FROM hidden_agents WHERE user_id='member'") is None
+    event = {"kind": "agent.visibility.changed", "user_id": "member"}
+    assert account_streams.visible(event, Principal("member", "member"))
+    assert not account_streams.visible(event, Principal("test-admin", "admin"))
+
+
 async def test_live_turn_delegation_never_becomes_a_master_token(client, member, db):
     admin_chat = db.create_chat("Administrator's chat", "default")
     db.accept_chat_message(admin_chat["id"], "Inspect my workspace", "admin-turn")

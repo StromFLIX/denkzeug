@@ -1,7 +1,7 @@
 <template>
   <section id="agent-profiles" class="setting profiles">
-    <SettingsPageHeader v-if="!editing" title="Saved agents" description="Choose an agent to edit its reusable configuration.">
-      <template #actions><button class="btn btn--primary" type="button" :disabled="busy || !store.catalogLoaded" @click="open()"><span class="material-icons" aria-hidden="true">add</span>New agent</button></template>
+    <SettingsPageHeader v-if="!editing" title="Saved agents" :description="isAdmin ? 'Edit agent configuration or use the eye to hide an agent just for you.' : 'Use the eye to hide an agent just for you.'" :scope="false">
+      <template v-if="isAdmin" #actions><button class="btn btn--primary" type="button" :disabled="busy || !store.catalogLoaded" @click="open()"><span class="material-icons" aria-hidden="true">add</span>New agent</button></template>
     </SettingsPageHeader>
     <p v-if="error && !editing" class="caption field-hint--bad" role="alert">{{ error }}</p>
     <p v-if="notice && !editing" class="caption" role="status">{{ notice }}</p>
@@ -116,9 +116,11 @@
         <p id="system-agents-help" class="caption muted">Show Denkzeug’s built-in system agents (such as Workflow Self-Healer) in Saved agents to inspect or customize their defaults. Hidden by default.</p>
         <p v-if="systemError" class="caption field-hint--bad" role="alert">{{ systemError }}</p>
       </section>
+      <p v-if="store.agentNavigation.error" class="caption field-hint--bad" role="alert">Could not load agent visibility. <button class="btn btn--sm" type="button" @click="actions.loadAgents()">Retry</button></p>
       <label class="profiles__search">Find an agent<input v-model="query" type="search" class="field" placeholder="Name or description" /></label>
       <p v-if="!filteredAgents.length && agents.length" class="caption dim" role="status">No agents match this search.</p>
-      <article class="profile-card">
+      <p v-if="!agents.length && !isAdmin" class="caption dim">No agents have been shared with you yet.</p>
+      <article v-if="isAdmin" class="profile-card">
         <span class="profile-card__mark material-icons" aria-hidden="true">tune</span>
         <div class="grow profile-card__info"><strong>Global defaults</strong><span class="caption dim">{{ summary(globalConfig) }}</span></div>
         <span v-if="!defaultId" class="chip chip--accent">Default</span>
@@ -129,16 +131,24 @@
       </article>
       <article v-for="agent in filteredAgents" :key="agent.id" class="profile-card">
         <AgentAvatar :agent="agent" />
-        <button class="profile-card__info profile-card__open grow" type="button" :aria-label="`Edit ${agent.name}`" :disabled="busy" @click="open(agent, false, $event.currentTarget)">
+        <button v-if="isAdmin" class="profile-card__info profile-card__open grow" type="button" :aria-label="`Edit ${agent.name}`" :disabled="busy" @click="open(agent, false, $event.currentTarget)">
           <span class="profile-card__title"><strong>{{ agent.name }}</strong><span v-if="agent.system" class="chip">System</span></span><span v-if="agent.description" class="caption dim">{{ agent.description }}</span>
           <span class="caption dim">{{ summary(agent.resolved || resolveAgentConfig(agent.config, globalConfig)) }}</span>
         </button>
-        <span v-if="defaultId === agent.id" class="chip chip--accent">Default</span>
-        <SettingsActionsMenu :label="`Actions for ${agent.name}`">
+        <div v-else class="profile-card__info grow"><strong>{{ agent.name }}</strong><span v-if="agent.description" class="caption dim">{{ agent.description }}</span></div>
+        <span v-if="isAdmin && defaultId === agent.id" class="chip chip--accent">Default</span>
+        <div class="profile-card__actions">
+        <button class="btn btn--icon btn--sm profile-card__visibility" type="button" :aria-label="visibilityLabel(agent)"
+          :aria-disabled="!store.agentNavigation.visibilityLoaded || visibilitySaving.has(agent.id)" @click="toggleVisibility(agent)">
+          <span class="material-icons" aria-hidden="true">{{ store.agentNavigation.hiddenIds.has(agent.id) ? 'visibility_off' : 'visibility' }}</span>
+          <q-tooltip>{{ visibilityLabel(agent) }}</q-tooltip>
+        </button>
+        <SettingsActionsMenu v-if="isAdmin" :label="`Actions for ${agent.name}`">
           <q-item clickable v-close-popup v-if="!agent.system" :aria-label="`Make ${agent.name} the default agent`" :disable="busy || defaultId === agent.id" @click="makeDefault(agent.id)"><q-item-section>Use for new chats</q-item-section></q-item>
           <q-item clickable v-close-popup :aria-label="`Duplicate ${agent.name}`" :disable="busy" @click="open(agent, true)"><q-item-section>Duplicate agent</q-item-section></q-item>
           <q-item clickable v-close-popup v-if="!agent.system" :aria-label="`Delete ${agent.name}`" :disable="busy" @click="remove(agent)"><q-item-section>Delete agent</q-item-section></q-item>
         </SettingsActionsMenu>
+        </div>
       </article>
     </div>
   </section>
@@ -165,6 +175,22 @@ import { actions, store } from '../../store'
 import { copyConfig, globalChatConfig, resolveAgentConfig, toolLabel, projectLabel } from '../../agent-config'
 
 const $q = useQuasar()
+const isAdmin = computed(() => account.user?.role === 'admin')
+const visibilitySaving = reactive(new Set())
+function visibilityLabel (agent) {
+  return `${store.agentNavigation.hiddenIds.has(agent.id) ? 'Show' : 'Hide'} ${agent.name} for me`
+}
+async function toggleVisibility (agent) {
+  if (!store.agentNavigation.visibilityLoaded || visibilitySaving.has(agent.id)) return
+  visibilitySaving.add(agent.id)
+  try {
+    await actions.setAgentVisibility(agent.id, !store.agentNavigation.hiddenIds.has(agent.id))
+  } catch (failure) {
+    $q.notify({ type: 'negative', message: failure.message })
+  } finally {
+    visibilitySaving.delete(agent.id)
+  }
+}
 const route = useRoute(), router = useRouter()
 const editing = ref(false), query = ref(''), reviewOpen = ref(false), notice = ref(''), dream = ref(null)
 const editorSections = AGENT_EDITOR_SECTIONS
@@ -279,7 +305,7 @@ function open (agent = null, duplicate = false, opener = null) {
 }
 // Rail context menus can open a specific agent, even before discovery finishes.
 watch([() => route.query.edit, () => store.catalogLoaded], ([id, loaded]) => {
-  if (loaded && typeof id === 'string') {
+  if (isAdmin.value && loaded && typeof id === 'string') {
     const agent = agents.value.find(agent => agent.id === id)
     if (agent) open(agent)
   }
@@ -422,6 +448,9 @@ function remove (agent) {
 .profile-card__open:hover strong { color: var(--accent); }
 .profile-card__actions { display: flex; gap: 2px; margin-left: auto; }
 .profile-card__actions .material-icons { font-size: 1.0625rem; }
+.profile-card__visibility[aria-disabled='true'] { opacity: .55; cursor: default; }
+.profile-card__visibility:focus-visible { outline: 2px solid var(--accent); }
+@media (pointer: coarse) { .profile-card__visibility { min-width: 44px; min-height: 44px; } }
 .profile-editor { min-width: 0; padding: 0; background: transparent; }
 .profile-editor__label { display: block; margin: 16px 0 8px; font-size: 0.75rem; }
 .profile-editor__label .dim { margin-left: 6px; font-size: 0.6875rem; }

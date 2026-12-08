@@ -65,6 +65,7 @@ const sections = [
     load: () => import('./components/settings/AgentsPane.vue'),
     entries: [
       entry('agent-profiles', 'Saved agents', 'Reusable configurations with their own image, system prompt, model, tools and projects.', 'profile preset defaults inherit override duplicate avatar portrait persona instructions grouping'),
+      { ...entry('agent-profiles', 'Agent visibility', 'Hide or show saved agents in your own chat lists.', 'hide show eye picker sidebar'), scope: 'Your account' },
       entry('system-agent-settings', 'Show system agents', 'Show Denkzeug’s built-in system agents (such as Workflow Self-Healer) in Saved agents.', 'system agents self-healing healer hidden workflow'),
       entry('agent-profiles', 'Allowed subagents', 'Per-agent allowlist, empty by default. Enable delegation separately in the Agents tool group.', 'call wait permissions delegation'),
       entry('agent-profiles', 'Dreaming', 'Edit a saved agent to enable nightly reflection or review its private dream.', 'memory nightly reflection summaries learnings schedule'),
@@ -258,7 +259,7 @@ const navigation = {
   }
 }
 
-const memberKeys = new Set(['account', 'api-keys', 'appearance', 'workspace', 'usage', 'apps'])
+const memberKeys = new Set(['account', 'api-keys', 'appearance', 'workspace', 'usage', 'apps', 'agents'])
 export const SETTINGS_SECTIONS = sections.map(section => ({
   ...section,
   ...navigation[section.key],
@@ -269,6 +270,16 @@ export const SETTINGS_GROUPS = [...new Set(SETTINGS_SECTIONS.map(section => sect
 export const memberSettingKeys = new Set(SETTINGS_SECTIONS.filter(section => section.member).map(section => section.key))
 const byKey = new Map(SETTINGS_SECTIONS.map(section => [section.key, section]))
 export const findSettingsSection = key => byKey.get(key)
+const agentsSection = findSettingsSection('agents')
+const memberAgents = {
+  ...agentsSection,
+  label: 'Agents', group: 'Preferences', scope: 'Your account',
+  description: 'Choose which shared agents appear in your chat lists.',
+  entries: agentsSection.entries.filter(item => item.label === 'Agent visibility'),
+  destinations: [page('saved-agents', 'Saved agents', 'Hide or show shared agents for yourself.', 'smart_toy', 'agent-profiles')]
+}
+export const settingsSectionsFor = isAdmin => isAdmin ? SETTINGS_SECTIONS : SETTINGS_SECTIONS.filter(section => section.member)
+  .map(section => section.key === 'agents' ? memberAgents : section)
 export const settingsPath = (category, destination) => ['/settings', category, destination].filter(Boolean).join('/')
 
 export function settingsTargetId (hash = '') {

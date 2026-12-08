@@ -21,9 +21,9 @@ export function chatSettingsSnapshot (value) {
   return copyConfig(config)
 }
 
-export function reusableChatSettings (catalog, saved) {
+export function reusableChatSettings (catalog, saved, hiddenIds) {
   const config = chatSettingsSnapshot(saved)
-  if (!config) return null
+  if (!config || (config.agent_id && hiddenIds?.has(config.agent_id))) return null
   // A removed profile must not block creating a chat. Keep its explicit settings,
   // including restrictions, rather than silently replacing them with global defaults.
   if (config.agent_id && !(catalog.agents || []).some(agent => agent.id === config.agent_id)) config.agent_id = null

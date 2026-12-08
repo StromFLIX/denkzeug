@@ -589,6 +589,8 @@ async def authorize_request(request: Request, who: Principal) -> None:
             if resource_id in {"overview", "contract", "repositories", "github-app", "validate"}:
                 break
             require_resource(kind, resource_id, who)
+            if collection == "agents" and len(parts) == 5 and parts[4] == "visibility" and method == "PUT":
+                return  # Personal visibility only; the shared profile is not changed.
             if collection == "workflows" and len(parts) == 5 and parts[4] == "run":
                 execution_scope.set((kind, resource_id))
                 return

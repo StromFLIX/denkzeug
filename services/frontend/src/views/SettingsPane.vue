@@ -78,7 +78,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { actions, health, store } from '../store'
-import { SETTINGS_SECTIONS, settingsPath, settingsTargetId } from '../settings-registry.js'
+import { SETTINGS_SECTIONS, settingsPath, settingsSectionsFor, settingsTargetId } from '../settings-registry.js'
 import { provideSettingsContext } from '../settings-destination.js'
 import { preferences } from '../preferences.js'
 import { account } from '../auth-session.js'
@@ -96,7 +96,7 @@ const clientBuildInfo = __CLIENT_BUILD_INFO__
 const route = useRoute(), router = useRouter(), openSearch = useWorkspaceSearch()
 const body = ref(null), tree = ref(null), pane = ref(null)
 const isAdmin = computed(() => account.user?.role === 'admin')
-const allowed = computed(() => SETTINGS_SECTIONS.filter(section => isAdmin.value || section.member))
+const allowed = computed(() => settingsSectionsFor(isAdmin.value))
 const groups = computed(() => [...new Set(allowed.value.map(section => section.group))])
 const sectionsIn = group => allowed.value.filter(item => item.group === group)
 const section = computed(() => allowed.value.find(item => item.key === route.params.tab))

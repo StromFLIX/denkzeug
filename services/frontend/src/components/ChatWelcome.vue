@@ -19,7 +19,7 @@
         </div>
       </div>
       <div class="welcome__composer">
-        <Composer v-if="!account.ready || account.user?.role === 'admin' || !store.catalogLoaded || store.catalog.agents?.length" ref="composer" v-model="text" v-model:attachments="attachments" :agent-id="config.agent_id" :agent-name="config.agent_name || ''" :agent-customized="Boolean(config.agent_customized)" :system-prompt="config.system_prompt || ''"
+        <Composer v-if="!account.ready || !isMember || !store.catalogLoaded || availableAgents.length" ref="composer" v-model="text" v-model:attachments="attachments" :agent-id="config.agent_id" :agent-name="config.agent_name || ''" :agent-customized="Boolean(config.agent_customized)" :system-prompt="config.system_prompt || ''"
           :agent-set="config.agent_set" :model="config.model" :reasoning-effort="config.reasoning_effort" :tools="config.tools" :project-ids="config.project_ids" :packages="config.packages || []"
           variant="welcome" :busy="busy" :configuration-ready="Boolean(account.user) && store.catalogLoaded" placeholder="Ask, build, or automate…"
           @update:agent-id="chooseAgent" @update:agent-set="override('agent_set', $event)" @select-model="selectModel"
@@ -27,6 +27,7 @@
           @update:packages="override('packages', $event)"
           @send="$emit('start', { text, configuration: config, attachments })" />
 
+        <div v-else-if="store.catalog.agents?.length" class="notice" role="status">You’ve hidden all your agents. <RouterLink class="btn" to="/settings/agents/saved-agents">Show an agent</RouterLink></div>
         <div v-else class="notice" role="status">Your account is ready. Ask an administrator to share an agent with you to start chatting. Your conversations will stay private. <button class="btn" @click="actions.loadCatalog(true)">Refresh access</button></div>
         <p v-if="draftError" class="caption" role="alert">{{ draftError }}</p>
         <p v-if="account.user && !store.catalogLoaded && store.catalogError" class="caption" role="alert">{{ store.catalogError }} <button class="btn btn--sm" @click="actions.loadCatalog(true)">Retry defaults</button></p>
@@ -96,24 +97,37 @@ const selectedAgent = ref(typeof route.query.agent === 'string' ? route.query.ag
 const overrides = ref({})
 const customized = ref(false)
 watch(() => route.query.agent, id => {
-  if (typeof id === 'string' && id) { selectedAgent.value = id; overrides.value = {}; customized.value = false }
+  if (typeof id === 'string' && id && !store.agentNavigation.hiddenIds.has(id)) {
+    selectedAgent.value = id; overrides.value = {}; customized.value = false
+  }
+})
+const isMember = computed(() => account.user?.role === 'member')
+const hiddenIds = computed(() => store.agentNavigation.hiddenIds)
+const availableAgents = computed(() => (store.catalogLoaded ? store.catalog.agents || [] : store.agentNavigation.agents)
+  .filter(agent => !hiddenIds.value.has(agent.id)))
+const savedConfig = computed(() => {
+  if (preferences.newChatSettings !== 'last' || !remembered.value) return null
+  if (isMember.value && !availableAgents.value.some(agent => agent.id === remembered.value.agent_id)) return null
+  return store.catalogLoaded
+    ? reusableChatSettings(store.catalog, remembered.value, hiddenIds.value)
+    : copyConfig(remembered.value)
 })
 const source = computed(() => {
   if (selectedAgent.value !== undefined) return agentConfig(store.catalog, selectedAgent.value)
-  if (preferences.newChatSettings === 'last' && remembered.value) {
-    const saved = store.catalogLoaded ? reusableChatSettings(store.catalog, remembered.value) : copyConfig(remembered.value)
-    return { ...saved, agent_name: agentConfig(store.catalog, saved.agent_id)?.agent_name ?? null }
+  if (savedConfig.value) return { ...savedConfig.value, agent_name: agentConfig(store.catalog, savedConfig.value.agent_id)?.agent_name ?? null }
+  if (hiddenIds.value.has(store.catalog.default_agent_id)) {
+    return agentConfig(store.catalog, isMember.value ? availableAgents.value[0]?.id : null)
   }
   return defaultChatConfig(store.catalog)
 })
 const hasExplicitDefault = computed(() => Boolean(
-  selectedAgent.value !== undefined
-  || (preferences.newChatSettings === 'last' && remembered.value)
-  || store.catalog.default_agent_id
+  selectedAgent.value !== undefined || savedConfig.value || store.catalog.default_agent_id
 ))
 const lastSource = ref(defaultChatConfig(store.catalog))
 watch(source, value => { if (value) lastSource.value = copyConfig(value) }, { immediate: true, deep: true })
-const availableAgents = computed(() => store.catalog.agents?.length ? store.catalog.agents : store.agentNavigation.agents)
+watch(hiddenIds, ids => {
+  if (ids.has(selectedAgent.value)) chooseAgent(undefined)
+}, { deep: true, immediate: true })
 const topQuickAgents = computed(() => topAgents(availableAgents.value, {
   limit: 5,
   order: preferences.agentOrder,
