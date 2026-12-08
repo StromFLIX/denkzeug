@@ -17,7 +17,7 @@
       <button v-if="customized && currentAgentAvailable" v-close-popup class="pick-menu__item" type="button" @click="$emit('update:modelValue', modelValue)">
         <span class="material-icons agent-picker__icon" aria-hidden="true">restart_alt</span>Reapply agent defaults
       </button>
-      <button v-close-popup class="pick-menu__item" type="button" @click="$emit('update:modelValue', defaultAgentId)">
+      <button v-if="defaultAgentId !== undefined" v-close-popup class="pick-menu__item" type="button" @click="$emit('update:modelValue', defaultAgentId)">
         <span class="material-icons agent-picker__icon" aria-hidden="true">settings_backup_restore</span>Reset to default agent
       </button>
       <p class="caption dim">Applies the agent's settings to this chat.</p>
@@ -29,19 +29,21 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { store } from '../store'
+import { account } from '../auth-session.js'
 import AgentAvatar from './AgentAvatar.vue'
 import { globalChatConfig, resolveAgentConfig, toolLabel, projectLabel } from '../agent-config'
-const props = defineProps({ modelValue: { type: String, default: null }, customized: Boolean })
+const props = defineProps({ modelValue: { type: String, default: null }, customized: Boolean, includeHidden: Boolean })
 defineEmits(['update:modelValue'])
 const menu = ref(null)
 const query = ref('')
 const currentAgentAvailable = computed(() => !props.modelValue || store.catalog.agents?.some(agent => !agent.system && agent.id === props.modelValue))
-const defaultAgentId = computed(() => store.catalog.agents?.find(agent => agent.id === store.catalog.default_agent_id)?.id ?? null)
+const available = computed(() => (store.catalog.agents || []).filter(agent => !agent.system && (props.includeHidden || !store.agentNavigation.hiddenIds.has(agent.id))))
+const defaultAgentId = computed(() => available.value.find(agent => agent.id === store.catalog.default_agent_id)?.id ?? (account.user?.role === 'member' ? available.value[0]?.id : null))
 const choices = computed(() => {
   const defaults = globalChatConfig(store.catalog)
-  return [{ id: null, name: 'Global defaults', resolved: defaults }, ...(store.catalog.agents || []).filter(agent => !agent.system).map(agent => ({
-    ...agent, resolved: agent.resolved || resolveAgentConfig(agent.config, defaults)
-  }))].filter(agent => `${agent.name} ${agent.description || ''}`.toLowerCase().includes(query.value.trim().toLowerCase()))
+  const saved = available.value.map(agent => ({ ...agent, resolved: agent.resolved || resolveAgentConfig(agent.config, defaults) }))
+  const options = account.user?.role === 'member' ? saved : [{ id: null, name: 'Global defaults', resolved: defaults }, ...saved]
+  return options.filter(agent => `${agent.name} ${agent.description || ''}`.toLowerCase().includes(query.value.trim().toLowerCase()))
 })
 </script>
 

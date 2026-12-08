@@ -187,7 +187,7 @@ import { avatarStyle, initials } from '../format'
 import { backTo, chatLocation } from '../router'
 import { actions, chatSettings, draftCount, onLiveEvent, store } from '../store'
 import { api, chatStream } from '../api'
-import { clearAccount } from '../auth-session.js'
+import { account, clearAccount } from '../auth-session.js'
 import { delivery, onDelivery, pendingMessages } from '../delivery'
 import { latestContext } from '../context'
 import { cacheError, chatCache, chatCacheScope } from '../chat-cache'
@@ -489,7 +489,10 @@ async function createNewChat () {
     }
     if (!currentCreation(request)) return
     // Empty means current backend defaults; explicit last settings stay pinned.
-    const created = await api.createChat(agentId ? { agent_id: agentId } : remembered ? reusableChatSettings(store.catalog, remembered) : {})
+    const saved = remembered && reusableChatSettings(store.catalog, remembered, store.agentNavigation.hiddenIds)
+    const payload = agentId ? { agent_id: agentId } : account.user?.role === 'member'
+      ? (saved?.agent_id ? { agent_id: saved.agent_id } : {}) : saved || {}
+    const created = await api.createChat(payload)
     actions.addChat(created, request.scope)
     if (!currentCreation(request)) return
     chatSettings.remember(created, request.scope)
@@ -513,8 +516,8 @@ async function start ({ text, configuration, attachments: images = [] }) {
   try {
     // An untouched agent view selects the person, not a possibly stale catalog
     // snapshot. Deliberate overrides have already returned the draft to All.
-    const payload = request.agentView && configuration.agent_id === request.agentView && !configuration.agent_customized
-      ? { agent_id: request.agentView }
+    const payload = account.user?.role === 'member' || (request.agentView && configuration.agent_id === request.agentView && !configuration.agent_customized)
+      ? { agent_id: configuration.agent_id }
       : { agent_id: configuration.agent_id, agent_customized: Boolean(configuration.agent_customized), ...Object.fromEntries(CONFIG_KEYS.map(key => [key, configuration[key]])) }
     const created = await api.createChat(payload)
     actions.addChat(created, request.scope)

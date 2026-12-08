@@ -132,6 +132,7 @@ export const api = {
   maintainOutputStorage: () => request('/api/settings/storage/maintenance', { method: 'POST' }),
   compactOutputDatabase: () => request('/api/settings/storage/compact', { method: 'POST' }),
   agents: () => request('/api/agents'),
+  setAgentVisibility: (id, hidden) => request(`/api/agents/${encodeURIComponent(id)}/visibility`, { method: 'PUT', ...json({ hidden }) }),
   agent: (id) => request(`/api/agents/${encodeURIComponent(id)}`),
   agentDream: (id) => request(`/api/agents/${encodeURIComponent(id)}/dream`),
   saveAgentDream: (id, payload) => request(`/api/agents/${encodeURIComponent(id)}/dream`, { method: 'PUT', ...json(payload) }),

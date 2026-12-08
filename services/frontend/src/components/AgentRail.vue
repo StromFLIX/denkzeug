@@ -45,7 +45,7 @@ import { sortAgents } from '../agent-ranking'
 import { preferences } from '../preferences'
 
 const route = useRoute(), router = useRouter()
-const agents = computed(() => sortAgents(store.agentNavigation.agents, { order: preferences.agentOrder, usage: store.agentUsage7d }))
+const agents = computed(() => sortAgents(store.agentNavigation.agents.filter(agent => !store.agentNavigation.hiddenIds.has(agent.id)), { order: preferences.agentOrder, usage: store.agentUsage7d }))
 const selectedId = computed(() => typeof route.query.agent === 'string' ? route.query.agent : null)
 const allButton = useTemplateRef('allButton')
 const overflowId = useId()

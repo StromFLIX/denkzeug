@@ -26,7 +26,7 @@
       <div class="row">
         <button id="general-starting-agent" type="button" class="field field--button grow" :disabled="saving || !loaded || !store.catalogLoaded">
           <span class="grow truncate">{{ selectedAgent?.name || 'Global defaults' }}</span><span class="material-icons" aria-hidden="true">expand_more</span>
-          <AgentPicker v-model="form.default_agent_id" />
+          <AgentPicker v-model="form.default_agent_id" include-hidden />
         </button>
         <RouterLink class="btn btn--outline" to="/settings/agents#agent-profiles">Manage agents</RouterLink>
       </div>

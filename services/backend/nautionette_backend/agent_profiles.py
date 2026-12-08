@@ -183,6 +183,13 @@ def for_chat(agent_id: Any, *, internal: bool = False) -> dict[str, Any]:
     }
 
 
+def hidden_agent_ids(user_id: str) -> set[str]:
+    return {
+        str(row["agent_id"])
+        for row in db.query("SELECT agent_id FROM hidden_agents WHERE user_id=?", (user_id,))
+    }
+
+
 def catalog_entries(*, include_system: bool | None = None) -> dict[str, Any]:
     base = global_config()
     agents = [

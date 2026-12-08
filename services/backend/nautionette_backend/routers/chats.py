@@ -104,7 +104,24 @@ async def list_chats() -> ChatsListResponse:
 
 
 @router.post("/api/chats")
-async def create_chat(payload: dict[str, Any] = Body(default={})) -> ChatRecord:
+async def create_chat(request: Request, payload: dict[str, Any] = Body(default={})) -> ChatRecord:
+    # Personal visibility affects implicit choices from the UI, not explicit
+    # agent selections, automation, or the shared workspace default.
+    who = access.principal()
+    if who and getattr(request.state, "auth_session", None) and not payload.get("agent_id"):
+        hidden_ids = agent_profiles.hidden_agent_ids(who.user_id)
+        default_id = runtime("default_agent_id")
+        if who.role == "admin":
+            if "agent_id" not in payload and default_id in hidden_ids:
+                payload = {**payload, "agent_id": None}
+        elif hidden_ids:
+            shared = access.visible("agent", agent_profiles.list_agents(include_system=False))
+            visible = [agent for agent in shared if agent["id"] not in hidden_ids]
+            if shared and not visible:
+                raise HTTPException(409, "Show an agent in Saved agents to start a new chat")
+            if visible:
+                selected = next((agent for agent in visible if agent["id"] == default_id), visible[0])
+                payload = {**payload, "agent_id": selected["id"]}
     return ChatRecord.model_validate(await new_chat(payload))
 
 

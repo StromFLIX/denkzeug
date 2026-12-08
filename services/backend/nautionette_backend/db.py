@@ -305,6 +305,11 @@ CREATE TABLE IF NOT EXISTS agent_profiles (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS hidden_agents (
+    user_id TEXT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+    agent_id TEXT NOT NULL REFERENCES agent_profiles(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, agent_id)
+);
 -- Not part of the shared agent profile or the model-facing agent API.
 CREATE TABLE IF NOT EXISTS agent_dreams (
     agent_id TEXT PRIMARY KEY REFERENCES agent_profiles(id) ON DELETE CASCADE,

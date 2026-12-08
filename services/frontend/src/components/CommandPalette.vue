@@ -68,8 +68,7 @@ import { store } from '../store'
 import { commandSearchGroups, looksLikeEntityId } from '../command-search'
 import { api } from '../api'
 import { account } from '../auth-session.js'
-import { memberSettingKeys } from '../account.js'
-import { SETTINGS_SECTIONS } from '../settings-registry.js'
+import { settingsSectionsFor } from '../settings-registry.js'
 
 const open = defineModel({ type: Boolean, default: false })
 const props = defineProps({ entry: { type: Object, required: true }, mobile: Boolean })
@@ -86,7 +85,7 @@ const scopes = computed(() => [
   { key: 'workflows', label: 'Workflows' }, { key: 'runs', label: 'Runs' }, { key: 'settings', label: 'Settings' },
   ...(isAdmin.value ? [{ key: 'packages', label: 'Pi packages' }] : [])
 ])
-const settingSections = computed(() => SETTINGS_SECTIONS.filter(section => isAdmin.value || memberSettingKeys.has(section.key)))
+const settingSections = computed(() => settingsSectionsFor(isAdmin.value))
 const placeholder = computed(() => scope.value === 'all' ? 'Search workspace…' : `Search ${scopes.value.find(item => item.key === scope.value)?.label.toLowerCase()}…`)
 const emptyLabel = computed(() => scope.value === 'packages' ? 'Enter a package name or keyword.' : 'No items to show yet.')
 const runFilters = ref(null)

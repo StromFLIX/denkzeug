@@ -7,10 +7,10 @@ import sqlite3
 import time
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from nautionette.ids import new_id
 
-from .. import agent_images, agent_profiles, catalog, dream_workflow, dreams
+from .. import access, agent_images, agent_profiles, catalog, dream_workflow, dreams
 from ..db import db
 from ..events import bus
 from ..reasoning import validate_effort
@@ -20,10 +20,11 @@ from ..schemas import (
     AgentProfileResponse,
     AgentsListResponse,
     AgentSummary,
+    AgentVisibilityUpdate,
     CompactAgentsListResponse,
     OkResponse,
 )
-from ..security import require_user
+from ..security import Principal, require_user
 from ..system_agent_definitions import SYSTEM_AGENTS
 
 router = APIRouter(dependencies=[Depends(require_user)])
@@ -97,6 +98,7 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
 
 @router.get("/api/agents")
 async def list_agents(
+    request: Request,
     include_system: bool | None = None,
     compact: Annotated[
         bool,
@@ -104,8 +106,6 @@ async def list_agents(
     ] = False,
 ) -> AgentsListResponse | CompactAgentsListResponse:
     """List saved agents. MCP defaults to compact summaries; use get_agent for a single profile."""
-    from .. import access
-
     who = access.principal()
     is_admin = who is None or who.role == "admin"
     effective_include = include_system if is_admin else False
@@ -131,7 +131,31 @@ async def list_agents(
             ],
             default_agent_id=result["default_agent_id"],
         )
+    if who is not None and getattr(request.state, "auth_session", None):
+        hidden_ids = agent_profiles.hidden_agent_ids(who.user_id)
+        result["hidden_agent_ids"] = [agent["id"] for agent in result["agents"] if agent["id"] in hidden_ids]
     return AgentsListResponse.model_validate(result)
+
+
+@router.put("/api/agents/{agent_id}/visibility", include_in_schema=False)
+async def update_agent_visibility(
+    agent_id: str, change: AgentVisibilityUpdate, who: Annotated[Principal, Depends(require_user)]
+) -> AgentVisibilityUpdate:
+    """Change only the signed-in account's chat UI preference."""
+    access.require_resource("agent", agent_id, who)
+    if agent_profiles.get_agent(agent_id)["system"]:
+        raise HTTPException(422, "Use Show system agents to change their settings visibility")
+    if change.hidden:
+        # SELECT also handles an agent deleted by another request before the write.
+        db.execute(
+            "INSERT INTO hidden_agents (user_id, agent_id) SELECT ?, id FROM agent_profiles WHERE id=? "
+            "ON CONFLICT (user_id, agent_id) DO NOTHING",
+            (who.user_id, agent_id),
+        )
+    else:
+        db.execute("DELETE FROM hidden_agents WHERE user_id=? AND agent_id=?", (who.user_id, agent_id))
+    bus.publish("agent.visibility.changed", {"user_id": who.user_id})
+    return change
 
 
 @router.post("/api/agents", status_code=201)

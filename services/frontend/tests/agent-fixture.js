@@ -12,6 +12,7 @@ export async function mockAgents (context) {
   state.factoryDefaults = structuredClone(state.settings)
   state.agents = []
   state.agentWrites = []
+  state.hiddenAgentIds = new Set()
   state.created = []
   state.chatWrites = []
   state.chats = { alpha: state.data }
@@ -34,7 +35,8 @@ export async function mockAgents (context) {
     ...state.catalog, default_model: state.settings.default_model, default_agent_set: state.settings.default_agent_set,
     default_agent_id: state.settings.default_agent_id, global_chat_defaults: globalDefaults(),
     agents: state.agents.filter(agent => !agent.system || state.settings.show_system_agents).map(agent => ({ ...agent, resolved: resolved(agent.config, agent.model_source ? { ...globalDefaults(), model: null, reasoning_effort: null } : globalDefaults()) })),
-    chat_defaults: selection(state.settings.default_agent_id)
+    chat_defaults: selection(state.settings.default_agent_id),
+    hidden_agent_ids: [...state.hiddenAgentIds]
   })
   state.addAgent = (name, config = {}) => {
     const agent = { id: `agent-${state.agents.length + 1}`, name, description: '', image: '', allowed_subagents: [], config: structuredClone(config) }
@@ -79,6 +81,13 @@ export async function mockAgents (context) {
         return reply({ ...agent, resolved: resolved(agent.config) }, 201)
       }
       return reply(catalog())
+    }
+    const visibilityId = path.match(/^\/api\/agents\/([^/]+)\/visibility$/)?.[1]
+    if (method === 'PUT' && visibilityId) {
+      if (state.visibilityFailure) return reply({ detail: 'Could not save visibility' }, 503)
+      if (body.hidden) state.hiddenAgentIds.add(visibilityId)
+      else state.hiddenAgentIds.delete(visibilityId)
+      return reply({ hidden: body.hidden })
     }
     if (path.startsWith('/api/agents/')) {
       const id = path.split('/').at(-1)

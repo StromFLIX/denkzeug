@@ -136,4 +136,7 @@ if (globalThis.addEventListener) globalThis.addEventListener('storage', event =>
   if (event.key === 'denkzeug.account.logout') clearAccount()
 })
 
-export const canOpenRoute = route => account.user?.role === 'admin' || ['chats', 'workflows', 'workflow-run', 'runs'].includes(route.name) || (route.name === 'settings' && (!route.params.tab || memberSettingKeys.has(route.params.tab)))
+export const canOpenRoute = route => account.user?.role === 'admin' || ['chats', 'workflows', 'workflow-run', 'runs'].includes(route.name) || (route.name === 'settings' && (
+  !route.params.tab || (memberSettingKeys.has(route.params.tab) && (route.params.tab !== 'agents' ||
+    (!route.params.destination || route.params.destination === 'saved-agents')))
+))
