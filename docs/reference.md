@@ -1105,6 +1105,34 @@ Backend source-code rewriting, arbitrary shell/proxy access, and recursive chat
 invocations are not exposed. Existing drafts remain available for compatibility,
 but new agent writes and chat promotions deploy directly.
 
+### Authoring from local files in Pi
+
+In a tool-enabled owner session, choose exactly one source: inline `code`, a
+`code_path` pointing to one UTF-8 `.py` file, or a `folder_path` pointing to a
+folder with `workflow.py` at its root. The workflow MCP tools take the field at
+the top level; the backend MCP tools take it inside `body`. For example:
+
+| Tool | Arguments |
+| --- | --- |
+| `workflows_validate_workflow` | `{"name":"example_hello","folder_path":"/workspace/example_hello"}` |
+| `workflows_write_workflow` | `{"name":"example_hello","code_path":"/workspace/example_hello.py","message":"Update workflow"}` |
+| `backend_validate_workflow` | `{"body":{"name":"example_hello","code_path":"/workspace/example_hello.py"}}` |
+| `backend_deploy_workflow` | `{"name":"example_hello","body":{"folder_path":"/workspace/example_hello","message":"Update workflow"}}` |
+
+Use a path under `/workspace` or a selected `/projects` worktree. Relative paths
+resolve from Pi's working directory; `..` and source symlinks are not allowed.
+Folder authoring reads `.py` files recursively, including `__init__.py`. It skips
+hidden entries, `__pycache__`, and non-Python files. Use a dedicated source
+folder: at most 64 Python files (including `workflow.py`), 256,000 source bytes in
+total, 32 nested directory levels, and 4,096 scanned entries. A single file
+also has a 256,000 byte cap.
+
+Pi reads the files at tool call time and sends the source, not local paths, to
+the server under the same authorization as inline `code`. Do not combine a local
+path with inline `code` or `files`. This is a Pi-only convenience, not an HTTP API
+or remote MCP argument, and local paths are never available in member mode.
+`folder_path` is offered only when the connected workflow tool accepts bundles.
+
 ## Workflows are Python files
 
 A workflow is a plain Python module against the Temporal Python SDK, with a manifest at the top. No bespoke DSL and no database row: what an agent writes is what a person reads, edits and reviews.

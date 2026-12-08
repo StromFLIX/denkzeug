@@ -13,6 +13,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createMcpTransport } from "./mcp-transport.ts";
 import { modelVisible, modelResult, snapshotApp, storeAppSnapshot } from "./mcp-apps.ts";
 import { appAuthoringSchema, appAuthoringInput, appAuthoringResult } from "./app-authoring.ts";
+import { workflowAuthoringSchema, workflowAuthoringInput } from "./workflow-authoring.ts";
 import { MCP_TIMEOUT_TOOL, currentMcpTimeout, registerMcpTimeoutTool } from "./mcp-timeout.ts";
 import { AUTH_TRANSPORT_TOOLS, authControl, waitForMcpAuth } from "./mcp-auth.ts";
 import { modelLimits } from "./model-limits.ts";
@@ -151,7 +152,8 @@ export default async function (pi: ExtensionAPI) {
   const chatGrant = process.env.NAUTIONETTE_TURN_ID ? grant : null;
   registerOutputTools(pi, control.rpc, chatGrant);
   registerSubagentTools(pi, control.rpc, chatGrant, ALLOWED);
-  if (process.env.NAUTIONETTE_MEMBER_MODE !== "true") registerCraftTools(pi);
+  const member = process.env.NAUTIONETTE_MEMBER_MODE === "true";
+  if (!member) registerCraftTools(pi);
 
   // Explicitly no bridged tools: retain native tools and the legacy loadout
   // migration, but don't make any MCP requests until a local wrapper needs one.
@@ -192,7 +194,8 @@ export default async function (pi: ExtensionAPI) {
         label: tool.title ?? tool.name,
         description: tool.description ?? `MCP tool ${tool.name}`,
         promptSnippet: tool.description?.split("\n")[0],
-        parameters: appAuthoringSchema(tool, process.env.NAUTIONETTE_MEMBER_MODE === "true") ?? { type: "object", properties: {} },
+        parameters: workflowAuthoringSchema({ ...tool, inputSchema: appAuthoringSchema(tool, member) }, member)
+          ?? { type: "object", properties: {} },
         async execute(_toolCallId: string, params: unknown, signal?: AbortSignal) {
           if (oauthTools.has(tool.name)) {
             await waitForMcpAuth(control.rpc, grant || {}, tool.name, _toolCallId, signal);
@@ -201,10 +204,11 @@ export default async function (pi: ExtensionAPI) {
           // The gateway's service credential is transport-only. A hidden,
           // live turn capability carries this account's authority; it never
           // enters the model-visible schema or persisted tool arguments.
-          params = await appAuthoringInput(tool.name, params, process.env.NAUTIONETTE_MEMBER_MODE === "true");
+          const appParams = await appAuthoringInput(tool.name, params, member);
+          const transportParams = await workflowAuthoringInput(tool, appParams, member, signal);
           const argumentsWithActor = (tool.name.startsWith("backend_") || tool.name.startsWith("workflows_")) && grant?.grant
-            ? { ...(params as Record<string, unknown> ?? {}), __denkzeug_actor: grant.grant }
-            : params ?? {};
+            ? { ...transportParams, __denkzeug_actor: grant.grant }
+            : transportParams ?? {};
           const result = await dispatch("tools/call", { name: tool.name, arguments: argumentsWithActor }, signal, currentMcpTimeout());
           const text = renderToolResult(appAuthoringResult(tool.name, result));
           if (result?.isError) throw new Error(text);
@@ -212,7 +216,7 @@ export default async function (pi: ExtensionAPI) {
           let mcpAppError;
           if (process.env.NAUTIONETTE_TURN_ID) {
             try {
-              const snapshot = await snapshotApp(dispatch, tool, params, result, signal);
+              const snapshot = await snapshotApp(dispatch, tool, appParams, result, signal);
               if (snapshot) mcpAppRef = storeAppSnapshot(snapshot);
             } catch {
               // The business tool already finished. A failed view fetch must

@@ -252,6 +252,11 @@ async function main() {
       NAUTIONETTE_MODE: mode,
       NAUTIONETTE_PI_STARTUP_TIMING: telemetry.enabled ? "1" : "0",
       NAUTIONETTE_MEMBER_MODE: job.member_mode ? "true" : "false",
+      // Resolve only the project aliases installed by prepareProjects, without
+      // following user-controlled links when reading local workflow sources.
+      NAUTIONETTE_WORKFLOW_PROJECT_ALIASES: JSON.stringify(Object.fromEntries(
+        (job.project_ids || []).map(id => [`/projects/${id}`, `/projects/.sessions/${id}/${job.chat_id}`]),
+      )),
       NAUTIONETTE_MCP_CATALOG_FILE: mcpCatalogFile,
       NAUTIONETTE_TURN_ID: job.turn_id || '',
       NAUTIONETTE_ARTCRAFT_JSON: job.artcraft === undefined ? "" : JSON.stringify(job.artcraft),
