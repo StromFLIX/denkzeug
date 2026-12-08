@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
+
+from nautionette.workflow_bundle import bundle_revision, encode_source
+from nautionette_worker.health import sources
 from nautionette_worker.loader import install_dependencies, load_workflows
 
 WORKFLOW = """from temporalio import workflow
@@ -21,6 +26,28 @@ def write(directory, name, cls, body=None):
     path = directory / f"{name}.py"
     path.write_text(body if body is not None else WORKFLOW.format(name=name, cls=cls))
     return path
+
+
+def test_bundles_load_relative_imports_and_register_activities_without_collisions(tmp_path):
+    runtime = tmp_path / "runtime"
+    activity_source = """from temporalio import activity
+from .constants import VALUE
+@activity.defn(name="{name}.work")
+async def work(value: int) -> int:
+    return value + VALUE
+"""
+    for number, name in enumerate(("first", "second")):
+        code = "from .actions import work\nACTIVITIES = [work]\n" + WORKFLOW.format(name=name, cls="Flow")
+        files = {"actions.py": activity_source.format(name=name), "constants.py": f"VALUE = {number}\n"}
+        (tmp_path / f"{name}.py").write_bytes(encode_source(code, files))
+        assert sources(str(tmp_path))[f"{name}.py"] == bundle_revision(code, files)
+    activities = []
+    workflows, report = load_workflows(str(tmp_path), runtime=runtime, activities=activities)
+    assert len(workflows) == len(activities) == 2
+    assert all(item["error"] is None for item in report)
+    assert [asyncio.run(work(10)) for work in activities] == [10, 11]
+    assert len({work.__module__ for work in activities}) == 2
+    assert "actions" not in sys.modules and "constants" not in sys.modules
 
 
 def test_a_good_file_is_loaded_and_reported(tmp_path):

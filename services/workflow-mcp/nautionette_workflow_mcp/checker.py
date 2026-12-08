@@ -6,17 +6,18 @@ own process, and it dies with the check.
 
 from __future__ import annotations
 
-import importlib.util
 import json
+import runpy
 import sys
 import uuid
+from pathlib import Path
 
 
 def main() -> int:
-    if len(sys.argv) < 3:
-        print(json.dumps({"ok": False, "errors": ["checker: usage: checker.py <file> <name>"]}))
+    if len(sys.argv) != 5:
+        print(json.dumps({"ok": False, "errors": ["checker: expected entry, name, mode and loader path"]}))
         return 2
-    path, name = sys.argv[1], sys.argv[2]
+    path, name, mode, loader = sys.argv[1:]
     errors: list[str] = []
     info: dict[str, object] = {}
 
@@ -27,15 +28,24 @@ def main() -> int:
         return 1
 
     module_name = f"workflow_check_{uuid.uuid4().hex[:8]}"
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        print(json.dumps({"ok": False, "errors": ["file could not be loaded as a module"]}))
-        return 1
-
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
+    bundled = mode == "bundle"
+    entry = Path(path)
     try:
-        spec.loader.exec_module(module)
+        files = (
+            {
+                p.relative_to(entry.parent).as_posix(): p.read_text(encoding="utf-8")
+                for p in entry.parent.rglob("*.py")
+                if p != entry
+            }
+            if bundled
+            else {}
+        )
+        # uv resolves declared dependencies in another environment. Load the
+        # bundled first-party import helper from its local installed path.
+        helpers = runpy.run_path(loader)
+        module = helpers["import_entry"](module_name, entry, entry.read_text(encoding="utf-8"), files=files)
+        if bundled:
+            helpers["registered_activities"](module, name)
     except Exception as exc:  # noqa: BLE001 - any import error is a validation error
         print(json.dumps({"ok": False, "errors": [f"import failed: {type(exc).__name__}: {exc}"]}))
         return 1
@@ -50,7 +60,7 @@ def main() -> int:
 
     if not defined:
         errors.append("no class decorated with @workflow.defn found")
-    elif name not in defined:
+    elif name not in defined or (bundled and defined != [name]):
         errors.append(f"@workflow.defn name mismatch: file registers {defined}, expected '{name}'")
     info["registers"] = defined
 

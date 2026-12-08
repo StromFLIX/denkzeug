@@ -6,9 +6,7 @@ reported, never fatal: one bad draft must not take the worker down.
 
 from __future__ import annotations
 
-import hashlib
 import importlib
-import importlib.util
 import logging
 import os
 import re
@@ -19,7 +17,14 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-from nautionette import SourceError, parse_dependencies
+from nautionette import parse_dependencies
+from nautionette.workflow_bundle import (
+    bundle_revision,
+    decode_source,
+    import_entry,
+    materialize_helpers,
+    registered_activities,
+)
 
 log = logging.getLogger("worker.loader")
 
@@ -76,8 +81,9 @@ def install_dependencies(directory: str) -> tuple[bool, dict[str, str]]:
     bad_headers: dict[str, str] = {}
     for file in _workflow_files(path):
         try:
-            wanted.update(parse_dependencies(file.read_text(encoding="utf-8")))
-        except (SourceError, OSError) as exc:
+            code, _ = decode_source(file.read_bytes())
+            wanted.update(parse_dependencies(code))
+        except (ValueError, OSError) as exc:
             bad_headers[file.name] = str(exc)
     installed, error = _install(sorted(wanted))
     if error:
@@ -90,7 +96,11 @@ def _workflow_files(path: Path) -> list[Path]:
 
 
 def load_workflows(
-    directory: str, bad_headers: dict[str, str] | None = None
+    directory: str,
+    bad_headers: dict[str, str] | None = None,
+    *,
+    runtime: Path | None = None,
+    activities: list[Any] | None = None,
 ) -> tuple[list[type], list[dict[str, Any]]]:
     path = Path(directory)
     path.mkdir(parents=True, exist_ok=True)
@@ -103,7 +113,7 @@ def load_workflows(
             report.append({"file": file.name, "workflows": [], "error": bad_headers[file.name]})
             log.error("skipping %s: %s", file.name, bad_headers[file.name])
             continue
-        found, error = _load_file(file)
+        found, error = _load_file(file, runtime, activities)
         report.append(
             {
                 "file": file.name,
@@ -130,24 +140,37 @@ def load_workflows(
     return unique, report
 
 
-def _load_file(file: Path) -> tuple[list[type], str | None]:
-    module_name = f"nautionette_workflow_{file.stem}"
-    spec = importlib.util.spec_from_file_location(module_name, file)
-    if spec is None or spec.loader is None:
-        return [], "file could not be loaded as a module"
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
+def _load_file(
+    file: Path, runtime: Path | None, activities: list[Any] | None
+) -> tuple[list[type], str | None]:
     try:
-        source = file.read_bytes()
-        module.__dict__["__denkzeug_revision__"] = hashlib.sha256(source).hexdigest()
-        exec(compile(source, str(file), "exec", dont_inherit=True), module.__dict__)  # noqa: S102
+        code, files = decode_source(file.read_bytes())
+        module_name = f"nautionette_workflow_{file.stem}"
+        entry = file
+        if files:
+            if runtime is None or activities is None:
+                raise ValueError("A worker runtime is required to load a workflow bundle")
+            revision = bundle_revision(code, files)
+            module_name += f"_{revision}"
+            directory = runtime / module_name
+            directory.mkdir(parents=True, exist_ok=True)
+            materialize_helpers(directory, files)
+            entry = directory / "workflow.py"
+            entry.write_text(code, encoding="utf-8")
+        module = import_entry(module_name, entry, code, files=files)
+        found: list[type] = [
+            value
+            for value in vars(module).values()
+            if isinstance(value, type) and getattr(value, "__temporal_workflow_definition", None)
+        ]
+        if files:
+            assert activities is not None
+            definition = getattr(found[0], "__temporal_workflow_definition", None) if found else None
+            if len(found) != 1 or getattr(definition, "name", None) != file.stem:
+                raise ValueError(
+                    "A workflow bundle must define exactly one workflow matching its deployment name"
+                )
+            activities.extend(registered_activities(module, file.stem))
+        return found, None
     except Exception as exc:  # noqa: BLE001 - a bad file is data, not a crash
-        sys.modules.pop(module_name, None)
         return [], f"{type(exc).__name__}: {exc}"
-
-    found: list[type] = [
-        value
-        for value in vars(module).values()
-        if isinstance(value, type) and getattr(value, "__temporal_workflow_definition", None)
-    ]
-    return found, None

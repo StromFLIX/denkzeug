@@ -216,13 +216,15 @@ class FakeAuthoring:
     async def get_draft(self, name: str) -> dict[str, Any]:
         return dict(self.drafts[name])
 
-    async def validate(self, name: str, code: str) -> dict[str, Any]:
+    async def validate(self, name: str, code: str, files: dict[str, str] | None = None) -> dict[str, Any]:
         return dict(self.validation)
 
-    async def deploy(self, name: str, code: str) -> dict[str, Any]:
+    async def deploy(self, name: str, code: str, files: dict[str, str] | None = None) -> dict[str, Any]:
         if not self.validation.get("valid"):
             raise http_error(400, "workflow does not validate")
-        self.add_workflow(name, code=code)
+        if files is None:
+            files = self.workflows.get(name, {}).get("files", {})
+        self.add_workflow(name, code=code, files=files)
         return {"name": name, "published": True, "diff": f"+++ {name}.py", "validation": self.validation}
 
     async def write_draft(self, name: str, code: str, message: str = "") -> dict[str, Any]:

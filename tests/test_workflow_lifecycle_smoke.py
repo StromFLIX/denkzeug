@@ -16,6 +16,7 @@ class API:
         self.schedule = None
         self.inputs = None
         self.manifest = None
+        self.files = {}
         self.revision = "a" * 64
         self.saw_draft = False
 
@@ -28,7 +29,8 @@ class API:
         if path.endswith("/deploy"):
             name = path.split("/")[3]
             assert name.startswith("lifecycle_smoke_")
-            checked = run_checks(name, body["code"])
+            self.files = body["files"]
+            checked = run_checks(name, body["code"], self.files)
             assert checked["valid"], checked
             self.manifest = checked["manifest"]
             assert 'ws.activity("collect", "mcp_call"' in body["code"]
@@ -60,7 +62,11 @@ class API:
             return {"workflow_id": "owned-run"}
         elif path == "/api/runs/owned-run":
             return {
-                "run": {"status": "completed" if self.saw_draft else "running", "input": self.inputs},
+                "run": {
+                    "status": "completed" if self.saw_draft else "running",
+                    "input": self.inputs,
+                    "result": {"bundle_check": 42} if self.saw_draft else None,
+                },
                 "statistics": {
                     "tools": [
                         {"name": name, "source": "workflow", "calls": 1, "completed": 1}
@@ -90,7 +96,9 @@ class API:
                 + [{"step_id": "wait", "kind": "timer"}],
             }
         elif path == "/api/runs/new-run":
-            return {"run": {"status": "completed", "result": {"summary": "Configured result"}}}
+            return {
+                "run": {"status": "completed", "result": {"summary": "Configured result", "bundle_check": 42}}
+            }
         elif path == "/api/runs/new-run/steps/event-5?run_id=segment":
             return {"result": {"value": {"summary": "Configured result"}}}
         elif path == "/api/chats/owned-chat" and method == "GET":
@@ -125,6 +133,7 @@ class API:
             "settings": dict(self.settings),
             "schedule": self.schedule,
             "workspace": {"revision": self.revision},
+            "files": self.files,
         }
 
 

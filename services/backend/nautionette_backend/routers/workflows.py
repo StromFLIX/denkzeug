@@ -10,12 +10,12 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from nautionette.ids import new_schedule_id
 from nautionette.manifest import NAME_RE
 from nautionette.source import parse_manifest, unified_diff
+from nautionette.workflow_bundle import bundle_revision
 from nautionette.workspace_definition import (
     Bindings,
     LiteralBinding,
     read_workspace,
     replace_overrides,
-    revision,
     validate_bindings,
 )
 from pydantic import Field
@@ -127,7 +127,7 @@ async def get_workflow(
             definition, bindings = declaration
             workflow["workspace"] = {
                 **definition.model_dump(exclude_none=True),
-                "revision": revision(code),
+                "revision": bundle_revision(code, workflow.get("files")),
                 "overrides": bindings.values,
             }
         owner = access.human_id()
@@ -174,7 +174,8 @@ async def edit_workspace(name: str, payload: WorkspaceEdit) -> dict[str, Any]:
     async with workflow_lock(name):
         current = await authoring.get_workflow(name)
         code = current["code"]
-        if revision(code) != payload.revision:
+        files = current.get("files")
+        if bundle_revision(code, files) != payload.revision:
             raise HTTPException(409, "Definition changed. Reload before editing.")
         try:
             inputs = parse_manifest(code)["inputs"].get("properties", {})
@@ -196,9 +197,12 @@ async def edit_workspace(name: str, payload: WorkspaceEdit) -> dict[str, Any]:
         except (ValueError, TypeError) as exc:
             raise HTTPException(422, str(exc)) from exc
         if not payload.publish:
-            return {"diff": unified_diff(code, proposed, f"{name}.py"), "revision": revision(proposed)}
+            return {
+                "diff": unified_diff(code, proposed, f"{name}.py"),
+                "revision": bundle_revision(proposed, files),
+            }
         if proposed == code:
-            return {"ready": True, "unchanged": True, "revision": revision(code)}
+            return {"ready": True, "unchanged": True, "revision": bundle_revision(code, files)}
         return await _deploy(name, proposed, "Update workflow step settings")
 
 
@@ -274,7 +278,9 @@ async def patch_workflow_settings(
 async def deploy_workflow(name: str, payload: WorkflowSource) -> WorkflowDeployResponse:
     """Validate and deploy a complete Python workflow, then reload workers. No approval required."""
     _reject_system_mutation(name)
-    return WorkflowDeployResponse.model_validate(await deploy(name, payload.code, payload.message))
+    return WorkflowDeployResponse.model_validate(
+        await deploy(name, payload.code, payload.message, payload.files)
+    )
 
 
 @router.delete(
@@ -313,7 +319,12 @@ async def _delete_workflow(name: str) -> dict[str, Any]:
     response_model_exclude_unset=True,
 )
 async def validate_workflow(payload: WorkflowValidateRequest = Body(...)) -> WorkflowValidateResponse:
-    return WorkflowValidateResponse.model_validate(await authoring.validate(payload.name, payload.code))
+    report = (
+        await authoring.validate(payload.name, payload.code, payload.files)
+        if payload.files is not None
+        else await authoring.validate(payload.name, payload.code)
+    )
+    return WorkflowValidateResponse.model_validate(report)
 
 
 @router.post(

@@ -20,6 +20,8 @@ def check(api):
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 from nautionette.workspace import Workspace
+from .activities import add_one
+ACTIVITIES = [add_one]
 WORKSPACE = {"steps": [{"id":"collect", "kind":"group", "title":"Check scoped tools"},
  {"id":"wait", "kind":"timer", "title":"Wait briefly", "after":["collect"]},
  {"id":"result", "kind":"transform", "title":"Prepare result", "after":["wait"],
@@ -49,13 +51,23 @@ class LifecycleSmoke:
   await ws.sleep("wait", 8 if not params.get("silent", False) else 0.05)
   label = ws.value("result", "label", "Lifecycle delivery verified")
   await ws.observe("result", {"label": label}, {"summary": label})
-  return {"summary":label, "notify":not params.get("silent",False)}
+  check = await workflow.execute_activity(add_one, 41, start_to_close_timeout=timedelta(seconds=10))
+  return {"summary":label, "notify":not params.get("silent",False), "bundle_check":check}
 """.replace("__NAME__", name)
+    files = {
+        "activities.py": f'''from temporalio import activity
+from .helpers.math import INCREMENT
+@activity.defn(name="{name}.add_one")
+async def add_one(value: int) -> int:
+    return value + INCREMENT
+''',
+        "helpers/math.py": "INCREMENT = 1\n",
+    }
     created = False
     chat_id = None
     try:
         created = True  # Reconcile/cleanup only this UUID after an ambiguous reply.
-        deployed = api.call(path + "/deploy", "POST", {"code": code})
+        deployed = api.call(path + "/deploy", "POST", {"code": code, "files": files})
         if not deployed.get("ready"):
             raise RuntimeError("Disposable workflow worker not ready")
         # Never schedule near the test window; even an unintended start is pure code.
@@ -97,6 +109,8 @@ class LifecycleSmoke:
             if status == "completed" and chat_id:
                 if info["run"].get("input") != inputs:
                     raise RuntimeError("Typed workflow inputs did not survive the run admission path")
+                if current.get("files") != files or info["run"]["result"].get("bundle_check") != 42:
+                    raise RuntimeError("Bundle sources or custom activity did not survive deployment")
                 calls = [
                     row
                     for row in info.get("statistics", {}).get("tools", [])
@@ -170,6 +184,7 @@ class LifecycleSmoke:
         if (
             current["run"]["status"] != "completed"
             or current["run"]["result"]["summary"] != "Configured result"
+            or current["run"]["result"].get("bundle_check") != 42
         ):
             raise RuntimeError("Configured value did not reach the next run")
         latest = api.call(f"/api/runs/{new_run}/graph?inspection=true")
@@ -193,6 +208,7 @@ class LifecycleSmoke:
                     "typed_input_admission": "verified",
                     "scoped_first_party_mcp": "verified",
                     "workspace_revision_and_execution": "verified",
+                    "workflow_bundle_and_custom_activity": "verified",
                 }
             )
         )

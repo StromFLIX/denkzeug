@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from nautionette import workflow_bundle
 from nautionette.manifest import normalise_manifest, validate_manifest
 from nautionette.source import (
     SourceError,
@@ -24,14 +25,14 @@ from nautionette.source import (
     parse_dependencies,
     parse_manifest,
 )
+from nautionette.workflow_bundle import materialize_helpers, validate_files
 from nautionette.workspace_definition import read_workspace
 
 CHECKER = str(Path(__file__).with_name("checker.py"))
 IMPORT_TIMEOUT_SECONDS = 120
-MAX_SOURCE_BYTES = 256_000
 
 
-def run_checks(name: str, code: str) -> dict[str, Any]:
+def run_checks(name: str, code: str, files: object = None) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
     manifest: dict[str, Any] | None = None
@@ -48,13 +49,17 @@ def run_checks(name: str, code: str) -> dict[str, Any]:
             "manifest": None,
             "steps": [{"step": "source", "ok": False, "detail": "file is empty"}],
         }
-    if len(code.encode("utf-8")) > MAX_SOURCE_BYTES:
+    try:
+        helpers = validate_files(code, files)
+        for path, source in helpers.items():
+            compile(source, path, "exec", dont_inherit=True)
+    except (ValueError, SyntaxError) as exc:
         return {
             "valid": False,
-            "errors": [f"file is larger than {MAX_SOURCE_BYTES} bytes"],
+            "errors": [str(exc)],
             "warnings": [],
             "manifest": None,
-            "steps": [{"step": "source", "ok": False, "detail": "too large"}],
+            "steps": [{"step": "source", "ok": False, "detail": str(exc)}],
         }
 
     # 2. manifest
@@ -98,7 +103,7 @@ def run_checks(name: str, code: str) -> dict[str, Any]:
         step("dependencies", False, str(exc))
 
     # 3c. it actually imports and registers, with those dependencies present
-    import_result = _import_check(name, code, dependencies)
+    import_result = _import_check(name, code, dependencies, helpers)
     errors.extend(import_result["errors"])
     step("import", import_result["ok"], "; ".join(import_result["errors"]) or "imports cleanly")
 
@@ -139,10 +144,12 @@ def _determinism_notes(code: str) -> list[str]:
     return notes
 
 
-def _import_check(name: str, code: str, dependencies: list[str] | None = None) -> dict[str, Any]:
+def _import_check(name: str, code: str, dependencies: list[str], files: dict[str, str]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="wfcheck-") as tmp:
-        path = Path(tmp) / f"{name}.py"
+        path = Path(tmp) / ("workflow.py" if files else f"{name}.py")
         path.write_text(code, encoding="utf-8")
+        materialize_helpers(Path(tmp), files)
+        mode = "bundle" if files else "single"
         # Declared packages are resolved by uv into a throwaway environment; without
         # any, the checker runs in this interpreter and never touches the network.
         if dependencies:
@@ -152,9 +159,10 @@ def _import_check(name: str, code: str, dependencies: list[str] | None = None) -
             argv = [uv, "run", "--quiet", "--with", "temporalio"]
             for spec in dependencies:
                 argv += ["--with", spec]
-            argv += ["python", CHECKER, str(path), name]
+            argv += ["python"]
         else:
-            argv = [sys.executable, CHECKER, str(path), name]
+            argv = [sys.executable]
+        argv += [CHECKER, str(path), name, mode, str(workflow_bundle.__file__)]
         try:
             completed = subprocess.run(  # noqa: S603 - resolved binary, fixed argv, no shell
                 argv,

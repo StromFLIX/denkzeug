@@ -190,7 +190,7 @@ async def internal_worker_restart() -> dict[str, Any]:
 
 @router.post("/internal/workflows/{name}/deploy")
 async def internal_deploy_workflow(name: str, payload: WorkflowSource) -> dict[str, Any]:
-    return await deploy(name, payload.code, payload.message)
+    return await deploy(name, payload.code, payload.message, payload.files)
 
 
 @router.post(

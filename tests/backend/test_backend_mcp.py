@@ -145,6 +145,17 @@ async def test_agent_can_run_and_read_results_without_an_approval(backend):
     assert full["input"] == {"value": 3} and full["result"]["data"] == "heavy" * 2000
 
 
+async def test_backend_workflow_tools_accept_and_return_bundle_files(backend):
+    body = {"code": "MANIFEST = {}", "files": {"helpers.py": "VALUE = 1\n"}}
+    validated = await main.backend_mcp.call("validate_workflow", {"body": {"name": "demo", **body}})
+    assert not validated.is_error and decoded(validated)["valid"]
+    deployed = await main.backend_mcp.call("deploy_workflow", {"name": "demo", "body": body})
+    assert not deployed.is_error and decoded(deployed)["ready"]
+    detail = decoded(await main.backend_mcp.call("get_workflow", {"name": "demo"}))
+    assert detail["code"] == body["code"] and detail["files"] == body["files"]
+    assert backend.broker.restarts == 1
+
+
 async def test_run_list_mcp_defaults_to_database_summaries_and_can_expand(backend):
     backend.db.record_run("demo", "demo-run", None, "manual", {"value": 3})
     backend.db.update_run("demo-run", "completed", {"data": "heavy" * 2000})

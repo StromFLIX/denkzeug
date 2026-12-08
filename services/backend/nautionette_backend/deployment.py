@@ -18,15 +18,18 @@ from .workflow_control import workflow_lock
 
 class WorkflowSource(BaseModel):
     code: str
+    files: dict[str, str] | None = None
     message: str = ""
 
 
-async def deploy(name: str, code: str, message: str = "") -> dict[str, Any]:
+async def deploy(
+    name: str, code: str, message: str = "", files: dict[str, str] | None = None
+) -> dict[str, Any]:
     async with workflow_lock(name):
-        return await _deploy(name, code, message)
+        return await _deploy(name, code, message, files)
 
 
-async def _deploy(name: str, code: str, message: str) -> dict[str, Any]:
+async def _deploy(name: str, code: str, message: str, files: dict[str, str] | None = None) -> dict[str, Any]:
     access.require_execution()
     from nautionette.source import SourceError, parse_manifest
 
@@ -57,7 +60,11 @@ async def _deploy(name: str, code: str, message: str) -> dict[str, Any]:
             )
     access.register_resource("workflow", name)
     try:
-        result = await authoring.deploy(name, code)
+        result = (
+            await authoring.deploy(name, code, files)
+            if files is not None
+            else await authoring.deploy(name, code)
+        )
     except httpx.HTTPStatusError as exc:
         try:
             detail = exc.response.json().get("detail", "Workflow deployment failed")

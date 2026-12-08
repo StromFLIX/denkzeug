@@ -36,14 +36,18 @@ class AuthoringClient:
     async def get_draft(self, name: str) -> dict[str, Any]:
         return await self._request("GET", f"/api/drafts/{name}")
 
-    async def validate(self, name: str, code: str) -> dict[str, Any]:
-        return await self._request("POST", "/api/validate", json={"name": name, "code": code})
+    async def validate(self, name: str, code: str, files: dict[str, str] | None = None) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            "/api/validate",
+            json={"name": name, "code": code, **({"files": files} if files is not None else {})},
+        )
 
-    async def deploy(self, name: str, code: str) -> dict[str, Any]:
+    async def deploy(self, name: str, code: str, files: dict[str, str] | None = None) -> dict[str, Any]:
         response = await shared().post(
             f"{self.base_url}/api/workflows/{name}/deploy",
             headers=internal_headers(),
-            json={"code": code},
+            json={"code": code, **({"files": files} if files is not None else {})},
             timeout=180,
         )
         response.raise_for_status()

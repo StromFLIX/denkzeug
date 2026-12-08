@@ -55,12 +55,12 @@ def _register(server: Any) -> None:
             "errors and the parsed manifest."
         )
     )
-    def validate_workflow(name: str, code: str) -> str:
+    def validate_workflow(name: str, code: str, files: dict[str, str] | None = None) -> str:
         try:
             store.check_name(name)
         except store.StoreError as exc:
             return json.dumps({"valid": False, "errors": [str(exc)]})
-        return json.dumps(run_checks(name, code), default=str)
+        return json.dumps(run_checks(name, code, files), default=str)
 
     @server.tool(
         description=(
@@ -69,14 +69,17 @@ def _register(server: Any) -> None:
             "When ready is true, use run_workflow to test it and read_run to inspect results."
         )
     )
-    async def write_workflow(name: str, code: str, message: str = "") -> str:
+    async def write_workflow(
+        name: str, code: str, message: str = "", files: dict[str, str] | None = None
+    ) -> str:
         try:
             name = store.check_name(name)
         except store.StoreError as exc:
             return json.dumps({"published": False, "errors": [str(exc)]})
         try:
             result = await backend.post(
-                f"/internal/workflows/{name}/deploy", {"code": code, "message": message}
+                f"/internal/workflows/{name}/deploy",
+                {"code": code, "message": message, **({"files": files} if files is not None else {})},
             )
             return json.dumps(result, default=str)
         except httpx.HTTPError as exc:

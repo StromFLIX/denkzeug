@@ -47,6 +47,49 @@ def test_direct_deploy_validates_and_publishes_without_a_draft(client, workflows
     assert store.list_drafts() == []
 
 
+def test_bundle_deploys_atomically_and_preserves_helpers_on_entry_only_edits(client, workflows):
+    url = "/api/workflows/url_digest"
+    code = "from .helpers.message import GREETING\n" + GOOD_WORKFLOW
+    files = {"helpers/message.py": 'GREETING = "hello"\n'}
+    assert client.post("/api/validate", json={"name": "url_digest", "code": code, "files": files}).json()[
+        "valid"
+    ]
+    published = client.post(url + "/deploy", json={"code": code, "files": files})
+    assert published.status_code == 200, published.text
+    assert "helpers/message.py" in published.json()["diff"]
+    first = client.get(url).json()
+    assert first["code"] == code and first["files"] == files
+
+    changed = {"helpers/message.py": 'GREETING = "new"\n'}
+    assert client.post(url + "/deploy", json={"code": code, "files": changed}).is_success
+    second = client.get(url).json()
+    assert second["revision"] != first["revision"]
+    assert client.post(url + "/deploy", json={"code": code + "\n# edit\n"}).is_success
+    assert client.get(url).json()["files"] == changed
+
+    on_disk = (workflows / "url_digest.py").read_bytes()
+    assert (
+        client.post(
+            url + "/deploy", json={"code": code, "files": {"helpers/message.py": "bad ("}}
+        ).status_code
+        == 400
+    )
+    assert (workflows / "url_digest.py").read_bytes() == on_disk
+    assert client.post(url + "/deploy", json={"code": GOOD_WORKFLOW, "files": {}}).is_success
+    assert (workflows / "url_digest.py").read_text() == GOOD_WORKFLOW
+
+
+@pytest.mark.parametrize(
+    "path", ["../escape.py", "/etc/evil.py", "x\\\\evil.py", "work-flow.py", "workflow.py"]
+)
+def test_bundle_paths_cannot_escape_or_replace_the_entry(client, workflows, path):
+    response = client.post(
+        "/api/workflows/url_digest/deploy", json={"code": GOOD_WORKFLOW, "files": {path: "pass"}}
+    )
+    assert response.status_code == 400
+    assert not list(workflows.glob("*.py"))
+
+
 def test_invalid_deploy_leaves_the_previous_workflow_and_existing_draft_intact(client, workflows):
     (workflows / "url_digest.py").write_text(GOOD_WORKFLOW)
     store.write_draft("url_digest", GOOD_WORKFLOW, "existing draft")

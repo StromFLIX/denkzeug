@@ -71,7 +71,19 @@ async def validate(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         store.check_name(name)
     except store.StoreError as exc:
         return {"valid": False, "errors": [str(exc)], "warnings": [], "manifest": None, "steps": []}
-    return run_checks(name, payload.get("code", ""))
+    code = payload.get("code", "")
+    if not isinstance(code, str):
+        raise HTTPException(status_code=400, detail="code must be a string")
+    return await run_in_threadpool(run_checks, name, code, _files(name, payload))
+
+
+def _files(name: str, payload: dict[str, Any]) -> object:
+    if "files" in payload and payload["files"] is not None:
+        return payload["files"]
+    try:
+        return store.read_workflow(name).get("files", {})
+    except store.StoreError:
+        return {}
 
 
 @router.post("/workflows/{name}/deploy")
@@ -80,10 +92,11 @@ async def deploy(name: str, payload: dict[str, Any] = Body(...)) -> store.Workfl
     code = payload.get("code", "")
     if not isinstance(code, str):
         raise HTTPException(status_code=400, detail="code must be a string")
-    report = await run_in_threadpool(run_checks, name, code)
+    files = _files(name, payload)
+    report = await run_in_threadpool(run_checks, name, code, files)
     if not report["valid"]:
         raise HTTPException(status_code=400, detail={"published": False, "validation": report})
-    result = store.deploy_workflow(name, code)
+    result = store.deploy_workflow(name, code, files if isinstance(files, dict) else None)
     result["validation"] = report
     return result
 
@@ -103,14 +116,14 @@ async def write_draft(payload: dict[str, Any] = Body(...)) -> JSONResponse:
     name = _checked_name(payload.get("name", ""))
     code = payload.get("code", "")
     draft = store.write_draft(name, code, payload.get("message", ""))
-    draft["validation"] = run_checks(name, code)
+    draft["validation"] = run_checks(name, code, _files(name, {}))
     return JSONResponse(draft)
 
 
 @router.post("/drafts/{name}/publish")
 async def publish(name: str) -> store.WorkflowPublishResult:
     draft = _found(store.read_draft, name)
-    report = run_checks(name, draft["code"])
+    report = run_checks(name, draft["code"], _files(name, {}))
     if not report["valid"]:
         raise HTTPException(status_code=400, detail=f"draft does not validate: {'; '.join(report['errors'])}")
     result = store.publish_draft(name)

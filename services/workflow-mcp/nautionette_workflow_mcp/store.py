@@ -12,6 +12,7 @@ from typing import Any, NotRequired, TypedDict
 
 from nautionette.manifest import normalise_manifest, validate_manifest
 from nautionette.source import SourceError, find_workflow_classes, parse_manifest, unified_diff
+from nautionette.workflow_bundle import bundle_revision, decode_source, encode_source, validate_files
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{2,63}$")
 
@@ -37,6 +38,8 @@ class WorkflowEntry(TypedDict):
 
 class WorkflowDetail(WorkflowEntry):
     code: str
+    files: NotRequired[dict[str, str]]
+    revision: NotRequired[str]
 
 
 class DraftSummary(WorkflowEntry):
@@ -94,7 +97,7 @@ def draft_meta_path(name: str) -> Path:
 
 
 def describe(path: Path, name: str) -> WorkflowEntry:
-    source = path.read_text(encoding="utf-8")
+    source, _ = decode_source(path.read_bytes())
     try:
         manifest = normalise_manifest(parse_manifest(source))
         return {
@@ -137,7 +140,8 @@ def read_workflow(name: str) -> WorkflowDetail:
     if not path.is_file():
         raise StoreError(f"workflow '{name}' does not exist")
     entry = describe(path, name)
-    return {**entry, "code": path.read_text(encoding="utf-8")}
+    code, files = decode_source(path.read_bytes())
+    return {**entry, "code": code, "files": files, "revision": bundle_revision(code, files)}
 
 
 def list_drafts() -> list[DraftSummary]:
@@ -163,7 +167,7 @@ def read_draft(name: str) -> DraftDetail:
         "code": code,
         "meta": json.loads(meta.read_text()) if meta.is_file() else {},
         "diff": unified_diff(
-            live.read_text(encoding="utf-8") if live.is_file() else "",
+            decode_source(live.read_bytes())[0] if live.is_file() else "",
             code,
             f"{name}.py",
         ),
@@ -182,28 +186,28 @@ def write_draft(name: str, code: str, message: str = "") -> DraftDetail:
     return read_draft(name)
 
 
-def deploy_workflow(name: str, code: str) -> WorkflowPublishResult:
+def deploy_workflow(name: str, code: str, files: dict[str, str] | None = None) -> WorkflowPublishResult:
     ensure_dirs()
     name = check_name(name)
     target = workflow_path(name)
-    previous = target.read_text(encoding="utf-8") if target.is_file() else ""
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=WORKFLOWS_DIR, suffix=".tmp", delete=False
-    ) as output:
+    previous, old_files = decode_source(target.read_bytes()) if target.is_file() else ("", {})
+    files = validate_files(code, old_files if files is None else files)
+    source = encode_source(code, files)
+    with tempfile.NamedTemporaryFile(dir=WORKFLOWS_DIR, suffix=".tmp", delete=False) as output:
         temporary = Path(output.name)
         try:
-            output.write(code)
+            output.write(source)
             output.flush()
             temporary.chmod(0o644)
             temporary.replace(target)
         finally:
             temporary.unlink(missing_ok=True)
-    return {
-        "name": name,
-        "published": True,
-        "diff": unified_diff(previous, code, f"{name}.py"),
-        "path": str(target),
-    }
+    diff = unified_diff(previous, code, f"{name}.py")
+    diff += "".join(
+        unified_diff(old_files.get(path, ""), files.get(path, ""), f"{name}/{path}")
+        for path in sorted(old_files.keys() | files.keys())
+    )
+    return {"name": name, "published": True, "diff": diff, "path": str(target)}
 
 
 def publish_draft(name: str) -> WorkflowPublishResult:
@@ -211,17 +215,10 @@ def publish_draft(name: str) -> WorkflowPublishResult:
     if not draft.is_file():
         raise StoreError(f"draft '{name}' does not exist")
     code = draft.read_text(encoding="utf-8")
-    target = workflow_path(name)
-    previous = target.read_text(encoding="utf-8") if target.is_file() else ""
-    target.write_text(code, encoding="utf-8")
+    result = deploy_workflow(name, code)
     draft.unlink(missing_ok=True)
     draft_meta_path(name).unlink(missing_ok=True)
-    return {
-        "name": name,
-        "published": True,
-        "diff": unified_diff(previous, code, f"{name}.py"),
-        "path": str(target),
-    }
+    return result
 
 
 def discard_draft(name: str) -> DraftDiscardResult:

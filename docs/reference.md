@@ -1137,6 +1137,31 @@ Where the files live:
 
 A workflow typed by hand takes the same path through validation and deployment as one written by an agent. The application repository does not ship live workflow definitions.
 
+### Multi-file workflows
+
+A workflow can be authored as a directory. Keep the manifest, optional PEP 723
+package requirements, and the `@workflow.defn` class in `workflow.py`. Put
+helpers and activities in sibling Python modules or subpackages and use relative
+imports (`from .activities import summarize`). Each deployed bundle is imported
+as its own package, so two workflows can both have an `activities.py`.
+
+To register custom Temporal activities, decorate them with names prefixed by the
+workflow name (for example `@activity.defn(name="weekly_report.summarize")`)
+and list their callables in `ACTIVITIES = [summarize]` in the entry point. Call
+these with `workflow.execute_activity` and an explicit timeout. Built-in activities
+are still available without registration.
+
+The deploy and validate APIs take the entry source as `code` and the helper
+sources as an optional `files` mapping of relative `.py` paths to UTF-8 source
+(for example `{"activities.py": "..."}`). At most 64 files and 256,000 source
+bytes are allowed, including the entry point. Root `__init__.py` is not used:
+`workflow.py` is the package entry point. Omitting `files` preserves the deployed
+helpers for entry-only edits; supplying `files` replaces the whole helper set
+(`{}` removes them). Reads return the entry and helper sources separately. All
+sources are validated and published together, and a helper-only edit changes the
+revision reported by the worker. Definition diagrams recognize the entry point;
+use the workflow read API for the complete package.
+
 ### Typed manual inputs
 
 The manual form uses the manifest's `inputs` JSON Schema: strings, integers, numbers,

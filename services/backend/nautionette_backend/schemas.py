@@ -730,6 +730,7 @@ class WorkflowDetailResponse(BaseModel):
 
     name: str
     code: str = ""
+    files: dict[str, str] = Field(default_factory=dict)
     manifest: dict[str, Any] | None = None
     graph: dict[str, Any] | None = None
     runs: list[dict[str, Any]] = Field(default_factory=list)
@@ -759,6 +760,7 @@ class WorkflowValidateRequest(BaseModel):
 
     name: str = ""
     code: str = ""
+    files: dict[str, str] | None = None
 
 
 class WorkflowValidateResponse(BaseModel):

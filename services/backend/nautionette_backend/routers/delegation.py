@@ -118,8 +118,8 @@ async def workflow_call(body: WorkflowTool) -> dict[str, Any]:
     fields = {
         "list_workflows": set(),
         "read_workflow": {"name", "compact"},
-        "validate_workflow": {"name", "code"},
-        "write_workflow": {"name", "code", "message"},
+        "validate_workflow": {"name", "code", "files"},
+        "write_workflow": {"name", "code", "message", "files"},
         "run_workflow": {"name", "input"},
         "delete_workflow": {"name"},
         "list_runs": {"workflow", "limit", "compact", "cursor"},
@@ -137,14 +137,18 @@ async def workflow_call(body: WorkflowTool) -> dict[str, Any]:
     elif body.tool == "validate_workflow":
         operation, mapped = (
             "validate_workflow",
-            {"body": {"name": args.get("name"), "code": args.get("code")}},
+            {"body": {"name": args.get("name"), "code": args.get("code"), "files": args.get("files")}},
         )
     elif body.tool == "write_workflow":
         operation, mapped = (
             "deploy_workflow",
             {
                 "name": args.get("name"),
-                "body": {"code": args.get("code"), "message": args.get("message", "")},
+                "body": {
+                    "code": args.get("code"),
+                    "message": args.get("message", ""),
+                    "files": args.get("files"),
+                },
             },
         )
     elif body.tool == "run_workflow":

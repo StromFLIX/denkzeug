@@ -13,7 +13,9 @@ import logging
 import os
 import signal
 import sys
+import tempfile
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -73,16 +75,22 @@ async def connect_with_retry() -> Client:
 
 
 async def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="denkzeug-workflows-") as runtime:
+        await run_worker(Path(runtime))
+
+
+async def run_worker(runtime: Path) -> None:
     configure("nautionette-worker")
     health.clear()
     client = await connect_with_retry()
     loaded_sources = health.sources(WORKFLOWS_DIR)
-    workflows, report = load_workflows(WORKFLOWS_DIR, BAD_HEADERS)
+    activities = list(ACTIVITIES)
+    workflows, report = load_workflows(WORKFLOWS_DIR, BAD_HEADERS, runtime=runtime, activities=activities)
     log.info(
         "starting worker on %s with %d workflow(s) and %d activities",
         TASK_QUEUE,
         len(workflows),
-        len(ACTIVITIES),
+        len(activities),
     )
     await announce(report)
 
@@ -90,7 +98,7 @@ async def main() -> None:
         client,
         task_queue=TASK_QUEUE,
         workflows=workflows,
-        activities=ACTIVITIES,
+        activities=activities,
         # Workflow files are user code loaded at runtime; the sandbox cannot see them.
         workflow_runner=UnsandboxedWorkflowRunner(),
         # Without this a bug in a workflow file fails the workflow task and Temporal

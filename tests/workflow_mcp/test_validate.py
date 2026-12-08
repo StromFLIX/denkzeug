@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from nautionette_workflow_mcp.validate import MAX_SOURCE_BYTES, run_checks
+from nautionette.workflow_bundle import MAX_SOURCE_BYTES
+from nautionette_workflow_mcp.validate import run_checks
 
 from .conftest import GOOD_WORKFLOW
 
@@ -49,7 +50,7 @@ def test_an_empty_file_stops_at_the_first_step():
 def test_a_file_nobody_should_have_to_read_is_refused():
     report = run_checks("url_digest", "# " + "x" * MAX_SOURCE_BYTES)
     assert report["valid"] is False
-    assert "larger than" in report["errors"][0]
+    assert "exceeds" in report["errors"][0]
 
 
 def test_a_manifest_that_does_not_parse_stops_the_chain():
