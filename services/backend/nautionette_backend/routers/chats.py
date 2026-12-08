@@ -92,14 +92,29 @@ def _timeout_exempt(payload: dict[str, Any]) -> bool:
 
 
 @router.get("/api/chats")
-async def list_chats() -> ChatsListResponse:
+async def list_chats(
+    request: Request,
+    archived: bool | None = None,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=200),
+) -> ChatsListResponse:
     owner = access.human_id()
     if owner is None:
         raise HTTPException(403, "User account required")
+    if getattr(request.state, "auth_session", None):
+        archived = bool(archived)
+    elif archived is not None:
+        raise HTTPException(403, "The chat archive requires a signed-in user")
+    if offset and not archived:
+        raise HTTPException(422, "Offsets are supported only for archived chats")
     return ChatsListResponse(
-        chats=[ChatRecord.model_validate(chat) for chat in db.list_chats(owner_user_id=owner)],
+        chats=[
+            ChatRecord.model_validate(chat)
+            for chat in db.list_chats(limit, owner_user_id=owner, archived=archived, offset=offset)
+        ],
         activity=ChatActivityResponse.model_validate(db.chat_activity(owner_user_id=owner)),
         agent_usage_7d=db.recent_agent_usage(owner),
+        archived_count=db.archived_chat_count(owner) if archived is not None else None,
     )
 
 

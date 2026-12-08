@@ -114,7 +114,13 @@ export async function mockAgents (context) {
         state.chats[id] = { chat, messages: [], active_turn: null }
         return reply(chat)
       }
-      return reply({ chats: Object.values(state.chats).map(data => data.chat), activity: state.chatActivity, agent_usage_7d: state.agentUsage7d })
+      const params = new URL(route.request().url()).searchParams
+      const archived = params.get('archived') === 'true'
+      const all = Object.values(state.chats).map(data => data.chat)
+      const matching = all.filter(chat => state.hiddenAgentIds.has(chat.agent_id) === archived)
+      const offset = Number(params.get('offset') || 0), limit = Number(params.get('limit') || 200)
+      return reply({ chats: matching.slice(offset, offset + limit), archived_count: all.filter(chat => state.hiddenAgentIds.has(chat.agent_id)).length,
+        activity: state.chatActivity, agent_usage_7d: state.agentUsage7d })
     }
     const match = path.match(/^\/api\/chats\/([^/]+)(?:\/(stream|messages|read-state))?$/)
     if (match) {

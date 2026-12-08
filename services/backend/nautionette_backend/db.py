@@ -878,25 +878,56 @@ class Database:
             (chat_id,),
         )
 
-    def list_chats(self, limit: int = 200, *, owner_user_id: str | None = None) -> list[dict[str, Any]]:
-        # Ownership is an explicit caller choice; background reconciliation still
-        # needs the unfiltered database, unlike authenticated presentation.
-        owner_clause = " WHERE owner_user_id = ?" if owner_user_id is not None else ""
-        rows = self.query(
-            # The recent page selects families, not fragments: retain older
-            # ancestors and descendants so the sidebar can show the whole tree.
-            f"WITH RECURSIVE recent AS ("  # noqa: S608
-            f"SELECT id FROM chats{owner_clause} ORDER BY last_activity_at DESC, id LIMIT ?), "
-            "ancestors(id) AS (SELECT id FROM recent UNION "
-            "SELECT c.delegated_parent_chat_id FROM chats c JOIN ancestors a ON c.id = a.id "
-            "WHERE c.delegated_parent_chat_id IS NOT NULL), "
-            "family(id) AS (SELECT id FROM ancestors UNION "
-            "SELECT c.id FROM chats c JOIN family f ON c.delegated_parent_chat_id = f.id) "
-            f"SELECT *, {_CHAT_UNREAD} FROM chats WHERE id IN (SELECT id FROM family) "
-            + ("AND owner_user_id = ? " if owner_user_id is not None else "")
-            + "ORDER BY last_activity_at DESC, id",
-            (owner_user_id, limit, owner_user_id) if owner_user_id is not None else (limit,),
+    _ARCHIVED_CHAT = (
+        "EXISTS (SELECT 1 FROM hidden_agents h "
+        "WHERE h.user_id=chats.owner_user_id AND h.agent_id=chats.agent_id)"
+    )
+
+    def archived_chat_count(self, owner_user_id: str) -> int:
+        row = self.one(
+            f"SELECT COUNT(*) AS total FROM chats WHERE owner_user_id=? AND {self._ARCHIVED_CHAT}",  # noqa: S608
+            (owner_user_id,),
         )
+        return int(row["total"]) if row else 0
+
+    def list_chats(
+        self,
+        limit: int = 200,
+        *,
+        owner_user_id: str | None = None,
+        archived: bool | None = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        # Background reconciliation and non-session API callers still see the
+        # unfiltered chat list. Archive pages are a separate personal projection.
+        if archived is not None and owner_user_id is None:
+            raise ValueError("An archive view requires a chat owner")
+        if archived:
+            rows = self.query(
+                f"SELECT *, {_CHAT_UNREAD} FROM chats WHERE owner_user_id=? AND {self._ARCHIVED_CHAT} "  # noqa: S608
+                "ORDER BY last_activity_at DESC, id LIMIT ? OFFSET ?",
+                (owner_user_id, limit, offset),
+            )
+        else:
+            owner_clause = " WHERE owner_user_id = ?" if owner_user_id is not None else ""
+            visible_clause = f" AND NOT {self._ARCHIVED_CHAT}" if archived is False else ""
+            rows = self.query(
+                # Keep older members of the selected families, but never add an
+                # archived conversation back to the main list as family context.
+                f"WITH RECURSIVE recent AS ("  # noqa: S608
+                f"SELECT id FROM chats{owner_clause}{visible_clause} "
+                "ORDER BY last_activity_at DESC, id LIMIT ?), "
+                "ancestors(id) AS (SELECT id FROM recent UNION "
+                "SELECT c.delegated_parent_chat_id FROM chats c JOIN ancestors a ON c.id = a.id "
+                "WHERE c.delegated_parent_chat_id IS NOT NULL), "
+                "family(id) AS (SELECT id FROM ancestors UNION "
+                "SELECT c.id FROM chats c JOIN family f ON c.delegated_parent_chat_id = f.id) "
+                f"SELECT *, {_CHAT_UNREAD} FROM chats WHERE id IN (SELECT id FROM family) "
+                + ("AND owner_user_id = ? " if owner_user_id is not None else "")
+                + visible_clause
+                + " ORDER BY last_activity_at DESC, id",
+                (owner_user_id, limit, owner_user_id) if owner_user_id is not None else (limit,),
+            )
         if not rows:
             return rows
         placeholders = ", ".join("?" for _ in rows)

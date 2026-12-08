@@ -110,7 +110,8 @@ const searchHint = computed(() => {
   if (semanticState.value === 'loading') return 'Keyword search · loading semantic model'
   return remoteChats.value === null ? 'Titles & latest previews' : 'Keyword search'
 })
-const groups = computed(() => commandSearchGroups(store.chats, query.value, scope.value, remoteChats.value, {
+// Explicit search still finds archived conversations; they are not suggested as recent chats.
+const groups = computed(() => commandSearchGroups(text.value ? store.chats : store.chats.filter(chat => !store.agentNavigation.hiddenIds.has(chat.agent_id)), query.value, scope.value, remoteChats.value, {
   workflows: store.workflows, drafts: isAdmin.value ? store.drafts : [],
   runs: remoteRuns.value ?? (runQuery.value ? [] : store.runs), packages: packages.value,
   settingSections: settingSections.value, resolved: resolvedId.value

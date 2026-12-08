@@ -547,6 +547,7 @@ class ChatsListResponse(BaseModel):
     chats: list[ChatRecord]
     activity: ChatActivityResponse
     agent_usage_7d: dict[str, int] = Field(default_factory=dict)
+    archived_count: int | None = None
 
 
 class ChatSnapshotResponse(BaseModel):

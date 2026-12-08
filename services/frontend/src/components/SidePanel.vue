@@ -2,7 +2,10 @@
   <div class="side stack grow">
     <header class="side__head">
       <div class="row side__heading">
-        <h1 class="side__title grow truncate" :title="heading">{{ heading }}</h1>
+        <RouterLink v-if="archived" :to="chatLocation('', null)" class="btn btn--icon side__archive-back" aria-label="Back to chats">
+          <span class="material-icons" aria-hidden="true">arrow_back</span>
+        </RouterLink>
+        <h1 ref="listHeading" class="side__title grow truncate" :title="heading" tabindex="-1">{{ heading }}</h1>
         <button v-if="section !== 'chats'" class="btn btn--icon" title="Refresh" @click="refresh">
           <span class="material-icons">refresh</span>
         </button>
@@ -11,7 +14,15 @@
       <slot name="agents" />
     </header>
 
-    <div class="side__list scroll-y grow" :class="{ 'side__list--chats': section === 'chats', 'side__list--grouped': section === 'chats' && groupBy !== 'none' }">
+    <RouterLink v-if="section === 'chats' && !archived && !selectedAgent && archivedCount"
+      :to="archivedChatsLocation()" class="side__archive">
+      <span class="material-icons" aria-hidden="true">archive</span>
+      <span class="grow">Archived chats</span>
+      <span class="side__archive-count" :aria-label="`${archivedCount} chats`">{{ archivedCount }}</span>
+      <span class="material-icons" aria-hidden="true">chevron_right</span>
+    </RouterLink>
+
+    <div ref="list" class="side__list scroll-y grow" :class="{ 'side__list--chats': section === 'chats', 'side__list--grouped': section === 'chats' && groupBy !== 'none' }">
       <!-- chats -->
       <template v-if="section === 'chats'">
         <div v-for="group in chatGroups" :key="group.key" class="side__chat-group">
@@ -27,17 +38,24 @@
         </div>
 
         <button
-          v-if="hiddenCount" type="button" class="side__more"
+          v-if="!archived && hiddenCount" type="button" class="side__more"
           @click="showOlder = !showOlder"
         >
           <span class="material-icons" aria-hidden="true">{{ showOlder ? 'expand_less' : 'expand_more' }}</span>
           {{ showOlder ? `Hide ${hiddenCount} older` : `Show ${hiddenCount} older` }}
         </button>
         <p v-if="readError" class="side__error caption" role="alert">{{ readError }}</p>
-        <p v-if="!filteredChats.length" class="side__empty caption">
-          No chats yet.
+        <template v-if="archived">
+          <p v-if="archive.error" class="side__error caption" role="alert">{{ archive.error }} <button class="btn btn--sm" type="button" @click="actions.loadArchivedChats()">Retry</button></p>
+          <div v-else-if="archive.offset || archivedCount > ARCHIVE_PAGE_SIZE" class="side__archive-pages" aria-label="Archived chat pages">
+            <button type="button" class="btn btn--sm" :disabled="archive.loading || !archive.offset" @click="changeArchivePage(-1)">Newer</button>
+            <button type="button" class="btn btn--sm" :disabled="archive.loading || archive.offset + ARCHIVE_PAGE_SIZE >= archivedCount" @click="changeArchivePage(1)">Older</button>
+          </div>
+        </template>
+        <p v-if="!filteredChats.length && !(archived && archive.error)" class="side__empty caption" role="status">
+          {{ archived ? (archive.loading ? 'Loading archived chats…' : 'No archived chats.') : 'No chats yet.' }}
         </p>
-        <p v-else-if="!visibleCount && !showOlder" class="side__empty caption">
+        <p v-else-if="!archived && !visibleCount && !showOlder" class="side__empty caption">
           Nothing active in the last {{ activeLabel }}.
           <button type="button" class="side__empty-link" @click="showOlder = true">Show older chats</button>
         </p>
@@ -117,7 +135,7 @@
 
     </div>
 
-    <button v-if="mobile && section === 'chats'" type="button" class="btn btn--icon side__new"
+    <button v-if="mobile && section === 'chats' && !archived" type="button" class="btn btn--icon side__new"
       title="New chat" aria-label="New chat" :disabled="route.params.id === 'new'" @click="startChat">
       <svg viewBox="0 -960 960 960" aria-hidden="true" focusable="false">
         <path fill="currentColor" d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h357l-80 80H200v560h560v-278l80-80v358q0 33-23.5 56.5T760-120H200Zm280-360ZM360-360v-170l367-367q12-12 27-18t30-6q16 0 30.5 6t26.5 18l56 57q11 12 17 26.5t6 29.5q0 15-5.5 29.5T897-728L530-360H360Zm481-424-56-56 56 56ZM440-440h56l232-232-28-28-29-28-231 231v57Zm260-260-29-28 29 28 28 28-28-28Z" />
@@ -127,19 +145,19 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import WorkspaceSearchButton from './WorkspaceSearchButton.vue'
 import { scheduleTime } from '../format'
 import { nextWorkflowSchedule, workflowSchedules } from '../workflow-schedules'
-import { actions, store } from '../store'
+import { actions, ARCHIVE_PAGE_SIZE, store } from '../store'
 import { api } from '../api'
 import ChatTree from './ChatTree.vue'
 import { preferences } from '../preferences'
 import { groupChats } from '../chat-groups'
 import { chatAncestors, chatForest, filterChatForest, chatTreeRows } from '../chat-tree'
 import { belongsToAgent } from '../agent-config'
-import { chatLocation } from '../router'
+import { archivedChatsLocation, chatLocation } from '../router'
 
 const props = defineProps({
   mobile: Boolean,
@@ -148,6 +166,28 @@ const props = defineProps({
 
 const route = useRoute()
 const router = useRouter()
+const list = ref(null), listHeading = ref(null)
+const section = computed(() => route.meta.section || route.name || 'chats')
+const archived = computed(() => section.value === 'chats' && route.query.archive === '1')
+const archive = computed(() => store.archivedChats)
+const isArchivedChat = chat => store.agentNavigation.hiddenIds.has(chat.agent_id)
+const archivedCount = computed(() => store.archivedChatCount ?? store.chats.filter(isArchivedChat).length)
+const listedChats = computed(() => archived.value
+  ? archive.value.items
+  : store.chats.filter(chat => !isArchivedChat(chat)))
+
+watch(archived, async (open, previous) => {
+  if (open) actions.loadArchivedChats(0)
+  if (previous === undefined) return
+  await nextTick()
+  list.value?.scrollTo(0, 0)
+  if (!route.params.id) listHeading.value?.focus({ preventScroll: true })
+}, { immediate: true })
+function changeArchivePage (step) {
+  actions.loadArchivedChats(archive.value.offset + step * ARCHIVE_PAGE_SIZE)
+  list.value?.scrollTo(0, 0)
+  listHeading.value?.focus({ preventScroll: true })
+}
 const readBusy = ref('')
 const readError = ref('')
 
@@ -170,8 +210,9 @@ function toggleChatTree (id) {
 
 // Reveal the selected conversation on direct navigation, but let users collapse
 // it again. Polling the same ancestry must not undo their disclosure choice.
-watch(() => JSON.stringify([route.params.id, chatAncestors(store.chats, route.params.id)]), () => {
-  expandedChats.value = new Set([...expandedChats.value, ...chatAncestors(store.chats, route.params.id)])
+const selectedAncestors = computed(() => chatAncestors(listedChats.value, route.params.id))
+watch(() => JSON.stringify([route.params.id, selectedAncestors.value]), () => {
+  expandedChats.value = new Set([...expandedChats.value, ...selectedAncestors.value])
 }, { immediate: true })
 
 function isTreeActive (chat) {
@@ -180,7 +221,7 @@ function isTreeActive (chat) {
 
 const chatGroups = computed(() =>
   groupChats(filteredChats.value, groupBy.value, store.projects)
-    .map(group => ({ ...group, chats: group.chats.filter(chat => showOlder.value || isTreeActive(chat)) }))
+    .map(group => ({ ...group, chats: group.chats.filter(chat => archived.value || showOlder.value || isTreeActive(chat)) }))
     .filter(group => group.chats.length))
 
 const visibleCount = computed(() => filteredChats.value.filter(isTreeActive).length)
@@ -201,13 +242,16 @@ async function setUnread (chat, unread) {
   }
 }
 
-const section = computed(() => route.meta.section || route.name || 'chats')
 const selectedAgent = computed(() => section.value === 'chats' ? store.agentNavigation.agents.find(agent => agent.id === route.query.agent) : null)
-const heading = computed(() => selectedAgent.value?.name || ({ chats: 'Chats', workflows: 'Workflows', runs: 'Runs' }[section.value]))
+const heading = computed(() => archived.value ? 'Archived chats' : selectedAgent.value?.name || ({ chats: 'Chats', workflows: 'Workflows', runs: 'Runs' }[section.value]))
 
-const filteredChats = computed(() =>
-  filterChatForest(chatForest(store.chats), chat => belongsToAgent(chat, route.query.agent))
-    .map(treeNode => ({ ...treeNode.summary, treeNode })))
+const filteredChats = computed(() => {
+  // Partition before building the tree: a visible parent must not pull hidden
+  // descendants into Chats, and a hidden parent cannot hide a visible child.
+  const forest = chatForest(listedChats.value)
+  return (archived.value ? forest : filterChatForest(forest, chat => belongsToAgent(chat, route.query.agent)))
+    .map(treeNode => ({ ...treeNode.summary, treeNode }))
+})
 
 const workflowRows = computed(() => store.workflows.map(workflow => {
   const schedules = workflowSchedules(workflow)
@@ -249,6 +293,25 @@ function refresh () {
   line-height: 1.3;
   letter-spacing: -0.045em;
 }
+
+.side__archive {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: .8125rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.side__archive:hover { color: var(--text); background: var(--surface-hover); }
+.side__archive:focus-visible, .side__archive-back:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.side__archive > .material-icons { font-size: 1.125rem; }
+.side__archive-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.side__archive-back { min-width: 44px; min-height: 44px; }
+.side__archive-pages { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; }
 
 .side__search { margin-top: 18px; }
 @media (max-height: 420px) { .side__search { margin-top: 8px; } }

@@ -58,7 +58,7 @@ const items = computed(() => {
   const settings = { name: 'settings', label: 'Settings', icon: 'settings',
     to: '/settings',
     title: health.value === 'degraded' ? 'Settings — something needs attention' : 'Settings' }
-  const workspace = [{ name: 'chats', label: 'Chats', icon: 'chat_bubble_outline', tone: 'var(--agent-color)', to: chatLocation() }]
+  const workspace = [{ name: 'chats', label: 'Chats', icon: 'chat_bubble_outline', tone: 'var(--agent-color)', to: route.query.archive === '1' ? chatLocation('', null) : chatLocation() }]
   if (admin || store.workflows.length || store.runs.length) {
     workspace.push({ name: 'workflows', label: 'Workflows', icon: 'account_tree', tone: 'var(--workflow-color)', to: '/workflows', badge: draftCount.value || 0 })
   }

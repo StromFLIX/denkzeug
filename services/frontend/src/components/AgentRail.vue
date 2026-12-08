@@ -3,7 +3,7 @@
     <button ref="allButton" class="agents__item agents__all" type="button" aria-label="Show all chats" aria-describedby="agent-activity-all" :aria-pressed="!selectedId" @click="select(null)">
       <AgentAvatar icon="forum" /><span class="sr-only">All</span>
       <AgentActivity :counts="store.chatActivity" description-id="agent-activity-all" />
-      <q-tooltip anchor="bottom middle" self="top middle" :offset="[0, 6]">{{ `All · ${store.chats.length} chats · ${activityLabel(store.chatActivity)}` }}</q-tooltip>
+      <q-tooltip anchor="bottom middle" self="top middle" :offset="[0, 6]">{{ `All · ${chatCount} chats · ${activityLabel(store.chatActivity)}` }}</q-tooltip>
     </button>
     <div class="agents__divider" aria-hidden="true" />
     <div class="agents__people">
@@ -46,6 +46,7 @@ import { preferences } from '../preferences'
 
 const route = useRoute(), router = useRouter()
 const agents = computed(() => sortAgents(store.agentNavigation.agents.filter(agent => !store.agentNavigation.hiddenIds.has(agent.id)), { order: preferences.agentOrder, usage: store.agentUsage7d }))
+const chatCount = computed(() => store.chats.filter(chat => !store.agentNavigation.hiddenIds.has(chat.agent_id)).length)
 const selectedId = computed(() => typeof route.query.agent === 'string' ? route.query.agent : null)
 const allButton = useTemplateRef('allButton')
 const overflowId = useId()

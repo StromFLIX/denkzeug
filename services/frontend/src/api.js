@@ -214,6 +214,7 @@ export const api = {
   removeProject: (id) => request(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   chats: () => request('/api/chats'),
+  archivedChats: (offset, limit) => request(`/api/chats?archived=true&offset=${offset}&limit=${limit}`),
   searchChats: (query, signal) => request(`/api/search/chats?${new URLSearchParams({ q: query })}`, { signal }),
   resolveId: (query, signal) => request(`/api/search/resolve?${new URLSearchParams({ q: query })}`, { signal }),
   createChat: (payload = {}) => request('/api/chats', { method: 'POST', ...json(account.user?.role === 'member' ? { ...(payload.title ? { title: payload.title } : {}), ...(payload.agent_id ? { agent_id: payload.agent_id } : {}) } : payload) }),

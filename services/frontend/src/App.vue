@@ -84,7 +84,7 @@ const mobile = ref(mobileMedia.matches)
 const updateMobile = event => { mobile.value = event.matches }
 // Keep the desktop preference without hiding the list on narrow screens.
 const sideCollapsed = computed(() => !mobile.value && preferences.sideCollapsed)
-const showAgentRail = computed(() => account.user?.role === 'admin' && route.name === 'chats')
+const showAgentRail = computed(() => account.user?.role === 'admin' && route.name === 'chats' && route.query.archive !== '1')
 
 function openSidebar () {
   if (!mobile.value) preferences.sideCollapsed = false

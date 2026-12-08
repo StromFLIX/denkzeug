@@ -128,6 +128,39 @@ def test_agent_visibility_is_private_reversible_and_does_not_revoke_access(clien
     assert not account_streams.visible(event, Principal("test-admin", "admin"))
 
 
+def test_chat_archive_pages_are_private_and_do_not_crowd_out_visible_chats(client, member, db):
+    agent_id = client.post("/api/agents", json={"name": "Ada"}).json()["id"]
+    assert (
+        client.put(
+            "/api/access/grants", json={"kind": "agent", "resource_id": agent_id, "user_id": "member"}
+        ).status_code
+        == 200
+    )
+    root = db.create_chat("Visible parent", "default", owner_user_id="member")
+    first = db.create_chat("Hidden child", "default", owner_user_id="member", agent_id=agent_id)
+    second = db.create_chat("Newer hidden chat", "default", owner_user_id="member", agent_id=agent_id)
+    db.execute("UPDATE chats SET delegated_parent_chat_id=? WHERE id=?", (root["id"], first["id"]))
+    other = db.create_chat("Other account", "default", agent_id=agent_id)
+    path = f"/api/agents/{agent_id}/visibility"
+    assert member.put(path, json={"hidden": True}).status_code == 200
+
+    def ids(response):
+        assert response.status_code == 200, response.text
+        return [chat["id"] for chat in response.json()["chats"]]
+
+    main_list = member.get("/api/chats?limit=1")
+    assert main_list.json()["archived_count"] == 2
+    assert ids(main_list) == [root["id"]]
+    assert ids(member.get("/api/chats?archived=true&limit=1")) == [second["id"]]
+    assert ids(member.get("/api/chats?archived=true&limit=1&offset=1")) == [first["id"]]
+    assert ids(client.get("/api/chats?archived=true")) == []
+    assert ids(client.get("/api/chats")) == [other["id"]]
+    assert member.get(f"/api/chats/{first['id']}").status_code == 200
+    assert member.put(path, json={"hidden": False}).status_code == 200
+    assert set(ids(member.get("/api/chats"))) == {root["id"], first["id"], second["id"]}
+    assert ids(member.get("/api/chats?archived=true")) == []
+
+
 async def test_live_turn_delegation_never_becomes_a_master_token(client, member, db):
     admin_chat = db.create_chat("Administrator's chat", "default")
     db.accept_chat_message(admin_chat["id"], "Inspect my workspace", "admin-turn")

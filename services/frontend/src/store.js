@@ -17,6 +17,8 @@ import { createMcpAuthState } from './mcp-auth-state.js'
 export const chatSettings = createChatSettings({ scope: chatCacheScope, onError: message => { preferenceError.value = message } })
 
 const agentNavigation = createAgentNavigation({ scope: () => `${chatCacheScope()}:${account.user?.role || 'signed-out'}`, fetchAgents: () => guard(() => api.agents()) })
+export const ARCHIVE_PAGE_SIZE = 50
+const emptyArchive = () => ({ items: [], offset: 0, loading: false, error: '' })
 const emptyCatalog = () => ({ agent_sets: [], agents: [], models: [], tools: [], default_model: '', default_agent_set: 'default', default_agent_id: null })
 const state = reactive({
   ready: false,
@@ -29,6 +31,8 @@ const state = reactive({
   catalog: emptyCatalog(),
   agentNavigation: agentNavigation.state,
   chats: [],
+  archivedChats: emptyArchive(),
+  archivedChatCount: null,
   chatActivity: null,
   agentUsage7d: null,
   projects: [],
@@ -63,6 +67,8 @@ const listeners = new Set()
 let source = null
 let catalogRequest = 0
 let chatsRequest = 0
+let archiveRequest = 0
+const archiveOpen = () => router.currentRoute.value.name === 'chats' && router.currentRoute.value.query.archive === '1'
 let workflowsRequest = 0
 let runsRequest = 0
 let projectsRequest = 0
@@ -102,6 +108,7 @@ export const actions = {
     if (scope === chatCacheScope()) {
       agentNavigation.setHidden(id, saved.hidden)
       actions.loadAgents()
+      actions.loadChats().catch(() => {})
     }
   },
 
@@ -150,12 +157,38 @@ export const actions = {
     chatCache.put({ chat, messages: [], active_turn: null }, scope)
   },
 
+  async loadArchivedChats (offset = state.archivedChats.offset) {
+    const scope = chatCacheScope(), request = ++archiveRequest
+    const archive = state.archivedChats
+    archive.loading = true
+    archive.error = ''
+    if (archive.offset !== offset) archive.items = []
+    archive.offset = offset
+    const current = () => request === archiveRequest && scope === chatCacheScope()
+    try {
+      const data = await guard(() => api.archivedChats(offset, ARCHIVE_PAGE_SIZE))
+      if (!current()) return
+      if (!Array.isArray(data?.chats) || !Number.isInteger(data.archived_count)) throw new Error('Could not load archived chats.')
+      if (offset > 0 && offset >= data.archived_count) {
+        return await actions.loadArchivedChats(Math.max(0, Math.floor((data.archived_count - 1) / ARCHIVE_PAGE_SIZE) * ARCHIVE_PAGE_SIZE))
+      }
+      archive.items = data.chats
+      state.archivedChatCount = data.archived_count
+    } catch (error) {
+      if (current()) archive.error = error.message
+    } finally {
+      if (current()) archive.loading = false
+    }
+  },
+
   async loadChats () {
+    if (archiveOpen()) actions.loadArchivedChats()
     const scope = chatCacheScope()
     const request = ++chatsRequest
     const data = await guard(() => api.chats())
     if (data && scope === chatCacheScope() && request === chatsRequest) {
       state.chats = data.chats
+      state.archivedChatCount = data.archived_count ?? null
       // Activity is server-wide and never restored from the offline list cache.
       state.chatActivity = data.activity || null
       state.agentUsage7d = data.agent_usage_7d || null
@@ -242,6 +275,7 @@ export const actions = {
     actions.disconnect()
     catalogRequest++
     chatsRequest++
+    archiveRequest++
     workflowsRequest++
     runsRequest++
     projectsRequest++
@@ -251,7 +285,8 @@ export const actions = {
     state.catalogError = state.projectsError = state.workflowsError = state.draftsError = state.refreshError = ''
     state.catalog = emptyCatalog()
     state.system = { components: [], agent_sets: [] }
-    state.chats = []; state.chatActivity = null; state.agentUsage7d = null; state.projects = []
+    state.chats = []; state.chatActivity = null; state.agentUsage7d = null
+    state.archivedChats = emptyArchive(); state.archivedChatCount = null; state.projects = []
     state.workflows = []; state.workflowInputDraft = null; state.drafts = []; state.runs = []; state.events = []
     agentNavigation.reset({ restoreCached: Boolean(account.user) })
     mcpAuth.clear()
@@ -277,7 +312,10 @@ export const actions = {
       state.events = state.events.slice(0, 200)
       const kind = event.kind || ''
       if (kind === 'connected') actions.refreshAll().catch(() => {})
-      if (kind === 'agent.visibility.changed') actions.loadAgents()
+      if (kind === 'agent.visibility.changed') {
+        actions.loadAgents()
+        actions.loadChats().catch(() => {})
+      }
       if (account.user?.role !== 'admin' && !/^(chat|run|workflow)\./.test(kind)) return
       if (kind.startsWith('run.')) actions.loadRuns().catch(() => {})
       if (kind.startsWith('workflow.') || kind.startsWith('promote.')) actions.loadWorkflows().catch(() => {})

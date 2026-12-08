@@ -1,6 +1,6 @@
 <template>
   <section id="agent-profiles" class="setting profiles">
-    <SettingsPageHeader v-if="!editing" title="Saved agents" :description="isAdmin ? 'Edit agent configuration or use the eye to hide an agent just for you.' : 'Use the eye to hide an agent just for you.'" :scope="false">
+    <SettingsPageHeader v-if="!editing" title="Saved agents" :description="isAdmin ? 'Use the eye to hide an agent and archive its chats just for you. Select an agent to edit it.' : 'Use the eye to hide an agent and archive its chats just for you.'" :scope="false">
       <template v-if="isAdmin" #actions><button class="btn btn--primary" type="button" :disabled="busy || !store.catalogLoaded" @click="open()"><span class="material-icons" aria-hidden="true">add</span>New agent</button></template>
     </SettingsPageHeader>
     <p v-if="error && !editing" class="caption field-hint--bad" role="alert">{{ error }}</p>

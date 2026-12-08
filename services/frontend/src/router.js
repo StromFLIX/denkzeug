@@ -61,9 +61,16 @@ export async function seedHistory () {
   await router.push(entry.fullPath)
 }
 
-/** Chat links retain the agent grouping, including on mobile back navigation. */
-export function chatLocation (id = '', agent = router.currentRoute.value.query.agent) {
-  return { path: id ? `/chats/${id}` : '/chats', query: typeof agent === 'string' && agent ? { agent } : {} }
+export const archivedChatsLocation = () => ({ path: '/chats', query: { archive: '1' } })
+
+/** Chat links retain the list they were opened from, including on mobile. An explicit agent selection leaves the archive. */
+export function chatLocation (id = '', agent = undefined) {
+  const current = router.currentRoute.value.query
+  if (agent === undefined && current.archive === '1' && id !== 'new') {
+    return { ...archivedChatsLocation(), path: id ? `/chats/${id}` : '/chats' }
+  }
+  const selected = agent === undefined ? current.agent : agent
+  return { path: id ? `/chats/${id}` : '/chats', query: typeof selected === 'string' && selected ? { agent: selected } : {} }
 }
 
 /** Back out of a detail view without stacking history when that is where we came from. */

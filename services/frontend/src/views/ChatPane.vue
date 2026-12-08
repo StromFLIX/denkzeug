@@ -1,9 +1,14 @@
 <template>
-  <ChatWelcome v-if="!chatId && !isNewChat" :busy="starting" @start="start" />
+  <div v-if="!chatId && !isNewChat && route.query.archive === '1'" class="archive-overview grow">
+    <span class="material-icons" aria-hidden="true">archive</span>
+    <h2>Archived chats</h2>
+    <p>Select a conversation to see its messages and published outputs.</p>
+  </div>
+  <ChatWelcome v-else-if="!chatId && !isNewChat" :busy="starting" @start="start" />
 
   <div v-else class="thread stack grow">
     <header class="pane-head" data-skin-part="header">
-      <button class="btn btn--icon pane-head__back" aria-label="Back to chats" @click="backTo(chatLocation())">
+      <button class="btn btn--icon pane-head__back" :aria-label="route.query.archive === '1' ? 'Back to archived chats' : 'Back to chats'" @click="backTo(chatLocation())">
         <span class="material-icons">arrow_back</span>
         <span v-if="draftCount" class="pane-head__badge">{{ draftCount }}</span>
       </button>
@@ -745,6 +750,10 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.archive-overview { align-self: center; width: 100%; padding: 32px; text-align: center; color: var(--text-muted); }
+.archive-overview .material-icons { font-size: 2rem; }
+.archive-overview h2 { margin: 12px 0 8px; color: var(--text); font-size: 1.25rem; font-weight: 600; }
+.archive-overview p { margin: 0; }
 .workflow-chat-note { margin: 0 4px 6px; }
 @media (max-width: 480px) { .workflow-chat-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: .84rem; line-height: 1.2; } }
 .thread__branch { margin: 0; padding: 8px 16px; }
