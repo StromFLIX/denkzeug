@@ -17,6 +17,7 @@ class API:
         self.inputs = None
         self.manifest = None
         self.revision = "a" * 64
+        self.saw_draft = False
 
     def call(self, path, method="GET", body=None, expected=200):
         self.calls.append((path, method, body))
@@ -32,6 +33,7 @@ class API:
             self.manifest = checked["manifest"]
             assert 'ws.activity("collect", "mcp_call"' in body["code"]
             assert '"backend_list_chat_sessions"' in body["code"]
+            assert '"workflow.progress"' in body["code"]
             assert "agent_call" not in body["code"]
             return {"ready": True}
         if path.endswith("/schedule"):
@@ -58,7 +60,7 @@ class API:
             return {"workflow_id": "owned-run"}
         elif path == "/api/runs/owned-run":
             return {
-                "run": {"status": "completed", "input": self.inputs},
+                "run": {"status": "completed" if self.saw_draft else "running", "input": self.inputs},
                 "statistics": {
                     "tools": [
                         {"name": name, "source": "workflow", "calls": 1, "completed": 1}
@@ -91,12 +93,26 @@ class API:
             return {"run": {"status": "completed", "result": {"summary": "Configured result"}}}
         elif path == "/api/runs/new-run/steps/event-5?run_id=segment":
             return {"result": {"value": {"summary": "Configured result"}}}
-        elif path == "/api/chats/owned-chat":
+        elif path == "/api/chats/owned-chat" and method == "GET":
+            if not self.saw_draft:
+                self.saw_draft = True
+                return {
+                    "messages": [
+                        {
+                            "content": "Workflow smoke draft",
+                            "meta": {
+                                "origin": {"relation": "progress"},
+                                "workflow_attempt": {"root_id": "owned-run", "status": "running"},
+                            },
+                        }
+                    ]
+                }
             return {
                 "messages": [
                     {
                         "meta": {
                             "run": {"workflow_id": "owned-run"},
+                            "workflow_attempt": {"root_id": "owned-run", "status": "completed"},
                             "origin": {
                                 "relation": "result",
                                 "workflow_id": "owned-run",
@@ -112,9 +128,11 @@ class API:
         }
 
 
-def test_probe_checks_disable_reenable_and_delivery_and_cleans_only_its_resources():
+def test_probe_checks_disable_reenable_and_delivery_and_cleans_only_its_resources(monkeypatch):
+    monkeypatch.setattr(smoke.time, "sleep", lambda seconds: None)
     api = API()
     smoke.check(api)
+    assert api.saw_draft
     assert api.calls[-2][:2] == ("/api/chats/owned-chat", "DELETE")
     assert api.calls[-1][1] == "DELETE"
     assert api.calls[-1][0].startswith("/api/workflows/lifecycle_smoke_")
