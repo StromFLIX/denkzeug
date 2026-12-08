@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import type {
@@ -17,6 +18,18 @@ import type {
 import { streamSimple as streamOpenAICompletions } from "@earendil-works/pi-ai/api/openai-completions";
 import { streamSimple as streamOpenAIResponses } from "@earendil-works/pi-ai/api/openai-responses";
 import { streamSimple as streamAnthropicMessages } from "@earendil-works/pi-ai/api/anthropic-messages";
+import {
+  applyOutputFormat,
+  isJsonOutput,
+  isResponsesApi,
+  isObject,
+  OpenAIParameterError,
+  parseOutputFormat,
+  supportsStructuredFormat,
+  trackRefusal,
+  type StructuredFormat,
+} from "./openai-format.js";
+import { isContentFiltered, responsesPresentation, responsesSse } from "./openai-responses-sse.js";
 import type { GatewayStore } from "./store.js";
 import { EnvVarMissingError, resolveEnvRef, type LlmModelValue } from "./types.js";
 
@@ -433,10 +446,14 @@ function toPiMessagesEvent(event: AssistantMessageEvent, responseModel: string):
 
 type RequestedEffort = ThinkingLevel | "none";
 
-function makeOnPayload(resolved: ResolvedRoute, effort?: RequestedEffort) {
-  return (payload: unknown): unknown => {
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
-    const next = { ...(payload as Record<string, unknown>) };
+function makeOnPayload(resolved: ResolvedRoute, effort?: RequestedEffort, format?: StructuredFormat) {
+  return (payload: unknown, model: Model<Api>): unknown => {
+    if (!isObject(payload)) {
+      if (format) throw new Error("Cannot apply structured output to the upstream request payload");
+      return payload;
+    }
+    const next = { ...payload };
+    if (format) applyOutputFormat(next, model.api, model.provider, format);
     if (effort === "none" && (resolved.providerKey === "copilot" || resolved.providerKey === "openrouter")) {
       if (resolved.model.api === "openai-responses") {
         next.reasoning = { effort: "none" };
@@ -480,13 +497,41 @@ function makeOnPayload(resolved: ResolvedRoute, effort?: RequestedEffort) {
   };
 }
 
-function writeJsonError(res: ServerResponse, status: number, message: string, code?: string): void {
-  const payload = JSON.stringify({ error: { message, ...(code ? { code } : {}) } });
+function writeJsonError(res: ServerResponse, status: number, message: string, code?: string, param?: string): void {
+  const payload = JSON.stringify({ error: {
+    message,
+    ...(code ? { code } : {}),
+    ...(param ? { type: "invalid_request_error", param } : {}),
+  } });
   res.writeHead(status, {
     "content-type": "application/json",
     "content-length": Buffer.byteLength(payload).toString(),
   });
   res.end(payload);
+}
+
+function writeParameterError(res: ServerResponse, error: unknown): void {
+  if (!(error instanceof OpenAIParameterError)) throw error;
+  writeJsonError(res, 400, error.message, error.code, error.param);
+}
+
+function checkOutputFormatSupport(
+  res: ServerResponse,
+  resolved: ResolvedRoute,
+  format: StructuredFormat | undefined,
+  param: "response_format" | "text.format",
+): boolean {
+  if (!format || supportsStructuredFormat(resolved.model.api)) return true;
+  writeParameterError(res, new OpenAIParameterError(
+    `'${param}' type '${format.type}' is not supported on upstream API '${resolved.model.api}'; choose an OpenAI-compatible route`,
+    param,
+    "unsupported_parameter",
+  ));
+  return false;
+}
+
+function unsupportedParameter(param: string, message: string): never {
+  throw new OpenAIParameterError(message, param, "unsupported_parameter");
 }
 
 /** Native pi-messages SSE endpoint: POST /v1/messages */
@@ -680,13 +725,21 @@ export async function handleChatCompletions(
 ): Promise<void> {
   let body: {
     model?: string;
-    messages?: Array<{ role: string; content: unknown; tool_call_id?: string; name?: string }>;
+    messages?: Array<{ role: string; content: unknown; tool_call_id?: string; name?: string; tool_calls?: unknown; function_call?: unknown }>;
     tools?: Array<{ type?: string; function?: { name: string; description?: string; parameters?: unknown } }>;
     max_tokens?: number;
     max_completion_tokens?: number;
     reasoning_effort?: RequestedEffort;
     temperature?: number;
-    stream?: boolean;
+    stream?: boolean | null;
+    response_format?: unknown;
+    text?: unknown;
+    n?: unknown;
+    modalities?: unknown;
+    audio?: unknown;
+    tool_choice?: unknown;
+    functions?: unknown;
+    function_call?: unknown;
   };
   try {
     body = JSON.parse(rawBody.toString("utf8"));
@@ -694,8 +747,41 @@ export async function handleChatCompletions(
     writeJsonError(res, 400, "Invalid JSON request body", "invalid_request");
     return;
   }
-  if (!body?.model || !Array.isArray(body.messages)) {
+  if (!body?.model || typeof body.model !== "string" || !Array.isArray(body.messages)) {
     writeJsonError(res, 400, "chat/completions requires 'model' and 'messages'", "invalid_request");
+    return;
+  }
+
+  let format: StructuredFormat | undefined;
+  try {
+    if (isObject(body.text) && "format" in body.text) {
+      unsupportedParameter("text.format", "Chat Completions uses 'response_format', not 'text.format'");
+    }
+    format = parseOutputFormat(body.response_format, "response_format");
+    if (body.stream != null && typeof body.stream !== "boolean") {
+      throw new OpenAIParameterError("'stream' must be a boolean", "stream");
+    }
+    if (format) {
+      if (body.n != null && body.n !== 1) unsupportedParameter("n", "Structured Chat Completions support only one choice ('n: 1')");
+      if (body.modalities != null && (!Array.isArray(body.modalities) || body.modalities.length !== 1 || body.modalities[0] !== "text")) {
+        unsupportedParameter("modalities", "Structured Chat Completions only support text output");
+      }
+      if (body.audio != null) unsupportedParameter("audio", "Structured Chat Completions do not support audio output");
+      if (hasItems(body.tools) || hasItems(body.functions) ||
+          (body.tool_choice != null && body.tool_choice !== "none") ||
+          (body.function_call != null && body.function_call !== "none")) {
+        unsupportedParameter("response_format", "Structured Chat Completions do not support tools or function calls");
+      }
+      if (!body.messages.every(msg => isObject(msg) &&
+          typeof msg.role === "string" && ["user", "assistant", "system", "developer"].includes(msg.role) &&
+          msg.tool_calls == null && msg.function_call == null &&
+          (typeof msg.content === "string" || (Array.isArray(msg.content) && msg.content.every(part =>
+            isObject(part) && part.type === "text" && typeof part.text === "string"))))) {
+        unsupportedParameter("messages", "Structured Chat Completions require text-only messages without tool calls");
+      }
+    }
+  } catch (error) {
+    writeParameterError(res, error);
     return;
   }
 
@@ -714,6 +800,7 @@ export async function handleChatCompletions(
     return;
   }
 
+  if (!checkOutputFormatSupport(res, resolved, format, "response_format")) return;
   const context = openAiMessagesToContext(body.messages, body.tools);
   const maxTokens = body.max_completion_tokens ?? body.max_tokens;
   const abortController = new AbortController();
@@ -721,15 +808,30 @@ export async function handleChatCompletions(
     if (!res.writableEnded) abortController.abort();
   });
 
+  const fromResponsesApi = isResponsesApi(resolved.model.api);
   if (body.stream) {
     res.writeHead(200, {
       "content-type": "text/event-stream; charset=utf-8",
       "cache-control": "no-cache, no-transform",
       connection: "keep-alive",
     });
-    const completionId = `chatcmpl-${Date.now()}`;
+    const completionId = `chatcmpl-${randomUUID()}`;
     const created = Math.floor(Date.now() / 1000);
+    function chunk(delta: object, finishReason: string | null = null, usage?: object) {
+      res.write(`data: ${JSON.stringify({
+        id: completionId, object: "chat.completion.chunk", created,
+        model: resolved.upstreamModelId,
+        choices: [{ index: 0, delta, finish_reason: finishReason }],
+        ...(usage ? { usage } : {}),
+      })}\n\n`);
+    }
+    let sentText = "";
+    let sentRefusal = "";
+    const textDelta = (delta: string) => { if (format) sentText += delta; chunk({ content: delta }); };
+    const refusalDelta = (delta: string) => { sentRefusal += delta; chunk({ refusal: delta }); };
+    const refusal = trackRefusal(textDelta, refusalDelta);
     try {
+      chunk({ role: "assistant" });
       const stream = streamForModel(modelsRegistry, resolved.model, context, {
         ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
         ...(resolved.env ? { env: resolved.env } : {}),
@@ -737,38 +839,34 @@ export async function handleChatCompletions(
         maxTokens,
         reasoning,
         signal: abortController.signal,
-        onPayload: makeOnPayload(resolved, effort),
+        onPayload: makeOnPayload(resolved, effort, format),
+        ...(format ? { onProviderStreamEvent: refusal.observe } : {}),
       });
       for await (const event of stream) {
-        if (event.type === "text_delta") {
-          const chunk = {
-            id: completionId,
-            object: "chat.completion.chunk",
-            created,
-            model: resolved.upstreamModelId,
-            choices: [{ index: 0, delta: { content: event.delta }, finish_reason: null }],
-          };
-          res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-        } else if (event.type === "done") {
-          const finishReason = event.reason === "toolUse" ? "tool_calls" : event.reason === "length" ? "length" : "stop";
-          const chunk = {
-            id: completionId,
-            object: "chat.completion.chunk",
-            created,
-            model: resolved.upstreamModelId,
-            choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
-            usage: {
-              prompt_tokens: event.message.usage.input,
-              completion_tokens: event.message.usage.output,
-              total_tokens: event.message.usage.totalTokens,
-            },
-          };
-          res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-          res.write("data: [DONE]\n\n");
-        } else if (event.type === "error") {
-          res.write(`data: ${JSON.stringify({ error: { message: event.error.errorMessage ?? "Model error" } })}\n\n`);
-        }
+        if (event.type === "text_delta" && !(format && fromResponsesApi)) textDelta(event.delta);
       }
+      const message = await stream.result();
+      const text = assistantText(message);
+      const error = completionError(message, text, refusal.value, format, Boolean(format));
+      if (error) {
+        res.write(`data: ${JSON.stringify({ error })}\n\n`);
+        return;
+      }
+      if (format) {
+        // Some Responses upstreams only send final text/refusal on output_item.done.
+        const value = refusal.value || text;
+        const sent = refusal.value ? sentRefusal : sentText;
+        if (!value.startsWith(sent) || (refusal.value && sentText)) {
+          throw new Error("Upstream final structured output did not match streamed output");
+        }
+        if (value.length > sent.length) (refusal.value ? refusalDelta : textDelta)(value.slice(sent.length));
+      }
+      chunk({}, chatFinishReason(message), {
+        prompt_tokens: totalInputTokens(message),
+        completion_tokens: message.usage.output,
+        total_tokens: message.usage.totalTokens,
+      });
+      res.write("data: [DONE]\n\n");
     } catch (error) {
       res.write(`data: ${JSON.stringify({ error: { message: error instanceof Error ? error.message : String(error) } })}\n\n`);
     } finally {
@@ -777,6 +875,7 @@ export async function handleChatCompletions(
     return;
   }
 
+  const refusal = trackRefusal();
   try {
     const message = await completeForModel(modelsRegistry, resolved.model, context, {
       ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
@@ -785,16 +884,16 @@ export async function handleChatCompletions(
       maxTokens,
       reasoning,
       signal: abortController.signal,
-      onPayload: makeOnPayload(resolved, effort),
+      onPayload: makeOnPayload(resolved, effort, format),
+      ...(format ? { onProviderStreamEvent: refusal.observe } : {}),
     });
-    if (message.stopReason === "error") {
-      writeJsonError(res, 502, message.errorMessage || "Upstream model request failed");
+    const text = assistantText(message);
+    const error = completionError(message, text, refusal.value, format, Boolean(format));
+    if (error) {
+      writeJsonError(res, 502, error.message, error.code);
       return;
     }
-    const text = assistantText(message);
     const toolCalls = assistantToolCalls(message);
-    const finishReason =
-      message.stopReason === "toolUse" ? "tool_calls" : message.stopReason === "length" ? "length" : "stop";
     const payload = JSON.stringify({
       id: message.responseId || `chatcmpl-${Date.now()}`,
       object: "chat.completion",
@@ -805,7 +904,8 @@ export async function handleChatCompletions(
           index: 0,
           message: {
             role: "assistant",
-            content: text || null,
+            content: refusal.value ? null : text || null,
+            ...(refusal.value ? { refusal: refusal.value } : {}),
             ...(toolCalls.length > 0
               ? {
                   tool_calls: toolCalls.map((tc) => ({
@@ -816,11 +916,11 @@ export async function handleChatCompletions(
                 }
               : {}),
           },
-          finish_reason: finishReason,
+          finish_reason: chatFinishReason(message),
         },
       ],
       usage: {
-        prompt_tokens: message.usage.input,
+        prompt_tokens: totalInputTokens(message),
         completion_tokens: message.usage.output,
         total_tokens: message.usage.totalTokens,
       },
@@ -833,6 +933,65 @@ export async function handleChatCompletions(
   } catch (error) {
     writeJsonError(res, 502, error instanceof Error ? error.message : String(error));
   }
+}
+
+function hasItems(value: unknown): boolean {
+  return value != null && (!Array.isArray(value) || value.length > 0);
+}
+
+function totalInputTokens(message: AssistantMessage): number {
+  return message.usage.input + message.usage.cacheRead + message.usage.cacheWrite;
+}
+
+function chatFinishReason(message: AssistantMessage): string {
+  if (isContentFiltered(message)) return "content_filter";
+  if (message.stopReason === "toolUse") return "tool_calls";
+  return message.stopReason === "length" ? "length" : "stop";
+}
+
+function completionError(
+  message: AssistantMessage,
+  text: string,
+  refusal: string,
+  format: StructuredFormat | undefined,
+  allowContentFilter: boolean,
+) {
+  if (allowContentFilter && isContentFiltered(message)) return;
+  if (["in_progress", "queued"].includes(message.rawStopReason ?? "") ||
+      (message.stopReason !== "stop" && message.stopReason !== "length" && message.stopReason !== "toolUse")) {
+    return { code: "upstream_model_error", message: message.errorMessage || "Upstream model request failed" };
+  }
+  if (format && (assistantToolCalls(message).length || message.stopReason === "toolUse" ||
+      (message.stopReason === "stop" && !refusal && !isJsonOutput(format, text)))) {
+    return { code: "invalid_structured_output", message: "Upstream model did not return the requested JSON output" };
+  }
+}
+
+function responsesInput(input: unknown, instructions: string | undefined, requireText: boolean): Context {
+  if (Array.isArray(input) && input.length > 0) {
+    const messages: Array<{ role: string; content: string }> = [];
+    if (instructions) messages.push({ role: "system", content: instructions });
+    for (const item of input) {
+      if (!isObject(item) || (item.type !== undefined && item.type !== "message") ||
+          typeof item.role !== "string" || !["user", "assistant", "system", "developer"].includes(item.role)) break;
+      const { role, content } = item;
+      const partType = role === "assistant" ? "output_text" : "input_text";
+      if (typeof content === "string") messages.push({ role, content });
+      else if (Array.isArray(content) && content.every(part =>
+        isObject(part) && part.type === partType && typeof part.text === "string")) {
+        messages.push({ role, content: content.map(part => part.text).join("") });
+      } else break;
+    }
+    if (messages.length === input.length + Number(Boolean(instructions))) return openAiMessagesToContext(messages);
+  }
+  if (requireText && typeof input !== "string") {
+    unsupportedParameter("input", "Streaming and structured Responses require a string or an array of text-only messages");
+  }
+  // Preserve the legacy serialization of arbitrary JSON for plain, non-streaming requests.
+  return {
+    ...(instructions ? { systemPrompt: instructions } : {}),
+    messages: [{ role: "user", content: typeof input === "string" ? input : JSON.stringify(input), timestamp: Date.now() }],
+  };
 }
 
 /** OpenAI Responses compatibility endpoint: POST /v1/responses */
@@ -851,6 +1010,14 @@ export async function handleResponses(
     max_output_tokens?: number;
     reasoning?: { effort?: RequestedEffort };
     temperature?: number;
+    stream?: boolean | null;
+    text?: unknown;
+    response_format?: unknown;
+    tools?: unknown;
+    tool_choice?: unknown;
+    previous_response_id?: unknown;
+    conversation?: unknown;
+    background?: unknown;
   };
   try {
     body = JSON.parse(rawBody.toString("utf8"));
@@ -858,8 +1025,39 @@ export async function handleResponses(
     writeJsonError(res, 400, "Invalid JSON request body", "invalid_request");
     return;
   }
-  if (!body?.model || body.input === undefined) {
+  if (!body?.model || typeof body.model !== "string" || body.input === undefined) {
     writeJsonError(res, 400, "responses requires 'model' and 'input'", "invalid_request");
+    return;
+  }
+
+  let format: StructuredFormat | undefined;
+  let context: Context;
+  try {
+    if (body.stream != null && typeof body.stream !== "boolean") {
+      throw new OpenAIParameterError("'stream' must be a boolean", "stream");
+    }
+    if (body.response_format !== undefined) {
+      unsupportedParameter("response_format", "Responses uses 'text.format', not 'response_format'");
+    }
+    if (body.text !== undefined) {
+      if (!isObject(body.text)) throw new OpenAIParameterError("'text' must be an object", "text");
+      format = parseOutputFormat(body.text.format, "text.format");
+      const extra = Object.keys(body.text).find(key => key !== "format");
+      if (extra !== undefined) unsupportedParameter(`text.${extra}`, `Unsupported Responses text option '${extra}'`);
+    }
+    if (hasItems(body.tools) || (body.tool_choice != null && body.tool_choice !== "none")) {
+      unsupportedParameter(hasItems(body.tools) ? "tools" : "tool_choice", "Tools are not supported on '/v1/responses'");
+    }
+    if (body.previous_response_id != null || body.conversation != null || (body.background != null && body.background !== false)) {
+      const param = body.previous_response_id != null ? "previous_response_id" : body.conversation != null ? "conversation" : "background";
+      unsupportedParameter(param, "The gateway Responses endpoint only supports stateless, synchronous requests");
+    }
+    if (body.instructions != null && typeof body.instructions !== "string") {
+      throw new OpenAIParameterError("'instructions' must be a string", "instructions");
+    }
+    context = responsesInput(body.input, body.instructions, Boolean(body.stream || format));
+  } catch (error) {
+    writeParameterError(res, error);
     return;
   }
 
@@ -878,51 +1076,56 @@ export async function handleResponses(
     return;
   }
 
-  const userText = typeof body.input === "string" ? body.input : JSON.stringify(body.input);
-  const context: Context = {
-    ...(body.instructions ? { systemPrompt: body.instructions } : {}),
-    messages: [{ role: "user", content: userText, timestamp: Date.now() }],
+  if (!checkOutputFormatSupport(res, resolved, format, "text.format")) return;
+  const abortController = new AbortController();
+  res.once("close", () => {
+    if (!res.writableEnded) abortController.abort();
+  });
+  const sse = body.stream ? responsesSse(res, resolved.upstreamModelId, format) : undefined;
+  const fromResponsesApi = isResponsesApi(resolved.model.api);
+  const refusal = trackRefusal(
+    sse && fromResponsesApi ? delta => sse.append("output_text", delta) : undefined,
+    sse ? delta => sse.append("refusal", delta) : undefined,
+  );
+  const fail = (code: string, message: string) => {
+    if (sse) sse.fail(code, message);
+    else writeJsonError(res, 502, message, code);
   };
-
   try {
-    const message = await completeForModel(modelsRegistry, resolved.model, context, {
+    const stream = streamForModel(modelsRegistry, resolved.model, context, {
       ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
       ...(resolved.env ? { env: resolved.env } : {}),
       temperature: body.temperature,
       maxTokens: body.max_output_tokens,
       reasoning,
-      onPayload: makeOnPayload(resolved, effort),
+      signal: abortController.signal,
+      onPayload: makeOnPayload(resolved, effort, format),
+      onProviderStreamEvent: refusal.observe,
     });
-    if (message.stopReason === "error") {
-      writeJsonError(res, 502, message.errorMessage || "Upstream model request failed");
-      return;
+    if (sse) {
+      for await (const event of stream) {
+        if (event.type === "text_delta" && !fromResponsesApi) sse.append("output_text", event.delta);
+      }
     }
+    const message = await stream.result();
     const text = assistantText(message);
-    const payload = JSON.stringify({
-      id: message.responseId || `resp_${Date.now()}`,
-      object: "response",
-      model: resolved.upstreamModelId,
-      status: "completed",
-      output: [
-        {
-          type: "message",
-          role: "assistant",
-          content: [{ type: "output_text", text }],
-        },
-      ],
-      usage: {
-        input_tokens: message.usage.input,
-        output_tokens: message.usage.output,
-        total_tokens: message.usage.totalTokens,
-      },
-    });
+    const error = completionError(message, text, refusal.value, format, true);
+    if (error) return fail(error.code, error.message);
+    if (message.stopReason === "toolUse" || assistantToolCalls(message).length) {
+      return fail("upstream_model_error", "Upstream returned an unexpected tool call");
+    }
+    if (sse) return sse.finish(message, text, refusal.value);
+    const presentation = responsesPresentation(resolved.upstreamModelId, format, message.responseId);
+    const payload = JSON.stringify(presentation.final(message, text, refusal.value));
     res.writeHead(200, {
       "content-type": "application/json",
       "content-length": Buffer.byteLength(payload).toString(),
     });
     res.end(payload);
   } catch (error) {
-    writeJsonError(res, 502, error instanceof Error ? error.message : String(error));
+    fail("upstream_model_error", error instanceof Error ? error.message : String(error));
+  } finally {
+    if (sse) sse.close();
   }
 }
 

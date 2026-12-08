@@ -1538,8 +1538,8 @@ Networks: `edge` (published), `internal` (services, outbound allowed so the gate
 Model providers are managed under **Settings > Agents & models > Model integrations**: pick one from the
 list, add it, test it, and remove it again. OpenRouter, GitHub Copilot, OpenAI, Anthropic, Groq,
 Mistral, DeepSeek and xAI ship as entries in one registry, and **Custom** covers any other endpoint
-that speaks the OpenAI chat completions API. Every integration becomes an agentgateway route, so
-they all behave the same way; OpenRouter is added automatically on first start for continuity.
+that speaks the OpenAI chat completions API. Every integration becomes an agentgateway route;
+OpenRouter is added automatically on first start for continuity.
 
 Denkzeug never stores a model list. It asks each provider what it serves — OpenRouter and custom
 endpoints through their own catalog, Copilot through the authenticated account — and labels every
@@ -1568,6 +1568,36 @@ Manual token entry and `GH_COPILOT_TOKEN` remain available as alternatives.
 Missing or rejected credentials now link the recovery instructions to sign-in,
 rather than requiring a new integration. Deploy the sign-in UI and API together
 with `docker compose up -d --build backend frontend-web`.
+
+### OpenAI-compatible model requests
+
+Call the model endpoints on agentgateway directly (for example, `http://agentgateway:4000/v1`
+from a workflow container). The Docker broker launches those containers; it does not proxy model
+requests. Pi agents continue to use the native `/v1/messages` endpoint.
+
+| Endpoint | Plain text | JSON mode | Structured Outputs |
+| --- | --- | --- | --- |
+| `POST /v1/chat/completions` | Omit `response_format` or use `{"type":"text"}` | `response_format: {"type":"json_object"}` | `response_format: {"type":"json_schema","json_schema":{"name":"result","strict":true,"schema":{…}}}` |
+| `POST /v1/responses` | Omit `text.format` or use `{"type":"text"}` | `text.format: {"type":"json_object"}` | `text.format: {"type":"json_schema","name":"result","strict":true,"schema":{…}}` |
+
+For JSON modes, use tool-free text messages (one choice). The gateway sends the requested format in
+its native wire shape to the resolved OpenAI Chat Completions or Responses adapter, including Azure
+and Codex Responses. OpenRouter Chat Completions routing requires an endpoint that accepts the
+parameter. The upstream model determines which formats and schema keywords it supports and enforces
+`strict`; the gateway checks JSON syntax (and object shape for JSON mode), not schema conformance.
+Include a JSON instruction when using `json_object`, and validate structured data before using it.
+Malformed format options and non-OpenAI upstream adapters return HTTP 400 with `error.param`;
+upstream rejection fails the request rather than retrying with the format omitted.
+
+`/v1/responses` supports stateless, tool-free generation. Use a string or an array of text-only
+messages as `input`. Use `stream: true` for named Responses SSE events, with a terminal
+`response.completed`, `response.incomplete`, or `response.failed` event (no `[DONE]` sentinel).
+Structured Chat Completions can also stream and use Chat Completions chunks, not Responses events.
+Failures after streaming begins are sent in the stream. Check the terminal status or finish reason,
+and handle refusal parts separately from generated text. With `stream: false` or no `stream` field,
+the endpoints continue to return a single JSON response.
+
+### MCP integrations
 
 MCP servers are managed under **Settings > MCP servers**. Choose **HTTP** for an
 existing endpoint, or **stdio** to launch a trusted command inside agentgateway.
