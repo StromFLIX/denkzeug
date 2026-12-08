@@ -3,7 +3,7 @@
 **No GitHub host SSH keys are required.** GitHub continues to use its existing
 Coolify API token. Coolify's native pre/post-deployment hooks execute trusted,
 candidate-pinned maintenance code in the application's existing Docker broker.
-The normal Compose configuration now uses maintained `temporalio/server:1.32.2`.
+The normal Compose configuration now uses maintained `temporalio/server:1.32.3`.
 Do not deploy it over old data without the migration hook or the manual procedure.
 
 ## Staging first, production on promotion
@@ -94,7 +94,10 @@ started. The same host lock and active-operation markers exclude staging refresh
 
 ## What the first automatic migration does
 
-The reviewed plan is **1.29.0 → 1.29.7 → 1.30.9 → 1.31.5 → 1.32.2**.
+The reviewed plan is **1.29.0 → 1.29.7 → 1.30.9 → 1.31.5 → 1.32.2 → 1.32.3**.
+The 1.32.3 security patch keeps both PostgreSQL schema versions unchanged. An
+existing 1.32.2 stack starts at that entry; it still uses the normal backup,
+restore verification, replay and post-deployment health gates.
 Live staging preflight discovered that an old persisted Coolify build argument had
 kept its actual binary at 1.29.0 despite the repository's 1.29.7 default. Upgrade
 from the observed version, not an assumed image pin. Already-patched 1.29.7 stacks
@@ -110,6 +113,7 @@ uses auto-setup; 1.30 and later use maintained server/admin-tools images.
 | 1.30.9 | 1.18 | 1.13 |
 | 1.31.5 | 1.19 | 1.14 |
 | 1.32.2 | 1.19 | 1.14 |
+| 1.32.3 | 1.19 | 1.14 |
 
 1. Check actual stack ownership, running server version, schema pair, namespace,
    data-network isolation, shard count and backup capacity. Refuse active agent

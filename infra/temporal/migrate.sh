@@ -14,6 +14,7 @@ case "${TEMPORAL_TOOLS_VERSION:?}" in
     1.30.9) previous=1.29.7; core_before=1.18; vis_before=1.9; core_after=1.18; vis_after=1.13 ;;
     1.31.5) previous=1.30.9; core_before=1.18; vis_before=1.13; core_after=1.19; vis_after=1.14 ;;
     1.32.2) previous=1.31.5; core_before=1.19; vis_before=1.14; core_after=1.19; vis_after=1.14 ;;
+    1.32.3) previous=1.32.2; core_before=1.19; vis_before=1.14; core_after=1.19; vis_after=1.14 ;;
     *) echo 'Unsupported tools release; update and rehearse the migration plan first.' >&2; exit 1 ;;
 esac
 sql() {

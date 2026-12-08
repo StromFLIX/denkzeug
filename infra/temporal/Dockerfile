@@ -1,5 +1,5 @@
 # The maintained image line. Deployments run the guarded migration before startup.
-ARG TEMPORAL_VERSION=1.32.2
+ARG TEMPORAL_VERSION=1.32.3
 FROM temporalio/admin-tools:${TEMPORAL_VERSION} AS tools
 FROM temporalio/server:${TEMPORAL_VERSION}
 USER root

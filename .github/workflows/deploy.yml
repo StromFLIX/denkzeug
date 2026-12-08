@@ -99,7 +99,7 @@ jobs:
           DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
           DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
         run: python3 -m scripts.check_workflow_lifecycle
-      - uses: astral-sh/setup-uv@v10.4.1
+      - uses: astral-sh/setup-uv@v10.4.2
         if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')
       - name: Verify self-hosted streaming dictation over HTTPS and WebSocket (staging only)
         if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')

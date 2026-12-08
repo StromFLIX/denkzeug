@@ -1,15 +1,15 @@
 {
   "photocraft": {
-    "name": "PhotoCraft", "description": "Layered image editing, painting and raster graphics", "version": "0.23.1",
-    "sha256": {"x86_64": "4383aef67a07cc370ad250a6ed60015205d3e6c463faf3ff4b0f67b8178ccfc8", "aarch64": "fcc81c38ae62c72fa9f4fd1ec3d18396493ba261662792d6995cc35905ce71d2"}
+    "name": "PhotoCraft", "description": "Layered image editing, painting and raster graphics", "version": "0.24.3",
+    "sha256": {"x86_64": "b8344bd7c7b98fdb3ce358ae973b39abd31da7e94408946a622e729c3b2a6e57", "aarch64": "1510d6d115514f8c43a935276d04558e9ac109c42b03a80f32824996331b93ea"}
   },
   "vectorcraft": {
-    "name": "VectorCraft", "description": "Vector illustration, paths, typography and SVG/PDF export", "version": "0.25.1", "mcp_args": ["--headless"],
-    "sha256": {"x86_64": "cb648713829a93ba2052110603d9e96f1f61041c39e21c555e3c18b60efe2df4", "aarch64": "18f5d6533fa141bc18eba69b7005a9ca6e3535e14f14469bd4271317d1814000"}
+    "name": "VectorCraft", "description": "Vector illustration, paths, typography and SVG/PDF export", "version": "0.25.3", "mcp_args": ["--headless"],
+    "sha256": {"x86_64": "e7c331b266273792843144bbbda589ad95cdbcb79c210ff33d5e10ff353995f1", "aarch64": "1a6870e40c46d8ba08aa9fb3a9bf5ba0e7ae826dc43269b8a72a013fa3292b22"}
   },
   "filmcraft": {
-    "name": "FilmCraft", "description": "Video editing, timelines, grading and media export", "version": "0.21.0",
-    "sha256": {"x86_64": "4023f8c864ee2bf9b66319cd5b6e719e66c5f49b892720ae78bf62253af8d39d", "aarch64": "4ecac95cf69162bcf1d6e1b4742ff971754255a2b4ead7754eac2228df20da7e"}
+    "name": "FilmCraft", "description": "Video editing, timelines, grading and media export", "version": "0.21.1",
+    "sha256": {"x86_64": "899e882e0b09ecbb7f3903b3babc61e774fb9c517074e3f0c47afb1b91b9a172", "aarch64": "1d4904136260dc566dc7335a7d7f2c101ba52f455aca1e43f45c2651dc296432"}
   },
   "lightcraft": {
     "name": "LightCraft", "description": "Photography, raw development, image libraries and contact sheets", "version": "0.22.0",

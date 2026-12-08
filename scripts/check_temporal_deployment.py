@@ -246,7 +246,7 @@ time.sleep(36000)
             for item in job.attrs["Config"]["Env"]
             if item.startswith("MAINTENANCE_RUN_ID=")
         )
-        final_image = "nautionette/temporal-maintenance:" + run_id + "-server-1.32.2"
+        final_image = "nautionette/temporal-maintenance:" + run_id + "-server-1.32.3"
         old_container.remove()
         new, address = fixture.start(final_image, fence=(fixture.prefix, commit), public_network=internal)
         for container in services.values():

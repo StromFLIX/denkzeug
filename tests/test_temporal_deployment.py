@@ -367,7 +367,7 @@ def operation(tmp_path, monkeypatch):
     state = {
         **metadata,
         "status": "queued",
-        "target": "1.32.2",
+        "target": "1.32.3",
         "app": "app",
         "environment": "staging",
         "commit": COMMIT,
@@ -411,8 +411,9 @@ def test_automatic_migration_restores_backup_before_any_schema_write_and_checks_
         ("check", "1.30.9"),
         ("check", "1.31.5"),
         ("check", "1.32.2"),
-        ("finish", "1.32.2"),
-        ("resume", "1.32.2"),
+        ("check", "1.32.3"),
+        ("finish", "1.32.3"),
+        ("resume", "1.32.3"),
     ]
     # App writers are not resumed by prepare; only PostgreSQL starts for schema tools.
     assert calls.count(("start",)) == 1

@@ -29,7 +29,7 @@ from temporalio.client import (
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSIONS = ("1.30.9", "1.31.5", "1.32.2")
+VERSIONS = ("1.30.9", "1.31.5", "1.32.2", "1.32.3")
 QUEUE = "upgrade-rehearsal"
 
 

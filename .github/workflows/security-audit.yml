@@ -185,7 +185,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: temporal-ui, image: 'temporalio/ui:2.58.1' }
+          - { name: temporal-ui, image: 'temporalio/ui:2.59.0' }
     steps:
       - uses: actions/checkout@v7
         with:

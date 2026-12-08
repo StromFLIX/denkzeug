@@ -1,4 +1,4 @@
-ARG TEMPORAL_VERSION=1.32.2
+ARG TEMPORAL_VERSION=1.32.3
 FROM temporalio/admin-tools:${TEMPORAL_VERSION}
 USER root
 RUN apk add --no-cache postgresql-client && apk upgrade --no-cache

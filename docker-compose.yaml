@@ -403,7 +403,7 @@ services:
       context: ./infra/temporal
       args:
         # Repository pin: old Coolify env defaults must not freeze server versions.
-        TEMPORAL_VERSION: 1.32.2
+        TEMPORAL_VERSION: 1.32.3
     image: ${STACK_NAMESPACE:-nautionette}/temporal:dev
     restart: unless-stopped
     stop_grace_period: 60s
@@ -455,7 +455,7 @@ services:
       context: ./infra/temporal
       dockerfile: Dockerfile.tools
       args:
-        TEMPORAL_VERSION: 1.32.2
+        TEMPORAL_VERSION: 1.32.3
     image: ${STACK_NAMESPACE:-nautionette}/temporal-schema:dev
     restart: "no"
     environment:
@@ -571,7 +571,7 @@ services:
   # docker compose --profile debug up -d
 
   temporal-ui:
-    image: temporalio/ui:${TEMPORAL_UI_VERSION:-2.58.1}
+    image: temporalio/ui:${TEMPORAL_UI_VERSION:-2.59.0}
     profiles: [debug]
     restart: unless-stopped
     environment:

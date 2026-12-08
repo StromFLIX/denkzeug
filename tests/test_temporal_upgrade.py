@@ -17,6 +17,7 @@ PLAN = {
     "1.30.9": ("1.29.7", "1.18", "1.9", "1.18", "1.13"),
     "1.31.5": ("1.30.9", "1.18", "1.13", "1.19", "1.14"),
     "1.32.2": ("1.31.5", "1.19", "1.14", "1.19", "1.14"),
+    "1.32.3": ("1.32.2", "1.19", "1.14", "1.19", "1.14"),
 }
 
 
@@ -90,6 +91,7 @@ def test_only_reviewed_consecutive_schema_updates_are_allowed(schema_tools, vers
     "version,command,extra",
     [
         ("1.32.2", "upgrade-from-1.29.7", {}),
+        ("1.32.3", "upgrade-from-1.31.5", {}),
         ("1.31.5", "upgrade-from-1.30.9", {"visibility": "1.9"}),
         ("1.30.9", "upgrade-from-1.29.7", {"core": "1.19"}),
         ("1.30.9", "upgrade-from-1.29.7", {"TEST_PSQL_FAIL": "1"}),
@@ -110,13 +112,13 @@ def test_maintained_images_have_matching_pins_and_preserve_network_volume_contra
     base = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())["services"]
     # Maintained default is pinned by source, not a stale Coolify env default.
     assert base["temporal"]["build"]["context"] == "./infra/temporal"
-    assert base["temporal"]["build"]["args"]["TEMPORAL_VERSION"] == "1.32.2"
+    assert base["temporal"]["build"]["args"]["TEMPORAL_VERSION"] == "1.32.3"
     assert "postgres-data:/var/lib/postgresql/data" in base["postgres"]["volumes"]
     assert base["temporal"]["networks"] == ["internal", "data"]
     assert "ports" not in base["temporal"]
     assert base["temporal"]["stop_grace_period"] == "60s"
     schema = base["temporal-schema"]
-    assert schema["build"]["args"]["TEMPORAL_VERSION"] == "1.32.2"
+    assert schema["build"]["args"]["TEMPORAL_VERSION"] == "1.32.3"
     assert schema["profiles"] == ["maintenance"]
     assert schema["networks"] == ["data"]
     assert schema["read_only"] is True
