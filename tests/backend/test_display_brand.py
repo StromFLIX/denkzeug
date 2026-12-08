@@ -1,7 +1,7 @@
 """Display identity changes must not migrate saved configuration or API identity."""
 
 from nautionette.brand import NAME
-from nautionette_backend.agent.prompts import CHAT_SYSTEM_PROMPT, WORKFLOW_AUTHOR_PROMPT
+from nautionette_backend.agent_prompts import CHAT_SYSTEM_PROMPT, WORKFLOW_AUTHOR_PROMPT
 from nautionette_backend.backend_mcp import INSTRUCTIONS
 
 

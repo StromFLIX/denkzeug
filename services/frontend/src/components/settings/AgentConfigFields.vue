@@ -6,10 +6,10 @@
         <template v-if="inheritable">
           <span v-if="Object.hasOwn(modelValue, field.key)" class="caption config-field__source config-field__source--override">Agent override</span>
           <button v-if="Object.hasOwn(modelValue, field.key)" class="config-field__inherit" type="button" :disabled="disabled"
-            :aria-label="`Use global ${field.label.toLowerCase()}`" @click="inherit(field.key)">
-            <span class="material-icons" aria-hidden="true">restart_alt</span>Use global
+            :aria-label="inheritLabel(field)" @click="inherit(field.key)">
+            <span class="material-icons" aria-hidden="true">restart_alt</span>{{ modelSourceLabel ? (field.key === 'model' ? 'Use source model' : 'Use default') : 'Use global' }}
           </button>
-          <span v-else class="caption dim config-field__source">{{ field.key === 'reasoning_effort' && effective.model !== defaults.model ? defaultReasoningLabel(selectedModel) : 'Global default' }}</span>
+          <span v-else class="caption dim config-field__source">{{ sourceLabel(field.key) }}</span>
         </template>
       </div>
       <button v-if="field.key === 'model'" :id="`${prefix}-input-model`" class="field field--button" type="button" :disabled="disabled">
@@ -39,7 +39,7 @@
         <span class="material-icons" aria-hidden="true">expand_more</span>
         <ProjectPicker :model-value="effective.project_ids" @update:model-value="update('project_ids', $event)" />
       </button>
-      <p v-if="inheritable && Object.hasOwn(modelValue, field.key)" class="caption dim">Global default: {{ defaultLabel(field.key) }}.</p>
+      <p v-if="inheritable && Object.hasOwn(modelValue, field.key)" class="caption dim">{{ modelSourceLabel ? 'Default' : 'Global default' }}: {{ defaultLabel(field.key) }}.</p>
       <p v-if="field.key === 'tools'" class="caption dim">External tools and the separate Agents delegation group. Built-in tools follow account permissions. {{ effective.tools === null ? 'All tools includes tools connected later.' : 'Selected tools stay pinned.' }}</p>
       <p v-if="field.key === 'project_ids'" class="caption dim">Selected projects are writable.</p>
     </section>
@@ -61,6 +61,7 @@ const props = defineProps({
   modelValue: { type: Object, required: true }, defaults: { type: Object, required: true },
   inheritable: { type: Boolean, default: false }, disabled: { type: Boolean, default: false },
   prefix: { type: String, default: 'agent-config' }, global: { type: Boolean, default: false },
+  modelSourceLabel: { type: String, default: '' },
   fieldKeys: { type: Array, default: () => CONFIG_FIELDS.map(field => field.key) }
 })
 const emit = defineEmits(['update:modelValue'])
@@ -72,7 +73,7 @@ const selectedModelLabel = computed(() => {
   if (selectedTier.value) return `${selectedTier.value.name} · ${selectedTier.value.primary_name}`
   const fallbackTier = tierLabelForId(effective.value.model, store.catalog.model_tiers)
   if (fallbackTier) return fallbackTier
-  return selectedModel.value?.name || effective.value.model || 'Choose a model'
+  return selectedModel.value?.name || effective.value.model || props.modelSourceLabel || 'Choose a model'
 })
 const environments = computed(() => {
   const sets = store.catalog.agent_sets || []
@@ -80,11 +81,20 @@ const environments = computed(() => {
 })
 function defaultLabel (key) {
   const value = props.defaults[key]
-  if (key === 'model') return tierLabelForId(value, store.catalog.model_tiers) || store.catalog.models?.find(model => model.id === value)?.name || value || 'No model'
+  if (key === 'model') return props.modelSourceLabel || tierLabelForId(value, store.catalog.model_tiers) || store.catalog.models?.find(model => model.id === value)?.name || value || 'No model'
   if (key === 'tools') return toolLabel(value ?? null)
   if (key === 'project_ids') return projectLabel(value || [])
   if (key === 'reasoning_effort') return value ? effortLabel(value) : defaultReasoningLabel(store.catalog.model_tiers?.find(tier => tier.id === props.defaults.model))
   return value || 'Not configured'
+}
+function inheritLabel (field) {
+  if (props.modelSourceLabel) return field.key === 'model' ? `Use ${props.modelSourceLabel}` : 'Use default reasoning'
+  return `Use global ${field.label.toLowerCase()}`
+}
+function sourceLabel (key) {
+  if (key === 'model' && props.modelSourceLabel) return 'Inherited at runtime'
+  if (key === 'reasoning_effort' && (props.modelSourceLabel || effective.value.model !== props.defaults.model)) return defaultReasoningLabel(selectedModel.value)
+  return 'Global default'
 }
 function label (field) {
   return props.global ? `Default ${field.key === 'agent_set' ? 'agent set' : field.label.toLowerCase()}` : field.label

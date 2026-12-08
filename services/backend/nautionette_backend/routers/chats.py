@@ -113,6 +113,7 @@ async def new_chat(
     *,
     chat_id: str | None = None,
     owner_user_id: str | None = None,
+    internal_system_agent: bool = False,
 ) -> dict[str, Any]:
     who = access.principal()
     if who is not None and not who.service and who.role != "admin":
@@ -128,7 +129,9 @@ async def new_chat(
             )
         access.require_resource("agent", selected_id)
         payload = {**payload, "agent_id": selected_id}
-    selected = agent_profiles.for_chat(payload.get("agent_id", runtime("default_agent_id")))
+    selected = agent_profiles.for_chat(
+        payload.get("agent_id", runtime("default_agent_id")), internal=internal_system_agent
+    )
     overrides = {key: payload[key] for key in agent_profiles.CONFIG_KEYS if key in payload}
     for key in ("model", "agent_set"):
         if key in overrides and overrides[key] in (None, ""):

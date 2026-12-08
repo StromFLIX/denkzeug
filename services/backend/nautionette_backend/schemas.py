@@ -473,6 +473,7 @@ class AgentProfileResponse(BaseModel):
     config: dict[str, Any]
     image: str = ""
     system: bool = False
+    model_source: Literal["chat", "agent"] | None = None
     allowed_subagents: list[str] = Field(default_factory=list)
     resolved: dict[str, Any] | None = None
     created_at: float

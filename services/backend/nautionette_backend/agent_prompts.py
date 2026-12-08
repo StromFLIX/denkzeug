@@ -1,8 +1,4 @@
-"""What the agent is told before it is asked anything.
-
-These are the only prompts in the system, so they live together rather than
-being spread through the code that sends them.
-"""
+"""Core chat instructions, plus the default prompt and schema for workflow authoring."""
 
 from __future__ import annotations
 

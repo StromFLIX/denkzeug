@@ -117,7 +117,7 @@ export const actions = {
     state.catalogLoading = false
     const catalog = { ...state.catalog, ...patch }
     const defaults = globalChatConfig(catalog)
-    catalog.agents = (catalog.agents || []).map(agent => ({ ...agent, resolved: resolveAgentConfig(agent.config || {}, defaults) }))
+    catalog.agents = (catalog.agents || []).map(agent => ({ ...agent, resolved: resolveAgentConfig(agent.config || {}, agent.model_source ? { ...defaults, model: null, reasoning_effort: null } : defaults) }))
     catalog.chat_defaults = agentConfig(catalog, catalog.default_agent_id ?? null)
     state.catalog = catalog
     if (patch.agents) agentNavigation.sync(patch.agents)

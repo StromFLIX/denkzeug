@@ -26,7 +26,7 @@ export function reusableChatSettings (catalog, saved) {
   if (!config) return null
   // A removed profile must not block creating a chat. Keep its explicit settings,
   // including restrictions, rather than silently replacing them with global defaults.
-  if (config.agent_id && !(catalog.agents || []).some(agent => agent.id === config.agent_id)) config.agent_id = null
+  if (config.agent_id && !(catalog.agents || []).some(agent => !agent.system && agent.id === config.agent_id)) config.agent_id = null
   return config
 }
 

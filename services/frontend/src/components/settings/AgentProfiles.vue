@@ -13,7 +13,7 @@
     <template v-if="editing">
     <div class="profile-editor">
       <button class="btn settings-editor-back" type="button" aria-label="Back to saved agents" :disabled="busy || dreamBusy || packageBusy" @click="close"><span class="material-icons" aria-hidden="true">arrow_back</span>Saved agents</button>
-      <SettingsPageHeader :title="draft.id ? baseline.name || 'Edit agent' : 'New agent'" description="Agent settings apply to new chats. Delegation changes apply on the next call.">
+      <SettingsPageHeader :title="draft.id ? baseline.name || 'Edit agent' : 'New agent'" :description="draft.system ? 'Changes apply the next time Denkzeug starts this task.' : 'Agent settings apply to new chats. Delegation changes apply on the next call.'">
         <template #actions>
           <button ref="sectionTrigger" class="btn btn--outline" type="button" aria-haspopup="true">
             Jump to section <span class="material-icons" aria-hidden="true">expand_more</span>
@@ -50,16 +50,15 @@
       <p v-if="imageError" class="caption field-hint--bad" role="alert">{{ imageError }}</p>
       <label class="profile-editor__label" for="profile-prompt">System prompt <span class="dim">optional</span></label>
       <textarea id="profile-prompt" class="field profile-editor__prompt" :value="draft.config.system_prompt || ''" rows="5" maxlength="32000" :disabled="busy" placeholder="How should this agent think, speak and help?" @input="setPrompt($event.target.value)" />
-      <p class="caption dim">Additional instructions for new chats. The app’s core operating rules still apply.</p>
+      <p class="caption dim">{{ draft.system ? 'Instructions for this built-in task. Clear the field to restore its default instructions.' : 'Additional instructions for new chats. The app’s core operating rules still apply.' }}</p>
       </section>
-      <section id="agent-editor-panel-delegation" tabindex="-1">
+      <section v-if="!draft.system" id="agent-editor-panel-delegation" tabindex="-1">
       <h3>Delegation &amp; memory</h3>
-      <p v-if="draft.system" class="caption muted">System agents cannot delegate to subagents.</p>
-      <fieldset v-else id="profile-subagents" :disabled="busy" class="profile-subagents" aria-describedby="profile-subagents-help">
+      <fieldset id="profile-subagents" :disabled="busy" class="profile-subagents" aria-describedby="profile-subagents-help">
         <legend class="setting__label">Allowed subagents</legend>
         <p id="profile-subagents-help" class="caption muted">None by default. Choose which agents this agent may delegate to. Changes apply to its next delegation, including existing chats; instance-wide depth, width and parallel limits still apply.</p>
-        <div v-if="agents.length" class="profile-subagents__choices">
-          <label v-for="agent in agents" :key="agent.id" class="profile-subagents__option" :class="{ 'profile-subagents__option--selected': draft.allowed_subagents.includes(agent.id) }">
+        <div v-if="delegatableAgents.length" class="profile-subagents__choices">
+          <label v-for="agent in delegatableAgents" :key="agent.id" class="profile-subagents__option" :class="{ 'profile-subagents__option--selected': draft.allowed_subagents.includes(agent.id) }">
             <input v-model="draft.allowed_subagents" type="checkbox" :value="agent.id" />
             <AgentAvatar :agent="agent" />
             <span>{{ agent.name }}</span>
@@ -69,18 +68,20 @@
       </fieldset>
       </section>
       <section id="agent-editor-panel-model" tabindex="-1">
-        <h3>Model &amp; reasoning</h3><p class="caption dim">Keep following global defaults, or override a value for this agent.</p>
-        <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['model', 'reasoning_effort']" inheritable :disabled="busy" />
+        <h3>Model &amp; reasoning</h3><p class="caption dim">{{ draft.model_source ? 'Use the model from the task that started this agent, or choose a model just for this task.' : 'Keep following global defaults, or override a value for this agent.' }}</p>
+        <AgentConfigFields v-model="draft.config" :defaults="editorDefaults" :model-source-label="modelSourceLabel(draft)" :field-keys="draft.model_source && !draft.config.model ? ['model'] : ['model', 'reasoning_effort']" inheritable :disabled="busy" />
+        <p v-if="draft.model_source" class="caption dim">The selected provider processes conversation excerpts used for this task.</p>
       </section>
       <section id="agent-editor-panel-access" tabindex="-1">
         <h3>Tools &amp; projects</h3>
-        <p v-if="draft.system" class="caption muted">This system agent is restricted to workflow tools only and cannot access writable projects.</p>
+        <p v-if="draft.model_source" class="caption muted">This task uses no tools, projects, extensions or subagents.</p>
+        <p v-else-if="draft.system" class="caption muted">This task cannot access writable projects or subagents. Its external tool access is limited by its built-in role.</p>
         <template v-else>
           <p class="caption dim">Review the external tools and writable projects this agent can use.</p>
           <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['tools', 'project_ids']" inheritable :disabled="busy" />
         </template>
       </section>
-      <section id="agent-editor-panel-advanced" tabindex="-1">
+      <section v-if="!draft.model_source" id="agent-editor-panel-advanced" tabindex="-1">
         <h3>Environment &amp; extensions</h3>
         <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['agent_set']" inheritable :disabled="busy" />
         <div v-if="!draft.system" id="agent-extensions"><AgentPackages :key="draft.id" :model-value="draft.config.packages || []" :disabled="busy" @update:model-value="draft.config.packages = $event" @busy="packageBusy = $event" /></div>
@@ -91,7 +92,7 @@
         <template #secondary><button class="btn" type="button" :disabled="busy || !dirty" @click="reviewOpen = true">Review changes</button></template>
       </SettingsSaveBar>
       </form>
-      <section id="agent-editor-panel-dream" aria-label="Private memory" tabindex="-1">
+      <section v-if="!draft.system" id="agent-editor-panel-dream" aria-label="Private memory" tabindex="-1">
         <AgentDream v-if="draft.id" ref="dream" :key="draft.id" :id="draft.id" :disabled="busy" @busy="dreamBusy = $event" />
         <p v-else class="caption dim">Save this agent before configuring private memory.</p>
       </section>
@@ -101,7 +102,7 @@
       <div class="settings-review" role="document" aria-labelledby="agent-review-title">
         <h3 id="agent-review-title">Review agent changes</h3>
         <dl><div v-for="change in changes" :key="change.key"><dt>{{ change.label }}</dt><dd><span class="dim">{{ changeLabel(change, 'before') }}</span><span aria-hidden="true"> → </span><strong>{{ changeLabel(change, 'after') }}</strong></dd></div></dl>
-        <p class="caption muted">Model, instructions and tool/project configuration apply to new chats. Allowed subagents apply to the next delegation, including existing chats. Dreaming is saved separately.</p>
+        <p class="caption muted">{{ draft.system ? 'Changes apply the next time Denkzeug starts this task.' : 'Model, instructions and tool/project configuration apply to new chats. Allowed subagents apply to the next delegation, including existing chats. Dreaming is saved separately.' }}</p>
         <button class="btn btn--primary" type="button" @click="reviewOpen = false">Back to editor</button>
       </div>
     </q-dialog>
@@ -113,11 +114,11 @@
           <input v-model="showSystemAgents" type="checkbox" :disabled="systemLoading || systemSaving" aria-describedby="system-agents-help" @change="toggleSystemAgents" />
           <span>Show system agents</span>
         </label>
-        <p id="system-agents-help" class="caption muted">Show Denkzeug’s built-in system agents (such as Workflow Self-Healer) in Saved agents to inspect or customize their defaults. Hidden by default.</p>
+        <p id="system-agents-help" class="caption muted">View and edit the agents Denkzeug uses for chat titles, dream reflection, workflow authoring and repair. This only changes what you see here, not which tasks run.</p>
         <p v-if="systemError" class="caption field-hint--bad" role="alert">{{ systemError }}</p>
       </section>
       <label class="profiles__search">Find an agent<input v-model="query" type="search" class="field" placeholder="Name or description" /></label>
-      <p v-if="!filteredAgents.length && agents.length" class="caption dim" role="status">No agents match this search.</p>
+      <p v-if="query.trim() && !filteredAgents.length" class="caption dim" role="status">No agents match this search.</p>
       <article class="profile-card">
         <span class="profile-card__mark material-icons" aria-hidden="true">tune</span>
         <div class="grow profile-card__info"><strong>Global defaults</strong><span class="caption dim">{{ summary(globalConfig) }}</span></div>
@@ -131,13 +132,13 @@
         <AgentAvatar :agent="agent" />
         <button class="profile-card__info profile-card__open grow" type="button" :aria-label="`Edit ${agent.name}`" :disabled="busy" @click="open(agent, false, $event.currentTarget)">
           <span class="profile-card__title"><strong>{{ agent.name }}</strong><span v-if="agent.system" class="chip">System</span></span><span v-if="agent.description" class="caption dim">{{ agent.description }}</span>
-          <span class="caption dim">{{ summary(agent.resolved || resolveAgentConfig(agent.config, globalConfig)) }}</span>
+          <span class="caption dim">{{ summary(agent.resolved || resolveAgentConfig(agent.config, globalConfig), agent) }}</span>
         </button>
         <span v-if="defaultId === agent.id" class="chip chip--accent">Default</span>
-        <SettingsActionsMenu :label="`Actions for ${agent.name}`">
-          <q-item clickable v-close-popup v-if="!agent.system" :aria-label="`Make ${agent.name} the default agent`" :disable="busy || defaultId === agent.id" @click="makeDefault(agent.id)"><q-item-section>Use for new chats</q-item-section></q-item>
+        <SettingsActionsMenu v-if="!agent.system" :label="`Actions for ${agent.name}`">
+          <q-item clickable v-close-popup :aria-label="`Make ${agent.name} the default agent`" :disable="busy || defaultId === agent.id" @click="makeDefault(agent.id)"><q-item-section>Use for new chats</q-item-section></q-item>
           <q-item clickable v-close-popup :aria-label="`Duplicate ${agent.name}`" :disable="busy" @click="open(agent, true)"><q-item-section>Duplicate agent</q-item-section></q-item>
-          <q-item clickable v-close-popup v-if="!agent.system" :aria-label="`Delete ${agent.name}`" :disable="busy" @click="remove(agent)"><q-item-section>Delete agent</q-item-section></q-item>
+          <q-item clickable v-close-popup :aria-label="`Delete ${agent.name}`" :disable="busy" @click="remove(agent)"><q-item-section>Delete agent</q-item-section></q-item>
         </SettingsActionsMenu>
       </article>
     </div>
@@ -167,7 +168,6 @@ import { copyConfig, globalChatConfig, resolveAgentConfig, toolLabel, projectLab
 const $q = useQuasar()
 const route = useRoute(), router = useRouter()
 const editing = ref(false), query = ref(''), reviewOpen = ref(false), notice = ref(''), dream = ref(null)
-const editorSections = AGENT_EDITOR_SECTIONS
 const baseline = ref({ name: '', description: '', image: '', config: {}, allowed_subagents: [] })
 const changes = computed(() => agentDraftChanges(baseline.value, draft))
 const dirty = computed(() => editing.value && changes.value.length > 0)
@@ -186,7 +186,9 @@ const error = ref('')
 const showSystemAgents = ref(false), systemLoading = ref(false), systemSaving = ref(false), systemError = ref('')
 const sectionMenu = ref(null), sectionTrigger = ref(null)
 let editorOpener = null
-const draft = reactive({ id: null, system: false, name: '', description: '', image: '', config: {}, allowed_subagents: [] })
+const draft = reactive({ id: null, system: false, model_source: null, name: '', description: '', image: '', config: {}, allowed_subagents: [] })
+const editorSections = computed(() => AGENT_EDITOR_SECTIONS.filter(({ key }) =>
+  !(draft.system && ['delegation', 'dream'].includes(key)) && !(draft.model_source && key === 'advanced')))
 
 async function loadSystemAgentsSetting () {
   if (account.user?.role !== 'admin') return
@@ -249,11 +251,17 @@ function setPrompt (value) {
   else delete draft.config.system_prompt
 }
 const agents = computed(() => store.catalog.agents || [])
-const filteredAgents = computed(() => agents.value.filter(agent => `${agent.name} ${agent.description || ''}`.toLowerCase().includes(query.value.trim().toLowerCase())))
+const delegatableAgents = computed(() => agents.value.filter(agent => !agent.system))
+const filteredAgents = computed(() => agents.value.filter(agent => (!agent.system || showSystemAgents.value) && `${agent.name} ${agent.description || ''}`.toLowerCase().includes(query.value.trim().toLowerCase())))
 const defaultId = computed(() => store.catalog.default_agent_id ?? null)
 const globalConfig = computed(() => globalChatConfig(store.catalog))
-function summary (config) {
+const editorDefaults = computed(() => draft.model_source ? { ...globalConfig.value, model: null, reasoning_effort: null } : globalConfig.value)
+function modelSourceLabel (agent) {
+  return agent.model_source === 'chat' ? 'Chat model' : agent.model_source === 'agent' ? 'Reflecting agent’s model' : ''
+}
+function summary (config, agent = {}) {
   const model = store.catalog.models?.find(item => item.id === config.model)?.name || config.model?.split('/').pop() || 'No model'
+  if (agent.model_source) return agent.config?.model ? model : modelSourceLabel(agent)
   return `${model} · ${toolLabel(config.tools)} · ${projectLabel(config.project_ids)}${config.packages?.length ? ` · ${config.packages.length} packages` : ''}`
 }
 function open (agent = null, duplicate = false, opener = null) {
@@ -263,9 +271,10 @@ function open (agent = null, duplicate = false, opener = null) {
   Object.assign(draft, {
     id: duplicate ? null : agent?.id ?? null,
     system: duplicate ? false : Boolean(agent?.system),
+    model_source: duplicate ? null : agent?.model_source ?? null,
     name: agent ? `${agent.name}${duplicate ? ' copy' : ''}`.slice(0, 80) : '',
     description: agent?.description || '', image: agent?.image || '', config: copyConfig(agent?.config || {}),
-    allowed_subagents: [...(agent?.allowed_subagents || [])].filter(id => agents.value.some(item => item.id === id))
+    allowed_subagents: [...(agent?.allowed_subagents || [])].filter(id => delegatableAgents.value.some(item => item.id === id))
   })
   baseline.value = JSON.parse(JSON.stringify({ ...draft, name: duplicate ? '' : draft.name }))
   if (!agent) baseline.value = { name: '', description: '', image: '', config: {}, allowed_subagents: [] }
@@ -318,7 +327,7 @@ async function save () {
     actions.syncAgentCatalog({ agents: [...agents.value.filter(agent => agent.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)) })
     Object.assign(draft, { id: saved.id, name: saved.name, description: saved.description || '', image: saved.image || '', config: copyConfig(saved.config || {}), allowed_subagents: [...(saved.allowed_subagents || [])] })
     baseline.value = JSON.parse(JSON.stringify(draft))
-    notice.value = 'Agent saved. Existing chats keep their configuration; delegation permissions apply to their next call.'
+    notice.value = draft.system ? 'Agent saved. Changes apply to the next task.' : 'Agent saved. Existing chats keep their configuration; delegation permissions apply to their next call.'
     if (!dream.value?.isDirty) {
       busy.value = false
       close(true)

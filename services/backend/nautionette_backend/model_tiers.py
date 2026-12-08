@@ -1652,17 +1652,29 @@ async def resolve_selection(
     }
 
 
+type GenerationCandidate = tuple[str, str | None, ReasoningEffort | None]
+
+
 def generation_candidates(
-    resolved: ResolvedModelSelection,
-) -> list[tuple[str, str | None, ReasoningEffort | None]]:
-    """Keep the effort attached to its own route for tool-free tier requests too."""
+    resolved: ResolvedModelSelection, *, reasoning_effort: ReasoningEffort | None = None
+) -> list[GenerationCandidate]:
+    """Use only the effort supported by each route; benchmark routing owns its model/effort pairs."""
+    primary = resolved["model_info"]
+    fallbacks = resolved["fallbacks"]
+    if resolved.get("benchmark_routing"):
+        primary_effort = resolved.get("automatic_reasoning_effort")
+        fallback_efforts = [fb.get("automatic_reasoning_effort") for fb in fallbacks]
+    else:
+        primary_effort = (
+            reasoning_effort if reasoning_effort in primary.get("reasoning_efforts", []) else None
+        )
+        fallback_efforts = [
+            reasoning_effort if reasoning_effort in fb.get("reasoning_efforts", []) else None
+            for fb in fallbacks
+        ]
     return [
-        (
-            resolved["primary_model"],
-            resolved["model_info"].get("api"),
-            resolved.get("automatic_reasoning_effort") if resolved.get("benchmark_routing") else None,
-        ),
-        *((fb["id"], fb.get("api"), fb.get("automatic_reasoning_effort")) for fb in resolved["fallbacks"]),
+        (resolved["primary_model"], primary.get("api"), primary_effort),
+        *((fb["id"], fb.get("api"), effort) for fb, effort in zip(fallbacks, fallback_efforts, strict=True)),
     ]
 
 

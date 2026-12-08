@@ -41,6 +41,8 @@ async def start(
     chat_id = fresh_chat_id
     if not isinstance(agent_id, str) or not agent_id:
         raise HTTPException(422, "agent_id is required")
+    if agent_profiles.is_system_agent(agent_id):
+        raise HTTPException(422, "System agents are only available to their built-in tasks")
     if not isinstance(prompt, str) or not prompt.strip():
         raise HTTPException(422, "prompt is required")
     if validate_only:

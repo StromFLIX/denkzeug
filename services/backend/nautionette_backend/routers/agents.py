@@ -24,6 +24,7 @@ from ..schemas import (
     OkResponse,
 )
 from ..security import require_user
+from ..system_agent_definitions import SYSTEM_AGENTS
 
 router = APIRouter(dependencies=[Depends(require_user)])
 
@@ -34,7 +35,7 @@ def _changed(agent_id: str) -> None:
 
 
 def _result(agent: dict[str, Any]) -> AgentProfileResponse:
-    return AgentProfileResponse.model_validate({**agent, "resolved": agent_profiles.resolve(agent["config"])})
+    return AgentProfileResponse.model_validate({**agent, "resolved": agent_profiles.resolve_profile(agent)})
 
 
 async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -52,19 +53,22 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
     config = values["config"]
     if current is None or "config" in payload:
         config = agent_profiles.normalize(config)
-        if current and current.get("system"):
-            allowed_tools = set(agent_profiles.WORKFLOW_TOOL_NAMES)
-            if "tools" in config:
-                if config["tools"] is None or not set(config["tools"]).issubset(allowed_tools):
-                    raise HTTPException(422, "System workflow self-healer may only use workflow tools")
-            else:
-                config["tools"] = list(agent_profiles.WORKFLOW_TOOL_NAMES)
-            if config.get("project_ids"):
-                raise HTTPException(422, "System workflow self-healer cannot access writable projects")
-            if config.get("packages"):
-                raise HTTPException(422, "System workflow self-healer cannot load extensions")
-        resolved = agent_profiles.resolve(config)
+        definition = SYSTEM_AGENTS.get(current["id"]) if current else None
+        if definition:
+            tools = config.setdefault("tools", list(definition.tools))
+            if tools is None or not set(tools).issubset(definition.tools):
+                raise HTTPException(422, "System agents cannot use tools outside their built-in allowlist")
+            if config.get("project_ids") or config.get("packages"):
+                raise HTTPException(422, "System agents cannot access writable projects or extensions")
+            if definition.model_source and "agent_set" in config:
+                raise HTTPException(422, "This system agent does not use a container environment")
+            config.update(project_ids=[], packages=[])
+            if not config.get("system_prompt", "").strip():
+                config["system_prompt"] = definition.instructions
+        resolved = agent_profiles.resolve_profile({**(current or {}), "config": config})
         if resolved["reasoning_effort"] is not None:
+            if not resolved["model"]:
+                raise HTTPException(422, "Choose a model override before setting reasoning")
             try:
                 validate_effort(resolved["reasoning_effort"], await catalog.model_info(resolved["model"]))
             except ValueError as exc:
@@ -72,7 +76,7 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
     image = agent_images.normalize_image(values["image"]) if "image" in payload else values["image"]
     allowed = values.get("allowed_subagents", [])
     if current and current.get("system") and allowed:
-        raise HTTPException(422, "System workflow self-healer cannot delegate to subagents")
+        raise HTTPException(422, "System agents cannot delegate to subagents")
     if (
         not isinstance(allowed, list)
         or len(allowed) > 100
@@ -80,7 +84,8 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
     ):
         raise HTTPException(422, "allowed_subagents must be a list of at most 100 saved agent IDs")
     for agent_id in allowed:
-        agent_profiles.get_agent(agent_id)
+        if agent_profiles.get_agent(agent_id)["system"]:
+            raise HTTPException(422, "System agents are not available for delegation")
     return {
         "name": name.strip(),
         "description": description.strip(),

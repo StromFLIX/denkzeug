@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from ..agent_prompts import CHAT_SYSTEM_PROMPT, DRAFT_SCHEMA, WORKFLOW_AUTHOR_PROMPT
 from .promote import extract_code, promote_chat, scaffold, slugify, summarise_for_title
-from .prompts import CHAT_SYSTEM_PROMPT, DRAFT_SCHEMA, WORKFLOW_AUTHOR_PROMPT
 from .runner import (
     DEFAULT_HISTORY_CHARS,
     MAX_HISTORY_MESSAGES,

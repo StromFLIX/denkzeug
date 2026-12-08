@@ -35,11 +35,11 @@ const props = defineProps({ modelValue: { type: String, default: null }, customi
 defineEmits(['update:modelValue'])
 const menu = ref(null)
 const query = ref('')
-const currentAgentAvailable = computed(() => !props.modelValue || store.catalog.agents?.some(agent => agent.id === props.modelValue))
+const currentAgentAvailable = computed(() => !props.modelValue || store.catalog.agents?.some(agent => !agent.system && agent.id === props.modelValue))
 const defaultAgentId = computed(() => store.catalog.agents?.find(agent => agent.id === store.catalog.default_agent_id)?.id ?? null)
 const choices = computed(() => {
   const defaults = globalChatConfig(store.catalog)
-  return [{ id: null, name: 'Global defaults', resolved: defaults }, ...(store.catalog.agents || []).map(agent => ({
+  return [{ id: null, name: 'Global defaults', resolved: defaults }, ...(store.catalog.agents || []).filter(agent => !agent.system).map(agent => ({
     ...agent, resolved: agent.resolved || resolveAgentConfig(agent.config, defaults)
   }))].filter(agent => `${agent.name} ${agent.description || ''}`.toLowerCase().includes(query.value.trim().toLowerCase()))
 })

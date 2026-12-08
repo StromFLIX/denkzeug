@@ -215,6 +215,15 @@ async def test_self_healing_triggers_agent_with_workflow_tools_and_auto_retries(
     )
     assert resp.status_code == 200
 
+    healer_path = f"/api/agents/{agent_profiles.SYSTEM_WORKFLOW_HEALER_ID}"
+    assert (
+        client.patch(
+            healer_path,
+            json={"config": {"tools": ["workflows_read_run"], "system_prompt": "Inspect before repairing."}},
+        ).status_code
+        == 200
+    )
+
     # Capture submitted messages and simulate immediate turn completion
     submitted: list[dict] = []
 
@@ -253,7 +262,8 @@ async def test_self_healing_triggers_agent_with_workflow_tools_and_auto_retries(
     assert chat["agent_id"] == agent_profiles.SYSTEM_WORKFLOW_HEALER_ID
     assert chat["model"] == "copilot/gpt-6-astra"
     assert chat["reasoning_effort"] == "high"
-    assert sorted(chat["tools"]) == sorted(agent_profiles.WORKFLOW_TOOL_NAMES)
+    assert chat["tools"] == ["workflows_read_run"]
+    assert chat["system_prompt"] == "Inspect before repairing."
     assert chat["project_ids"] == []
     assert failed_id in submitted[0]["payload"]["text"]
 

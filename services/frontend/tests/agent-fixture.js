@@ -33,7 +33,7 @@ export async function mockAgents (context) {
   const catalog = () => ({
     ...state.catalog, default_model: state.settings.default_model, default_agent_set: state.settings.default_agent_set,
     default_agent_id: state.settings.default_agent_id, global_chat_defaults: globalDefaults(),
-    agents: state.agents.map(agent => ({ ...agent, resolved: resolved(agent.config) })),
+    agents: state.agents.filter(agent => !agent.system || state.settings.show_system_agents).map(agent => ({ ...agent, resolved: resolved(agent.config, agent.model_source ? { ...globalDefaults(), model: null, reasoning_effort: null } : globalDefaults()) })),
     chat_defaults: selection(state.settings.default_agent_id)
   })
   state.addAgent = (name, config = {}) => {

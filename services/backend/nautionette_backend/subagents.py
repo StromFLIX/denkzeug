@@ -52,7 +52,7 @@ def available(job: dict[str, Any]) -> list[dict[str, Any]]:
     allowed = json.loads(row["allowed_subagents"]) if row else []
     return [
         {"id": agent["id"], "name": agent["name"], "description": agent["description"]}
-        for agent in agent_profiles.list_agents()
+        for agent in agent_profiles.list_agents(include_system=False)
         if agent["id"] in allowed
     ]
 

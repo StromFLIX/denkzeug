@@ -113,7 +113,7 @@ const hasExplicitDefault = computed(() => Boolean(
 ))
 const lastSource = ref(defaultChatConfig(store.catalog))
 watch(source, value => { if (value) lastSource.value = copyConfig(value) }, { immediate: true, deep: true })
-const availableAgents = computed(() => store.catalog.agents?.length ? store.catalog.agents : store.agentNavigation.agents)
+const availableAgents = computed(() => store.catalog.agents?.length ? store.catalog.agents.filter(agent => !agent.system) : store.agentNavigation.agents)
 const topQuickAgents = computed(() => topAgents(availableAgents.value, {
   limit: 5,
   order: preferences.agentOrder,

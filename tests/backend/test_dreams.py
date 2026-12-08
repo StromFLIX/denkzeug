@@ -269,6 +269,30 @@ async def test_reflection_uses_only_owned_snapshot_evidence_and_can_replace_prio
     assert len(calls) == 1
 
 
+async def test_reflection_uses_saved_system_agent_overrides(client, db, monkeypatch):
+    from nautionette_backend.system_agent_definitions import DREAM_REFLECTION_AGENT_ID
+
+    agent, path = enable(client, db)
+    turn(db, agent, "Prefer compact notes", finish=False)
+    assert (
+        client.patch(
+            f"/api/agents/{DREAM_REFLECTION_AGENT_ID}",
+            json={"config": {"model": "test/reflection", "system_prompt": "Keep notes compact."}},
+        ).status_code
+        == 200
+    )
+
+    async def completion(model, instructions, text, **options):
+        assert model == "test/reflection"
+        assert instructions == "Keep notes compact."
+        assert "Prefer compact notes" in text
+        return '{"dream":"Use compact notes."}'
+
+    monkeypatch.setattr(dreams.gateway, "text_completion", completion)
+    assert await dreams.reflect(agent, 1, datetime.now(UTC), manual=True) == "updated"
+    assert client.get(path).json()["dream"] == "Use compact notes."
+
+
 async def test_no_activity_bad_output_and_conflicting_edits(client, db, monkeypatch):
     agent, path = enable(client, db)
     nominal = datetime.now(UTC) - timedelta(days=1) + timedelta(minutes=2)

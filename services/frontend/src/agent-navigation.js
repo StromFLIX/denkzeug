@@ -5,7 +5,7 @@ export const AGENT_NAVIGATION_KEY = 'nautionette.agent-navigation.v1'
 // Only navigation metadata is cached, never portraits, prompts or configuration.
 function entries (agents) {
   if (!Array.isArray(agents)) return []
-  return agents.filter(agent => agent && typeof agent.id === 'string' && agent.id && typeof agent.name === 'string' && agent.name)
+  return agents.filter(agent => agent && !agent.system && typeof agent.id === 'string' && agent.id && typeof agent.name === 'string' && agent.name)
     .map(({ id, name }) => ({ id, name }))
 }
 
@@ -20,7 +20,7 @@ export function createAgentNavigation ({ scope, fetchAgents, storage = () => ses
 
   function sync (agents) {
     request++ // A delayed read must not undo an authoritative profile edit.
-    state.agents = agents
+    state.agents = agents.filter(agent => !agent.system)
     state.loaded = true
     state.error = ''
     try { storage().setItem(key(), JSON.stringify(entries(agents))) } catch { /* Optional, tab-local cache. */ }

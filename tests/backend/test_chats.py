@@ -392,6 +392,15 @@ def test_active_turn_exposes_model_tier_selection(client, db):
 
 
 def test_promoting_a_chat_deploys_without_approval(client, broker, authoring):
+    from nautionette_backend.system_agent_definitions import WORKFLOW_AUTHOR_AGENT_ID
+
+    assert (
+        client.patch(
+            f"/api/agents/{WORKFLOW_AUTHOR_AGENT_ID}",
+            json={"config": {"model": "test/workflow-author", "system_prompt": "Author a workflow."}},
+        ).status_code
+        == 200
+    )
     broker.events = [
         {
             "type": "result",
@@ -410,6 +419,10 @@ def test_promoting_a_chat_deploys_without_approval(client, broker, authoring):
     published = client.post(f"/api/chats/{chat['id']}/promote").json()
     assert published["origin"] == "agent"
     assert published["name"] == "release_digest"
+    assert broker.jobs[-1]["agent_id"] == WORKFLOW_AUTHOR_AGENT_ID
+    assert broker.jobs[-1]["system_prompt"] == "Author a workflow."
+    assert broker.jobs[-1]["model"] == "test/workflow-author"
+    assert broker.jobs[-1]["tools"] == []
     assert published["ready"] is True
     assert "release_digest" in authoring.workflows
     assert authoring.drafts == {}

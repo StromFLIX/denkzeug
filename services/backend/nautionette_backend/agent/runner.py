@@ -13,9 +13,9 @@ from typing import Any, Literal, NotRequired, TypedDict
 from nautionette.agent_limits import chat_timeout_exempt
 
 from .. import artcraft, chat_attachments, chat_outputs, mcp_selection, pi_packages
+from ..agent_prompts import CHAT_SYSTEM_PROMPT
 from ..clients import broker
 from ..config import settings
-from .prompts import CHAT_SYSTEM_PROMPT
 from .timing import ActivityTiming
 
 MAX_HISTORY_MESSAGES = 200

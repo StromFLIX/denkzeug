@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import re
 import textwrap
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException
 
+from ..agent_prompts import DRAFT_SCHEMA, WORKFLOW_AUTHOR_PROMPT
 from ..clients import authoring
-from .prompts import DRAFT_SCHEMA, WORKFLOW_AUTHOR_PROMPT
+from ..config import settings
+from ..reasoning import EFFORTS, ReasoningEffort
+from ..system_agent_definitions import WORKFLOW_AUTHOR_AGENT_ID
 from .runner import agent_job, call_agent
 
 
@@ -103,15 +106,63 @@ class {class_name}:
 '''
 
 
-def _author(prompt: str, agent_set: str | None) -> dict[str, Any]:
-    return agent_job(
-        prompt=prompt,
+async def _author_job() -> dict[str, Any]:
+    from .. import agent_profiles, model_tiers
+
+    profile = agent_profiles.get_agent(WORKFLOW_AUTHOR_AGENT_ID)
+    config = agent_profiles.resolve_profile(profile)
+    selection = await model_tiers.resolve_selection(config["model"] or settings.agent_model)
+    effort = config["reasoning_effort"]
+    primary, *fallbacks = model_tiers.generation_candidates(
+        selection, reasoning_effort=cast(ReasoningEffort, effort) if effort in EFFORTS else None
+    )
+    model, api, reasoning_effort = primary
+    info = selection["model_info"]
+    job = agent_job(
+        prompt="",
         mode="activity",
-        system_prompt=WORKFLOW_AUTHOR_PROMPT,
+        system_prompt=config["system_prompt"] or WORKFLOW_AUTHOR_PROMPT,
         output_schema=DRAFT_SCHEMA,
-        agent_set=agent_set,
+        agent_set=config["agent_set"],
+        model=model,
+        tools=config["tools"],
         timeout_seconds=600,
     )
+    job.update(
+        agent_id=profile["id"],
+        agent_name=profile["name"],
+        model_api=api,
+        reasoning_effort=reasoning_effort,
+        model_reasoning={
+            "efforts": info.get("reasoning_efforts", []),
+            "format": info.get("reasoning_format"),
+        },
+        model_limits={
+            "context_window": info.get("context_length"),
+            "max_input_tokens": info.get("max_input_tokens"),
+            "max_output_tokens": info.get("max_output_tokens"),
+        },
+        model_fallbacks=[
+            {
+                "id": fallback_model,
+                "api": fallback_api,
+                "reasoning_effort": fallback_effort,
+                "reasoning": {
+                    "efforts": fallback.get("reasoning_efforts", []),
+                    "format": fallback.get("reasoning_format"),
+                },
+                "limits": {
+                    "context_window": fallback.get("context_length"),
+                    "max_input_tokens": fallback.get("max_input_tokens"),
+                    "max_output_tokens": fallback.get("max_output_tokens"),
+                },
+            }
+            for (fallback_model, fallback_api, fallback_effort), fallback in zip(
+                fallbacks, selection["fallbacks"], strict=True
+            )
+        ],
+    )
+    return job
 
 
 async def promote_chat(chat: dict[str, Any], messages: list[dict[str, Any]]) -> dict[str, Any]:
@@ -131,8 +182,10 @@ async def promote_chat(chat: dict[str, Any], messages: list[dict[str, Any]]) -> 
 
     generated: dict[str, Any] | None = None
     agent_error: str | None = None
+    job: dict[str, Any] = {}
     try:
-        response = await call_agent(_author(prompt, chat.get("agent_set")))
+        job = await _author_job()
+        response = await call_agent({**job, "prompt": prompt})
         if response.get("ok"):
             generated = response.get("output") or {}
             if not generated.get("code"):
@@ -156,11 +209,11 @@ async def promote_chat(chat: dict[str, Any], messages: list[dict[str, Any]]) -> 
     if not report.get("valid") and origin == "agent":
         problems = "\n".join(f"- {p}" for p in report.get("errors", []))
         repair = await call_agent(
-            _author(
-                "Your previous workflow file failed validation. Fix it and return the "
+            {
+                **job,
+                "prompt": "Your previous workflow file failed validation. Fix it and return the "
                 f"complete file again.\n\nProblems:\n{problems}\n\nFile:\n```python\n{code}\n```",
-                chat.get("agent_set"),
-            )
+            }
         )
         repaired = (repair.get("output") or {}).get("code") or extract_code(repair.get("text") or "")
         if repaired:

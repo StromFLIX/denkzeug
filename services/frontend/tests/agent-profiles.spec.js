@@ -24,6 +24,44 @@ async function selectNoTools (page, label = 'Tools') {
 }
 const saveDefaults = page => page.locator('.settings__save').getByRole('button', { name: 'Save changes', exact: true }).click()
 
+for (const width of [1440, 390]) {
+  test(`system agents are opt-in and editable without appearing in chats at ${width}px`, async ({ page, context }) => {
+    const state = await mockAgents(context)
+    state.addAgent('Personal agent')
+    const writer = state.addAgent('Chat Title Writer', { system_prompt: 'Write a short title.', tools: [], project_ids: [] })
+    Object.assign(writer, { id: 'agt_system_chat_title', system: true, model_source: 'chat' })
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/settings/agents/saved-agents')
+    const toggle = page.getByRole('checkbox', { name: 'Show system agents' })
+    const edit = page.getByRole('button', { name: 'Edit Chat Title Writer', exact: true })
+    await expect(toggle).not.toBeChecked()
+    await expect(edit).toHaveCount(0)
+    await toggle.check()
+    await expect(edit).toBeVisible()
+    await edit.click()
+    await expect(page.getByLabel('Model', { exact: true })).toContainText('Chat model')
+    await expect(page.locator('#agent-editor-panel-advanced, #agent-editor-panel-dream, #profile-subagents')).toHaveCount(0)
+    await page.getByLabel('Model', { exact: true }).click()
+    await page.getByPlaceholder('Search models').fill('test/plain')
+    await page.getByPlaceholder('Search models').press('Enter')
+    await expect(page.getByLabel('Model', { exact: true })).toContainText('Plain')
+    await page.getByLabel('System prompt').fill('Write titles in sentence case.')
+    await page.getByRole('button', { name: 'Save agent', exact: true }).click()
+    await expect(edit).toBeVisible()
+    expect(state.agentWrites.at(-1).config).toMatchObject({ model: 'test/plain', system_prompt: 'Write titles in sentence case.' })
+    await edit.click()
+    await page.getByRole('button', { name: 'Use Chat model', exact: true }).click()
+    await expect(page.getByLabel('Model', { exact: true })).toContainText('Chat model')
+    await page.getByRole('button', { name: 'Save agent', exact: true }).click()
+    await expect(edit).toBeVisible()
+    expect(state.agentWrites.at(-1).config).not.toHaveProperty('model')
+    await page.goto('/chats')
+    const rail = page.getByRole('navigation', { name: 'Chats by agent' })
+    await expect(rail.getByRole('button', { name: 'Chats with Personal agent', exact: true })).toBeVisible()
+    await expect(rail.getByRole('button', { name: 'Chats with Chat Title Writer', exact: true })).toHaveCount(0)
+  })
+}
+
 for (const width of [1440, 320]) {
   test(`global model, reasoning, tools and projects save and apply to sidebar chats at ${width}px`, async ({ page, context }) => {
     const state = await mockAgents(context)

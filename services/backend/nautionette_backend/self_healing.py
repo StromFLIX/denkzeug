@@ -105,7 +105,7 @@ async def validate_patch(
 
 def _system_agent_resolved_model() -> str:
     agent_profiles.ensure_system_agents()
-    selected = agent_profiles.for_chat(agent_profiles.SYSTEM_WORKFLOW_HEALER_ID)
+    selected = agent_profiles.for_chat(agent_profiles.SYSTEM_WORKFLOW_HEALER_ID, internal=True)
     return str(selected["model"])
 
 
@@ -386,7 +386,6 @@ async def _run_attempt(attempt_id: str) -> None:
             chat_payload: dict[str, Any] = {
                 "agent_id": agent_profiles.SYSTEM_WORKFLOW_HEALER_ID,
                 "title": f"Self-heal: {workflow_title} ({attempt['attempt']}/{attempt['max_attempts']})",
-                "tools": list(agent_profiles.WORKFLOW_TOOL_NAMES),
                 "project_ids": [],
                 "packages": [],
                 "timeout_exempt": True,
@@ -396,7 +395,7 @@ async def _run_attempt(attempt_id: str) -> None:
             if sh.get("reasoning_effort") is not None:
                 chat_payload["reasoning_effort"] = sh["reasoning_effort"]
 
-            chat = await new_chat(chat_payload, owner_user_id=owner_user_id)
+            chat = await new_chat(chat_payload, owner_user_id=owner_user_id, internal_system_agent=True)
             chat_id = str(chat["id"])
             turn_id = f"self-heal-{attempt_id}"
             run_input = (

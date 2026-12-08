@@ -174,6 +174,13 @@ configuration; profiles do not automatically change deployed workflows.
 See [Agent configuration](agent-configuration.md) for API semantics, migration
 and deployment requirements.
 
+### Built-in system agents
+
+Administrators can turn on **Show system agents** under **Settings > Agents & models > Saved agents**.
+This reveals **Chat Title Writer**, **Dream Reflection**, **Workflow Author**, and **Workflow Self-Healer** without changing when they run. Edit their instructions, model and reasoning for future invocations. Clear the instructions and save to restore the built-in prompt.
+
+By default the title writer uses the chat’s model, reflection uses the saved agent’s model, and workflow authoring and repair use global model defaults unless overridden in the profile or, for repair, on the workflow. Title writing and reflection stay tool-free, with no separate chats created. Their existing title and dream histories are unchanged. System agents cannot be selected for ordinary chats, delegation or sharing. Provider connection tests still probe the selected integration directly, and Pi handles chat context compaction inside the chat session.
+
 ### Agent-to-agent delegation
 
 The tool picker has a separate **Agents** group (`list_subagents`, `call_subagent`,

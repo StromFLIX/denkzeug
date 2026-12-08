@@ -26,7 +26,7 @@ export function resolveAgentConfig (overrides, defaults) {
 }
 
 export function agentConfig (catalog, id) {
-  const agent = id == null ? null : (catalog.agents || []).find(item => item.id === id)
+  const agent = id == null ? null : (catalog.agents || []).find(item => !item.system && item.id === id)
   if (id != null && !agent) return null
   return {
     agent_id: agent?.id ?? null, agent_name: agent?.name ?? null,

@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
+from .system_agent_definitions import SYSTEM_AGENTS
+
 if TYPE_CHECKING:
     from .security import Principal
 
@@ -284,6 +286,8 @@ def allowed(kind: str, resource_id: str, who: Principal | None = None) -> bool:
         return False
     if who.role == "admin":
         return True  # Workspace administration, never private object access.
+    if kind == "agent" and resource_id in SYSTEM_AGENTS:
+        return False
     return (
         db.one(
             "SELECT 1 FROM access_grants WHERE kind=? AND resource_id=? AND user_id=?",
@@ -627,7 +631,11 @@ def list_resources() -> dict[str, Any]:
     _admin()
     from .db import db
 
-    resources = db.query("SELECT * FROM access_resources ORDER BY kind,resource_id")
+    resources = [
+        row
+        for row in db.query("SELECT * FROM access_resources ORDER BY kind,resource_id")
+        if row["kind"] != "agent" or row["resource_id"] not in SYSTEM_AGENTS
+    ]
     for row in resources:
         kind, key = row["kind"], row["resource_id"]
         if kind == "agent":
@@ -663,6 +671,8 @@ def grant(request: Request, payload: dict[str, Any] = Body(...)) -> dict[str, An
         or len(user_id) > 64
     ):
         raise HTTPException(422, "Provide kind, resource_id and user_id")
+    if kind == "agent" and resource_id in SYSTEM_AGENTS:
+        raise HTTPException(404, "Resource not found")
     if not db.one("SELECT id FROM auth_users WHERE id=? AND status='active'", (user_id,)):
         raise HTTPException(404, "Active user not found")
     if kind in {"agent", "project", "workflow"} and not db.one(

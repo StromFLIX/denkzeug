@@ -65,6 +65,28 @@ def test_member_private_chats_granted_agents_and_admin_separation(client, member
     assert member.post(f"/api/chats/{chat['id']}/messages", json={"text": "run"}).status_code == 403
 
 
+def test_system_agents_are_admin_settings_not_shareable_profiles(client, member, db):
+    from nautionette_backend.system_agent_definitions import CHAT_TITLE_AGENT_ID
+
+    assert client.put("/api/settings", json={"show_system_agents": True}).status_code == 200
+    assert client.get(f"/api/agents/{CHAT_TITLE_AGENT_ID}").status_code == 200
+    assert all(
+        row["resource_id"] != CHAT_TITLE_AGENT_ID
+        for row in client.get("/api/access/resources").json()["resources"]
+    )
+    assert (
+        client.put(
+            "/api/access/grants",
+            json={"kind": "agent", "resource_id": CHAT_TITLE_AGENT_ID, "user_id": "member"},
+        ).status_code
+        == 404
+    )
+    db.execute("INSERT INTO access_grants VALUES('agent',?,'member',?)", (CHAT_TITLE_AGENT_ID, time.time()))
+    assert member.get(f"/api/agents/{CHAT_TITLE_AGENT_ID}").status_code == 404
+    assert member.get("/api/agents?include_system=true").json()["agents"] == []
+    assert member.get("/api/catalog").json()["agents"] == []
+
+
 async def test_live_turn_delegation_never_becomes_a_master_token(client, member, db):
     admin_chat = db.create_chat("Administrator's chat", "default")
     db.accept_chat_message(admin_chat["id"], "Inspect my workspace", "admin-turn")
