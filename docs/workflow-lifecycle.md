@@ -64,14 +64,32 @@ Changing it does not move an in-flight run. Automatic self-healing and its retry
 stay in the original conversation. Repair chats are linked only when the run
 and repair have the same owner.
 
-Agent and repair status cards appear inline, and saved agent conversations use
-Chat's existing nested tree. The parent composer waits until the active run,
-repair and result delivery finish. Follow-up messages are ordinary agent chat
-turns, not another workflow execution. Results use the regular Markdown or MCP
-App message renderer, including the original result fallback for apps.
+Each execution has one inline activity entry. Agent calls and repairs update in
+place, with links to the original turns, attempt history and run graph. The entry
+stays expanded while running and opens on failure. On success it collapses and
+shows the Markdown or MCP App result immediately below, including the Markdown
+fallback for apps. The parent composer waits until the active run, repair and
+result delivery finish. Follow-ups are ordinary chat turns, not workflow runs.
+
+Workflows may optionally emit a draft through the existing `emit_event` activity:
+
+```python
+await workflow.execute_activity(
+    "emit_event",
+    {"kind": "workflow.progress", "payload": {"markdown": "Checked 18 issues so far."}},
+    start_to_close_timeout=timedelta(seconds=30),
+)
+```
+
+Send the entire latest draft each time (up to 16,000 characters), not a token
+or delta. It is viewable during the attempt and is not added to agent context.
+The workflow still returns its final Markdown or MCP App result as usual. Full
+agent text and execution traces stay in the linked chat or run history.
 
 Successful silent runs do not post a result or mark the conversation unread.
-Their temporary run activity is removed; any saved agent conversations are kept.
+Their temporary activity is removed; when a silent success follows a visible
+failure, the retry's completion still closes out the existing entry. Saved agent
+conversations are kept.
 
 ## Durable result outbox
 

@@ -58,14 +58,22 @@
         <p v-if="!isNewChat && !conversation.messages.length && !conversation.activeTurn" class="caption dim" role="status">
           {{ connectionError ? 'Live updates unavailable.' : reconnecting ? 'Waiting for connection. No saved messages on this device.' : 'No messages yet.' }}
         </p>
-        <MessageBubble
-          v-for="message in conversation.messages" :key="message.id" :id="`message-${message.id}`" tabindex="-1"
-          :class="{ 'msg--search-match': route.hash === `#message-${message.id}` }"
-          :role="message.role" :content="message.content"
-          :meta="message.meta" :created-at="message.created_at" :chat-id="chatId"
-          :delivery-state="message.delivery || ''" :delivery-error="message.deliveryError || ''"
-          @retry="delivery.retry(message.id)" @discard="delivery.discard(message.id)" @open-output="openOutput"
-        />
+        <template v-for="entry in threadEntries" :key="entry.key">
+          <MessageBubble
+            v-if="entry.message" :id="`message-${entry.message.id}`" tabindex="-1"
+            :class="{ 'msg--search-match': route.hash === `#message-${entry.message.id}` }"
+            :role="entry.message.role" :content="entry.message.content"
+            :meta="entry.message.meta" :created-at="entry.message.created_at" :chat-id="chatId"
+            :delivery-state="entry.message.delivery || ''" :delivery-error="entry.message.deliveryError || ''"
+            @retry="delivery.retry(entry.message.id)" @discard="delivery.discard(entry.message.id)" @open-output="openOutput"
+          />
+          <template v-else>
+            <WorkflowRunEntry :run="entry" />
+            <MessageBubble v-if="entry.result" :id="`message-${entry.result.id}`" tabindex="-1" hide-origin
+              :role="entry.result.role" :content="entry.result.content" :meta="entry.result.meta"
+              :created-at="entry.result.created_at" :chat-id="chatId" @open-output="openOutput" />
+          </template>
+        </template>
         <MessageBubble
           v-if="conversation.activeTurn" role="assistant" live
           :content="conversation.liveSteps.length || conversation.liveStatus ? '' : '…'" :meta="{ steps: conversation.liveSteps, timing: conversation.activeTurn?.timing, outputs: conversation.liveOutputs, origin: conversation.activeTurn?.origin, sender_agent: conversation.activeTurn?.sender_agent || (chat?.agent_id ? { id: chat.agent_id, name: chat.agent_name } : null) }"
@@ -169,6 +177,8 @@ import Composer from '../components/Composer.vue'
 import ContextRing from '../components/ContextRing.vue'
 import ProjectChanges from '../components/ProjectChanges.vue'
 import MessageBubble from '../components/MessageBubble.vue'
+import WorkflowRunEntry from '../components/WorkflowRunEntry.vue'
+import { workflowChatEntries } from '../workflow-chat'
 import ChatAttachment from '../components/ChatAttachment.vue'
 import ChatOutputs from '../components/ChatOutputs.vue'
 import { uploadAttachments } from '../attachments'
@@ -272,8 +282,9 @@ const messages = computed(() => {
 const { snapshot: conversation, paused: selectionPaused } = useSelectionSnapshot(scroller, computed(() => ({
   messages: messages.value, queuedMessages: queuedMessages.value,
   activeTurn: activeTurn.value, liveSteps: liveSteps.value,
-  liveOutputs: liveOutputs.value, liveStatus: liveStatus.value
+  liveOutputs: liveOutputs.value, liveStatus: liveStatus.value, workflowRun: chat.value?.workflow_run
 })), chatId)
+const threadEntries = computed(() => workflowChatEntries(conversation.value.messages, conversation.value.workflowRun))
 const context = computed(() => latestContext(
   savedMessages.value, activeTurn.value, chat.value?.model || store.catalog.default_model, store.catalog
 ))
@@ -430,6 +441,10 @@ function revealSearchMessage (force = false) {
   const message = document.getElementById(route.hash.slice(1))
   if (!message || !scroller.value?.contains(message)) return false
   revealedMessage = key
+  // Search and deep links must reveal activity hidden in a completed run.
+  for (let parent = message; parent && parent !== scroller.value; parent = parent.parentElement) {
+    if (parent.tagName === 'DETAILS' && parent.firstElementChild !== message) parent.open = true
+  }
   message.scrollIntoView({ block: 'center', behavior: 'instant' })
   message.focus({ preventScroll: true })
   return true

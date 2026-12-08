@@ -426,6 +426,7 @@ CREATE TABLE IF NOT EXISTS model_health (
 # Applied on every start; each one fails harmlessly once it is already in place.
 _MIGRATIONS = (
     "ALTER TABLE runs ADD COLUMN statistics_version INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE workflow_run_chats ADD COLUMN root_workflow_id TEXT",
     "ALTER TABLE projects ADD COLUMN connection_id TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE pi_package_installations ADD COLUMN default_revision_id TEXT",
     "ALTER TABLE chat_turns ADD COLUMN context TEXT",
@@ -543,6 +544,16 @@ class WorkflowSettingsRecord(TypedDict):
     chat_mode: str
     chat_id: str | None
     self_healing: WorkflowSelfHealingRecord
+
+
+class ChatWorkflowAttempt(TypedDict):
+    root_id: str
+    attempt: int
+    status: str
+    healing: bool
+    finishing: bool
+    started_at: float
+    ended_at: float | None
 
 
 class ChatSnapshot(TypedDict):
@@ -1077,8 +1088,20 @@ class Database:
             (chat_id, limit if limit is not None else -1),
         )
         cards = None
+        attempts: dict[str, ChatWorkflowAttempt] | None = None
         for row in rows:
             row["meta"] = json.loads(row["meta"] or "{}")
+            origin = row["meta"].get("origin")
+            if (
+                isinstance(origin, dict)
+                and origin.get("kind") == "workflow"
+                and origin.get("relation") in {"start", "activity", "progress", "result"}
+                and isinstance(workflow_id := origin.get("workflow_id"), str)
+            ):
+                if attempts is None:
+                    attempts = self.workflow_chat_attempts(chat_id)
+                if attempt := attempts.get(workflow_id):
+                    row["meta"]["workflow_attempt"] = attempt
             call = row["meta"].get("workflow_call")
             if not isinstance(call, dict):
                 continue
@@ -1090,6 +1113,8 @@ class Database:
             repair_state = cards[2].get(repair)
             if child_state:
                 call["chat_id"] = child
+                if turn_state:
+                    call["turn_id"] = turn
             if repair_state:
                 call["state"] = {
                     "pending": "Queued",
@@ -1102,6 +1127,31 @@ class Database:
             elif child and not child_state:
                 call["state"] = "Unavailable"
         return rows
+
+    def workflow_chat_attempts(self, chat_id: str) -> dict[str, ChatWorkflowAttempt]:
+        rows = self.query(
+            "SELECT r.workflow_id, COALESCE(w.root_workflow_id,h.root_workflow_id,r.workflow_id) AS root_id, "
+            "w.attempt,r.status,r.created_at,r.updated_at,d.state='pending' AS finishing, "
+            "EXISTS (SELECT 1 FROM workflow_self_heal_attempts repair "
+            "WHERE repair.failed_workflow_id=r.workflow_id "
+            "AND repair.status IN ('pending','healing')) AS healing "
+            "FROM workflow_run_chats w JOIN runs r ON r.id=w.run_id JOIN chats c ON c.id=w.chat_id "
+            "AND c.owner_user_id IS r.owner_user_id LEFT JOIN run_deliveries d ON d.run_id=r.id "
+            "LEFT JOIN workflow_self_heal_attempts h ON h.retry_workflow_id=r.workflow_id WHERE w.chat_id=?",
+            (chat_id,),
+        )
+        return {
+            row["workflow_id"]: {
+                "root_id": row["root_id"],
+                "attempt": row["attempt"],
+                "status": row["status"],
+                "healing": bool(row["healing"]),
+                "finishing": bool(row["finishing"]),
+                "started_at": row["created_at"],
+                "ended_at": row["updated_at"] if row["status"] not in {"started", "running"} else None,
+            }
+            for row in rows
+        }
 
     def workflow_call_states(
         self, chat_id: str

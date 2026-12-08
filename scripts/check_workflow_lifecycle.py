@@ -41,7 +41,12 @@ class LifecycleSmoke:
      start_to_close_timeout=timedelta(seconds=30), retry_policy=RetryPolicy(maximum_attempts=1))
    if not answer.get("ok") or not isinstance(answer.get("json"), dict):
     raise ValueError("Scoped MCP lifecycle check failed")
-  await ws.sleep("wait", 0.05)
+  if not params.get("silent", False):
+   progress = await workflow.execute_activity("emit_event", {"kind":"workflow.progress",
+    "payload":{"markdown":"Workflow smoke draft"}}, start_to_close_timeout=timedelta(seconds=30))
+   if not progress.get("ok"):
+    raise ValueError("Workflow progress was not accepted")
+  await ws.sleep("wait", 8 if not params.get("silent", False) else 0.05)
   label = ws.value("result", "label", "Lifecycle delivery verified")
   await ws.observe("result", {"label": label}, {"summary": label})
   return {"summary":label, "notify":not params.get("silent",False)}
@@ -74,11 +79,21 @@ class LifecycleSmoke:
         api.call(path + "/run", "POST", {"input": {"mode": "invalid"}}, expected=400)
         inputs = {"mode": "preview", "zero": 0, "notes": None, "label": "", "silent": False}
         run_id = api.call(path + "/run", "POST", {"input": inputs})["workflow_id"]
+        saw_live_draft = False
         for _ in range(60):
             info = api.call("/api/runs/" + run_id)
             status = (info.get("run") or {}).get("status")
             current = api.call(path)
             chat_id = current["settings"].get("chat_id")
+            if status == "running" and chat_id and not saw_live_draft:
+                live = api.call("/api/chats/" + chat_id)
+                saw_live_draft = any(
+                    m.get("meta", {}).get("origin", {}).get("relation") == "progress"
+                    and m["meta"].get("workflow_attempt", {}).get("root_id") == run_id
+                    and m["meta"]["workflow_attempt"]["status"] == "running"
+                    and m["content"] == "Workflow smoke draft"
+                    for m in live["messages"]
+                )
             if status == "completed" and chat_id:
                 if info["run"].get("input") != inputs:
                     raise RuntimeError("Typed workflow inputs did not survive the run admission path")
@@ -111,6 +126,14 @@ class LifecycleSmoke:
                     origin = replies[0]["meta"]["origin"]
                     if origin.get("relation") != "result" or origin.get("workflow_id") != run_id:
                         raise RuntimeError("Delivered workflow provenance mismatch")
+                    activity = replies[0]["meta"].get("workflow_attempt", {})
+                    if activity.get("root_id") != run_id or activity.get("status") != "completed":
+                        raise RuntimeError("Delivered result lost its chat execution grouping")
+                    if not saw_live_draft or any(
+                        m.get("meta", {}).get("origin", {}).get("relation") == "progress"
+                        for m in snapshot["messages"]
+                    ):
+                        raise RuntimeError("Chat did not show and retire the workflow draft")
                     break
             if status in {"failed", "timed_out", "terminated", "canceled"}:
                 raise RuntimeError("Disposable workflow did not complete successfully")
@@ -166,6 +189,7 @@ class LifecycleSmoke:
                     "workflow_lifecycle_smoke": "passed",
                     "schedule_control": "verified",
                     "chat_delivery": "verified",
+                    "live_chat_draft": "verified",
                     "typed_input_admission": "verified",
                     "scoped_first_party_mcp": "verified",
                     "workspace_revision_and_execution": "verified",

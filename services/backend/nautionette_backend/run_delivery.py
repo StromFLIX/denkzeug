@@ -39,7 +39,9 @@ def finish(workflow_id: str, status: str, result: Any, *, notify: bool) -> None:
             "INSERT INTO run_deliveries (run_id, state) VALUES (?,?)",
             (row["id"], "pending" if notify else "skipped"),
         )
-        if not notify:
+        if notify:
+            workflow_chats.clear_progress(conn, row["id"])
+        else:
             workflow_chats.silence(conn, row["id"])
 
 

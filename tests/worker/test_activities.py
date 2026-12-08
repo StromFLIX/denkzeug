@@ -124,6 +124,24 @@ async def test_progress_reaches_the_backend_with_the_run_it_came_from(env, http)
     assert "workflow_id" in seen["payload"]
 
 
+async def test_chat_draft_uses_execution_identity_not_the_supplied_payload(env, http):
+    seen = {}
+
+    def record(request):
+        seen.update(json.loads(request.content))
+        return json_body({"ok": True})(request)
+
+    http[BACKEND] = record
+    result = await env.run(
+        activities.emit_event,
+        {"kind": "workflow.progress", "payload": {"markdown": "Draft", "workflow_id": "foreign"}},
+    )
+    assert result == {"ok": True}
+    assert seen["payload"]["markdown"] == "Draft"
+    assert seen["source"]["workflow_id"] == seen["payload"]["workflow_id"] != "foreign"
+    assert seen["source"]["run_id"]
+
+
 async def test_a_notice_that_does_not_land_never_fails_the_run(env, http):
     result = await env.run(activities.emit_event, {"kind": "workflow.note"})
     assert result["ok"] is False

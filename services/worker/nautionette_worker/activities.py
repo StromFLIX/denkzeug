@@ -218,11 +218,19 @@ async def emit_event(params: dict[str, Any]) -> dict[str, Any]:
     payload = {
         "scope": "workflow",
         "kind": params.get("kind") or "workflow.event",
-        "payload": {"workflow_id": info.workflow_id, **(params.get("payload") or {})},
+        "payload": {**(params.get("payload") or {}), "workflow_id": info.workflow_id},
     }
+    if payload["kind"] == "workflow.progress":
+        payload["source"] = {
+            "workflow": info.workflow_type,
+            "workflow_id": info.workflow_id,
+            "run_id": info.workflow_run_id,
+            "activity_id": info.activity_id,
+        }
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            await client.post(f"{BACKEND_URL}/internal/events", json=payload, headers=_headers())
+            response = await client.post(f"{BACKEND_URL}/internal/events", json=payload, headers=_headers())
+            response.raise_for_status()
     except Exception as exc:  # noqa: BLE001 - never fail a run because a notice did not land
         log.warning("emit_event failed: %s", exc)
         return {"ok": False, "error": str(exc)[:200]}

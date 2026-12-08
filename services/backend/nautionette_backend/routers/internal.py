@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, HTTPException
 from nautionette.ids import new_id
 from pydantic import BaseModel, Field
 
@@ -163,6 +163,18 @@ async def record_mcp_call(workflow_id: str, payload: McpCallObservation) -> dict
 
 @router.post("/internal/events")
 async def internal_event(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    if payload.get("kind") == "workflow.progress" and payload.get("scope") == "workflow":
+        data = payload.get("payload")
+        markdown = data.get("markdown") if isinstance(data, dict) else None
+        source = payload.get("source")
+        if not isinstance(markdown, str) or not markdown.strip() or len(markdown) > 16_000:
+            raise HTTPException(422, "Workflow progress needs 1–16000 characters of markdown")
+        if not isinstance(source, dict):
+            raise HTTPException(422, "Workflow progress needs worker execution provenance")
+        origin = await provenance.workflow_call(source)
+        if await runs.prepare_call_chat(origin):
+            workflow_chats.progress(origin["workflow_id"], origin["run_id"], markdown)
+        return {"ok": True}
     bus.publish(
         payload.get("kind", "worker.event"),
         payload.get("payload") or {},

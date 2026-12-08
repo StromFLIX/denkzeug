@@ -363,12 +363,14 @@ async def complete_run(name: str, workflow_id: str, status: str, result: Any) ->
     sealed = stored_run(workflow_id)
     if sealed is None:
         return
+    # Admit repair before delivering the failed attempt so the chat doesn't flip
+    # to a terminal failure while automatic recovery is already about to run.
+    self_healing.maybe_trigger(name, workflow_id, sealed["status"])
     # Concurrent completion/termination observers share the first sealed result.
     await try_delivery(name, workflow_id, sealed["status"], sealed["result"])
     bus.publish(
         "run.finished", {"workflow": name, "workflow_id": workflow_id, "status": sealed["status"].upper()}
     )
-    self_healing.maybe_trigger(name, workflow_id, sealed["status"])
     workflow_chats.status_changed(workflow_id)
 
 

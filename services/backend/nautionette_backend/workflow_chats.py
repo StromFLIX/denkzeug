@@ -86,6 +86,10 @@ def destination(
     return chat_id, True
 
 
+def _event_id(run_id: str, key: str) -> str:
+    return hashlib.sha256(f"workflow-activity:{run_id}:{key}".encode()).hexdigest()
+
+
 def _event(
     conn: sqlite3.Connection,
     run_id: str,
@@ -95,7 +99,7 @@ def _event(
     meta: dict[str, object],
     now: float,
 ) -> None:
-    message_id = hashlib.sha256(f"workflow-activity:{run_id}:{key}".encode()).hexdigest()
+    message_id = _event_id(run_id, key)
     conn.execute(
         "INSERT INTO messages (id,chat_id,role,content,meta,created_at) VALUES (?,?,'assistant',?,?,?) "
         "ON CONFLICT(id) DO UPDATE SET content=excluded.content,meta=excluded.meta "
@@ -124,8 +128,10 @@ def ensure(workflow_id: str, *, title: str | None = None, retry_of: str | None =
             return None
         previous = (
             conn.execute(
-                "SELECT w.chat_id,w.attempt,c.id AS live_chat FROM runs r "
+                "SELECT w.chat_id,w.attempt,c.id AS live_chat, "
+                "COALESCE(w.root_workflow_id,h.root_workflow_id,r.workflow_id) AS root_id FROM runs r "
                 "JOIN workflow_run_chats w ON w.run_id=r.id "
+                "LEFT JOIN workflow_self_heal_attempts h ON h.retry_workflow_id=r.workflow_id "
                 "LEFT JOIN chats c ON c.id=w.chat_id AND c.owner_user_id IS r.owner_user_id "
                 "WHERE r.workflow_id=? AND r.workflow=? AND r.owner_user_id IS ?",
                 (retry_of, run["workflow"], run["owner_user_id"]),
@@ -147,8 +153,9 @@ def ensure(workflow_id: str, *, title: str | None = None, retry_of: str | None =
             )
         attempt = int(previous["attempt"]) + 1 if previous else 1
         conn.execute(
-            "INSERT INTO workflow_run_chats (run_id,chat_id,attempt,created_chat) VALUES (?,?,?,?)",
-            (run["id"], chat_id, attempt, created),
+            "INSERT INTO workflow_run_chats (run_id,chat_id,attempt,created_chat,root_workflow_id) "
+            "VALUES (?,?,?,?,?)",
+            (run["id"], chat_id, attempt, created, previous["root_id"] if previous else workflow_id),
         )
         if previous and not previous["live_chat"]:
             return None
@@ -228,6 +235,42 @@ def card(
     bus.publish("chat.updated", {"chat_id": row["parent_id"]})
 
 
+def progress(workflow_id: str, temporal_run_id: str, markdown: str) -> None:
+    """Store one bounded, replaceable draft per attempt; never add it to agent context."""
+    with db.transaction() as conn:
+        row = conn.execute(
+            "SELECT r.id,r.workflow,r.trigger,w.attempt,c.id AS chat_id FROM runs r "
+            "JOIN workflow_run_chats w ON w.run_id=r.id JOIN chats c ON c.id=w.chat_id "
+            "AND c.owner_user_id IS r.owner_user_id "
+            "WHERE r.workflow_id=? AND r.run_id=? AND r.status='running'",
+            (workflow_id, temporal_run_id),
+        ).fetchone()
+        if not row:
+            return
+        _event(
+            conn,
+            row["id"],
+            row["chat_id"],
+            "progress",
+            markdown,
+            {
+                "origin": {
+                    "kind": "workflow",
+                    "relation": "progress",
+                    "workflow": row["workflow"],
+                    "workflow_id": workflow_id,
+                    "trigger": row["trigger"],
+                    "attempt": row["attempt"],
+                }
+            },
+            time.time(),
+        )
+
+
+def clear_progress(conn: sqlite3.Connection, run_id: str) -> None:
+    conn.execute("DELETE FROM messages WHERE id=?", (_event_id(run_id, "progress"),))
+
+
 def status_changed(workflow_id: str) -> None:
     chat_id = parent(workflow_id)
     if chat_id:
@@ -242,13 +285,14 @@ def status_changed(workflow_id: str) -> None:
 
 def silence(conn: sqlite3.Connection, run_id: str) -> None:
     """Remove a silent run's transient activity, not any prior chat history."""
-    row = conn.execute("SELECT chat_id FROM workflow_run_chats WHERE run_id=?", (run_id,)).fetchone()
+    row = conn.execute("SELECT chat_id,attempt FROM workflow_run_chats WHERE run_id=?", (run_id,)).fetchone()
     if not row:
         return
     chat_id = row["chat_id"]
     conn.execute(
-        "DELETE FROM messages WHERE chat_id=? AND json_extract(meta,'$.workflow_activity')=?",
-        (chat_id, run_id),
+        "DELETE FROM messages WHERE chat_id=? AND json_extract(meta,'$.workflow_activity')=? "
+        "AND (?=1 OR json_extract(meta,'$.origin.relation')!='start')",
+        (chat_id, run_id, row["attempt"]),
     )
     config = conn.execute(
         "SELECT 1 FROM workflow_run_chats WHERE chat_id=? AND created_chat=1", (chat_id,)

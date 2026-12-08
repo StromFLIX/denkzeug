@@ -13,7 +13,7 @@
     </div>
     <div class="run-call__body">
       <p>{{ call.summary }}</p>
-      <RouterLink v-if="call.chat_id" class="run-call__link" :to="chatLocation(call.chat_id)" :aria-label="`${call.kind === 'recall' ? 'Open existing' : 'Open'} ${call.name} chat`">
+      <RouterLink v-if="call.chat_id" class="run-call__link" :to="destination" :aria-label="`${call.kind === 'recall' ? 'Open existing' : 'Open'} ${call.name} chat`">
         {{ appearance.action }}<span class="material-icons" aria-hidden="true">chevron_right</span>
       </RouterLink>
     </div>
@@ -23,9 +23,12 @@
 <script setup>
 import { computed } from 'vue'
 import AgentAvatar from './AgentAvatar.vue'
-import { chatLocation } from '../router'
 import { store } from '../store'
 const { call } = defineProps({ call: { type: Object, required: true } })
+const destination = computed(() => ({
+  path: `/chats/${encodeURIComponent(call.chat_id)}`,
+  hash: call.turn_id ? `#message-${call.turn_id}` : ''
+}))
 const agent = computed(() => ({ ...store.catalog.agents?.find(agent => agent.id === call.agent_id), id: call.agent_id, name: call.name }))
 const appearance = computed(() => ({
   repair: { kind: 'repair', icon: 'build', label: 'Self-healing', action: 'Open repair chat' },
@@ -59,6 +62,10 @@ const status = computed(() => ({
 .run-call__agent :deep(.agent-avatar__initials) { white-space: nowrap; font-size: .425rem; }
 .run-call__status { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; font-size: .60rem; }
 .run-call__status .material-icons { font-size: .73rem; }
+.run-call--live .run-call__status .material-icons { animation: call-pulse 1.8s ease-in-out infinite; }
+@keyframes call-pulse { 50% { opacity: .35; } }
+:global(:root[data-tool-indicator-animation='false']) .run-call__status .material-icons { animation: none; }
+@media (prefers-reduced-motion: reduce) { .run-call--live .run-call__status .material-icons { animation: none; } }
 .run-call__body { display: flex; align-items: center; justify-content: space-between; gap: 4px 13px; padding: 5px 13px 5px 12px; }
 .run-call__body p { margin: 0; color: var(--text); line-height: 1.5; }
 .run-call__link { display: inline-flex; flex: none; align-items: center; gap: 3px; min-height: 33px; color: var(--accent); font-size: .65rem; font-weight: 650; text-decoration: none; white-space: nowrap; }

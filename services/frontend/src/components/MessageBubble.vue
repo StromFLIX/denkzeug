@@ -8,7 +8,7 @@
           Source chat<span class="material-icons" aria-hidden="true">arrow_outward</span>
         </RouterLink>
       </div>
-      <MessageOrigin v-if="origin && !meta.workflow_call" :origin="origin" />
+      <MessageOrigin v-if="origin && !meta.workflow_call && !hideOrigin" :origin="origin" />
       <div v-if="meta.attachments?.length" class="bubble__images">
         <ChatAttachment v-for="attachment in meta.attachments" :key="attachment.id" :attachment="attachment" :chat-id="chatId" />
       </div>
@@ -95,6 +95,7 @@ const props = defineProps({
   meta: { type: Object, default: () => ({}) },
   createdAt: { type: Number, default: 0 },
   live: { type: Boolean, default: false },
+  hideOrigin: { type: Boolean, default: false },
   status: { type: String, default: '' },
   deliveryState: { type: String, default: '' },
   deliveryError: { type: String, default: '' }
