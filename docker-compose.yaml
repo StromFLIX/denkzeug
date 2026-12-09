@@ -78,7 +78,7 @@ services:
       AGENT_RUN_TIMEOUT_SECONDS: ${AGENT_RUN_TIMEOUT_SECONDS:-3600}
       BACKEND_CHAT_DRAIN_SECONDS: ${BACKEND_CHAT_DRAIN_SECONDS:-3600}
       AGENT_MODEL: ${AGENT_MODEL:-}
-      BOOTSTRAP_OPENROUTER: ${OPENROUTER_API_KEY:+true}
+      BOOTSTRAP_OPENROUTER: ${BOOTSTRAP_OPENROUTER:-false}
       # Set to any non-empty value when a provider key is configured; the app
       # also flips it on by itself after the first agent call that works.
       MODEL_KEY_PRESENT: ${MODEL_KEY_PRESENT:-}

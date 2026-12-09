@@ -60,6 +60,16 @@ def test_every_deployed_compose_service_has_a_healthcheck(repo_root):
     assert all(compose["services"][name].get("healthcheck", {}).get("test") for name in deployed)
 
 
+def test_deployed_compose_uses_coolify_compatible_substitutions(repo_root):
+    for name in ("docker-compose.yaml", "docker-compose.rust-staging.yaml"):
+        compose = (repo_root / name).read_text()
+        # Coolify extracts environment names before Docker Compose runs; it
+        # rejects Compose's conditional replacement forms ${VAR:+x}/${VAR+x}.
+        assert not re.search(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?\+", compose)
+        backend = yaml.safe_load(compose)["services"]["backend"]["environment"]
+        assert backend["BOOTSTRAP_OPENROUTER"] == "${BOOTSTRAP_OPENROUTER:-false}"
+
+
 def test_stt_compose_is_self_hosted_bounded_and_never_gates_chat_startup(repo_root):
     compose = yaml.safe_load((repo_root / "docker-compose.yaml").read_text())
     services = compose["services"]
