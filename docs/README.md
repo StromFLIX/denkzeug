@@ -40,6 +40,8 @@
 - [Project-chat latency investigation](spikes/project-chat-ttft.md) — measured startup
   timings, limitations and the authenticated HTTP/SSE benchmark.
 - [Deployment pipelines](github-pipelines.md) — CI, releases, images and deployment checks.
+- [Workflow runtime investigation](spikes/workflow-runtime.md) — Temporal alternatives,
+  deployment isolation and a reproducible DBOS crash/upgrade probe.
 - [Repository rename](repository-rename.md) — staged GitHub rename without changing runtime/storage identity.
 - [Technical-name migration](technical-naming-migration.md) — Denkzeug defaults, compatibility aliases,
   external callback migration and the stateful identities that must not be blindly renamed.
