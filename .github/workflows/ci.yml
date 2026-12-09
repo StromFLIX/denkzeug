@@ -19,7 +19,9 @@ on:
         type: boolean
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Nightly CI cannot trigger staging, so it must not cancel a deploy-eligible
+  # push or manual run for the same commit.
+  group: ci-${{ github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || 'changes' }}
   cancel-in-progress: true
 
 permissions:
