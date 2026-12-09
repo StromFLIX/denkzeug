@@ -66,7 +66,7 @@ def test_stt_compose_is_self_hosted_bounded_and_never_gates_chat_startup(repo_ro
     stt, backend = services["stt"], services["backend"]
     assert not stt.get("ports")
     assert stt["networks"] == ["internal"]
-    assert not stt.get("environment")
+    assert stt["environment"] == {"STT_LANGUAGES": "${STT_LANGUAGES:-en,de}"}
     assert stt["cpus"] == "${STT_CPUS:-4}"
     assert stt["mem_limit"] == "${STT_MEMORY:-3g}"
     assert "stt-models:/models" in stt["volumes"]

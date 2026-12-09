@@ -76,8 +76,14 @@ class McpClient:
         if targets is None:
             raw_targets = os.environ.get("NAUTIONETTE_MCP_TARGETS_JSON")
             if raw_targets:
-                parsed = json.loads(raw_targets)
-                targets = sorted({str(t) for t in parsed if isinstance(t, str) and t})
+                try:
+                    parsed = json.loads(raw_targets)
+                except json.JSONDecodeError as exc:
+                    raise WatchError("Invalid NAUTIONETTE_MCP_TARGETS_JSON") from exc
+                if isinstance(parsed, list) and all(isinstance(t, str) and t for t in parsed):
+                    targets = sorted(set(parsed))
+                elif parsed is not None:
+                    raise WatchError("Expected a JSON list or null in NAUTIONETTE_MCP_TARGETS_JSON")
         self.targets = targets
         self.request_timeout = request_timeout
         self.session_id: str | None = None

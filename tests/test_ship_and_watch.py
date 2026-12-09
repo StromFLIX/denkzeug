@@ -55,6 +55,11 @@ def test_parse_sse_and_json_responses() -> None:
     assert parsed["result"]["content"][0]["text"] == "hello"
 
 
+def test_null_mcp_targets_leaves_discovery_unfiltered(monkeypatch) -> None:
+    monkeypatch.setenv("NAUTIONETTE_MCP_TARGETS_JSON", "null")
+    assert sw.McpClient().targets is None
+
+
 def test_watch_ci_and_deploy_happy_path_with_queue_wait() -> None:
     sha = "a" * 40
     clock = FakeClock()
