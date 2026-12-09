@@ -19,17 +19,14 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 
 from scripts.account_session import NoRedirect
 from scripts.smoke_api import API, APIError
 
-STAGING = "https://app.stage.denkzeug.ai"
-NAME = "weekly_nautionette_issue_audit"
-WORKFLOW = "/api/workflows/" + NAME
 CHATS = "/api/chat-inspection/chats?limit=2"
 SESSIONS = "/api/chat-inspection/sessions?limit=1"
 RUNS = "/api/runs?compact=true&limit=1"
-RUN_ID = re.compile(re.escape(NAME) + r"-[0-9]{10}-[a-f0-9]{6}")
 CHAT_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 EXECUTION_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 WAIT_SECONDS = 65 * 60  # The reviewed workflow's execution timeout is 60m.
@@ -47,11 +44,29 @@ class Pins:
     digest: str
     user: str
     reviewer: str
+    origin: str
+    workflow: str
+
+    @property
+    def path(self) -> str:
+        return "/api/workflows/" + self.workflow
 
     @classmethod
     def load(cls, env):
-        if env.get("APP_URL") != STAGING:
-            raise Blocked("APP_URL must be the exact canonical staging origin")
+        origin = env.get("ISSUE_AUDIT_STAGING_ORIGIN", "")
+        try:
+            parsed = urlsplit(origin)
+        except ValueError:
+            raise Blocked("Invalid independently pinned staging HTTPS origin") from None
+        if (
+            env.get("APP_URL") != origin
+            or parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or origin != f"https://{parsed.netloc}"
+        ):
+            raise Blocked("APP_URL must match the independently pinned staging HTTPS origin")
         if env.get("ISSUE_AUDIT_ISOLATED_QA") != "true":
             raise Blocked("Synthetic-only staging review and QA isolation must be confirmed")
         if (
@@ -72,7 +87,10 @@ class Pins:
             if not re.fullmatch(pattern, value):
                 raise Blocked("Missing or invalid staging pin: " + key)
             values.append(value)
-        return cls(*values)
+        workflow = env.get("ISSUE_AUDIT_WORKFLOW", "")
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", workflow):
+            raise Blocked("Missing or invalid ISSUE_AUDIT_WORKFLOW")
+        return cls(*values, origin, workflow)
 
     @property
     def inputs(self):
@@ -84,10 +102,10 @@ def require_stage(payload, pins):
         raise Blocked("Staging environment or exact deployed commit did not match")
 
 
-def health():
+def health(origin):
     # Check public build metadata before login. Never follow redirects even on health.
     opener = urllib.request.build_opener(NoRedirect())
-    with opener.open(STAGING + "/healthz", timeout=15) as response:  # noqa: S310 - constant HTTPS
+    with opener.open(origin + "/healthz", timeout=15) as response:  # noqa: S310 - pinned HTTPS origin
         return json.loads(response.read(16_384))
 
 
@@ -96,7 +114,7 @@ def request(api, path, method="GET", body=None, *, timeout=30):
 
 
 def check_source(api, pins):
-    detail = request(api, WORKFLOW)
+    detail = request(api, pins.path)
     code = detail.get("code")
     if not isinstance(code, str) or hashlib.sha256(code.encode("utf-8")).hexdigest() != pins.digest:
         raise Blocked("Existing staging workflow source does not match the reviewed digest")
@@ -145,10 +163,11 @@ def check_inventory(api, chat_id=None, title=None):
         raise Blocked("QA inventory is not exactly the new synthetic metadata fixture")
 
 
-def check_artifacts(history, run_id, inputs):
+def check_artifacts(history, run_id, pins):
+    inputs = pins.inputs
     if (
         history.get("workflow_id") != run_id
-        or history.get("workflow") != NAME
+        or history.get("workflow") != pins.workflow
         or history.get("trigger") != "manual"
         or history.get("status") != "completed"
         or history.get("history_status") != "available"
@@ -161,7 +180,7 @@ def check_artifacts(history, run_id, inputs):
     actual = start.get("input")
     if (
         start.get("event") != "workflow.started"
-        or start.get("workflow_type") != NAME
+        or start.get("workflow_type") != pins.workflow
         or not isinstance(actual, dict)
         or actual != inputs
         or type(actual.get("days")) is not int
@@ -244,18 +263,18 @@ def check(api, pins):
     may_be_active = False
     try:
         check_inventory(api, chat_id, title)
-        require_stage(health(), pins)
+        require_stage(health(pins.origin), pins)
         check_source(api, pins)
         may_be_active = True  # Lost response is not evidence that no run started.
-        start = request(api, WORKFLOW + "/run", "POST", {"input": pins.inputs})
+        start = request(api, pins.path + "/run", "POST", {"input": pins.inputs})
         run_id = start.get("workflow_id", "")
         execution_id = start.get("run_id", "")
         if (
             not isinstance(run_id, str)
-            or not RUN_ID.fullmatch(run_id)
+            or not re.fullmatch(re.escape(pins.workflow) + r"-[0-9]{10}-[a-f0-9]{6}", run_id)
             or not isinstance(execution_id, str)
             or not EXECUTION_ID.fullmatch(execution_id)
-            or start.get("workflow") != NAME
+            or start.get("workflow") != pins.workflow
             or start.get("trigger") != "manual"
         ):
             raise Blocked("Audit start could not be verified; reconcile before retrying")
@@ -266,8 +285,8 @@ def check(api, pins):
         may_be_active = False
         if outcome != "completed":
             raise Blocked("Staging audit reached terminal status: " + outcome)
-        check_artifacts(request(api, path + f"/history?limit={HISTORY_LIMIT}"), run_id, pins.inputs)
-        require_stage(health(), pins)
+        check_artifacts(request(api, path + f"/history?limit={HISTORY_LIMIT}"), run_id, pins)
+        require_stage(health(pins.origin), pins)
         check_source(api, pins)
     finally:
         if not may_be_active:
@@ -290,7 +309,7 @@ def check(api, pins):
 def main():
     try:
         pins = Pins.load(os.environ)
-        require_stage(health(), pins)
+        require_stage(health(pins.origin), pins)
         with API() as api:
             check(api, pins)
     except Blocked as exc:

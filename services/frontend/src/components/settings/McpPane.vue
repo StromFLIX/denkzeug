@@ -265,7 +265,7 @@
                 @change="configureCli"
               >
                 <option value="generic">Generic OAuth CLI</option>
-                <option value="workiq">WorkIQ CLI</option>
+                <option v-if="capabilities.workiq || oauthProvider === 'workiq'" value="workiq">WorkIQ CLI</option>
               </select></label
             >
             <template v-if="oauthProvider === 'generic'">
@@ -623,9 +623,9 @@ async function openForm(server) {
   markClean()
 }
 function configureCli() {
-  if (oauthProvider.value === 'workiq') {
-    draft.command = 'npx'
-    argsText.value = JSON.stringify(capabilities.workiq?.args || ['-y', '@microsoft/workiq@1.0.1', 'mcp'])
+  if (oauthProvider.value === 'workiq' && capabilities.workiq) {
+    draft.command = capabilities.workiq.command
+    argsText.value = JSON.stringify(capabilities.workiq.args)
     eulaStored.value = false
   }
 }

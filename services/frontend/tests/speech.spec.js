@@ -91,7 +91,7 @@ test('old cleanup preferences cannot invoke a cloud model; language is persisted
   await page.goto('/settings/workspace')
   await expect(page.getByRole('switch', { name: 'Clean up dictation', exact: true })).toHaveCount(0)
   await expect(page.getByLabel('Dictation language', { exact: true })).toHaveValue('de')
-  await expect(page.getByLabel('Dictation language', { exact: true }).locator('option')).toHaveCount(2)
+  await expect(page.getByLabel('Dictation language', { exact: true }).locator('option')).toHaveCount(3)
   await page.goto('/chats/alpha')
   await mic(page).click()
   await expect(draft(page)).toHaveValue('Fix the test.')

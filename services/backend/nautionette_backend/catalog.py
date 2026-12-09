@@ -347,7 +347,8 @@ async def reset_default_model(excluded: str | None = None) -> bool:
     if str(runtime("default_model") or "") in ids:
         return False
     replacement = settings.agent_model if settings.agent_model in ids else None
-    replacement = replacement or (models[0]["id"] if models else None)
+    if replacement is None and db.get_setting("legacy_install_defaults", False):
+        replacement = models[0]["id"] if models else None
     db.save_settings({"default_model": replacement, "default_reasoning_effort": None})
     bus.publish("settings.changed", {})
     return True

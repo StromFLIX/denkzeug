@@ -23,8 +23,9 @@ import { api } from '../api'
 import { account } from '../auth-session.js'
 import { createRecorder } from '../speech'
 
-const props = defineProps({ modelValue: { type: String, default: '' }, disabled: Boolean, language: { type: String, default: 'en' } })
+const props = defineProps({ modelValue: { type: String, default: '' }, disabled: Boolean, language: { type: String, default: '' } })
 const emit = defineEmits(['update:modelValue', 'active', 'notice'])
+const languages = ref([])
 const available = ref(false), unavailable = ref('Checking dictation availability…')
 const processing = ref(false), connecting = ref(false)
 let disposed = false, controller, session, deadline, base = '', inserted = '', checkedEpoch = -1
@@ -36,9 +37,13 @@ watch(active, value => emit('active', value), { flush: 'sync' })
 watch(() => [account.user?.id, account.epoch], async ([userId, epoch]) => {
   if (!userId || checkedEpoch === epoch) return
   checkedEpoch = epoch
+  available.value = false
+  languages.value = []
   try {
-    await api.speech()
+    const speech = await api.speech()
     if (disposed || checkedEpoch !== epoch) return
+    languages.value = speech.languages || []
+    if (!languages.value.length) { unavailable.value = 'Dictation is currently unavailable.'; return }
     available.value = Boolean(globalThis.isSecureContext && navigator.mediaDevices?.getUserMedia && (globalThis.AudioContext || globalThis.webkitAudioContext) && globalThis.WebSocket)
     unavailable.value = available.value ? '' : 'Live dictation requires HTTPS and Web Audio support.'
   } catch { if (!disposed && checkedEpoch === epoch) unavailable.value = 'Dictation is currently unavailable.' }
@@ -54,7 +59,10 @@ async function begin () {
   clearTimeout(deadline)
   deadline = setTimeout(() => fail(new Error('Dictation timed out. Please try a shorter recording.')), 180000)
   try {
-    const opened = await api.streamDictation(props.language, { signal: request.signal,
+    const locale = navigator.language || ''
+    const language = [props.language, locale, locale.split('-')[0]].find(code => languages.value.includes(code)) || languages.value[0]
+    if (!language) throw new Error('Dictation is currently unavailable.')
+    const opened = await api.streamDictation(language, { signal: request.signal,
       onEvent (event) {
         if (disposed || controller !== request || request.signal.aborted) return
         if (event.type === 'transcript') publish(event.text)

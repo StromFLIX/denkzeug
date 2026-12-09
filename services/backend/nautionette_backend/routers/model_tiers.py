@@ -19,7 +19,19 @@ router = APIRouter(prefix="/api/model-tiers", dependencies=[Depends(require_user
 
 @router.get("", response_model=ModelTiersViewResponse, response_model_exclude_unset=True)
 async def get_model_tiers() -> ModelTiersViewResponse:
-    return ModelTiersViewResponse.model_validate(await model_tiers.view())
+    return ModelTiersViewResponse.model_validate(
+        {**await model_tiers.view(), "manual_groups": model_tiers.manual_groups()}
+    )
+
+
+@router.put("/manual-groups", dependencies=[Depends(require_admin)])
+async def replace_manual_groups(payload: dict[str, list[str]] = Body(...)) -> dict[str, list[str]]:
+    models = await model_tiers.load_catalog_models()
+    groups = model_tiers.validate_manual_groups(payload, models)
+    db.set_setting(model_tiers.MANUAL_GROUPS_KEY, groups)
+    forget_catalog()
+    bus.publish("model_tiers.changed", {})
+    return groups
 
 
 class BenchmarkConnection(BaseModel):
@@ -60,6 +72,16 @@ async def update_model_levels(payload: dict[str, Any] = Body(...)) -> ModelTiers
     return ModelTiersViewResponse.model_validate(await model_tiers.view())
 
 
-@router.post("/refresh", response_model=ModelTiersViewResponse, response_model_exclude_unset=True)
+@router.post(
+    "/refresh",
+    dependencies=[Depends(require_admin)],
+    response_model=ModelTiersViewResponse,
+    response_model_exclude_unset=True,
+)
 async def refresh_model_tiers() -> ModelTiersViewResponse:
     return ModelTiersViewResponse.model_validate(await model_tiers.refresh(force=True))
+
+
+@router.delete("/feed", dependencies=[Depends(require_admin)], status_code=204)
+async def disconnect_model_tier_feed() -> None:
+    await model_tiers.disconnect_feed()

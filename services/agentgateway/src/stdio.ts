@@ -1,11 +1,7 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { existsSync } from "node:fs";
 import type { McpTargetValue } from "./types.js";
 
-const BRAVE_ENTRY = "/opt/brave/node_modules/@brave/brave-search-mcp-server/dist/index.js";
-const BRAVE_PACKAGE = "@brave/brave-search-mcp-server";
-const BRAVE_PINNED = `${BRAVE_PACKAGE}@2.2.0`;
 const DEFAULT_STARTUP_TIMEOUT_MS = Number(process.env.GATEWAY_STDIO_STARTUP_TIMEOUT_MS || "20000");
 
 const SAFE_INHERITED_ENV_KEYS = [
@@ -24,22 +20,6 @@ const SAFE_INHERITED_ENV_KEYS = [
   "https_proxy",
   "no_proxy",
 ] as const;
-
-export function resolveStdioLaunch(cmd: string, args: string[]): { cmd: string; args: string[] } {
-  const isNpx = cmd === "npx" || cmd === "/usr/local/bin/npx";
-  if (
-    isNpx &&
-    args.length === 4 &&
-    args[0] === "-y" &&
-    (args[1] === BRAVE_PINNED || args[1] === BRAVE_PACKAGE) &&
-    args[2] === "--transport" &&
-    args[3] === "stdio" &&
-    existsSync(BRAVE_ENTRY)
-  ) {
-    return { cmd: process.execPath, args: [BRAVE_ENTRY, "--transport", "stdio"] };
-  }
-  return { cmd, args };
-}
 
 function buildStdioEnv(configured: Record<string, string> | undefined): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -75,7 +55,7 @@ export class StdioMcpClient {
     if (!stdio?.cmd) {
       throw new Error(`Target '${target.name}' is missing stdio.cmd`);
     }
-    const { cmd, args } = resolveStdioLaunch(stdio.cmd, stdio.args ?? []);
+    const { cmd, args = [] } = stdio;
     this.child = spawn(cmd, args, {
       stdio: ["pipe", "pipe", "ignore"],
       env: buildStdioEnv(stdio.env),

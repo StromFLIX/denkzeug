@@ -25,7 +25,7 @@ import { CRAFT_TOOL_NAMES, registerCraftTools } from "./artcraft.ts";
 import { SUBAGENT_TOOLS, registerSubagentTools } from "./subagents.ts";
 
 const GATEWAY = (process.env.AGENTGATEWAY_URL ?? "http://agentgateway:4000").replace(/\/$/, "");
-const MODEL = process.env.AGENT_MODEL ?? "openai/gpt-4o-mini";
+const MODEL = process.env.AGENT_MODEL ?? '';
 const MCP_URL = process.env.MCP_URL ?? `${GATEWAY}/mcp`;
 const PROVIDER = "nautionette";
 // A null selection means all tools; an empty set deliberately bridges none.

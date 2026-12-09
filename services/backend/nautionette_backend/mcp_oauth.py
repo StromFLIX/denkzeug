@@ -29,7 +29,8 @@ from .events import bus
 from .gateway_config import require_writable, resource_map
 from .runtime import forget_catalog
 
-WORKIQ_ARGS = ["-y", "@microsoft/workiq@1.0.1"]
+WORKIQ_VERSION = "1.0.1"
+WORKIQ_ARGS = ["-y", f"@microsoft/workiq@{WORKIQ_VERSION}"]
 TTL = 600
 _lock = asyncio.Lock()
 
@@ -141,7 +142,7 @@ async def capabilities() -> dict[str, Any]:
             "command": "npx",
             "args": [*WORKIQ_ARGS, "mcp"],
             "provider": "workiq",
-            "eula_url": "https://unpkg.com/@microsoft/workiq@1.0.1/EULA/"
+            "eula_url": f"https://unpkg.com/@microsoft/workiq@{WORKIQ_VERSION}/EULA/"
             "Microsoft%20Work%20IQ%20CLI%20-%20Pre-Release%20or%20Evaluation%20Use%20Terms.docx",
         },
     }

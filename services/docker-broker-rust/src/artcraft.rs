@@ -492,11 +492,28 @@ impl Broker {
     ) -> Result<Vec<Value>, &'static str> {
         let mut mounts = Vec::new();
         for (id, spec) in items {
-            let name = self
+            let existing = self
                 .artcraft_volume(id, spec)
                 .await
-                .map_err(|_| "ArtCraft artifact ownership/release mismatch")?
-                .ok_or("ArtCraft artifact unavailable")?;
+                .map_err(|_| "ArtCraft artifact ownership/release mismatch")?;
+            let name = match existing {
+                Some(name) => name,
+                None if *id == spec.id() && defaults()?.contains(spec) => {
+                    // A selected bundled app may not have been installed yet (including
+                    // legacy installs after a pin changes). Never prepare unselected apps.
+                    let broker = self.clone();
+                    let (install_id, release) = (id.clone(), spec.clone());
+                    tokio::spawn(async move {
+                        let image = broker.get_pinned_image("default").await?;
+                        broker.install_artcraft(&install_id, &release, image).await
+                    })
+                    .await
+                    .map_err(|_| "ArtCraft installation interrupted")?
+                    .map_err(|_| "Could not prepare selected ArtCraft app")?;
+                    volume(&self.config.workflows_volume, id)
+                }
+                None => return Err("ArtCraft artifact unavailable"),
+            };
             let verified = self.verified_artcraft.lock().unwrap().contains(&name);
             if !verified {
                 let broker = self.clone();

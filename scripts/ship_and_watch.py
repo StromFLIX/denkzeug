@@ -314,7 +314,7 @@ def detect_repo_owner_name(cwd: Path = REPO_ROOT) -> tuple[str, str]:
         match = re.search(r"github\.com[:/]([^/]+)/([^/.]+?)(?:\.git)?$", url)
         if match:
             return match.group(1), match.group(2)
-    return "StromFLIX", "denkzeug"
+    return "", ""
 
 
 def detect_head_sha(cwd: Path = REPO_ROOT) -> str:
@@ -956,6 +956,9 @@ def main(argv: list[str] | None = None) -> int:
         owner = args.owner
     if args.repo:
         repo = args.repo
+    if not (owner and repo) and not args.local_only:
+        print("Cannot identify the GitHub repository; supply --owner and --repo.", file=sys.stderr)
+        return 1
     sha = args.sha.strip() or detect_head_sha()
 
     t0 = time.monotonic()

@@ -83,7 +83,8 @@ class Settings:
         # must allow additional time for connection shutdown and agent cleanup.
         self.backend_chat_drain_seconds = max(0, int(os.environ.get("BACKEND_CHAT_DRAIN_SECONDS", "3600")))
         self.default_agent_set = os.environ.get("DEFAULT_AGENT_SET", "default")
-        self.agent_model = os.environ.get("AGENT_MODEL", "openai/gpt-4o-mini")
+        self.agent_model = os.environ.get("AGENT_MODEL", "").strip()
+        self.bootstrap_openrouter = _flag("BOOTSTRAP_OPENROUTER", False)
         self.model_key_present = bool(os.environ.get("MODEL_KEY_PRESENT", "").strip())
         self.public_demo = _flag("PUBLIC_DEMO", False)
         # Keep the raw revision for telemetry/deployed-commit verification.

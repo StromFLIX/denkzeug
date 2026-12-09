@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sqlite3
 import time
 from typing import Any, TypedDict
 
@@ -89,6 +90,13 @@ def _version_key(value: str) -> tuple[int | bool, ...]:
     return (*map(int, base.split(".")), not bool(suffix))
 
 
+def _legacy_defaults(conn: sqlite3.Connection | None = None) -> bool:
+    if conn is None:
+        return bool(db.get_setting("legacy_install_defaults", False))
+    row = conn.execute("SELECT value FROM settings WHERE key = 'legacy_install_defaults'").fetchone()
+    return row is not None and bool(row[0] == "true")
+
+
 def _read(app: str, conn: Any = None) -> dict[str, Any]:
     if conn is None:
         value = db.get_setting(_PREFIX + app, {})
@@ -97,7 +105,7 @@ def _read(app: str, conn: Any = None) -> dict[str, Any]:
         value = json.loads(row[0]) if row else {}
     return {
         "revision": 0,
-        "enabled": True,
+        "enabled": _legacy_defaults(conn),
         "active": None,
         "pending": None,
         "installing": False,
@@ -139,7 +147,7 @@ def apps() -> list[ArtcraftAppSummary]:
                 ),
                 "update_error": latest.get("error", ""),
                 "checked_at": latest.get("checked_at"),
-                "bundled": active is None,
+                "bundled": active is None or active == bundled_selection(app),
                 "enabled": state["enabled"],
                 "revision": state["revision"],
                 "status": ("installing" if state["installing"] else "queued")
@@ -159,7 +167,7 @@ def for_run() -> list[dict[str, Any]]:
         result = []
         for app in catalog():
             state = _read(app, conn)
-            if state["enabled"]:
+            if state["enabled"] and (state["active"] or _legacy_defaults(conn)):
                 result.append(state["active"] or bundled_selection(app))
         return result
 
@@ -268,11 +276,19 @@ async def configure(app: str, payload: dict[str, Any]) -> dict[str, Any] | None:
         if spec:
             state["pending"] = {"app": app, "release": spec, "installation_id": new_id("art")}
             state["installing"] = False
-        if selected == "bundled":
+        enabled = payload.get("enabled", state["enabled"])
+        if selected == "bundled" and not enabled:
             state["active"] = None
-        state.update(
-            enabled=payload.get("enabled", state["enabled"]), error="", revision=state["revision"] + 1
-        )
+        if (
+            not spec
+            and enabled
+            and (selected == "bundled" or not state["active"])
+            and not _legacy_defaults(conn)
+        ):
+            state.update(pending=bundled_selection(app), installing=False)
+        elif selected == "bundled" and _legacy_defaults(conn):
+            state["active"] = None
+        state.update(enabled=enabled, error="", revision=state["revision"] + 1)
         _write(conn, app, state)
     bus.publish("artcraft.changed", {"app": app})
     return state["pending"]
@@ -413,7 +429,7 @@ def begin_check() -> bool:
     return True
 
 
-async def check_updates() -> None:
+async def check_updates(*, enabled_only: bool = False) -> None:
     """Called after begin_check. Persist partial results; outages are not 'up to date'."""
     slots = asyncio.Semaphore(3)
 
@@ -443,7 +459,7 @@ async def check_updates() -> None:
             bus.publish("artcraft.changed", {"app": app})
 
     try:
-        await asyncio.gather(*(check(app) for app in catalog()))
+        await asyncio.gather(*(check(app) for app in catalog() if not enabled_only or _read(app)["enabled"]))
     finally:
         with db.transaction() as conn:
             state = updates(conn)
@@ -488,7 +504,11 @@ def enqueue_updates(*, automatic_only: bool = False) -> list[str]:
                 continue
             state = _read(app, conn)
             current = (state["active"] or bundled_selection(app))["release"]["version"]
-            if state["pending"] or _version_key(spec["version"]) <= _version_key(current):
+            if (
+                (automatic_only and not state["enabled"])
+                or state["pending"]
+                or _version_key(spec["version"]) <= _version_key(current)
+            ):
                 continue
             state.update(
                 pending={"app": app, "release": spec, "installation_id": new_id("art")},
@@ -531,10 +551,11 @@ async def maintenance() -> None:
             state = updates()
             if (
                 not state["checking"]
+                and (_legacy_defaults() or any(app["enabled"] for app in apps()))
                 and (not state["checked_at"] or time.time() - state["checked_at"] >= CHECK_INTERVAL)
                 and begin_check()
             ):
-                await check_updates()
+                await check_updates(enabled_only=True)
             await process_queue()
         except Exception:
             log.exception("Creative-app maintenance failed; will retry")

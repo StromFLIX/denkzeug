@@ -93,6 +93,7 @@ def db(monkeypatch: pytest.MonkeyPatch):
     """The real SQLite database, emptied between tests, with the caches dropped."""
     for table in _TABLES:
         database.execute(f"DELETE FROM {table}")  # noqa: S608 - names come from the tuple above
+    database.set_setting("legacy_install_defaults", True)
     # Existing tests use this token as a real native session credential, not an
     # APP_TOKEN authentication bypass. Production never seeds this account.
     current_principal.set(None)

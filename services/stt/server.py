@@ -17,7 +17,7 @@ from moonshine_voice.transcriber import Error, LineCompleted, LineTextChanged
 MAX_BYTES = 12 * 1024 * 1024
 MAX_SECONDS = 120
 MAX_FRAME = 65540
-LANGUAGES = ("en", "de")
+LANGUAGES = tuple(dict.fromkeys(os.environ.get("STT_LANGUAGES", "en,de").replace(" ", "").split(",")))
 slot = asyncio.Semaphore(1)
 
 
@@ -83,7 +83,7 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 
 @app.get("/healthz")
 async def health():
-    return {"ready": True, "languages": list(LANGUAGES)}
+    return {"ready": True, "languages": list(app.state.models)}
 
 
 class AudioBudget:
@@ -200,7 +200,7 @@ async def stream(socket: WebSocket):
             if (
                 not isinstance(start, dict)
                 or start.get("type") != "start"
-                or start.get("language") not in LANGUAGES
+                or start.get("language") not in app.state.models
             ):
                 raise ValueError("Unsupported language")
             session = await native(Session, app.state.models[start["language"]])

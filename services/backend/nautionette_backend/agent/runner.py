@@ -203,6 +203,8 @@ def agent_job(
     run_id: str = "",
     timeout_seconds: int = 900,
 ) -> dict[str, Any]:
+    from ..runtime import runtime
+
     return {
         "mode": mode,
         "prompt": prompt,
@@ -210,7 +212,7 @@ def agent_job(
         "history": history or [],
         "output_schema": output_schema,
         "agent_set": agent_set or settings.default_agent_set,
-        "model": model or settings.agent_model,
+        "model": model or runtime("default_model"),
         # None means every federated tool; a list narrows the agent to those names.
         "tools": tools,
         "run_id": run_id,

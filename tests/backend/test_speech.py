@@ -8,7 +8,11 @@ from starlette.websockets import WebSocketDisconnect
 
 
 @pytest.fixture(autouse=True)
-def reset_tickets():
+def reset_tickets(monkeypatch):
+    async def languages():
+        return ["en", "de"]
+
+    monkeypatch.setattr(speech, "available_languages", languages)
     speech._tickets.clear()
     yield
     speech._tickets.clear()

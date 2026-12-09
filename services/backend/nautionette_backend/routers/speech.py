@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 import time
 from contextlib import suppress
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
+from ..clients.http import shared
 from ..schemas import SpeechCapabilitiesResponse
 from ..security import require_user
 
@@ -23,27 +26,49 @@ router = APIRouter()
 STT_SOCKET = "ws://stt:8000/v1/audio/stream"
 MAX_BYTES = 12 * 1024 * 1024
 MAX_FRAME = 65540
-LANGUAGES = ["en", "de"]
+STT_HEALTH = "http://stt:8000/healthz"
+_LANGUAGE = re.compile(r"[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}")
 _tickets: dict[str, tuple[float, str, str]] = {}
 _slot = asyncio.Semaphore(1)
 _handshakes = asyncio.Semaphore(16)
 
 
+async def available_languages() -> list[str]:
+    try:
+        response = await shared().get(STT_HEALTH, timeout=2, follow_redirects=False)
+        response.raise_for_status()
+        data = response.json()
+        if data.get("ready") is True and isinstance(data.get("languages"), list):
+            return list(
+                dict.fromkeys(
+                    item for item in data["languages"] if isinstance(item, str) and _LANGUAGE.fullmatch(item)
+                )
+            )
+    except (httpx.HTTPError, ValueError, AttributeError):
+        pass
+    return []
+
+
 @router.get("/api/speech", dependencies=[Depends(require_user)], operation_id="speech_capabilities")
 async def capabilities() -> SpeechCapabilitiesResponse:
-    return SpeechCapabilitiesResponse(languages=LANGUAGES, max_seconds=120, max_bytes=MAX_BYTES)
+    return SpeechCapabilitiesResponse(
+        languages=await available_languages(), max_seconds=120, max_bytes=MAX_BYTES
+    )
 
 
 class TicketRequest(BaseModel):
-    language: str = Field(max_length=2)
+    language: str = Field(max_length=21, pattern=r"^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$")
 
 
 @router.post(
     "/api/speech/stream-ticket", dependencies=[Depends(require_user)], operation_id="speech_stream_ticket"
 )
 async def stream_ticket(request: Request, body: TicketRequest) -> JSONResponse:
-    if body.language not in LANGUAGES:
-        raise HTTPException(422, "Choose English or German for local dictation.")
+    languages = await available_languages()
+    if not languages:
+        raise HTTPException(503, "The local dictation service is unavailable.")
+    if body.language not in languages:
+        raise HTTPException(422, "Choose a language supported by local dictation.")
     now = time.monotonic()
     for ticket, (expires, _, _) in list(_tickets.items()):
         if expires <= now:

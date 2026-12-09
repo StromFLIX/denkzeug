@@ -123,6 +123,7 @@ class TemporalDeployment:
         }
         required = {
             "TEMPORAL_MAINTENANCE_APP": self.app,
+            "TEMPORAL_MAINTENANCE_FENCES": "/var/lib/nautionette-temporal/fences",
             # Coolify passes persisted env keys as CLI --build-arg values; those
             # override even literal Compose build.args. Align with the candidate.
             "TEMPORAL_VERSION": json.loads(self.files["context/upgrade-plan.json"])["target"],

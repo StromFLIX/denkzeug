@@ -119,7 +119,7 @@ test('failed verification preserves active version and offers a one-click retry'
 test('automatic updates are opt-in, revision guarded and survive reload', async ({ page, context }) => {
   const state = await mockApps(context)
   await page.goto('/settings/creative-apps')
-  const automatic = page.getByRole('checkbox', { name: 'Automatically update all apps' })
+  const automatic = page.getByRole('checkbox', { name: 'Automatically update enabled apps' })
   await expect(automatic).not.toBeChecked()
   await automatic.check()
   await expect(automatic).toBeChecked()
@@ -134,15 +134,15 @@ test('automatic updates are opt-in, revision guarded and survive reload', async 
   await expect(automatic).not.toBeChecked()
 })
 
-test('unknown discovery is never shown as up to date and automatically checks on entry', async ({ page, context }) => {
+test('unknown discovery stays unchecked until the operator explicitly refreshes', async ({ page, context }) => {
   const state = await mockApps(context)
   state.updates.checked_at = null
   for (const app of state.apps) { app.latest_version = null; app.update_available = false }
   state.releaseOutage = true
   await page.goto('/settings/creative-apps')
   await expect(page.getByRole('heading', { name: 'Release status not yet known', exact: true })).toBeVisible()
-  await expect(page.getByRole('article', { name: 'CADCraft', exact: true })).toContainText('Check failed')
-  expect(state.actions.some(item => item.path.endsWith('/check'))).toBe(true)
+  await expect(page.getByRole('article', { name: 'CADCraft', exact: true })).toContainText('Not checked')
+  expect(state.actions.some(item => item.path.endsWith('/check'))).toBe(false)
   await expect(page.getByRole('button', { name: 'Update all', exact: true })).toBeDisabled()
 })
 

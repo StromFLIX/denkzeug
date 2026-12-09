@@ -58,6 +58,33 @@ async function setup(context, { unqualified = false, minimums = [0, 20, 40, 90] 
   return { ...state, tiersView: data }
 }
 
+test('manual groups save an ordered route while ranking feeds are off', async ({ page, context }) => {
+  const { catalog, tiersView } = await setup(context)
+  tiersView.ready = false
+  catalog.models = [
+    { id: 'copilot/primary', name: 'Primary test model', integration: 'copilot', gateway: 'GitHub Copilot' },
+    { id: 'copilot/fallback', name: 'Fallback test model', integration: 'copilot', gateway: 'GitHub Copilot' }
+  ]
+  let saved
+  await context.route('**/api/model-tiers/manual-groups', async route => {
+    saved = route.request().postDataJSON()
+    tiersView.manual_groups = saved
+    await route.fulfill({ json: saved })
+  })
+  await page.setViewportSize({ width: 390, height: 760 })
+  await page.goto('/settings/model-tiers/overview')
+  await expect(page.getByText(/Ranking feeds are off/)).toBeVisible()
+  await page.getByText('Manual model groups', { exact: true }).click()
+  await page.getByLabel('Add a group').selectOption('tier:copilot:smart')
+  await page.getByLabel('Primary model').selectOption('copilot/primary')
+  await page.getByLabel('Fallback 1').count().then(count => expect(count).toBe(0))
+  await page.getByRole('button', { name: 'Add fallback' }).click()
+  await page.getByLabel('Fallback 1').selectOption('copilot/fallback')
+  await page.getByRole('button', { name: 'Save groups' }).click()
+  await expect.poll(() => saved).toEqual({ 'tier:copilot:smart': ['copilot/primary', 'copilot/fallback'] })
+  await expect(page.getByRole('button', { name: 'Save groups' })).toBeDisabled()
+})
+
 for (const width of [1440, 390]) {
   test(`fallback inspector keeps long chains off the overview at ${width}px`, async ({ page, context }, testInfo) => {
     await setup(context)

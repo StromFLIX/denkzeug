@@ -40,8 +40,8 @@ are already deliberate operations.
 
 | Kind | Name | Value |
 | --- | --- | --- |
-| Variable | `COOLIFY_URL` | `https://coolify.admin.stromflix.com` |
-| Variable | `COOLIFY_APPLICATION_UUID` | `tstmjujqyyl3zkvtwb0sx8nc` |
+| Variable | `COOLIFY_URL` | `https://coolify.example.com` |
+| Variable | `COOLIFY_APPLICATION_UUID` | `<staging-app-uuid>` |
 | Variable | `APP_URL` | `https://app.stage.denkzeug.ai` |
 | Secret | `COOLIFY_TOKEN` | Permanent Coolify API token with application read/update/deploy access |
 | Secret | `INTERNAL_TOKEN` | Staging service token for read-only component/storage readiness |
@@ -52,9 +52,9 @@ are already deliberate operations.
 
 | Kind | Name | Value |
 | --- | --- | --- |
-| Variable | `COOLIFY_URL` | `https://coolify.admin.stromflix.com` |
-| Variable | `COOLIFY_APPLICATION_UUID` | `88veejhhzve4rjcnxzlyjzbo` |
-| Variable | `COOLIFY_STAGING_APPLICATION_UUID` | `tstmjujqyyl3zkvtwb0sx8nc` |
+| Variable | `COOLIFY_URL` | `https://coolify.example.com` |
+| Variable | `COOLIFY_APPLICATION_UUID` | `<production-app-uuid>` |
+| Variable | `COOLIFY_STAGING_APPLICATION_UUID` | `<staging-app-uuid>` |
 | Variable | `APP_URL` | `https://app.denkzeug.ai` |
 | Secret | `COOLIFY_TOKEN` | Permanent Coolify API token with production read/update/deploy and staging read access |
 | Secret | `INTERNAL_TOKEN` | Production service token for read-only component/storage readiness |
@@ -101,7 +101,8 @@ Verify staging issue audit** from `main` against the exact healthy staging SHA.
 This workflow is manual only and refuses production, an ambiguous prior run,
 unchecked workflow source, or an account that already has evidence in scope.
 
-Set staging environment variables `ISSUE_AUDIT_SOURCE_SHA256` (SHA-256 of the
+Set staging environment variables `ISSUE_AUDIT_STAGING_ORIGIN` (independently pinned HTTPS origin),
+`ISSUE_AUDIT_WORKFLOW` (reviewed workflow name), `ISSUE_AUDIT_SOURCE_SHA256` (SHA-256 of the
 reviewed `GET /api/workflows/weekly_nautionette_issue_audit` code as UTF-8),
 `ISSUE_AUDIT_QA_USER_ID` (reserved verified staging QA identity) and
 `ISSUE_AUDIT_REVIEW_AGENT_ID` (approved staging model profile with no projects).
@@ -139,12 +140,12 @@ See [authentication](authentication.md) for secret mounts and recovery commands.
 
 | Kind | Name | Value |
 | --- | --- | --- |
-| Variable | `PRODUCTION_APPLICATION_UUID` | `88veejhhzve4rjcnxzlyjzbo` |
-| Variable | `STAGING_APPLICATION_UUID` | `tstmjujqyyl3zkvtwb0sx8nc` |
+| Variable | `PRODUCTION_APPLICATION_UUID` | `<production-app-uuid>` |
+| Variable | `STAGING_APPLICATION_UUID` | `<staging-app-uuid>` |
 | Variable | `REFRESH_SSH_HOST` | `94.130.151.7` |
 | Variable | `REFRESH_SSH_PORT` | `22` (change if the server actually uses another port) |
 | Variable | `REFRESH_SSH_USER` | `root`, or a dedicated account with passwordless sudo |
-| Variable | `COOLIFY_URL` | `https://coolify.admin.stromflix.com` |
+| Variable | `COOLIFY_URL` | `https://coolify.example.com` |
 | Secret | `REFRESH_SSH_PRIVATE_KEY` | Entire private key of a **new dedicated** SSH key authorized on this host |
 | Secret | `REFRESH_SSH_KNOWN_HOSTS` | Verified SSH host-key line for the exact host/port above |
 | Secret | `COOLIFY_TOKEN` | Permanent Coolify token allowing staging application read/update (for the maintenance guard) |
@@ -299,9 +300,8 @@ After the offline image tests pass, **main push/manual CI only** publishes:
 - `ghcr.io/stromflix/nautionette/pi-agent-default:<agent-and-base-context-hash>`
 
 The upstream GHCR namespace is intentionally stable across a GitHub repository
-rename. CI identifies upstream by numeric repository ID `1353247647`, not by name.
-An optional Actions repository variable **`AGENT_IMAGE_REPOSITORY`** overrides the
-publication namespace (`owner/repository`, without `ghcr.io/` or a trailing slash).
+rename when **`AGENT_IMAGE_REPOSITORY`** is set explicitly in Actions.
+This optional repository variable overrides the publication namespace (`owner/repository`, without `ghcr.io/` or a trailing slash).
 Forks default to their own repository namespace. Changing this variable does not
 update deployments: coordinate `AGENT_IMAGE_REGISTRY_PREFIX` separately, publish
 all three images first, and verify package pull permissions. See the

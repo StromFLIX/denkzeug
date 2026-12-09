@@ -124,10 +124,7 @@ def test_upstream_workflows_survive_source_rename_without_redirects():
     smoke = (root / ".github/workflows/smoke.yml").read_text()
     assert "if: github.repository_id == '1353247647'" in smoke
     assert "github.repository == 'StromFLIX/nautionette'" not in smoke
-    assert (
-        "REPOSITORY: ${{ vars.AGENT_IMAGE_REPOSITORY || "
-        "(github.repository_id == '1353247647' && 'StromFLIX/nautionette') || github.repository }}"
-    ) in ci
+    assert "REPOSITORY: ${{ vars.AGENT_IMAGE_REPOSITORY || github.repository }}" in ci
 
 
 def test_second_image_failure_is_not_reported_as_success(monkeypatch):

@@ -127,7 +127,7 @@ jobs:
           tests/backend/test_catalog.py tests/backend/test_model_tiers.py tests/backend/test_model_levels.py tests/backend/test_model_limits.py tests/backend/test_model_capabilities.py tests/backend/test_chat_images.py tests/backend/test_chat_drafts.py tests/backend/test_chat_outputs.py tests/backend/test_output_storage.py
           tests/backend/test_local_apps.py tests/backend/test_mcp_app_results.py tests/lib/test_mcp_apps.py tests/test_mcp_apps_deployment.py
           tests/backend/test_copilot_login.py tests/backend/test_mcp_oauth.py tests/backend/test_mcp_auth_wait.py tests/backend/test_mcp_bridge_discovery.py tests/backend/test_mcp_selection.py tests/backend/test_mcp_oauth_setup.py tests/backend/test_mcp_http_oauth.py tests/backend/test_mcp_oauth_providers.py tests/backend/test_mcp_stdio.py tests/backend/test_mcp_servers.py tests/backend/test_integrations.py tests/backend/test_events_and_clients.py tests/backend/test_live_connections.py tests/backend/test_speech.py
-          tests/backend/test_auth.py tests/backend/test_agent_profiles.py tests/backend/test_dreams.py tests/backend/test_agent_grouping.py tests/backend/test_subagents.py tests/backend/test_delegated_chat_tree.py tests/backend/test_reasoning.py tests/backend/test_settings.py tests/backend/test_chats.py tests/backend/test_backend_mcp.py tests/backend/test_chat_inspection.py tests/backend/test_activity_timing.py tests/backend/test_usage.py
+          tests/backend/test_auth.py tests/backend/test_install_defaults.py tests/backend/test_agent_profiles.py tests/backend/test_dreams.py tests/backend/test_agent_grouping.py tests/backend/test_subagents.py tests/backend/test_delegated_chat_tree.py tests/backend/test_reasoning.py tests/backend/test_settings.py tests/backend/test_chats.py tests/backend/test_backend_mcp.py tests/backend/test_chat_inspection.py tests/backend/test_activity_timing.py tests/backend/test_usage.py
           tests/backend/test_db.py tests/backend/test_retired_features.py tests/backend/test_retired_state.py tests/workflow_mcp/test_tools.py tests/backend/test_gateway_mcp.py tests/backend/test_temporal_schedules.py
           tests/backend/test_run_retention.py tests/backend/test_runs.py tests/backend/test_workflow_inputs.py tests/backend/test_workflow_graph.py tests/backend/test_execution_graph.py tests/backend/test_internal.py tests/backend/test_workflow_agents.py tests/backend/test_provenance.py tests/backend/test_schedule_recovery.py tests/backend/test_silent_runs.py tests/backend/test_workflow_lifecycle.py tests/backend/test_run_statistics.py tests/worker/test_activities.py
           tests/backend/test_chat_search.py
@@ -518,7 +518,7 @@ jobs:
           # existing namespace through a rename; opt into a registry move only
           # after coordinating AGENT_IMAGE_REGISTRY_PREFIX on deployments.
           # Forks retain their own namespace unless explicitly configured.
-          REPOSITORY: ${{ vars.AGENT_IMAGE_REPOSITORY || (github.repository_id == '1353247647' && 'StromFLIX/nautionette') || github.repository }}
+          REPOSITORY: ${{ vars.AGENT_IMAGE_REPOSITORY || github.repository }}
           BASE_HASH: ${{ steps.images.outputs.base }}
           DEFAULT_HASH: ${{ steps.images.outputs.default }}
         run: python3 scripts/publish_agent_images.py

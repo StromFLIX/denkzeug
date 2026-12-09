@@ -107,15 +107,13 @@ impl Broker {
                 completed: false,
             };
             let result = broker.ensure_images(force).await;
-            let default_tag = {
+            {
                 let mut state = broker.build_state.lock().unwrap();
                 match result {
                     Ok(images) => {
-                        let tag = images.get("default").cloned();
                         state.status = "ready";
                         state.error = None;
                         state.images = images;
-                        tag
                     }
                     Err(err) => {
                         state.status = "failed";
@@ -125,20 +123,10 @@ impl Broker {
                                 "Agent image or artifact preparation failed; see Docker status and broker configuration"
                             }
                         });
-                        None
                     }
                 }
-            };
-            completed.completed = true;
-            if let Some(tag) = default_tag {
-                // Warm and verify default ArtCraft volumes asynchronously in the
-                // background; on-demand artcraft_mounts() still verifies any
-                // unverified volume before mounting it to an agent container.
-                let bg = broker.clone();
-                tokio::spawn(async move {
-                    let _ = bg.prepare_artcraft_defaults(&tag).await;
-                });
             }
+            completed.completed = true;
         });
         true
     }

@@ -165,6 +165,8 @@ export const api = {
   saveModelLevels: levels => request('/api/model-tiers/settings', { method: 'PUT', ...json({ levels }) }),
   saveModelFailover: failover => request('/api/model-tiers/settings', { method: 'PUT', ...json({ failover }) }),
   refreshModelTiers: () => request('/api/model-tiers/refresh', { method: 'POST' }),
+  saveManualModelGroups: (groups) => request('/api/model-tiers/manual-groups', { method: 'PUT', ...json(groups) }),
+  disconnectModelTierFeed: () => request('/api/model-tiers/feed', { method: 'DELETE' }),
   addModelIntegration: (id, config = {}) =>
     request(`/api/model-integrations/${encodeURIComponent(id)}`, { method: 'PUT', ...json(config) }),
   removeModelIntegration: (id) =>

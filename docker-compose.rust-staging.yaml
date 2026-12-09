@@ -78,7 +78,8 @@ services:
       DEFAULT_AGENT_SET: ${DEFAULT_AGENT_SET:-default}
       AGENT_RUN_TIMEOUT_SECONDS: ${AGENT_RUN_TIMEOUT_SECONDS:-3600}
       BACKEND_CHAT_DRAIN_SECONDS: ${BACKEND_CHAT_DRAIN_SECONDS:-3600}
-      AGENT_MODEL: ${AGENT_MODEL:-openai/gpt-4o-mini}
+      AGENT_MODEL: ${AGENT_MODEL:-}
+      BOOTSTRAP_OPENROUTER: ${OPENROUTER_API_KEY:+true}
       # Set to any non-empty value when a provider key is configured; the app
       # also flips it on by itself after the first agent call that works.
       MODEL_KEY_PRESENT: ${MODEL_KEY_PRESENT:-}
@@ -284,6 +285,8 @@ services:
     build:
       context: ./services/stt
     image: ${STACK_NAMESPACE:-nautionette}/stt:dev
+    environment:
+      STT_LANGUAGES: ${STT_LANGUAGES:-en,de}
     restart: unless-stopped
     volumes:
       - stt-models:/models
@@ -426,7 +429,7 @@ services:
       BIND_ON_IP: 0.0.0.0
     # Public-to-this-container fence only: no backup, private logs or DB secrets.
     volumes:
-      - /var/lib/nautionette-temporal/fences:/etc/temporal/maintenance:ro
+      - ${TEMPORAL_MAINTENANCE_FENCES:-temporal-maintenance}:/etc/temporal/maintenance:ro
     networks: [internal, data]
     depends_on:
       postgres:
@@ -616,6 +619,7 @@ networks:
     internal: true
 
 volumes:
+  temporal-maintenance:
   # Namespaced: each broker attaches only its own stack's workflow volume.
   workflows:
     name: ${STACK_NAMESPACE:-nautionette}-workflows

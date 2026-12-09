@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from ..clients import gateway, upstream_problem
 from ..clients.agentgateway import ModelTestResult
+from ..config import settings
 from ..db import db
 from ..gateway_config import credential_state, gateway_problem, require_writable, resource_map
 from ..runtime import forget_catalog, runtime
@@ -78,11 +79,9 @@ async def ensure_defaults() -> None:
             return
         try:
             existing = resource_map(models)
-            for type_id, spec in INTEGRATION_TYPES.items():
-                if not spec.get("default"):
-                    continue
-                value = model_value(spec, type_id, {})
-                if existing.get(value["id"], {}).get("value") != value:
+            if settings.bootstrap_openrouter:
+                value = model_value(INTEGRATION_TYPES["openrouter"], "openrouter", {})
+                if value["id"] not in existing:
                     await gateway.put_config_resources("llm.model", [value])
 
             # Copilot was once configured one model at a time; fold those into its integration.

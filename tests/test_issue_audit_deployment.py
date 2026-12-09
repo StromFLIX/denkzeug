@@ -7,9 +7,16 @@ from scripts import check_issue_audit_deployment as audit
 from scripts.smoke_api import APIError
 
 CODE = "reviewed staging workflow source"
-PINS = audit.Pins("a" * 40, hashlib.sha256(CODE.encode()).hexdigest(), "qa-user", "qa-profile")
+PINS = audit.Pins(
+    "a" * 40,
+    hashlib.sha256(CODE.encode()).hexdigest(),
+    "qa-user",
+    "qa-profile",
+    "https://staging.example",
+    "weekly_issue_audit",
+)
 BUILD = {"environment": "staging", "build_commit": PINS.build}
-RUN = audit.NAME + "-1700000000-012abc"
+RUN = PINS.workflow + "-1700000000-012abc"
 RUN_PATH = "/api/runs/" + RUN
 EXECUTION = "11111111-2222-3333-4444-555555555555"
 
@@ -17,12 +24,12 @@ EXECUTION = "11111111-2222-3333-4444-555555555555"
 def history():
     return {
         "workflow_id": RUN,
-        "workflow": audit.NAME,
+        "workflow": PINS.workflow,
         "trigger": "manual",
         "status": "completed",
         "history_status": "available",
         "events": [
-            {"event": "workflow.started", "workflow_type": audit.NAME, "input": PINS.inputs},
+            {"event": "workflow.started", "workflow_type": PINS.workflow, "input": PINS.inputs},
             *(
                 {
                     "event": "activity.completed",
@@ -51,7 +58,12 @@ class FakeAPI:
         self.user = PINS.user
         self.profile = {"id": PINS.reviewer, "resolved": {"model": "test/model", "project_ids": []}}
         self.schedules = []
-        self.response = {"workflow_id": RUN, "run_id": EXECUTION, "workflow": audit.NAME, "trigger": "manual"}
+        self.response = {
+            "workflow_id": RUN,
+            "run_id": EXECUTION,
+            "workflow": PINS.workflow,
+            "trigger": "manual",
+        }
         self.run_owner = PINS.user
         self.statuses = ["COMPLETED"]
         self.history = history()
@@ -63,7 +75,7 @@ class FakeAPI:
             return {**BUILD, "auth_enabled": True}
         if path == "/api/auth/me":
             return {"user": {"id": self.user, "status": "active", "email_verified": True}}
-        if path == audit.WORKFLOW:
+        if path == PINS.path:
             return {
                 "code": self.code,
                 "settings": {"disabled": False},
@@ -91,7 +103,7 @@ class FakeAPI:
             }
             self.chats.append(row)
             return row
-        if path == audit.WORKFLOW + "/run" and method == "POST":
+        if path == PINS.path + "/run" and method == "POST":
             assert body == {"input": {"days": 7, "dry_run": True, "review_agent_id": PINS.reviewer}}
             if isinstance(self.response, Exception):
                 raise self.response
@@ -118,7 +130,7 @@ class FakeAPI:
 
 @pytest.fixture
 def stage(monkeypatch):
-    monkeypatch.setattr(audit, "health", lambda: BUILD)
+    monkeypatch.setattr(audit, "health", lambda _: BUILD)
     now = [100.0]
     monkeypatch.setattr(audit.time, "monotonic", lambda: now[0])
 
@@ -134,7 +146,7 @@ def test_success_only_creates_fixture_starts_once_and_deletes_fixture(stage, cap
     audit.check(stage, PINS)
     assert stage.mutations == [
         ("POST", "/api/chats"),
-        ("POST", audit.WORKFLOW + "/run"),
+        ("POST", PINS.path + "/run"),
         ("DELETE", "/api/chats/fixture"),
     ]
     assert capsys.readouterr().out == f"Staging audit run ID: {RUN}\n"
@@ -173,7 +185,7 @@ def test_lost_start_response_is_not_retried(stage, capsys):
     stage.response = TimeoutError("unlogged payload")
     with pytest.raises(TimeoutError):
         audit.check(stage, PINS)
-    assert stage.mutations == [("POST", "/api/chats"), ("POST", audit.WORKFLOW + "/run")]
+    assert stage.mutations == [("POST", "/api/chats"), ("POST", PINS.path + "/run")]
     assert "unlogged payload" not in capsys.readouterr().err
 
 
@@ -183,14 +195,14 @@ def test_polling_timeout_leaves_fixture_for_reconciliation(stage, monkeypatch):
     with pytest.raises(audit.Blocked, match="within the check budget"):
         audit.check(stage, PINS)
     assert sum(path == RUN_PATH for _, path, _ in stage.calls) == 3
-    assert stage.mutations[-1] == ("POST", audit.WORKFLOW + "/run")
+    assert stage.mutations[-1] == ("POST", PINS.path + "/run")
 
 
 def test_wrong_run_owner_is_not_accepted_or_cleaned_up(stage):
     stage.run_owner = "other"
     with pytest.raises(audit.Blocked, match="not owned"):
         audit.check(stage, PINS)
-    assert stage.mutations[-1] == ("POST", audit.WORKFLOW + "/run")
+    assert stage.mutations[-1] == ("POST", PINS.path + "/run")
 
 
 @pytest.mark.parametrize(
@@ -211,20 +223,18 @@ def test_terminal_without_expected_history_is_not_success(invalid):
     else:
         value["events"][1]["result"]["bytes"] = 0
     with pytest.raises(audit.Blocked):
-        audit.check_artifacts(value, RUN, PINS.inputs)
+        audit.check_artifacts(value, RUN, PINS)
 
 
-@pytest.mark.parametrize(
-    "origin", ["https://app.denkzeug.ai", audit.STAGING + "/", audit.STAGING + ".example"]
-)
+@pytest.mark.parametrize("origin", ["https://app.denkzeug.ai", PINS.origin + "/", PINS.origin + ".example"])
 def test_reject_other_origins(origin):
-    with pytest.raises(audit.Blocked, match="exact canonical staging origin"):
-        audit.Pins.load({"APP_URL": origin})
+    with pytest.raises(audit.Blocked, match="independently pinned staging HTTPS origin"):
+        audit.Pins.load({"APP_URL": origin, "ISSUE_AUDIT_STAGING_ORIGIN": PINS.origin})
 
 
 def test_different_public_sha_stops_before_login(monkeypatch, capsys):
     monkeypatch.setattr(audit.Pins, "load", lambda _: PINS)
-    monkeypatch.setattr(audit, "health", lambda: {**BUILD, "build_commit": "b" * 40})
+    monkeypatch.setattr(audit, "health", lambda _: {**BUILD, "build_commit": "b" * 40})
     monkeypatch.setattr(audit, "API", lambda: pytest.fail("must not authenticate"))
     assert audit.main() == 1
     assert "exact deployed commit" in capsys.readouterr().err

@@ -42,6 +42,8 @@ jobs:
       - name: Run and verify existing audit dry run (metadata only)
         env:
           APP_URL: ${{ vars.APP_URL }}
+          ISSUE_AUDIT_STAGING_ORIGIN: ${{ vars.ISSUE_AUDIT_STAGING_ORIGIN }}
+          ISSUE_AUDIT_WORKFLOW: ${{ vars.ISSUE_AUDIT_WORKFLOW }}
           DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
           DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
           ISSUE_AUDIT_QA_USER_ID: ${{ vars.ISSUE_AUDIT_QA_USER_ID }}

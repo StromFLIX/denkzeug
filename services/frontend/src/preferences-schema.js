@@ -14,7 +14,7 @@ export const WORKSPACE_SETTINGS = [
   { key: 'messageWindowAnimation', group: 'Animations', label: 'Message window animation', description: 'Animate the running light around the message composer. Off keeps the highlighted border.', type: 'boolean', value: true },
   { key: 'toolIndicatorAnimation', group: 'Animations', label: 'Tool-call indicator animation', description: 'Animate the summary tile and running-tool indicator. Off keeps static progress indicators.', type: 'boolean', value: true },
   { key: 'sendShortcut', group: 'Chat', label: 'Send shortcut', description: 'Shift + Enter always adds a new line.', type: 'select', value: 'enter', options: [['enter', 'Enter'], ['modifier-enter', '⌘ / Ctrl + Enter']] },
-  { key: 'dictationLanguage', group: 'Chat', label: 'Dictation language', description: 'Choose the English or German model for streaming dictation. Audio and transcripts stay on your server.', type: 'select', value: globalThis.navigator?.language?.startsWith('de') ? 'de' : 'en', options: [['en', 'English'], ['de', 'German']] },
+  { key: 'dictationLanguage', group: 'Chat', label: 'Dictation language', description: 'Choose from the languages installed on your server. Audio and transcripts stay on your server.', type: 'select', value: '', options: [['', 'Follow device language']] },
   { key: 'newChatSettings', group: 'Chat', label: 'New chat settings', description: 'Reuse the last model, agent, environment, reasoning, tools, projects and extensions used on this device, or start from your configured defaults. Defaults apply until you have used a chat. Configuration controls always start closed.', type: 'select', value: 'last', options: [['last', 'Always use last settings'], ['defaults', 'Always use defaults']] },
   { key: 'outputDisplay', group: 'Chat', label: 'Output display', description: 'Show file outputs in messages as compact inline rows or small thumbnail rows. Full previews and downloads are available in the chat’s Workspace.', type: 'select', value: 'inline', options: [['inline', 'Inline file rows'], ['thumbnails', 'Small thumbnail rows']] },
   { key: 'showTimestamps', group: 'Chat', label: 'Message timestamps', description: 'Delivery errors and queued messages stay visible.', type: 'boolean', value: true },
@@ -33,6 +33,7 @@ export const preferenceDefaults = () => ({ theme: brand.defaultTheme, skin: '', 
 export function validPreference (key, value) {
   const field = WORKSPACE_SETTINGS.find(setting => setting.key === key)
   if (!field) return false
+  if (key === 'dictationLanguage') return typeof value === 'string' && /^(?:[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2})?$/.test(value)
   if (field.type === 'boolean') return typeof value === 'boolean'
   if (field.type === 'number') return typeof value === 'number' && Number.isFinite(value) && value >= field.min && value <= field.max
   return field.options.some(([option]) => option === value)

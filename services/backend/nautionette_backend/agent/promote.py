@@ -10,7 +10,6 @@ from fastapi import HTTPException
 
 from ..agent_prompts import DRAFT_SCHEMA, WORKFLOW_AUTHOR_PROMPT
 from ..clients import authoring
-from ..config import settings
 from ..reasoning import EFFORTS, ReasoningEffort
 from ..system_agent_definitions import WORKFLOW_AUTHOR_AGENT_ID
 from .runner import agent_job, call_agent
@@ -111,7 +110,7 @@ async def _author_job() -> dict[str, Any]:
 
     profile = agent_profiles.get_agent(WORKFLOW_AUTHOR_AGENT_ID)
     config = agent_profiles.resolve_profile(profile)
-    selection = await model_tiers.resolve_selection(config["model"] or settings.agent_model)
+    selection = await model_tiers.resolve_selection(config["model"])
     effort = config["reasoning_effort"]
     primary, *fallbacks = model_tiers.generation_candidates(
         selection, reasoning_effort=cast(ReasoningEffort, effort) if effort in EFFORTS else None

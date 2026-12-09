@@ -12,7 +12,7 @@
       </SettingsActionsMenu>
       <button type="button" class="btn btn--sm btn--primary" :disabled="loading || action || !outdated.some(item => item.status === 'ready')" @click="updateAll">Update all{{ outdated.length ? ` (${outdated.length})` : '' }}</button>
     </div>
-    <label class="craft-auto"><input type="checkbox" :checked="updates.automatic" :disabled="loading || action" @change="setAutomatic($event)" /><span><strong>Automatically update all apps</strong><span class="caption dim">Hourly stable updates, even with Settings closed. Includes disabled apps and replaces version pins.</span></span></label>
+    <label class="craft-auto"><input type="checkbox" :checked="updates.automatic" :disabled="loading || action" @change="setAutomatic($event)" /><span><strong>Automatically update enabled apps</strong><span class="caption dim">Hourly stable updates, even with Settings closed. Replaces version pins for enabled apps.</span></span></label>
     <SettingsDisclosure class="craft-policy" title="How updates work"><p class="caption dim">Downloads are checksum-verified and tested before activation. Failed updates keep the working version; running turns retain their exact versions. Already queued updates continue if automatic updates are switched off. Unused older versions are cleaned up automatically during update checks and can also be removed manually without affecting active turns. Apps are prepared in read-only tool volumes, not inside the Pi image.</p></SettingsDisclosure>
     <p v-if="queued" class="caption" role="status">{{ queued }} Updates run two at a time. You can leave this page.</p>
     <p v-if="cleanupMessage" class="caption" role="status">{{ cleanupMessage }}</p>
@@ -152,10 +152,7 @@ async function checkReleases (item) {
   catch (failure) { if (!disposed) errors.value[item.id] = failure.message }
   finally { busy.value[item.id] = false }
 }
-onMounted(async () => {
-  await load()
-  if (!disposed && !error.value && !updates.value.checking && (!updates.value.checked_at || Date.now() / 1000 - updates.value.checked_at >= 3600)) await checkUpdates()
-})
+onMounted(load)
 onUnmounted(() => { disposed = true; clearTimeout(timer); unsubscribe() })
 </script>
 <style scoped>

@@ -432,7 +432,8 @@ async def test_maintenance_checks_hourly_and_drains_updates_without_settings_req
         state.update(automatic=True, checked_at=time.time() - artcraft.CHECK_INTERVAL - 1)
         artcraft._write_updates(conn, state)
 
-    async def check():
+    async def check(*, enabled_only=False):
+        assert enabled_only
         calls.append("check")
         assert artcraft.updates()["checking"]
 

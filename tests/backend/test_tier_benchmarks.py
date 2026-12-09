@@ -102,7 +102,7 @@ def benchmark_feed(monkeypatch, http):
         return page(1, ROWS[:4]) if requests[-1] == 1 else page(2, ROWS[4:])
 
     monkeypatch.setattr(model_tiers.model_catalog, "payload", references)
-    monkeypatch.setattr(model_tiers, "_load_catalog_models", catalog_models)
+    monkeypatch.setattr(model_tiers, "load_catalog_models", catalog_models)
     monkeypatch.setattr(catalog, "cached_models", lambda: ROUTES)
     http[tier_benchmarks.API_URL] = reply
     return requests
@@ -161,7 +161,7 @@ def test_enable_rejects_empty_coverage_and_partial_pagination(client, db, http, 
     async def unsupported():
         return [{**route, "reasoning_efforts": []} for route in ROUTES]
 
-    monkeypatch.setattr(model_tiers, "_load_catalog_models", unsupported)
+    monkeypatch.setattr(model_tiers, "load_catalog_models", unsupported)
     error = client.put(PATH, json={"api_key": KEY})
     assert error.status_code == 422 and "No connected provider" in error.text
     assert model_tiers.benchmark_snapshot() is None

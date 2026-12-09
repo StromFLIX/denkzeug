@@ -318,11 +318,10 @@ def test_a_provider_with_a_public_catalog_is_read_directly(client, backend):
 # ------------------------------------------------------------------ bootstrap
 
 
-async def test_the_default_integration_is_created_on_first_use(client, backend):
+def test_no_provider_is_created_on_first_use(client, backend):
     backend.db.execute("DELETE FROM settings WHERE key = ?", ("model_integrations_initialized_v2",))
-    backend.model_catalog.payloads["https://openrouter.ai/api/v1/models"] = {"data": []}
-    client.get("/api/model-integrations")
-    assert "nautionette-integration-openrouter" in backend.gateway.resources[MODEL_KIND]
+    assert client.get("/api/model-integrations").status_code == 200
+    assert backend.gateway.resources.get(MODEL_KIND, {}) == {}
     assert backend.db.get_setting("model_integrations_initialized_v2") is True
 
 

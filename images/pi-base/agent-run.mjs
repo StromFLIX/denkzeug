@@ -160,7 +160,8 @@ async function main() {
   const toolSpans = new Map();
   let modelSpan;
   const mode = job.mode ?? "interactive";
-  const model = job.model || process.env.AGENT_MODEL || "openai/gpt-4o-mini";
+  const model = job.model || process.env.AGENT_MODEL;
+  if (!model) throw new Error('Choose a model before starting an agent.');
   const workspace = "/workspace";
   // One supervisor per disposable container; no state survives the call.
   const mcpCatalogFile = "/tmp/nautionette-mcp-tools.json";

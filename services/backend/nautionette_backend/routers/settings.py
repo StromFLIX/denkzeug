@@ -63,8 +63,11 @@ async def put_settings(payload: SettingsUpdateRequest = Body(...)) -> SettingsRe
             key: baseline[setting] if values[setting] is None else values[setting]
             for key, setting in agent_profiles.SETTING_KEYS.items()
             if setting in values
+            and not (key == "model" and values[setting] is None and baseline[setting] is None)
         }
     )
+    if "default_model" in values and "model" not in changes:
+        changes["model"] = None
     current = agent_profiles.global_config()
     if "model" in changes and changes["model"] != current["model"] and "reasoning_effort" not in changes:
         changes["reasoning_effort"] = None

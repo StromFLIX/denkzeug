@@ -39,7 +39,6 @@ INTEGRATION_TYPES: dict[str, dict[str, Any]] = {
                 "output": ["top_provider.max_completion_tokens"],
             },
         },
-        "default": True,
     },
     "copilot": {
         "name": "GitHub Copilot",

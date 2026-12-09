@@ -588,7 +588,17 @@ class Database:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         with self._lock:
+            existing = (
+                self._conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'"
+                ).fetchone()
+                is not None
+            )
             self._conn.executescript(_SCHEMA)
+            self._conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES ('legacy_install_defaults', ?)",
+                (json.dumps(existing),),
+            )
             for statement in _MIGRATIONS:
                 try:
                     self._conn.execute(statement)
@@ -626,7 +636,9 @@ class Database:
             remove_miniapps(self._conn)
             remove_dashboards(self._conn)
             remove_internet_approval(self._conn)
-            add_agent_grouping(self._conn, settings.agent_model, settings.default_agent_set)
+            add_agent_grouping(
+                self._conn, settings.agent_model or "openai/gpt-4o-mini", settings.default_agent_set
+            )
             add_delegated_chat_tree(self._conn)
             repair_legacy_titles(self._conn)
             # Backfill only legacy rows, never overwrite live message timestamps on restart.
@@ -1754,10 +1766,10 @@ class Database:
         return json.loads(row["value"]) if row else default
 
     def save_settings(self, values: Mapping[str, Any]) -> None:
-        """Publish a validated settings edit atomically; null removes an override."""
+        """Publish settings atomically; null resets except for explicit all-tool access."""
         with observed_lock(self._lock, "settings_save"), self._conn:
             for key, value in values.items():
-                if value is None:
+                if value is None and key != "default_tools":
                     self._conn.execute("DELETE FROM settings WHERE key = ?", (key,))
                 else:
                     self._conn.execute(

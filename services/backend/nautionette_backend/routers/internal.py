@@ -29,6 +29,11 @@ log = logging.getLogger(__name__)
 @router.post("/internal/agent/call")
 async def internal_agent_call(payload: dict[str, Any] = Body(...)) -> AgentCallResult:
     """Activity mode. The worker asks, the backend runs one container, one object comes back."""
+    model = runtime("default_model")
+    if not model:
+        raise HTTPException(
+            409, "Set a default model in Settings → Agents & models before running this activity."
+        )
     job = agent_job(
         prompt=payload.get("prompt", ""),
         mode="activity",
@@ -36,7 +41,8 @@ async def internal_agent_call(payload: dict[str, Any] = Body(...)) -> AgentCallR
         history=payload.get("history") or [],
         output_schema=payload.get("output_schema"),
         agent_set=payload.get("agent_set") or runtime("default_agent_set"),
-        model=runtime("default_model"),
+        model=model,
+        tools=runtime("default_tools"),
         run_id=payload.get("run_id", ""),
         timeout_seconds=int(payload.get("timeout_seconds") or 900),
     )

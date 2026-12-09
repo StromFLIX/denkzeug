@@ -926,6 +926,16 @@
     "authentication": "account",
     "resource": null
   },
+  "PUT /api/model-tiers/manual-groups": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
+  "DELETE /api/model-tiers/feed": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
   "PUT /api/model-tiers/benchmark": {
     "scope": "integrations:manage",
     "authentication": "session",

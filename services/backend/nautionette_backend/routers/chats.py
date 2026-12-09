@@ -168,9 +168,15 @@ async def new_chat(
     for key in ("model", "agent_set"):
         if key in overrides and overrides[key] in (None, ""):
             del overrides[key]
-    config = agent_profiles.normalize(
-        agent_profiles.resolve(overrides, {key: selected[key] for key in agent_profiles.CONFIG_KEYS})
-    )
+    config = agent_profiles.resolve(overrides, {key: selected[key] for key in agent_profiles.CONFIG_KEYS})
+    # The inherited model can be unset on a fresh installation. Explicit
+    # profile model values still require a nonempty model identifier.
+    inherited_unset = config.get("model") is None
+    if inherited_unset:
+        config.pop("model", None)
+    config = agent_profiles.normalize(config)
+    if inherited_unset:
+        config["model"] = None
     if who is not None and not who.service and who.role != "admin":
         if config.get("agent_set") != "default":
             raise HTTPException(

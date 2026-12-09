@@ -13,12 +13,6 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && mkdir -p /data/mcp /app \
     && chown -R 65532:65532 /data
 
-COPY brave/package.json brave/package-lock.json /opt/brave/
-# Fast-path for the built-in Brave Search stdio target.
-RUN npm ci --prefix /opt/brave --omit=dev --ignore-scripts --no-audit --no-fund \
-    && test -f /opt/brave/node_modules/@brave/brave-search-mcp-server/dist/index.js \
-    && npm cache clean --force
-
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json /app/
 RUN npm ci --ignore-scripts --no-audit --no-fund && npm cache clean --force

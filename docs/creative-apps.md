@@ -39,13 +39,13 @@ in-memory state and local files alone are **not** durable. See
 
 ## Settings → Creative apps
 
-Every app defaults to **enabled** and the pinned deployment version.
+On a new installation, apps are **off**. Enable an app to prepare its pinned
+version, or choose another verified version. Upgrades retain existing selections.
 
 - Latest stable versions and **Update available / Up to date / Check failed**
   badges appear immediately from persisted discovery results, with outdated apps
-  first. Discovery checks all apps hourly even when Settings is closed. Opening
-  the pane triggers an asynchronous check if the cached status is older than an
-  hour. **Check for updates** refreshes it manually. An outage is never presented
+  first. Discovery checks enabled apps hourly even when Settings is closed.
+  **Check for updates** refreshes the full catalog manually. An outage is never presented
   as up to date; each failed lookup has a retry action.
 - **Update to …** queues one app. **Update all** queues all known newer verified
   stable releases, including disabled apps (which remain disabled). Already
@@ -53,9 +53,9 @@ Every app defaults to **enabled** and the pinned deployment version.
   are skipped. Bulk actions use the exact discovered release/digest, not a mutable
   `latest` download URL. Discovery accepts only fixed official `storytold/<app>`
   assets for the server architecture with a SHA-256 digest; prereleases are excluded.
-- **Automatically update all apps** is opt-in and off by default. It checks and
-  installs newer stable versions hourly, without an open Settings page. It includes
-  disabled apps and replaces manual pins, but never downgrades newer versions.
+- **Automatically update enabled apps** is opt-in and off by default. It checks
+  and installs newer stable versions hourly. It replaces manual pins but never
+  downgrades newer versions.
   Switching it off stops future automatic enqueueing, not already queued work.
 - **Remove unused versions** deletes old non-active, non-pending, non-default
   ArtCraft volumes to free storage. Volumes currently mounted by running turns
@@ -72,7 +72,7 @@ Every app defaults to **enabled** and the pinned deployment version.
 - Enable/disable and version changes apply to **new turns**. No update replaces
   files mounted in a running container, including messages steered into that same
   live session. Manual overrides remain pinned across deployments unless automatic
-  updating is enabled. Default selections follow future deployment defaults.
+  updating is enabled. Restore default selects the current deployment pin.
 
 App and auto-update preference writes use optimistic revisions. A persistent
 queue allows all 13 updates while running **at most two installers** across
@@ -86,15 +86,13 @@ The update filter and attention filter make pending work/failures easy to find.
 
 `images/pi-base/artcraft/catalog.json` is the shared, pinned catalog, including
 Linux x86_64 and aarch64 release archive digests. The Pi image contains only this
-catalog and the fixed installer, **not the native app binaries**. After acquiring
-the agent images, the broker prepares all 13 default artifacts before reporting
-agent/image readiness. The broker downloads missing defaults as bounded, checksum-verified archives;
-fixed offline installer containers extract/probe them. Existing defaults are
-reverified offline after broker restart. Corrupt/incomplete
-unreferenced artifacts can be removed and reinstalled, never overwritten in place;
-Docker refuses removal of any artifact referenced by a container. A failed
-preparation keeps readiness degraded and is retried by reconciliation. No default
-release discovery or app download occurs inside an agent turn.
+catalog and the fixed installer, **not the native app binaries**. Agent image
+preparation does not download creative apps. The broker prepares only explicitly
+selected artifacts as bounded, checksum-verified archives. Fixed offline installer
+containers extract and probe them. Existing artifacts are reverified offline when
+needed after a broker restart. The broker can lazy-install a selected official
+bundled pin if missing; no app downloads run inside agent containers. Docker
+refuses removal of any artifact referenced by a container.
 
 The installer preserves release documentation, licenses and font notices, and
 discards desktop/WASM payloads. VectorCraft uses `mcp --headless`; PdfCraft uses

@@ -4,9 +4,9 @@
 
 | | Production | Staging |
 | --- | --- | --- |
-| Coolify application | `88veejhhzve4rjcnxzlyjzbo` | `tstmjujqyyl3zkvtwb0sx8nc` |
-| App | https://app.nautionette.stromflix.com | https://app.nautionette.stage.stromflix.com |
-| Site | https://nautionette.stromflix.com | https://nautionette.stage.stromflix.com |
+| Coolify application | `<production-app-uuid>` | `<staging-app-uuid>` |
+| App | https://app.example.com | https://app.staging.example.com |
+| Site | https://www.example.com | https://staging.example.com |
 | Deployed source commit | `1e4e50b54b33f3b2416fc450c5e6856de67b057a` | `1e4e50b54b33f3b2416fc450c5e6856de67b057a` |
 | Push/preview auto-deploy | Disabled | Disabled |
 | Automation | Original schedules retained | Both copied schedules paused |
@@ -89,9 +89,9 @@ setup token must not be used as the lasting deployment credential.
 Configure the `staging` and `production` GitHub environments as documented in
 [`staging.md`](staging.md#4-enable-commit-pinned-releases):
 
-- Variables in each: `COOLIFY_URL=https://coolify.admin.stromflix.com`,
+- Variables in each: `COOLIFY_URL=https://coolify.example.com`,
   `COOLIFY_APPLICATION_UUID` from the table, and that environment's `APP_URL`.
-- Production variable: `COOLIFY_STAGING_APPLICATION_UUID=tstmjujqyyl3zkvtwb0sx8nc`.
+- Production variable: `COOLIFY_STAGING_APPLICATION_UUID=<staging-app-uuid>`.
 - Secrets in each: permanent limited `COOLIFY_TOKEN` (read/update/deploy) and
   the existing `APP_TOKEN`, entered through GitHub secret settings.
 - Then repository variable `COOLIFY_DEPLOY_ENABLED=true` and a new main push/CI

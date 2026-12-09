@@ -24,7 +24,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, NotRequired, TypedDict
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from . import model_levels, tier_benchmarks
 from .clients import model_catalog
@@ -98,7 +98,7 @@ class TierOption(TypedDict):
     automatic_reasoning_effort: ReasoningEffort | None
     fallback_models: list[str]
     count: int
-    intelligence_index: float
+    intelligence_index: float | None
     composite_usd_per_million: float | None
     usd_per_100_requests: float | None
     usd_per_100_tasks: NotRequired[float]
@@ -171,6 +171,7 @@ class ModelTiersView(TypedDict):
     benchmark: NotRequired[tier_benchmarks.BenchmarkSnapshot]
 
 
+MANUAL_GROUPS_KEY = "model_tiers_manual_groups"
 SNAPSHOT_KEY = "model_tiers_snapshot_v1"
 SNAPSHOT_VERSION = 4
 BENCHMARK_KEY = "tier_benchmarks_v1"
@@ -1185,7 +1186,7 @@ async def configure_benchmarks(api_key: str) -> ModelTiersView:
             snapshot = await _fetch_benchmark(api_key)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        models = await _load_catalog_models()
+        models = await load_catalog_models()
         if not any(provider["available_tiers"] for provider in _benchmark_routes(models, snapshot).values()):
             raise HTTPException(
                 422, "No connected provider can run a benchmarked model and effort that meets a tier minimum."
@@ -1203,6 +1204,12 @@ async def configure_benchmarks(api_key: str) -> ModelTiersView:
 async def disconnect_benchmarks() -> None:
     async with _refresh_lock:
         db.save_settings({BENCHMARK_KEY: None, BENCHMARK_CREDENTIAL_KEY: None})
+        _notify_routing_changed()
+
+
+async def disconnect_feed() -> None:
+    async with _refresh_lock:
+        db.save_settings({SNAPSHOT_KEY: None, BENCHMARK_KEY: None, BENCHMARK_CREDENTIAL_KEY: None})
         _notify_routing_changed()
 
 
@@ -1307,13 +1314,19 @@ async def refresh(
     find_payload: dict[str, Any] | None = None,
     benchmarks_payload: dict[str, Any] | None = None,
     force: bool = True,
+    enabled_only: bool = False,
 ) -> ModelTiersView:
     """Fetch scored OpenRouter models + request telemetry, compute 100-request costs, and persist."""
     async with _refresh_lock:
         existing = stored_snapshot()
-        if benchmark := benchmark_snapshot():
+        benchmark = benchmark_snapshot()
+        if enabled_only and not (existing or benchmark):
+            return await view(catalog_models=catalog_models)
+        if benchmark:
             if force or _benchmark_due(benchmark):
                 await _refresh_benchmark(benchmark)
+            if not existing and enabled_only:
+                return await view(catalog_models=catalog_models)
         if not force and not snapshot_is_stale(existing):
             assert existing is not None
             return await view(catalog_models=catalog_models, snapshot=existing)
@@ -1389,7 +1402,7 @@ async def refresh(
         return await view(catalog_models=catalog_models, snapshot=snapshot)
 
 
-async def _load_catalog_models() -> list[dict[str, Any]]:
+async def load_catalog_models() -> list[dict[str, Any]]:
     from . import catalog
 
     models = catalog.cached_models()
@@ -1406,7 +1419,7 @@ async def view(
 ) -> ModelTiersView:
     """Build the API view combining the stored global analysis with live per-provider mappings."""
     snap = snapshot if snapshot is not None else stored_snapshot()
-    models = catalog_models if catalog_models is not None else await _load_catalog_models()
+    models = catalog_models if catalog_models is not None else await load_catalog_models()
     if benchmark := benchmark_snapshot():
         fetched = benchmark.get("fetched_at")
         next_refresh = benchmark.get("last_attempt_at", fetched or 0) + REFRESH_INTERVAL_SECONDS
@@ -1488,9 +1501,45 @@ def _automatic_reasoning_effort(candidate: dict[str, Any]) -> ReasoningEffort | 
     return next((effort for effort in EFFORTS if effort == benchmark and effort in advertised), None)
 
 
+_MANUAL_GROUPS = TypeAdapter(dict[str, list[str]])
+
+
+def manual_groups() -> dict[str, list[str]]:
+    return _MANUAL_GROUPS.validate_python(db.get_setting(MANUAL_GROUPS_KEY, {}))
+
+
+def validate_manual_groups(value: object, models: list[dict[str, Any]]) -> dict[str, list[str]]:
+    if not isinstance(value, dict) or len(value) > 100:
+        raise HTTPException(422, "Provide up to 100 manual model groups.")
+    integrations = {model["id"]: model.get("integration") for model in models}
+    result: dict[str, list[str]] = {}
+    for selection, ids in value.items():
+        parsed = parse_tier_selection(selection)
+        if (
+            not parsed
+            or not isinstance(ids, list)
+            or not 1 <= len(ids) <= 10
+            or any(not isinstance(item, str) or not item or len(item) > 256 for item in ids)
+            or len(set(ids)) != len(ids)
+        ):
+            raise HTTPException(422, "Each manual group needs one to ten distinct models.")
+        if any(integrations.get(item) != parsed[0] for item in ids) and manual_groups().get(selection) != ids:
+            raise HTTPException(422, "Select discovered models from the same provider as the group.")
+        result[selection] = list(ids)
+    return result
+
+
+def _manual_route(selection: str, models: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    ids = manual_groups().get(selection)
+    if ids is None:
+        return None
+    by_id = {model["id"]: model for model in models}
+    return [by_id[item] for item in ids if item in by_id]
+
+
 async def tier_options(catalog_models: list[dict[str, Any]] | None = None) -> list[TierOption]:
     """Flat list of selectable provider/tier options for pickers and catalog API."""
-    models = catalog_models if catalog_models is not None else await _load_catalog_models()
+    models = catalog_models if catalog_models is not None else await load_catalog_models()
     benchmark = benchmark_snapshot()
     snap = stored_snapshot() if benchmark is None else None
     providers = (
@@ -1534,11 +1583,50 @@ async def tier_options(catalog_models: list[dict[str, Any]] | None = None) -> li
                     "max_output_tokens": primary.get("max_output_tokens"),
                 }
             )
+    configured = manual_groups()
+    options = [item for item in options if item["id"] not in configured]
+    for selection in configured:
+        parsed = parse_tier_selection(selection)
+        route = _manual_route(selection, models)
+        if not parsed or not route:
+            continue
+        integration, tier = parsed
+        primary, *rest = route
+        label = instance_label(integration)
+        tier_label = model_levels.names()[tier]
+        options.append(
+            {
+                "id": selection,
+                "integration": integration,
+                "gateway": label,
+                "tier": tier,
+                "tier_label": tier_label,
+                "min_score": 0,
+                "name": f"{tier_label} ({label})",
+                "primary_model": primary["id"],
+                "primary_name": primary.get("name") or primary["id"],
+                "fallback_models": [model["id"] for model in rest],
+                "count": len(route),
+                "benchmark_reasoning_effort": None,
+                "automatic_reasoning_effort": None,
+                "intelligence_index": None,
+                "composite_usd_per_million": None,
+                "usd_per_100_requests": None,
+                "supports_images": primary.get("supports_images"),
+                "supports_reasoning": primary.get("supports_reasoning"),
+                "reasoning_efforts": primary.get("reasoning_efforts", []),
+                "reasoning_format": primary.get("reasoning_format", "openai"),
+                "api": primary.get("api"),
+                "context_length": primary.get("context_length"),
+                "max_input_tokens": primary.get("max_input_tokens"),
+                "max_output_tokens": primary.get("max_output_tokens"),
+            }
+        )
     return options
 
 
 async def resolve_selection(
-    model_or_tier: str,
+    model_or_tier: str | None,
     *,
     catalog_models: list[dict[str, Any]] | None = None,
 ) -> ResolvedModelSelection:
@@ -1555,6 +1643,8 @@ async def resolve_selection(
         "fallbacks": list[dict],   # each has id + capability metadata for Pi
       }
     """
+    if not model_or_tier:
+        raise HTTPException(409, "Choose a model or set a default in Settings → Agents & models.")
     parsed = parse_tier_selection(model_or_tier)
     if not parsed:
         from . import catalog
@@ -1571,14 +1661,41 @@ async def resolve_selection(
         }
 
     integration, tier = parsed
-    benchmark = benchmark_snapshot()
-    snap = stored_snapshot()
-    if snap is None and not benchmark:
-        try:
-            await refresh(catalog_models=catalog_models, force=False)
-        except HTTPException:
-            pass
-    models = catalog_models if catalog_models is not None else await _load_catalog_models()
+    models = catalog_models if catalog_models is not None else await load_catalog_models()
+    route = _manual_route(model_or_tier, models)
+    if route is not None:
+        if not route:
+            raise HTTPException(
+                409, "No models in this manual group are connected. Edit the group in Settings."
+            )
+        primary, *rest = route
+        return {
+            "requested": model_or_tier,
+            "is_tier": True,
+            "integration": integration,
+            "tier": tier,
+            "integration_label": instance_label(integration),
+            "tier_label": model_levels.names()[tier],
+            "primary_model": primary["id"],
+            "tier_primary_model": primary["id"],
+            "model_info": primary,
+            "fallbacks": [
+                {
+                    "id": item["id"],
+                    "name": item.get("name") or item["id"],
+                    "api": item.get("api") or "openai-completions",
+                    "supports_images": item.get("supports_images"),
+                    "image_support_reason": item.get("image_support_reason"),
+                    "context_length": item.get("context_length"),
+                    "max_input_tokens": item.get("max_input_tokens"),
+                    "max_output_tokens": item.get("max_output_tokens"),
+                    "supports_reasoning": item.get("supports_reasoning"),
+                    "reasoning_efforts": item.get("reasoning_efforts", []),
+                    "reasoning_format": item.get("reasoning_format", "openai"),
+                }
+                for item in rest
+            ],
+        }
     # Read again after discovery, which can yield to an enable/disable request.
     benchmark = benchmark_snapshot()
     if benchmark:
@@ -1877,8 +1994,10 @@ async def maintenance() -> None:
         try:
             snap = stored_snapshot()
             benchmark = benchmark_snapshot()
-            if snapshot_is_stale(snap) or (benchmark and _benchmark_due(benchmark)):
-                await refresh(force=False)
+            if (snap and snapshot_is_stale(snap)) or (benchmark and _benchmark_due(benchmark)):
+                # Recheck under the refresh lock: a concurrent disconnect must
+                # not restart networking or recreate a deleted snapshot.
+                await refresh(force=False, enabled_only=True)
         except asyncio.CancelledError:
             raise
         except Exception:

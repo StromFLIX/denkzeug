@@ -26,6 +26,24 @@ HISTORY_SHARE = 0.5
 
 CATALOG_TTL = 60.0
 
+# Fixed, reviewed first-party capabilities. Never infer this set by selecting
+# newly discovered external tools from the federated catalog.
+FIRST_PARTY_CHAT_TOOLS = (
+    "workflows_list_workflows",
+    "workflows_read_workflow",
+    "workflows_validate_workflow",
+    "workflows_write_workflow",
+    "workflows_run_workflow",
+    "workflows_read_run",
+    "workflows_list_runs",
+    "backend_schedule_workflow",
+    "backend_create_workflow_schedule",
+    "backend_publish_app",
+    "list_subagents",
+    "call_subagent",
+    "wait_for_subagent",
+)
+
 # Context length per model id, refreshed whenever the catalog is built.
 model_windows: dict[str, int] = {}
 
@@ -40,12 +58,13 @@ _agent_answered = False
 
 
 def defaults() -> dict[str, Any]:
+    legacy = db.get_setting("legacy_install_defaults", False)
     return {
-        "default_model": settings.agent_model,
+        "default_model": settings.agent_model or ("openai/gpt-4o-mini" if legacy else None),
         "default_agent_set": settings.default_agent_set,
         "default_agent_id": None,
         "default_reasoning_effort": None,
-        "default_tools": None,
+        "default_tools": None if legacy else sorted(FIRST_PARTY_CHAT_TOOLS),
         "default_project_ids": [],
         "subagent_max_depth": 3,
         "subagent_max_width": 5,

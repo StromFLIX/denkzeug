@@ -2,7 +2,7 @@
   <section :id="`model-tiers-${destination}`" class="tiers">
     <SettingsPageHeader :title="destination === 'levels' ? 'Intelligence levels' : destination === 'failover' ? 'Session failover' : 'Model tiers overview'">
 <template #actions>
-      <div v-if="destination === 'overview' && data?.ready && !error" class="tiers__actions">
+      <div v-if="isAdmin && destination === 'overview' && data?.ready && !error" class="tiers__actions">
         <button class="btn btn--outline btn--sm" :disabled="refreshing || loading" @click="refreshNow">
           <span class="material-icons" aria-hidden="true">refresh</span>
           {{ refreshing ? 'Refreshing…' : 'Refresh now' }}
@@ -17,7 +17,7 @@
 
     <section v-if="data && destination === 'overview'" id="model-tiers-benchmark" class="tiers__benchmark" aria-labelledby="benchmark-routing-title">
       <h3 id="benchmark-routing-title">Benchmark routing</h3>
-      <p class="caption dim">{{ data.benchmark ? `On · Artificial Analysis · Updated ${refreshedLabel}` : 'Off · Using OpenRouter estimates.' }}</p>
+      <p class="caption dim">{{ data.benchmark ? `On · Artificial Analysis · Updated ${refreshedLabel}` : data.ready ? 'Off · Using OpenRouter estimates.' : 'Off · No ranking feed connected.' }}</p>
       <form v-if="isAdmin && (!data.benchmark || replacingKey)" :aria-busy="savingBenchmark" @submit.prevent="connectBenchmark">
         <label for="tier-api-key" class="caption">Artificial Analysis API key</label>
         <div class="tiers__key-row">
@@ -28,14 +28,47 @@
           </button>
           <button v-if="replacingKey" type="button" class="btn btn--outline" :disabled="savingBenchmark" @click="cancelReplacement">Cancel</button>
         </div>
-        <p id="tier-api-key-help" class="caption dim"><a href="https://artificialanalysis.ai/data-api#access" target="_blank" rel="noopener noreferrer">Get a free API key</a> for internal use. Use a key licensed for your deployment.</p>
+        <p id="tier-api-key-help" class="caption dim"><a href="https://artificialanalysis.ai/data-api#access" target="_blank" rel="noopener noreferrer">Get a free API key</a> for internal use. This also uses OpenRouter reference data to match models. Use a key licensed for your deployment.</p>
       </form>
       <div v-else-if="isAdmin" class="tiers__key-row">
         <button type="button" class="btn btn--outline btn--sm" :disabled="savingBenchmark || refreshing" @click="replaceKey">Replace key</button>
         <button type="button" class="btn btn--outline btn--sm" :disabled="savingBenchmark || refreshing" @click="disconnectBenchmark">{{ savingBenchmark ? 'Disconnecting…' : 'Disconnect' }}</button>
       </div>
+      <div v-if="isAdmin && data.ready" class="tiers__key-row">
+        <button type="button" class="btn btn--outline btn--sm" :disabled="refreshing || loading || savingBenchmark" @click="disableRanking">Turn off ranking feeds</button>
+        <p class="caption dim">Automatic tiers stop resolving without a feed. Manual groups still work.</p>
+      </div>
       <p v-if="benchmarkError" role="alert" class="caption field-hint--bad">{{ benchmarkError }}</p>
     </section>
+
+    <SettingsDisclosure v-if="data && isAdmin && destination === 'overview'" title="Manual model groups" :meta="`${Object.keys(manualDraft).length} groups`">
+      <form class="tiers__level-form" @submit.prevent="saveManualGroups">
+        <p class="caption dim">Choose a primary model and ordered fallbacks from the same provider. Manual groups override rankings for that provider and level and work without an external feed.</p>
+        <div v-for="(ids, group) in manualDraft" :key="group" class="tiers__level-form">
+          <strong>{{ manualLabel(group) }}</strong>
+          <label v-for="(id, index) in ids" :key="index">{{ index === 0 ? 'Primary model' : `Fallback ${index}` }}
+            <select v-model="ids[index]" class="field" required>
+              <option value="" disabled>Choose model</option>
+              <option v-if="id && !modelsFor(group).some(model => model.id === id)" :value="id">{{ id }} (not connected)</option>
+              <option v-for="model in modelsFor(group)" :key="model.id" :value="model.id" :disabled="model.id !== id && ids.includes(model.id)">{{ model.name || model.id }}</option>
+            </select>
+            <button v-if="index > 0" type="button" class="btn btn--sm btn--outline" @click="ids.splice(index, 1)">Remove fallback {{ index }}</button>
+          </label>
+          <div class="tiers__key-row">
+            <button type="button" class="btn btn--sm btn--outline" :disabled="ids.length >= Math.min(10, modelsFor(group).length)" @click="ids.push('')">Add fallback</button>
+            <button type="button" class="btn btn--sm btn--outline" @click="delete manualDraft[group]">Remove group</button>
+          </div>
+        </div>
+        <label v-if="availableGroups.length">Add a group
+          <select class="field" value="" @change="addManualGroup">
+            <option value="">Choose a provider and level</option>
+            <option v-for="group in availableGroups" :key="group" :value="group">{{ manualLabel(group) }}</option>
+          </select>
+        </label>
+        <p v-if="!availableGroups.length && !Object.keys(manualDraft).length" class="caption dim">Connect a model provider before creating a group.</p>
+        <SettingsSaveBar save-label="Save groups" :dirty="manualDirty" :discard="resetManualDraft" :saving="savingManual" :error="manualError" />
+      </form>
+    </SettingsDisclosure>
 
     <div v-if="data?.last_error" class="tiers__notice" role="status">
       {{ data.benchmark ? 'Benchmark refresh failed' : 'Last scheduled refresh failed' }} ({{ data.last_error }}). Using the previous snapshot.
@@ -44,9 +77,9 @@
     <p v-if="loading && !data" class="caption dim tiers__loading" role="status">Loading model tier analysis…</p>
 
     <div v-else-if="data && !data.ready && destination === 'overview'" class="tiers__empty">
-      <p>No OpenRouter benchmark snapshot has been fetched yet.</p>
-      <button class="btn btn--primary btn--sm" :disabled="refreshing" @click="refreshNow">
-        {{ refreshing ? 'Fetching benchmarks…' : 'Fetch OpenRouter benchmarks' }}
+      <p>Ranking feeds are off. You can still select individual models or use manual groups.</p>
+      <button v-if="isAdmin" class="btn btn--primary btn--sm" :disabled="refreshing" @click="refreshNow">
+        {{ refreshing ? 'Fetching benchmarks…' : 'Enable OpenRouter benchmarks' }}
       </button>
     </div>
 
@@ -378,7 +411,7 @@ const destination = useSettingsDestination()
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../../api'
 import { account } from '../../auth-session'
-import { actions, onLiveEvent } from '../../store'
+import { actions, onLiveEvent, store } from '../../store'
 import { compactTokens } from '../../usage'
 import { effortLabel } from '../../reasoning'
 import {
@@ -419,7 +452,31 @@ const failoverDirty = computed(() => (
   failoverDraft.value.sticky_enabled !== savedFailover.value.sticky_enabled ||
   Number(failoverDraft.value.sticky_minutes) !== savedFailover.value.sticky_minutes
 ))
-guardManagementDrafts(computed(() => levelsDirty.value || failoverDirty.value), '/settings/model-tiers', computed(() => savingLevels.value || savingFailover.value))
+const manualDraft = ref({}), savedManual = ref({}), savingManual = ref(false), manualError = ref('')
+const manualDirty = computed(() => JSON.stringify(manualDraft.value) !== JSON.stringify(savedManual.value))
+const providerIds = computed(() => [...new Set(store.catalog.models.map(model => model.integration).filter(Boolean))].sort())
+const availableGroups = computed(() => providerIds.value.flatMap(provider => TIER_ORDER.map(tier => `tier:${provider}:${tier}`)).filter(id => !(id in manualDraft.value)))
+function modelsFor (group) { return store.catalog.models.filter(model => model.integration === group.split(':')[1]) }
+function manualLabel (group) {
+  const [, provider, tier] = group.split(':')
+  return `${modelsFor(group)[0]?.gateway || provider} · ${data.value?.tier_labels?.[tier] || tier}`
+}
+function resetManualDraft () { manualDraft.value = Object.fromEntries(Object.entries(savedManual.value).map(([id, models]) => [id, [...models]])) }
+function addManualGroup (event) {
+  const id = event.target.value
+  if (id && availableGroups.value.includes(id)) manualDraft.value[id] = ['']
+  event.target.value = ''
+}
+async function saveManualGroups () {
+  savingManual.value = true
+  manualError.value = ''
+  try {
+    savedManual.value = await api.saveManualModelGroups(manualDraft.value)
+    resetManualDraft()
+    await actions.loadCatalog(true)
+  } catch (e) { manualError.value = e.message } finally { savingManual.value = false }
+}
+guardManagementDrafts(computed(() => levelsDirty.value || failoverDirty.value || manualDirty.value), '/settings/model-tiers', computed(() => savingLevels.value || savingFailover.value || savingManual.value))
 const failoverSummary = computed(() => {
   if (!savedFailover.value.sticky_enabled) return 'Always start from primary'
   const minutes = savedFailover.value.sticky_minutes
@@ -555,7 +612,10 @@ async function load () {
   const keepDraft = levelsDirty.value
   const keepFailoverDraft = failoverDirty.value
   try {
+    const keepManual = manualDirty.value
     data.value = await api.modelTiers()
+    savedManual.value = data.value.manual_groups || {}
+    if (!keepManual) resetManualDraft()
     if (!keepDraft) resetLevels()
     if (!keepFailoverDraft) resetFailover()
   } catch (err) {
@@ -563,6 +623,14 @@ async function load () {
   } finally {
     loading.value = false
   }
+}
+
+async function disableRanking () {
+  refreshing.value = true
+  try {
+    await api.disconnectModelTierFeed()
+    await load()
+  } catch (e) { error.value = e.message } finally { refreshing.value = false }
 }
 
 async function refreshNow () {

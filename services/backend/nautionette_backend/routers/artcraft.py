@@ -54,13 +54,13 @@ async def check_creative_app_updates() -> ArtcraftAppsListResponse:
 async def configure_creative_app_updates(
     payload: dict[str, Any] = Body(...),
 ) -> ArtcraftAppsListResponse:
-    """Opt into hourly verified stable updates for all apps, including disabled ones.
+    """Opt into hourly verified stable updates for enabled apps.
 
     This replaces manual version pins. Disabling does not cancel already queued updates.
     """
     artcraft.configure_updates(payload)
     if payload["automatic"] and artcraft.begin_check():
-        spawn(artcraft.check_updates(), name="artcraft-auto-update-check")
+        spawn(artcraft.check_updates(enabled_only=True), name="artcraft-auto-update-check")
     return await list_creative_apps()
 
 

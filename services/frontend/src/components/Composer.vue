@@ -12,6 +12,7 @@
     </div>
     <!-- Keep the draft area clean while startup auth is still checking. -->
     <p v-if="!configurationReady && account.user" class="composer__notice caption" role="status">Loading chat defaults…</p>
+    <p v-else-if="account.user && !readOnly && !effectiveModelId" class="composer__notice caption" role="status">Choose a model to send a message. If none are listed, connect a model provider in Settings.</p>
     <p v-if="imageError" class="composer__notice caption" role="alert">{{ imageError }}</p>
     <p v-if="voiceNotice" class="composer__notice caption" role="status">{{ voiceNotice }}</p>
     <p v-if="imageSupport !== true && hasImages" class="composer__notice caption" role="status">{{ imageNotice }}</p>
@@ -240,7 +241,8 @@ const hasDraft = computed(() => Boolean(props.modelValue.trim() || props.attachm
 const showStop = computed(() => props.running && !hasDraft.value)
 // Preparing a new chat gates server-dependent actions, never typing or attachments.
 const configurationBusy = computed(() => props.busy || props.preparing)
-const canSubmit = computed(() => !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && hasDraft.value && !(hasImages.value && imageSupport.value === false))
+const effectiveModelId = computed(() => props.model || store.catalog.default_model)
+const canSubmit = computed(() => !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && Boolean(effectiveModelId.value) && hasDraft.value && !(hasImages.value && imageSupport.value === false))
 const imageNotice = computed(() => {
   if (imageSupport.value === true) return selectedModel.value?.image_support_reason || 'Image input supported.'
   if (imageSupport.value === false) return `${selectedModel.value?.image_support_reason || 'Image input is unavailable for this model/API route.'} Choose another model${hasImages.value ? ' or remove the images' : ''}.`

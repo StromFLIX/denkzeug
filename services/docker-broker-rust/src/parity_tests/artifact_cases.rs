@@ -292,7 +292,11 @@ async fn artifacts_are_pinned_readonly_and_defaults_reverify_after_restart() {
         calls + 1
     );
     fixture.daemon.lock().unwrap().volumes.remove(&name);
-    assert!(state.artcraft_mounts(&selected).await.is_err());
+    let unpinned = [("a".repeat(32), selected[0].1.clone())];
+    assert!(state.artcraft_mounts(&unpinned).await.is_err());
+    assert_eq!(state.artcraft_mounts(&[]).await.unwrap().len(), 0);
+    assert_eq!(state.artcraft_mounts(&selected).await.unwrap(), mounts);
+    assert!(fixture.daemon.lock().unwrap().volumes.contains_key(&name));
 }
 
 #[tokio::test]

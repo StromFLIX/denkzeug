@@ -20,7 +20,8 @@ Agents inherit only global defaults, never another agent.
 An omitted **agent config** key inherits. Explicit null is valid only for tools
 and reasoning; it is not an inheritance marker. To restore inheritance, remove the
 key. Global settings use the existing settings contract: `null` removes a saved
-override and restores the factory/environment default. `default_agent_id: null`
+override and restores the factory/environment default, except `default_tools: null`
+which explicitly selects all tools. `default_agent_id: null`
 selects global defaults for new chats.
 
 Reasoning belongs to its model. An agent that overrides the global model without
@@ -29,6 +30,16 @@ change in a chat or the global settings similarly clears effort unless the API
 caller supplies a new valid selection. Explicit agent efforts remain explicit;
 if a changed provider/model no longer supports them, validation reports HTTP 422
 rather than silently substituting a different effort.
+
+New installations start without a model and with a pinned set of first-party
+workflow, app publishing and delegation tools. Choose a default in Settings after
+connecting a provider, and select external tools explicitly. Upgrades retain their
+previous defaults and saved selections.
+
+Under **Model tiers → Overview**, ranking feeds are optional. Use individual
+models, connect a feed, or configure manual groups with an ordered primary and
+fallbacks from one provider. A manual group overrides the same provider/level
+from a feed. Turning off ranking feeds keeps manual groups intact.
 
 A pinned tool list does not expand when new tools appear. Unavailable names remain
 saved and removable; only explicit **All** enables future MCP tools. This is MCP

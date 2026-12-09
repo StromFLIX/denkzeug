@@ -678,7 +678,7 @@ def test_sticky_failover_resumes_from_working_model_until_window_expires(client,
         ]
 
     monkeypatch.setattr(model_tiers.model_catalog, "payload", fake_payload)
-    monkeypatch.setattr(model_tiers, "_load_catalog_models", fake_catalog_models)
+    monkeypatch.setattr(model_tiers, "load_catalog_models", fake_catalog_models)
     client.post("/api/model-tiers/refresh")
 
     chat = client.post("/api/chats", json={"title": "Sticky", "model": "tier:copilot:smart"}).json()
@@ -815,7 +815,7 @@ def test_sticky_failover_skips_errored_message_and_updates_queued_job(client, mo
         return _sample_copilot_catalog()
 
     monkeypatch.setattr(model_tiers.model_catalog, "payload", fake_payload)
-    monkeypatch.setattr(model_tiers, "_load_catalog_models", fake_catalog_models)
+    monkeypatch.setattr(model_tiers, "load_catalog_models", fake_catalog_models)
     client.post("/api/model-tiers/refresh")
 
     chat = client.post("/api/chats", json={"title": "Queued", "model": "tier:copilot:smart"}).json()
@@ -969,7 +969,7 @@ def test_cross_chat_adaptive_fallback_and_recovery_reset(client, monkeypatch):
         return _sample_copilot_catalog()
 
     monkeypatch.setattr(model_tiers.model_catalog, "payload", fake_payload)
-    monkeypatch.setattr(model_tiers, "_load_catalog_models", fake_catalog_models)
+    monkeypatch.setattr(model_tiers, "load_catalog_models", fake_catalog_models)
     assert client.post("/api/model-tiers/refresh").status_code == 200
 
     tier_info = client.get("/api/model-tiers").json()["providers"]["copilot"]["tiers"]["smart"]
