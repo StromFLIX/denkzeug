@@ -145,6 +145,7 @@
         :system-prompt="chat?.system_prompt || ''"
         :agent-set="chat?.agent_set || ''"
         :model="chat?.model || store.catalog.default_model"
+        :can-send-without-model="Boolean(chatId && !chat && reconnecting)"
         :reasoning-effort="chat?.reasoning_effort ?? null"
         :tools="chat?.tools ?? null"
         :project-ids="chat?.project_ids || []"

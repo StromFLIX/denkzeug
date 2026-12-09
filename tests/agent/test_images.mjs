@@ -26,7 +26,7 @@ async function run (job, events = null, mcpNames = null) {
     writeFileSync (path, value, options) { writes.push([path, value, options]) },
     readFileSync (path) {
       if (path.startsWith('/tmp/nautionette-mcp-')) return JSON.stringify(mcpNames)
-      assert.equal(path, '/tmp/nautionette-job.json'); return JSON.stringify(job)
+      assert.equal(path, '/tmp/nautionette-job.json'); return JSON.stringify({ model: 'test/model', ...job })
     },
     unlinkSync (path) { removed.push(path) },
     projectEnvironment () { return {} }, contextUsage () { return null },

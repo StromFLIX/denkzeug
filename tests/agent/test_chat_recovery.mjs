@@ -296,7 +296,7 @@ async function runWrapper (events, exitCode = null, signal = null, oomCounts = [
     mkdirSync () {}, existsSync () { return false }, writeFileSync () {},
     preparePackages () {}, projectEnvironment () { return {} }, contextUsage () { return null },
     listenForChatControl () { return { close () {} } },
-    process: { env: { AGENT_JOB: Buffer.from(JSON.stringify({ chat_id: 'chat', prompt: 'Run' })).toString('base64') },
+    process: { env: { AGENT_JOB: Buffer.from(JSON.stringify({ chat_id: 'chat', model: 'test/model', prompt: 'Run' })).toString('base64') },
       stdout: { write (line) { output.push(JSON.parse(line)) } } },
     spawn () {
       const child = new EventEmitter()

@@ -5,7 +5,7 @@ async function mock (context) {
   await context.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/mcp-oauth/status') return route.fulfill({ json: { connections: [] } })
-    if (path === '/api/mcp-oauth/capabilities') return route.fulfill({ json: { available: state.available, workiq: { args: ['-y', '@microsoft/workiq@1.0.1', 'mcp'], eula_url: 'https://example.test/license' } } })
+    if (path === '/api/mcp-oauth/capabilities') return route.fulfill({ json: { available: state.available, workiq: { command: 'npx', args: ['-y', '@microsoft/workiq@1.0.1', 'mcp'], eula_url: 'https://example.test/license' } } })
     if (path.startsWith('/api/mcp-oauth/start/')) { state.starts.push(route.request().postDataJSON()); return route.fulfill({ json: { id: 'login' } }) }
     if (path === '/api/mcp-oauth/login/login') {
       if (route.request().method() === 'DELETE') return route.fulfill({ status: 204 })
