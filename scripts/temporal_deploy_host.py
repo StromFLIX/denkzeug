@@ -596,7 +596,7 @@ def run(path: Path):
 def recover(path: Path, boot: bool = False):
     state = load(path)
     if (
-        state["status"] == "completed"
+        state["status"] in {"completed", "current"}
         or state.get("safe_to_retry") is True
         or (state["status"] == "prepared" and not boot)
     ):
@@ -644,6 +644,72 @@ def recover(path: Path, boot: bool = False):
     # A failed candidate is not an authorization to start either version. Keep
     # the restored original fence separate from the candidate's audit trail.
     storage.save(path, state)
+
+
+def abandon_current(path: Path, *, prior_commit: str | None = None, dry_run: bool = False):
+    """Release an abandoned no-schema-change candidate, never a prepared migration.
+
+    The caller holds the host maintenance lock and verifies no deployment is replacing this stack.
+    The explicit prior commit is for operators recovering older controllers that did not save the fence.
+    """
+    state = load(path)
+    if (
+        state.get("status") != "current"
+        or state.get("from") != state.get("target")
+        or state.get("stopping")
+        or state.get("schema_writes_started")
+    ):
+        raise RuntimeError("Only an untouched current-version candidate may be abandoned")
+    app, candidate = storage.checked_id(state["app"]), state["commit"]
+    refresh_active = storage.ROOT / "active-run"
+    if refresh_active.exists():
+        refresh = storage.load(storage.ROOT / "runs" / storage.checked_id(refresh_active.read_text().strip()))
+        if refresh["status"] not in {"completed", "failed", "launch_failed"}:
+            raise RuntimeError("Staging refresh is unfinished")
+    rows = storage.containers()
+    stack = storage.inventory(rows, app, state["environment"])
+    original = state["stack"]
+
+    # Worker reconciliation may replace workers independently. All other stack
+    # services and data volumes must still be the ones observed before this deploy.
+    def identities(value):
+        return {(item["service"], item["id"]) for item in value["containers"] if item["service"] != "worker"}
+
+    if identities(stack) != identities(original) or stack["volumes"] != original["volumes"]:
+        raise RuntimeError("Candidate replaced part of the stack; reconcile deployment on the host")
+    backend = next(row for row in rows if row["Id"] == stack["backend"])
+    temporal = next(row for row in rows if row["Id"] == member(stack, "temporal"))
+    live = storage.env(backend).get("APP_VERSION", "")
+    temporal_env = storage.env(temporal)
+    if (
+        not re.fullmatch(r"[0-9a-f]{40}", live)
+        or live == candidate
+        or (prior_commit is not None and live != prior_commit)
+        or temporal_env.get("TEMPORAL_MAINTENANCE_APP") != app
+        or temporal_env.get("TEMPORAL_DEPLOY_COMMIT") != live
+        or temporal_env.get("NUM_HISTORY_SHARDS", "4") != state["shards"]
+    ):
+        raise RuntimeError("Cannot verify the prior running application and Temporal revision")
+    fence = state.get("original_fence")
+    if fence is None and prior_commit is not None:
+        # Legacy repair: authorize the proven old revision to start, but do not
+        # fabricate a completion receipt or write 'completed' for it.
+        fence = [live, "current"]
+    if not fence or fence[0] != live or fence[1:] not in (["current"], ["prepared"], ["completed"]):
+        raise RuntimeError("Original startup fence is missing or does not match the running stack")
+    if fence_path(app).read_text().splitlines() not in ([candidate, "current"], fence):
+        raise RuntimeError("Unexpected startup fence; inspect before retrying")
+    expected = plan(path)["releases"][-1]
+    if current_version(stack) != state["target"] or schemas(stack) != (
+        expected["core"],
+        expected["visibility"],
+    ):
+        raise RuntimeError("Temporal version or schemas changed after preflight")
+    if not dry_run:
+        write_fence(app, *fence)
+        state.update(status="failed", safe_to_retry=True, abandoned=True)
+        storage.save(path, state)
+    return {"status": "verified" if dry_run else "abandoned", "commit": candidate, "running": live}
 
 
 def finish(path: Path):
@@ -714,6 +780,7 @@ def launch(path: Path, app: str, environment: str, commit: str):
         if refresh["status"] not in {"completed", "failed", "launch_failed"}:
             raise RuntimeError("Staging refresh is unfinished")
     if metadata["from"] == target:
+        state["original_fence"] = current_fence(metadata["stack"], app)
         state["status"] = "current"
         save(path, state)
         print(json.dumps({"status": "current", "target": target, "shards": metadata["shards"]}))

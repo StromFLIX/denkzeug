@@ -28,6 +28,7 @@ async def run():
     internal = fixture.prefix + "-internal"
     controller = "nautionette-temporal-" + fixture.prefix
     services = {}
+    run_ids: set[str] = set()
     try:
         fixture.docker("network", "create", "--internal", fixture.network)
         client.networks.create(internal)
@@ -228,6 +229,14 @@ time.sleep(36000)
                 raise RuntimeError(
                     "Rust maintenance launcher failed: " + result.output.decode(errors="replace")
                 )
+            active = client.containers.get(controller)
+            run_ids.add(
+                next(
+                    item.split("=", 1)[1]
+                    for item in active.attrs["Config"]["Env"]
+                    if item.startswith("MAINTENANCE_RUN_ID=")
+                )
+            )
 
         native_hook(payload)
         job = client.containers.get(controller)
@@ -265,6 +274,20 @@ time.sleep(36000)
         native_hook(payload)
         assert client.containers.get(controller).id == job.id
         assert state(job)["status"] == "completed"
+        # Simulate Coolify failing after a no-op pre-hook and before container
+        # replacement. The next candidate must restore the original fence,
+        # abandon the stale controller and then create its own proof.
+        interrupted = ("b" if commit.startswith("a") else "a") * 40
+        native_hook({**payload, "commit": interrupted})
+        stale = client.containers.get(controller)
+        assert state(stale)["status"] == "current"
+        native_hook(payload)
+        resumed = client.containers.get(controller)
+        assert resumed.id != stale.id
+        assert state(resumed)["status"] == "current"
+        native_hook({**payload, "mode": "finish"})
+        assert state(resumed)["status"] == "completed"
+        await sdk.get_workflow_handle("application-pending").describe()
         if own is None:
             os.environ.pop("HOSTNAME", None)
         else:
@@ -299,25 +322,28 @@ time.sleep(36000)
             job = client.containers.get(controller)
             # Live backups are never deleted. This disposable CI-only helper has
             # no Docker socket and removes only its validated random fixture run.
-            run_id = next(
-                item.split("=", 1)[1]
-                for item in job.attrs["Config"]["Env"]
-                if item.startswith("MAINTENANCE_RUN_ID=")
+            run_ids.add(
+                next(
+                    item.split("=", 1)[1]
+                    for item in job.attrs["Config"]["Env"]
+                    if item.startswith("MAINTENANCE_RUN_ID=")
+                )
             )
             client.containers.run(
                 image,
                 [
                     "python",
                     "-c",
-                    "import os,re,shutil,pathlib;r=os.environ['RUN'];a=os.environ['APP'];"
-                    "assert re.fullmatch(r'[a-zA-Z0-9_-]+',r) and r.endswith('-'+a);"
-                    "root=pathlib.Path('/cleanup');shutil.rmtree(root/'runs'/r);"
+                    "import os,re,shutil,pathlib;rs=os.environ['RUNS'].split(',');a=os.environ['APP'];"
+                    "assert all(re.fullmatch(r'[a-zA-Z0-9_-]+',r) and r.endswith('-'+a) for r in rs);"
+                    "root=pathlib.Path('/cleanup');"
+                    "[shutil.rmtree(root/'runs'/r,ignore_errors=True) for r in rs];"
                     "(root/('active-'+a)).unlink(missing_ok=True);(root/'fences'/a).unlink(missing_ok=True)",
                 ],
                 remove=True,
                 network="none",
                 user="0:0",
-                environment={"RUN": run_id, "APP": fixture.prefix},
+                environment={"RUNS": ",".join(sorted(run_ids)), "APP": fixture.prefix},
                 volumes={"/var/lib/nautionette-temporal": {"bind": "/cleanup", "mode": "rw"}},
             )
             job.remove(force=True)

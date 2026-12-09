@@ -248,9 +248,17 @@ are in `/var/lib/nautionette-temporal/runs/<run-id>`.
   retry a partly applied schema command. Inspect `schema_update_history`, the
   recorded phase and private tool logs. Never edit schema version tables to skip
   the guard.
+- **Current version, deployment rejected before replacement:** no schema migration
+  is needed. The controller saves the original startup fence before authorizing
+  the candidate. A later serialized pre-hook may abandon the old candidate only
+  after the controller verifies the original running revision, unchanged stack
+  and volumes, and exact Temporal version, schemas and shard count. It restores
+  the original fence before marking the abandoned candidate safe to replace. If
+  there was a partial replacement or recovery cannot prove the original state,
+  the hook still stops and requires host reconciliation.
 - **Prepared, deployment interrupted:** a rerun for the same candidate reuses the
   prepared controller; it does not rerun migrations. A different candidate cannot
-  take over an unfinished operation. Post-hook verification/health is still required.
+  take over an unfinished schema migration. Post-hook verification/health is still required.
 - **Rollback:** preserve failed volumes. Restore the verified pre-upgrade backup
   into separate empty PostgreSQL 17 volumes, with the original roles, both
   databases and compatible application state. Boot the recorded old server in

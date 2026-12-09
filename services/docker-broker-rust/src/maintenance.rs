@@ -475,7 +475,37 @@ impl Launcher {
         }
         let id = if let Some(info) = existing {
             let id = self.owned(&info)?;
-            let previous = self.state(&id).await?;
+            let mut previous = self.state(&id).await?;
+            if previous["commit"] != self.payload.commit && previous["status"] == "current" {
+                // No schema changes were needed. The existing controller must
+                // prove its original stack is still running and restore its
+                // prior startup fence before this candidate can take over.
+                let (code, _) = runtime::fixed_exec(
+                    &self.broker,
+                    &id,
+                    None,
+                    &[
+                        "python",
+                        "/opt/maintenance/temporal_deploy_job.py",
+                        "abandon-current",
+                    ],
+                )
+                .await
+                .map_err(|_| {
+                    error("Cannot verify abandonment of prior current-version deployment")
+                })?;
+                if code != 0 {
+                    return Err(error(
+                        "Prior current-version deployment needs host reconciliation",
+                    ));
+                }
+                previous = self.state(&id).await?;
+                if previous["status"] != "failed" || previous["safe_to_retry"] != true {
+                    return Err(error(
+                        "Prior current-version controller did not prove safe abandonment",
+                    ));
+                }
+            }
             if previous["commit"] != self.payload.commit || previous["safe_to_retry"] == true {
                 if previous["status"] != "completed" && previous["safe_to_retry"] != true {
                     return Err(error(

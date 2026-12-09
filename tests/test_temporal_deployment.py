@@ -476,6 +476,74 @@ def test_guarded_recovery_restores_only_the_verified_prior_fence(operation, monk
     assert host.fence_path("app").read_text().splitlines() == state["original_fence"]
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("problem", [None, "prepared", "writes", "replacement", "schema", "wrong revision"])
+def test_abandon_current_only_restores_a_verified_original_stack(tmp_path, monkeypatch, legacy, problem):
+    live = "a" * 40
+    monkeypatch.setattr(host, "ROOT", tmp_path)
+    monkeypatch.setattr(host.storage, "ROOT", tmp_path / "refresh")
+    monkeypatch.setattr(host.os, "sync", lambda: None)
+    path = tmp_path / "runs" / "candidate"
+    path.mkdir(parents=True)
+    original = {
+        "backend": "backend",
+        "volumes": {"postgres": "stage-postgres"},
+        "containers": [
+            {"service": "backend", "id": "backend"},
+            {"service": "temporal", "id": "temporal"},
+            {"service": "worker", "id": "old-worker"},
+        ],
+    }
+    rows = [
+        {"Id": "backend", "Config": {"Env": [f"APP_VERSION={live}"]}},
+        {
+            "Id": "temporal",
+            "Config": {"Env": ["TEMPORAL_MAINTENANCE_APP=app", f"TEMPORAL_DEPLOY_COMMIT={live}"]},
+        },
+    ]
+    monkeypatch.setattr(host.storage, "containers", lambda: rows)
+    monkeypatch.setattr(
+        host.storage,
+        "inventory",
+        lambda *args: {
+            **original,
+            "volumes": {} if problem == "replacement" else original["volumes"],
+            "containers": [*original["containers"][:2], {"service": "worker", "id": "new-worker"}],
+        },
+    )
+    monkeypatch.setattr(host, "plan", lambda _: {"releases": [{"core": "1.19", "visibility": "1.14"}]})
+    monkeypatch.setattr(host, "current_version", lambda _: "1.32.3")
+    monkeypatch.setattr(host, "schemas", lambda _: ("1.19", "wrong" if problem == "schema" else "1.14"))
+    state = {
+        "app": "app",
+        "commit": COMMIT,
+        "environment": "staging",
+        "stack": original,
+        "status": "prepared" if problem == "prepared" else "current",
+        "from": "1.32.3",
+        "target": "1.32.3",
+        "shards": "4",
+        "schema_writes_started": problem == "writes",
+    }
+    if not legacy:
+        state["original_fence"] = [live, "completed"]
+    host.storage.save(path, state)
+    host.write_fence("app", COMMIT, "current")
+    prior = "b" * 40 if problem == "wrong revision" else live if legacy else None
+    if problem:
+        with pytest.raises(RuntimeError):
+            host.abandon_current(path, prior_commit=prior)
+        assert host.load(path) == state
+        assert host.fence_path("app").read_text().splitlines() == [COMMIT, "current"]
+        return
+    assert host.abandon_current(path, prior_commit=prior, dry_run=True)["status"] == "verified"
+    assert host.load(path) == state
+    assert host.fence_path("app").read_text().splitlines() == [COMMIT, "current"]
+    assert host.abandon_current(path, prior_commit=prior)["status"] == "abandoned"
+    assert host.load(path)["safe_to_retry"] is True
+    assert host.fence_path("app").read_text().splitlines() == [live, "current" if legacy else "completed"]
+
+
 def test_preflight_failure_leaves_the_original_fence_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "ROOT", tmp_path)
     monkeypatch.setattr(host.os, "sync", lambda: None)

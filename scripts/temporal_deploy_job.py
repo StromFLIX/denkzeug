@@ -147,5 +147,31 @@ if __name__ == "__main__":
     elif sys.argv[1] == "finish":
         sys.path.insert(0, str(location()))
         verify_and_complete()
+    elif sys.argv[1] == "abandon-current":
+        # An ordinary pre-hook supplies no arguments. Explicit legacy recovery
+        # is local to the trusted controller and pins the previous live commit.
+        match sys.argv[2:]:
+            case []:
+                prior, dry_run = None, False
+            case ["--verify", prior]:
+                dry_run = True
+            case ["--restore", prior]:
+                dry_run = False
+            case _:
+                raise ValueError("Invalid current-version recovery arguments")
+        path = location()
+        state = host.load(path)
+        if any(
+            state.get(key) != os.environ[env]
+            for key, env in (
+                ("app", "MAINTENANCE_APP"),
+                ("commit", "MAINTENANCE_COMMIT"),
+                ("environment", "MAINTENANCE_ENVIRONMENT"),
+            )
+        ):
+            raise RuntimeError("Cannot verify abandoned controller identity")
+        with (host.storage.ROOT / "refresh.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            print(json.dumps(host.abandon_current(path, prior_commit=prior, dry_run=dry_run)))
     else:
         raise ValueError("Unknown controller operation")
