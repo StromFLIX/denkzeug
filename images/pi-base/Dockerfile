@@ -35,7 +35,7 @@ RUN npm install -g --ignore-scripts playwright@${PLAYWRIGHT_VERSION} \
 COPY artcraft/ /usr/local/lib/nautionette/artcraft/
 
 # Pi updates must not invalidate the much larger Chromium/OS dependency layer.
-RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.7.0 \
+RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.9.0 \
   && npm cache clean --force
 # Verify Pi's public SDK and host dependencies without installing duplicate peers.
 # Third-party packages must support Pi 1.0's exports (see docs/pi-packages.md).

@@ -66,8 +66,8 @@ fi
 # Shared JS/helper/Compose invariants are not reimplemented in a different
 # language. The reference's nine opt-in Docker cases have Rust counterparts;
 # running Python's SDK mocks is not evidence that the Rust paths executed.
-[[ $(pi --version) = 1.7.0 ]] || {
-  printf '%s\n' 'Reference Pi tests require Pi CLI 1.7.0' >&2
+[[ $(pi --version) = 1.9.0 ]] || {
+  printf '%s\n' 'Reference Pi tests require Pi CLI 1.9.0' >&2
   exit 2
 }
 PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 node --test \
