@@ -50,6 +50,42 @@ def stacks():
     return rows, host.inventory(rows, "prod", "production"), host.inventory(rows, "stage", "staging")
 
 
+def test_container_inventory_resnapshots_when_an_agent_disappears(monkeypatch):
+    calls = []
+    stack, old_agent, new_agent = "a" * 64, "b" * 64, "c" * 64
+    rows = [{"Id": stack}, {"Id": new_agent}]
+
+    def docker(*args):
+        calls.append(args)
+        if args == ("inspect", stack, old_agent):
+            raise RuntimeError("Host operation failed (docker); inspect on host")
+        if args == ("inspect", stack, new_agent):
+            return json.dumps(rows)
+        assert args == ("ps", "-aq", "--no-trunc")
+        return f"{stack}\n{old_agent if len(calls) == 1 else new_agent}"
+
+    monkeypatch.setattr(host, "docker", docker)
+    assert host.containers() == rows
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("churn", [False, True])
+def test_container_inventory_fails_closed_on_inspect_errors(monkeypatch, churn):
+    listings = iter(c * 64 for c in "abcd")
+    inspections = []
+
+    def docker(*args):
+        if args == ("ps", "-aq", "--no-trunc"):
+            return next(listings) if churn else "a" * 64
+        inspections.append(args)
+        raise RuntimeError("Host operation failed (docker); inspect on host")
+
+    monkeypatch.setattr(host, "docker", docker)
+    with pytest.raises(RuntimeError, match="kept disappearing" if churn else "Host operation failed"):
+        host.containers()
+    assert len(inspections) == (3 if churn else 1)
+
+
 def test_inventory_is_secret_free_and_datasets_are_distinct(stacks):
     rows, prod, stage = stacks
     host.assert_isolated(rows, prod, stage)

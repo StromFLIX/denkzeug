@@ -90,8 +90,23 @@ def docker(*args: str, timeout: int = 120) -> str:
 
 
 def containers() -> list[dict]:
-    ids = docker("ps", "-aq").split()
-    return json.loads(docker("inspect", *ids)) if ids else []
+    # Agents and workers can disappear between Docker's list and inspect calls.
+    # A bulk inspect exits nonzero even when only one listed ID vanished.
+    # Re-list the whole host rather than using partial output: the next snapshot
+    # must still include newly created containers that might mount our volumes.
+    # Use full IDs so a vanished container cannot resolve to a reused prefix.
+    ids = docker("ps", "-aq", "--no-trunc").split()
+    for _ in range(3):
+        if not ids:
+            return []
+        try:
+            return json.loads(docker("inspect", *ids))
+        except RuntimeError:
+            current = docker("ps", "-aq", "--no-trunc").split()
+            if set(ids).issubset(current):
+                raise  # No vanished ID explains the failure; fail closed.
+            ids = current
+    raise RuntimeError("Docker containers kept disappearing during inventory; retry the deployment")
 
 
 def env(container: dict) -> dict[str, str]:
