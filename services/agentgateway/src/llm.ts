@@ -32,6 +32,7 @@ import {
 import { isContentFiltered, responsesPresentation, responsesSse } from "./openai-responses-sse.js";
 import type { GatewayStore } from "./store.js";
 import { EnvVarMissingError, resolveEnvRef, type LlmModelValue } from "./types.js";
+import type { UpstreamTelemetry } from "./upstream-telemetry.js";
 
 function streamForModel(
   modelsRegistry: MutableModels,
@@ -542,6 +543,7 @@ export async function handlePiMessages(
   req: IncomingMessage,
   res: ServerResponse,
   rawBody: Buffer,
+  upstreamTelemetry: UpstreamTelemetry,
 ): Promise<void> {
   let body: {
     model?: string;
@@ -592,6 +594,12 @@ export async function handlePiMessages(
     connection: "keep-alive",
   });
 
+  const span = upstreamTelemetry.begin(req, {
+    provider: resolved.providerKey, model: resolved.upstreamModelId, api: resolved.model.api,
+  });
+  let failed = true;
+  let upstreamError: string | undefined;
+  const adaptPayload = makeOnPayload(resolved, effort);
   try {
     const stream = streamForModel(modelsRegistry, resolved.model, body.context, {
       ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
@@ -602,9 +610,18 @@ export async function handlePiMessages(
       cacheRetention: body.options?.cacheRetention,
       sessionId: body.options?.sessionId,
       signal: abortController.signal,
-      onPayload: makeOnPayload(resolved, effort),
+      maxRetries: 0, // Pi and the chat supervisor own recovery for this route.
+      fetch: span?.fetch,
+      onResponse: span?.response,
+      onPayload: span ? (payload, model) => {
+        const adapted = adaptPayload(payload, model);
+        span.payload(adapted);
+        return adapted;
+      } : adaptPayload,
     });
     for await (const event of stream) {
+      if (event.type === "done") failed = false;
+      if (event.type === "error") upstreamError = event.error.errorMessage;
       const wire = toPiMessagesEvent(event, resolved.upstreamModelId);
       if (wire) {
         res.write(`data: ${JSON.stringify(wire)}\n\n`);
@@ -625,8 +642,11 @@ export async function handlePiMessages(
       errorMessage: error instanceof Error ? error.message : String(error),
       responseModel: resolved.upstreamModelId,
     };
+    failed = true;
+    upstreamError = errorEvent.errorMessage;
     res.write(`data: ${JSON.stringify(errorEvent)}\n\n`);
   } finally {
+    span?.end(failed, upstreamError);
     res.end();
   }
 }

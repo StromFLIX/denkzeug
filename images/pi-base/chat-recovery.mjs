@@ -1,10 +1,11 @@
 // Recovery stays inside the live Pi session: never replay a cold job or a tool.
-// Pi gets its own retry/compaction budget first. This budget belongs to the whole
-// container call (including steered inputs), not to each successful model step.
+// Native retries and supervisor continuations share a budget for the whole
+// container call (including steered inputs), not for each fallback model.
 import { randomUUID } from "node:crypto";
 import brand from "./brand.json" with { type: "json" };
 
 export const RECOVERY_DELAYS_MS = Object.freeze([2000, 5000]);
+const MAX_RECOVERY_ATTEMPTS = 4;
 const MAX_RECOVERY_DETAIL_CHARS = 500;
 
 export function sanitizeRecoveryDetail(error) {
@@ -81,6 +82,7 @@ export function createChatRecovery({
   let cancelled = false;
   let settled = false;
   let attempts = 0;
+  let nativeAttempts = 0;
   let fallbackIndex = 0;
   let timer = null;
   let closed = false;
@@ -92,11 +94,15 @@ export function createChatRecovery({
   );
   let autoRetryEnabled = true;
   const tools = new Set();
-  const maxAttempts = Math.max(RECOVERY_DELAYS_MS.length, fallbackModels.length);
+  const totalAttempts = () => attempts + nativeAttempts;
+  const maxContinuations = Math.max(RECOVERY_DELAYS_MS.length, fallbackModels.length);
 
   function syncAutoRetry(targetModel, hasNextFallback) {
     if (typeof setAutoRetry !== "function") return;
-    const desired = !(Boolean(hasNextFallback) && Boolean(targetModel) && degradedModels.has(targetModel));
+    // Once the supervisor takes over, one continuation costs one attempt, not
+    // a new stack of Pi retries. The RPC toggle precedes the next prompt.
+    const desired = attempts === 0 && totalAttempts() < MAX_RECOVERY_ATTEMPTS &&
+      !(hasNextFallback && targetModel && degradedModels.has(targetModel));
     if (desired !== autoRetryEnabled) {
       autoRetryEnabled = desired;
       setAutoRetry(desired);
@@ -193,10 +199,15 @@ export function createChatRecovery({
         }
       }
     }
-    if (control && event.type === "auto_retry_start") emit({
-      type: "status", state: "retrying",
-      message: `Retrying the model request (${event.attempt}/${event.maxAttempts})`,
-    });
+    if (control && event.type === "auto_retry_start") {
+      nativeAttempts++;
+      // The scheduled retry already owns its slot. Prevent Pi scheduling any
+      // more, even if it succeeds and the agent later runs another model step.
+      syncAutoRetry(currentModel, fallbackIndex < fallbackModels.length);
+      emit({ type: "status", state: "retrying",
+        message: `Retrying the model request (${totalAttempts()}/${MAX_RECOVERY_ATTEMPTS})`,
+      });
+    }
     if (control && event.type === "compaction_start") emit({
       type: "status", state: "compacting", message: "Recovering space in the model context",
     });
@@ -210,29 +221,31 @@ export function createChatRecovery({
     }
     const hasFallback = fallbackIndex < fallbackModels.length && typeof switchModel === "function";
     const reason = !fatalError && !compactionError && !cancelled && recoveryReason(modelError, { allowModelFallback: hasFallback });
-    if (reason && attempts < maxAttempts && control.beginRecovery()) {
+    if (reason && totalAttempts() < MAX_RECOVERY_ATTEMPTS && attempts < maxContinuations && control.beginRecovery()) {
       const delay = RECOVERY_DELAYS_MS[Math.min(attempts, RECOVERY_DELAYS_MS.length - 1)];
       attempts++;
       const nextFallback = hasFallback ? fallbackModels[fallbackIndex++] : null;
+      syncAutoRetry(currentModel, hasFallback);
+      const attempt = totalAttempts();
       const detail = sanitizeRecoveryDetail(modelError);
       continuationPending = true;
       emit({
         type: "recovery",
-        attempt: attempts,
-        max_attempts: maxAttempts,
+        attempt,
+        max_attempts: MAX_RECOVERY_ATTEMPTS,
         reason,
         ...(detail ? { detail } : {}),
         ...(nextFallback ? { fallback_model: nextFallback } : {}),
         message: nextFallback
-          ? `Automatic fallback ${attempts}/${maxAttempts} to ${nextFallback}: ${reason}`
-          : `Automatic recovery ${attempts}/${maxAttempts}: ${reason}`,
+          ? `Automatic fallback ${attempt}/${MAX_RECOVERY_ATTEMPTS} to ${nextFallback}: ${reason}`
+          : `Automatic recovery ${attempt}/${MAX_RECOVERY_ATTEMPTS}: ${reason}`,
       });
       emit({
         type: "status",
         state: "recovering",
         message: nextFallback
-          ? `Switching to ${nextFallback} in ${delay / 1000}s (${attempts}/${maxAttempts}); keeping completed work`
-          : `Recovering automatically in ${delay / 1000}s (${attempts}/${maxAttempts}); keeping completed work`,
+          ? `Switching to ${nextFallback} in ${delay / 1000}s (${attempt}/${MAX_RECOVERY_ATTEMPTS}); keeping completed work`
+          : `Recovering automatically in ${delay / 1000}s (${attempt}/${MAX_RECOVERY_ATTEMPTS}); keeping completed work`,
       });
       timer = schedule(() => {
         timer = null;
@@ -241,7 +254,6 @@ export function createChatRecovery({
           switchId = `nautionette-fallback-${randomUUID()}`;
           pendingFallback = nextFallback;
           currentModel = nextFallback;
-          syncAutoRetry(nextFallback, fallbackIndex < fallbackModels.length);
           if (cancelled || fatalError || !switchModel(switchId, nextFallback)) {
             settled = true;
             finish();
@@ -272,5 +284,6 @@ export function createChatRecovery({
     get error() { return fatalError || compactionError || modelError || (cancelled ? "The agent operation was aborted." : ""); },
     get settled() { return settled; },
     get attempts() { return attempts; },
+    get totalAttempts() { return totalAttempts(); },
   };
 }

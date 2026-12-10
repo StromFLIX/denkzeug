@@ -545,7 +545,7 @@ async function main() {
       reason: recovery.error ? "pi_error" : oomKilled ? "oom_killed" : signal ? "pi_signal" : "pi_incomplete",
       exit_code: code,
       signal,
-      error: error + (recovery.attempts ? ` Automatic recovery stopped after ${recovery.attempts} attempt(s); completed work was retained.` : ""),
+      error: error + (recovery.totalAttempts ? ` Automatic recovery stopped after ${recovery.totalAttempts} attempt(s); completed work was retained.` : ""),
     });
     return;
   }

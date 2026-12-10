@@ -10,6 +10,7 @@ import { createGatewayModels, listBuiltinProviders, listProviderModels } from ".
 import { handleTrafficRoute } from "./routes.js";
 import { GatewayStore } from "./store.js";
 import type { McpTargetValue } from "./types.js";
+import { createUpstreamTelemetry } from "./upstream-telemetry.js";
 
 const MAX_BODY_BYTES = 256 * 1024 * 1024; // 256 MiB ceiling for large images / tool-heavy chats.
 
@@ -61,6 +62,7 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
   const modelsRegistry = createGatewayModels(credentialStore);
   const oauth = new GatewayOAuthManager(modelsRegistry, credentialStore, store);
   const mcp = new McpFederation();
+  const upstreamTelemetry = createUpstreamTelemetry();
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const hostHeader = req.headers.host || "localhost";
@@ -133,7 +135,7 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
 
       // 3. LLM endpoints: native pi-messages + OpenAI compatibility
       if (url.pathname === "/v1/messages" && req.method === "POST") {
-        await handlePiMessages(store, modelsRegistry, credentialStore, req, res, rawBody);
+        await handlePiMessages(store, modelsRegistry, credentialStore, req, res, rawBody, upstreamTelemetry);
         return;
       }
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
@@ -214,6 +216,7 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
         new Promise<void>((resolve) => server.close(() => resolve())),
         healthServer ? new Promise<void>((resolve) => healthServer.close(() => resolve())) : Promise.resolve(),
       ]);
+      await upstreamTelemetry.close();
       store.close();
     },
   };

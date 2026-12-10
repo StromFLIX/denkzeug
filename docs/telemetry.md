@@ -43,8 +43,8 @@ For gRPC-only/vendor-specific transports, keep the relay and change its exporter
   Temporal tracing interceptor.
 - Short-lived agents: `agent.run`, `gen_ai.chat` and `tool.call`, including model,
   input/output token counts, tool name, duration and failure status.
-- Agentgateway: upstream request spans with parent context from the agent. Tracing
-  is generated only when explicitly enabled; its persisted routing DB is untouched.
+- Agentgateway: `gateway.llm.upstream` spans for sampled Pi requests, correlated
+  with the agent trace. The routing DB is untouched.
 - HTTP latency/count metrics and severity/source-only log records from Python services.
 
 Resources include `service.name`, `service.namespace=nautionette`, `service.version`,
@@ -55,6 +55,19 @@ The trusted-gateway fetch wrapper forwards `traceparent` only to the configured
 agentgateway origin, never arbitrary external sites. It does not forward baggage.
 Tool spans describe a tool invocation, not every internal operation of third-party
 MCP servers. Browser UI code does not receive ingestion credentials.
+
+## Diagnosing model request-body timeouts
+
+In the turn's trace, compare `gateway.llm.upstream` spans on the same provider,
+model, and API. `http.request.body.size` is the serialized outbound size when
+available; `denkzeug.upstream.request.image_count` and `.image_bytes` describe
+image blocks in the provider payload (bytes are encoded data, not decoded pixels
+or tokens). Compare those with `http.response.status_code`,
+`denkzeug.upstream.error_code` when extractable, and
+`denkzeug.upstream.response_headers_ms`. SDKs without a fetch hook may only
+report `denkzeug.upstream.provider_response_ms`, which can include error-body
+parsing. These are timings to a response, not measurements of upload throughput.
+The spans do not export prompts, images, headers, endpoints, or error bodies.
 
 ## Chat latency: compare releases with OTLP
 

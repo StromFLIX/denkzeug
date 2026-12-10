@@ -263,12 +263,13 @@ test('real RPC Copilot stream error + tier fallback: replays reasoning_opaque, r
   }
 })
 
-test('real RPC adaptive fallback: healthy primary retries 3 times, degraded primary tries once then falls back, recovered primary succeeds on probe', async () => {
+test('real RPC adaptive fallback: native and fallback retries share a budget, with fast-fail probes', { skip: !piAvailable, timeout: 45000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'nautionette-adaptive-fallback-'))
   const source = (await readFile(new URL('../../images/pi-base/agent-run.mjs', import.meta.url), 'utf8'))
     .replace(/^#!.*\n/, '')
     .replace(/^import\s+[\s\S]*?from\s+["'][^"']+["'](?:\s+with\s+\{[^}]+\})?;\s*$/gm, '')
   let primaryShouldFail = true
+  let allRoutesTimeOut = false
   let requests = []
   const server = createServer(async (req, res) => {
     const body = await new Promise(resolve => {
@@ -276,6 +277,11 @@ test('real RPC adaptive fallback: healthy primary retries 3 times, degraded prim
     })
     const parsed = JSON.parse(body)
     requests.push(parsed.model)
+    if (allRoutesTimeOut) {
+      res.writeHead(408, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { code: 'user_request_timeout', message: 'Timed out reading request body' } }))
+      return
+    }
     if (parsed.model === 'copilot/primary-model' && primaryShouldFail) {
       res.writeHead(503, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ error: { message: '503 Service Unavailable' } }))
@@ -291,7 +297,7 @@ test('real RPC adaptive fallback: healthy primary retries 3 times, degraded prim
     res.end('data: [DONE]\n\n')
   })
 
-  async function runOne(job) {
+  async function runOne(job, maxRetries = 3) {
     requests = []
     const output = []
     let stderr = ''
@@ -299,7 +305,7 @@ test('real RPC adaptive fallback: healthy primary retries 3 times, degraded prim
     const config = join(dir, 'agent')
     await mkdir(config, { recursive: true })
     await writeFile(join(config, 'settings.json'), JSON.stringify({
-      retry: { enabled: true, maxRetries: 3, baseDelayMs: 50, provider: { maxRetries: 0 } }
+      retry: { enabled: true, maxRetries, baseDelayMs: 50, provider: { maxRetries: 0 } }
     }))
     const provider = join(dir, 'provider.ts')
     await writeFile(provider, `export default function (pi) {
@@ -308,8 +314,8 @@ test('real RPC adaptive fallback: healthy primary retries 3 times, degraded prim
         models: [
           { id: 'copilot/primary-model', name: 'Primary', reasoning: false, input: ['text'],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 },
-          { id: 'copilot/fallback-model', name: 'Fallback', reasoning: false, input: ['text'],
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }
+          ...['fallback-model', 'unused-fallback'].map(id => ({ id: 'copilot/' + id, name: id, reasoning: false, input: ['text'],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }))
         ]
       })
     }`)
@@ -399,6 +405,31 @@ test('real RPC adaptive fallback: healthy primary retries 3 times, degraded prim
     assert.equal(run3.output.at(-1).text, 'Answered by copilot/primary-model')
     assert.deepEqual(run3.requests, ['copilot/primary-model'])
     assert.equal(run3.output.filter(e => e.type === 'model_outcome' && e.model === 'copilot/primary-model' && e.ok === true).length, 1)
+
+    // Both routes fail with the incident's response. 1 initial request + 3 Pi
+    // retries + 1 fallback; no fresh retries or further fallback on exhaustion.
+    allRoutesTimeOut = true
+    const run4 = await runOne({
+      chat_id: 'adaptive-chat-4',
+      prompt: 'Say hi.',
+      model: 'copilot/primary-model',
+      model_fallbacks: ['fallback-model', 'unused-fallback'].map(id => ({ id: 'copilot/' + id })),
+    })
+    assert.deepEqual(run4.requests, [
+      ...Array(4).fill('copilot/primary-model'), 'copilot/fallback-model',
+    ])
+    assert.equal(run4.output.at(-1).ok, false, run4.stderr)
+    assert.match(run4.output.at(-1).error, /user_request_timeout/)
+    assert.match(run4.output.at(-1).error, /stopped after 4 attempt/)
+    assert.deepEqual(run4.output.filter(e => e.type === 'recovery').map(e => [e.attempt, e.max_attempts]), [[4, 4]])
+
+    // A custom Pi budget cannot exceed the supervisor's budget either. The
+    // toggle during retry backoff allows the reserved attempt but no sixth call.
+    const run5 = await runOne({ chat_id: 'adaptive-chat-5', prompt: 'Say hi.', model: 'copilot/primary-model' }, 6)
+    assert.deepEqual(run5.requests, Array(5).fill('copilot/primary-model'))
+    assert.equal(run5.output.at(-1).ok, false, run5.stderr)
+    assert.match(run5.output.at(-1).error, /stopped after 4 attempt/)
+    assert.equal(run5.output.filter(e => e.type === 'recovery').length, 0)
   } finally {
     server.closeAllConnections()
     await new Promise(resolve => server.close(resolve))

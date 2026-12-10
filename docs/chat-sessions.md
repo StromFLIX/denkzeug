@@ -95,6 +95,13 @@ input and send a new instruction. This intentionally prefers safety over guessin
 how an uncertain tool affected an external system. It is not exactly-once execution
 or automatic reattachment to a crashed Pi process.
 
+For recoverable model failures, Pi's native response retries and Denkzeug's
+in-session continuations share four recovery attempts per run, including any
+model fallback. Once the supervisor continues on the same or another model,
+Pi does not start another native retry loop. Ordinary successful model steps
+and native compaction are not limited by this retry budget. Completed tool
+results stay in the session; recovery never replays a completed tool call.
+
 A torn final JSONL record is saved separately and removed before reopening; malformed
 complete records and unsupported future session versions fail without substituting
 SQL text. Restore a backup to repair missing native state. Do not remove

@@ -518,7 +518,7 @@ test('modelFailureReason classifies provider outages and ignores prompt/account 
   assert.equal(modelFailureReason('Aborted'), null)
 })
 
-test('adaptive fast-fail disables auto-retry on degraded primary, restores on healthy fallback, and tracks outcomes', () => {
+test('adaptive fast-fail skips native retries on both the degraded primary and its fallback, and tracks outcomes', () => {
   const sent = []
   const events = []
   const timers = []
@@ -548,8 +548,8 @@ test('adaptive fast-fail disables auto-retry on degraded primary, restores on he
   assert.equal(finishes, 0)
   timers[0].fn()
   assert.equal(switched[0].modelId, 'copilot/m2')
-  // Healthy fallback restores normal auto-retry budget.
-  assert.deepEqual(retryToggles, [false, true])
+  // The supervisor owns the remaining budget, even on a healthy fallback.
+  assert.deepEqual(retryToggles, [false])
   receive({ type: 'response', id: switched[0].id, command: 'set_model', success: true })
   receive({ type: 'agent_start' })
   receive(answered('Done on m2'))
@@ -563,7 +563,7 @@ test('adaptive fast-fail disables auto-retry on degraded primary, restores on he
   ])
 })
 
-test('adaptive fast-fail chains across multiple degraded models and restores auto-retry on the last fallback', () => {
+test('adaptive fast-fail does not restore native retries on the last fallback', () => {
   const sent = []
   const events = []
   const timers = []
@@ -596,14 +596,14 @@ test('adaptive fast-fail chains across multiple degraded models and restores aut
   receive({ type: 'response', id: switched[0].id, command: 'set_model', success: true })
   receive({ type: 'response', id: sent.at(-1).id, command: 'prompt', success: true })
 
-  // m2 fails -> switch to m3 (last fallback, no further fallback -> restore auto-retry to true)
+  // Even the last fallback shares the original budget.
   receive({ type: 'agent_start' })
   receive({ type: 'message_start', message: { role: 'user' } })
   receive(failed('503 service unavailable'))
   receive(settled)
   timers[1].fn()
   assert.equal(switched[1].modelId, 'copilot/m3')
-  assert.deepEqual(retryToggles, [false, true])
+  assert.deepEqual(retryToggles, [false])
 })
 
 test('degraded primary that succeeds on its probe attempt re-enables auto-retry and emits ok outcome', () => {
@@ -628,6 +628,30 @@ test('degraded primary that succeeds on its probe attempt re-enables auto-retry 
   assert.deepEqual(events.filter(e => e.type === 'model_outcome'), [
     { type: 'model_outcome', model: 'copilot/m1', ok: true },
   ])
+})
+
+test('native retries use the same budget across successful model steps', () => {
+  const events = [], retryToggles = []
+  let finishes = 0
+  const recovery = createChatRecovery({
+    control: createChatControl({ send: () => {}, emit: () => {} }),
+    emit: (ev) => events.push(ev), finish: () => finishes++,
+    fallbackModels: ['fallback'], switchModel: () => assert.fail('budget exhausted'),
+    setAutoRetry: (enabled) => retryToggles.push(enabled),
+  })
+  for (let i = 0; i < 4; i++) {
+    recovery.observe(failed('503 service unavailable'))
+    recovery.observe({ type: 'auto_retry_start', attempt: 1, maxAttempts: 3 })
+    recovery.observe(answered())
+    recovery.observe({ type: 'auto_retry_end', success: true })
+  }
+  assert.deepEqual(retryToggles, [false])
+  assert.equal(finishes, 0, 'a recovered step does not end a healthy run')
+  recovery.observe(failed('503 service unavailable'))
+  recovery.settle()
+  assert.equal(recovery.totalAttempts, 4)
+  assert.equal(events.some(ev => ev.type === 'recovery'), false)
+  assert.equal(finishes, 1)
 })
 
 test('degraded model without fallbacks keeps auto-retry enabled', () => {
