@@ -60,22 +60,7 @@ try {
   unsampled.finish();
   await unsampled.flush();
 
-  // Fetch propagation only reaches the trusted gateway, never arbitrary sites.
-  const calls = [];
-  const original = globalThis.fetch;
-  globalThis.fetch = async (input, init) => { calls.push({ input, init }); return new Response("ok"); };
-  process.env.TRACEPARENT = `00-${traceId}-${parentId}-01`;
-  process.env.AGENTGATEWAY_URL = "http://gateway.test:4000";
-  await import("../../images/pi-base/trace-fetch.mjs");
-  await fetch("http://gateway.test:4000/v1/chat/completions", { headers: { Accept: "application/json" } });
-  await fetch("https://external.test", {});
-  assert.equal(calls[0].init.headers.get("traceparent"), process.env.TRACEPARENT);
-  assert.equal(calls[0].init.headers.get("Accept"), "application/json");
-  assert.equal(calls[1].init.headers, undefined);
-  globalThis.fetch = original;
-  delete process.env.TRACEPARENT;
-  delete process.env.AGENTGATEWAY_URL;
 } finally {
   await new Promise(resolve => server.close(resolve));
 }
-console.log("Agent telemetry privacy and propagation checks passed");
+console.log("Agent telemetry privacy checks passed");

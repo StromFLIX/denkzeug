@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 
 const piAvailable = spawnSync('pi', ['--version']).status === 0
 const extension = fileURLToPath(new URL('../../images/agent-sets/default/extensions/nautionette/index.ts', import.meta.url))
+const traceparent = `00-${'a'.repeat(32)}-${'b'.repeat(16)}-01`
 const images = [
   // Valid 1x1 red RGBA PNG. Pi 1.0 validates/normalizes prompt images;
   // the previous fixture had an invalid IDAT CRC and was correctly omitted.
@@ -41,6 +42,7 @@ for (const [model, endpoint, pinnedApi, effort = null, metadata = {}] of [
 ]) {
   test(`real Pi preserves images and effort=${effort} on the ${pinnedApi ? 'pinned' : 'advertised'} ${model} endpoint`, { skip: !piAvailable, timeout: 30000 }, async () => {
     const requests = []
+    const mcpTraceHeaders = []
     let catalogRequests = 0
     const server = createServer(async (req, res) => {
       let raw = ''
@@ -53,11 +55,12 @@ for (const [model, endpoint, pinnedApi, effort = null, metadata = {}] of [
         return
       }
       if (req.url === '/mcp') {
+        mcpTraceHeaders.push(req.headers.traceparent)
         res.setHeader('content-type', 'application/json')
         res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { tools: [] } }))
         return
       }
-      requests.push({ path: req.url, body })
+      requests.push({ path: req.url, body, traceparent: req.headers.traceparent })
       writePiText(res, 'Seen', { responseModel: model })
     })
     const dir = await mkdtemp(join(tmpdir(), 'pi-image-transport-'))
@@ -74,6 +77,7 @@ for (const [model, endpoint, pinnedApi, effort = null, metadata = {}] of [
         cwd: dir,
         env: { ...process.env, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: '1', PI_TELEMETRY: '0',
           AGENTGATEWAY_URL: gateway, MCP_URL: `${gateway}/mcp`, AGENT_MODEL: model,
+          TRACEPARENT: traceparent, NAUTIONETTE_TOOLS_JSON: 'null',
           NAUTIONETTE_MODEL_IMAGES: 'true', NAUTIONETTE_MODEL_API: pinnedApi || '',
           NAUTIONETTE_MODEL_REASONING: JSON.stringify(metadata), NAUTIONETTE_REASONING_EFFORT: effort || '' },
         stdio: ['pipe', 'pipe', 'pipe']
@@ -105,6 +109,9 @@ for (const [model, endpoint, pinnedApi, effort = null, metadata = {}] of [
       assert.equal(requests.length, 1)
       assert.equal(catalogRequests, 0)
       assert.equal(requests[0].path, '/v1/messages')
+      assert.equal(requests[0].traceparent, traceparent, 'Trace context survives real Pi startup')
+      assert.ok(mcpTraceHeaders.length > 0)
+      assert.ok(mcpTraceHeaders.every((header) => header === undefined), 'MCP is not a model request')
       const body = requests[0].body
       assert.equal(body.model, model)
       if (effort === null) {

@@ -237,10 +237,8 @@ async function main() {
     cwd: workspace,
     env: {
       ...process.env,
-      ...(telemetry.traceparent ? {
-        TRACEPARENT: telemetry.traceparent,
-        NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import=${telemetry.fetchImport}`,
-      } : {}),
+      // Clear any inherited parent when this agent has telemetry disabled.
+      TRACEPARENT: telemetry.traceparent,
       ...projectEnvironment(job),
       ...packageEnvironment,
       AGENT_MODEL: model,

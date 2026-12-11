@@ -51,8 +51,9 @@ Resources include `service.name`, `service.namespace=nautionette`, `service.vers
 `deployment.environment` and `deployment.environment.name`. Keep staging and production
 labels distinct even when sending both to a single receiver.
 
-The trusted-gateway fetch wrapper forwards `traceparent` only to the configured
-agentgateway origin, never arbitrary external sites. It does not forward baggage.
+Pi attaches `traceparent` to requests from the registered Denkzeug gateway
+provider, not to unrelated tool or external provider requests. It does not forward
+baggage.
 Tool spans describe a tool invocation, not every internal operation of third-party
 MCP servers. Browser UI code does not receive ingestion credentials.
 

@@ -110,6 +110,13 @@ export default async function (pi: ExtensionAPI) {
     });
   }
   console.error(`[nautionette] model ${MODEL} uses ${api} through Denkzeug gateway (${registeredModels.length - 1} fallback(s))`);
+  // Scope trace propagation to this provider. Pi installs its own HTTP
+  // dispatcher during startup, so a Node preload wrapping fetch is not reliable.
+  const traceParent = process.env.TRACEPARENT;
+  const trace = /^00-([a-f0-9]{32})-([a-f0-9]{16})-[a-f0-9]{2}$/.exec(traceParent || "");
+  const headers = trace && !/^0+$/.test(trace[1]) && !/^0+$/.test(trace[2]) && traceParent
+    ? { traceparent: traceParent }
+    : undefined;
   pi.registerProvider(PROVIDER, {
     name: `${brand.name} gateway`,
     baseUrl: `${GATEWAY}/v1`,
@@ -117,6 +124,7 @@ export default async function (pi: ExtensionAPI) {
     apiKey: "gateway",
     api,
     authHeader: true,
+    headers,
     models: registeredModels,
   });
 

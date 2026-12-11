@@ -1,6 +1,5 @@
 /** Payload-free OTLP/HTTP for short-lived agents. No additional SDK dependencies. */
 import { randomBytes } from "node:crypto";
-import { fileURLToPath } from "node:url";
 
 const id = bytes => randomBytes(bytes).toString("hex");
 const epochMs = () => performance.timeOrigin + performance.now();
@@ -82,7 +81,6 @@ export function createTelemetry(job = {}, env = process.env) {
     sample(name, startMs, endMs, error = false, parentSpanId = rootId) {
       if (enabled) end(start(name, {}, undefined, parentSpanId, startMs), error, {}, endMs);
     },
-    fetchImport: fileURLToPath(new URL("./trace-fetch.mjs", import.meta.url)),
     finish(error = false) {
       if (finished) return;
       finished = true;
