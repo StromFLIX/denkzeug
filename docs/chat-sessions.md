@@ -1,5 +1,12 @@
 # Durable native Pi chat sessions
 
+New responses show **Activity** as soon as the turn starts, with up to two
+recent steps inline. Expand Activity to review notes, tool details and timing.
+Notes appear only when an upstream Responses API supplies an explicit reasoning
+summary; Denkzeug does not expose raw thinking or encrypted replay metadata in
+Activity. Notes are saved with the response timeline, not appended to the answer
+text. Tool progress is shown only when the tool emits a text update.
+
 Every interactive chat resumes **one exact native Pi JSONL session**. No feature
 flag or new-chat-only behavior: existing chats import their stored history once,
 then use the same path as new chats. Generic workflow activity agents remain

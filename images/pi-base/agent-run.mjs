@@ -158,6 +158,7 @@ async function main() {
   const job = readJob();
   telemetry = createTelemetry(job);
   const toolSpans = new Map();
+  const toolUpdateAt = new Map();
   let modelSpan;
   const mode = job.mode ?? "interactive";
   const model = job.model || process.env.AGENT_MODEL;
@@ -344,6 +345,7 @@ async function main() {
     for (const line of lines) recordPiStartupLine(telemetry, line.trim(), piStarted, piSpan);
   });
 
+  let assistantSequence = 0;
   function translate(event) {
     control?.receive(event);
     recovery.observe(event);
@@ -407,6 +409,7 @@ async function main() {
       case "message_start":
         // Also restore the phase after control.receive consumes a steered input
         // and the backend starts a fresh response timeline.
+        if (event.message?.role === "assistant") assistantSequence++;
         if (["assistant", "user"].includes(event.message?.role)) {
           emit({ type: "phase", phase: "model" });
         }
@@ -423,7 +426,14 @@ async function main() {
           streamed += inner.delta;
           emit({ type: "delta", text: inner.delta });
         } else if (inner?.type === "thinking_delta" && inner.delta) {
-          emit({ type: "thinking", text: inner.delta });
+          // Timing and diagnostics are separate from notes shown in the chat.
+          emit({ type: "thinking" });
+        }
+        if (durable && ["thinking_delta", "thinking_end"].includes(inner?.type) && Array.isArray(inner.modelNotes)) {
+          for (const note of inner.modelNotes) {
+            if (typeof note?.id !== "string" || typeof note.text !== "string" || !note.text) continue;
+            emit({ type: "model_note", id: `${assistantSequence}:${note.id}`, text: note.text.slice(0, 4000), replace: note.replace === true });
+          }
         }
         break;
       }
@@ -431,9 +441,23 @@ async function main() {
         toolSpans.set(event.toolCallId, telemetry.start("tool.call", { "gen_ai.tool.name": event.toolName, "gen_ai.operation.name": "execute_tool" }));
         emit({ type: "tool", id: event.toolCallId, name: event.toolName, source: toolSource(event.toolName), args: event.args });
         break;
+      case "tool_execution_update": {
+        if (!durable || !toolSpans.has(event.toolCallId) || !Array.isArray(event.partialResult?.content)) break;
+        const now = performance.now();
+        // Snapshots are sampled every 250ms. Don't persist every shell chunk.
+        if (now - (toolUpdateAt.get(event.toolCallId) ?? -Infinity) < 250) break;
+        const text = event.partialResult.content.filter(part => part?.type === "text" && typeof part.text === "string")
+          .map(part => part.text).join("\n");
+        if (text.trim()) {
+          toolUpdateAt.set(event.toolCallId, now);
+          emit({ type: "tool_update", id: event.toolCallId, text: text.slice(-MAX_TOOL_RESULT_CHARS) });
+        }
+        break;
+      }
       case "tool_execution_end":
         telemetry.end(toolSpans.get(event.toolCallId), Boolean(event.isError));
         toolSpans.delete(event.toolCallId);
+        toolUpdateAt.delete(event.toolCallId);
         emit({
           type: "tool_done",
           id: event.toolCallId,

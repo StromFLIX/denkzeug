@@ -86,6 +86,41 @@ export function groupToolCalls (parts) {
   return grouped
 }
 
+/** Preserve narration, errors and interactive results in their original positions. */
+export function groupChatActivity (parts) {
+  const grouped = []
+  let activity = null
+  for (const [index, part] of parts.entries()) {
+    if ((part.kind === 'text' || part.kind === 'model-note') && !part.text.trim()) continue
+    if (part.kind === 'tool' || part.kind === 'model-note') {
+      if (!activity) {
+        activity = { kind: 'activity', id: `activity-${index}`, steps: [] }
+        grouped.push(activity)
+      }
+      activity.steps.push(part)
+      if (part.app) {
+        grouped.push({ kind: 'activity-app', id: `activity-app-${index}`, app: part.app })
+        activity = null
+      }
+    } else {
+      grouped.push(part)
+      activity = null
+    }
+  }
+  // Reuse existing compaction start/finish coalescing for non-activity rows.
+  return groupToolCalls(grouped)
+}
+
+/** A title is an explicit leading heading, never guessed from prose. */
+export function splitModelNote (text) {
+  const body = text.trim()
+  const lines = /^(.*?)\r?\n+([\s\S]+)$/.exec(body)
+  if (!lines) return { title: '', body }
+  const heading = /^(?:#{1,6}[ \t]+([^\n]+)|\*\*([^*\n]+)\*\*)$/.exec(lines[1].trim())
+  const title = (heading?.[1] || heading?.[2] || '').trim()
+  return title && title.length <= 80 ? { title, body: lines[2].trimStart() } : { title: '', body }
+}
+
 /** An interrupted call may have no result, but is no longer executing. */
 export function isToolPending (step) {
   return step.kind === 'tool' && step.ok === null && step.finished_at == null && !step.interrupted

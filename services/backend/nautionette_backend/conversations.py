@@ -250,6 +250,7 @@ async def recover_failed_turn(turn_id: str, chat_id: str, error: BaseException) 
         content or failure,
         {
             "steps": steps,
+            "chat_activity": True,
             "tools": [step["name"] for step in steps if step.get("kind") == "tool"],
             "error": failure,
             "interrupted": bool(turn["stop_requested"]),
@@ -391,7 +392,7 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                 startup.mark(kind)
             elif kind == "phase" and event.get("phase") == "model":
                 startup.mark("model_phase")
-            elif kind == "thinking" and event.get("text"):
+            elif kind == "thinking":
                 startup.mark("first_reasoning")
             elif first_text:
                 startup.mark("first_text")
@@ -440,6 +441,7 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                     {
                         "tools": timeline.tools,
                         "steps": timeline.steps,
+                        "chat_activity": True,
                         "timing": timeline.timing.snapshot(final=True),
                         **({"model_tier": tier_state} if tier_state else {}),
                     },
@@ -504,8 +506,14 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                 text = event.get("text", "")
                 received_text = received_text or bool(text)
                 timeline.add_text(text)
+            elif kind == "model_note":
+                timeline.add_model_note(
+                    event.get("id"), event.get("text"), replace=event.get("replace") is True
+                )
             elif kind == "tool":
                 timeline.start_tool(event)
+            elif kind == "tool_update":
+                timeline.update_tool(event.get("id"), event.get("text"))
             elif kind == "tool_done":
                 timeline.finish_tool(event)
             elif kind == "error":
@@ -596,6 +604,7 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
             {
                 "tools": timeline.tools,
                 "steps": timeline.steps,
+                "chat_activity": True,
                 "error": failure,
                 "interrupted": interrupted,
                 "timing": timing,
@@ -630,7 +639,9 @@ def recover_interrupted() -> None:
             "Verify unfinished tools before retrying; they were not automatically replayed."
         )
         content = "".join(step.get("text", "") for step in steps if step.get("kind") == "text")
-        db.finish_chat_turn(turn["id"], content or failure, {"steps": steps, "error": failure})
+        db.finish_chat_turn(
+            turn["id"], content or failure, {"steps": steps, "chat_activity": True, "error": failure}
+        )
 
 
 async def turn_events(turn_id: str) -> AsyncIterator[str]:

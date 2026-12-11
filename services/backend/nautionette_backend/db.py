@@ -1367,6 +1367,7 @@ class Database:
                 "origin"
             )
             turn["steps"] = json.loads(turn["steps"])
+            turn["chat_activity"] = True
             turn["context"] = json.loads(turn["context"]) if turn["context"] else None
             turn["timing"] = json.loads(turn["timing"]) if turn["timing"] else None
             tier = job.get("model_tier")

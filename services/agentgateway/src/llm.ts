@@ -30,6 +30,7 @@ import {
   type StructuredFormat,
 } from "./openai-format.js";
 import { isContentFiltered, responsesPresentation, responsesSse } from "./openai-responses-sse.js";
+import { createModelNotes } from "./model-notes.js";
 import type { GatewayStore } from "./store.js";
 import { EnvVarMissingError, resolveEnvRef, type LlmModelValue } from "./types.js";
 import type { UpstreamTelemetry } from "./upstream-telemetry.js";
@@ -600,6 +601,7 @@ export async function handlePiMessages(
   let failed = true;
   let upstreamError: string | undefined;
   const adaptPayload = makeOnPayload(resolved, effort);
+  const notes = isResponsesApi(resolved.model.api) ? createModelNotes() : undefined;
   try {
     const stream = streamForModel(modelsRegistry, resolved.model, body.context, {
       ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
@@ -611,6 +613,7 @@ export async function handlePiMessages(
       sessionId: body.options?.sessionId,
       signal: abortController.signal,
       maxRetries: 0, // Pi and the chat supervisor own recovery for this route.
+      onProviderStreamEvent: notes?.observe,
       fetch: span?.fetch,
       onResponse: span?.response,
       onPayload: span ? (payload, model) => {
@@ -624,7 +627,10 @@ export async function handlePiMessages(
       if (event.type === "error") upstreamError = event.error.errorMessage;
       const wire = toPiMessagesEvent(event, resolved.upstreamModelId);
       if (wire) {
-        res.write(`data: ${JSON.stringify(wire)}\n\n`);
+        // Pi forwards assistant message updates (including extra wire fields)
+        // through RPC, without adding the metadata to native model history.
+        const updates = wire.type === "thinking_delta" || wire.type === "thinking_end" ? notes?.drain() : undefined;
+        res.write(`data: ${JSON.stringify(updates?.length ? { ...wire, modelNotes: updates } : wire)}\n\n`);
       }
     }
   } catch (error) {

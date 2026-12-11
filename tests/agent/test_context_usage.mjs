@@ -39,7 +39,10 @@ async function runAgent (events, job = {}) {
     mkdirSync () {}, writeFileSync () {}, existsSync () { return false },
     projectEnvironment () { return {} },
     preparePackages () {}, randomUUID () { return 'test-session'; },
-    setTimeout, clearTimeout,
+    prepareSession () { return { id: 'test-session', beginInput () {}, sync () {} } },
+    createChatControl () { return { receive () {}, pendingInputs () { return [] }, close () {} } },
+    listenForChatControl () { return { close () {} } },
+    performance, setTimeout, clearTimeout,
     process: {
       env: { AGENT_JOB: Buffer.from(JSON.stringify({ model: 'test/model', prompt: 'test', ...job })).toString('base64') },
       stdout: { write (line) { output.push(JSON.parse(line)) } }
@@ -48,6 +51,9 @@ async function runAgent (events, job = {}) {
       const child = new EventEmitter()
       child.stdout = new EventEmitter()
       child.stderr = new EventEmitter()
+      child.stdin = new EventEmitter()
+      child.stdin.write = () => {}
+      child.kill = () => {}
       child.stdout.setEncoding = child.stderr.setEncoding = () => {}
       setImmediate(() => {
         child.stdout.emit('data', events.map((event) => JSON.stringify(event)).join('\n') + '\n')
@@ -80,6 +86,31 @@ test('model wait starts before provider output; content boundaries distinguish t
   assert.deepEqual(events.map(event => event.type === 'phase' ? event.phase : event.type), [
     'model', 'model', 'model', 'thinking', 'model', 'reply', 'model',
     'tool_input', 'model', 'model_outcome', 'usage', 'tool', 'tool_done', 'other', 'model', 'result'
+  ])
+})
+
+test('only marked summaries and textual tool progress become durable chat activity', async () => {
+  const assistantStart = { type: 'message_start', message: { role: 'assistant' } }
+  const update = (type, payload) => ({ type: 'message_update', assistantMessageEvent: { type, ...payload } })
+  const events = await runAgent([
+    assistantStart,
+    update('thinking_delta', { delta: 'private reasoning' }),
+    update('thinking_delta', { delta: 'Read', modelNotes: [{ id: '0', text: 'Read' }] }),
+    update('thinking_end', { content: 'raw', modelNotes: [{ id: '0', text: 'Read report.', replace: true }] }),
+    { type: 'tool_execution_start', toolCallId: 'read', toolName: 'read', args: {} },
+    { type: 'tool_execution_update', toolCallId: 'read', partialResult: { content: [{ type: 'image', data: 'excluded' }] } },
+    { type: 'tool_execution_update', toolCallId: 'read', partialResult: { content: [{ type: 'text', text: 'Fetching…' }] } },
+    { type: 'tool_execution_end', toolCallId: 'read', toolName: 'read', result: 'Done' },
+    assistantStart,
+    update('thinking_end', { modelNotes: [{ id: '0', text: 'Final-only summary.', replace: true }] }),
+    { type: 'message_end', message: message(usage) }
+  ], { chat_id: 'chat', turn_id: 'turn' })
+  assert.deepEqual(events.filter(e => ['model_note', 'tool_update', 'thinking'].includes(e.type)), [
+    { type: 'thinking' }, { type: 'thinking' },
+    { type: 'model_note', id: '1:0', text: 'Read', replace: false },
+    { type: 'model_note', id: '1:0', text: 'Read report.', replace: true },
+    { type: 'tool_update', id: 'read', text: 'Fetching…' },
+    { type: 'model_note', id: '2:0', text: 'Final-only summary.', replace: true }
   ])
 })
 

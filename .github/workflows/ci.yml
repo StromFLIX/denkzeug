@@ -246,7 +246,7 @@ jobs:
           tests/git-authorship.spec.js tests/system.spec.js tests/agent-profiles.spec.js tests/agent-dreams.spec.js tests/composer-agent.spec.js tests/agent-views.spec.js tests/subagents.spec.js
           tests/settings-clarity.spec.js tests/account-devices.spec.js tests/connection-management.spec.js tests/management-activity.spec.js tests/model-tiers.spec.js tests/system-bars.spec.js
           tests/packages.spec.js tests/new-chat-settings.spec.js tests/new-chat.spec.js
-          tests/copilot-login.spec.js tests/mcp-oauth.spec.js tests/mcp-http-oauth.spec.js tests/mcp-stdio.spec.js tests/tool-calls.spec.js tests/activity-timing.spec.js tests/clipboard.spec.js
+          tests/copilot-login.spec.js tests/mcp-oauth.spec.js tests/mcp-http-oauth.spec.js tests/mcp-stdio.spec.js tests/tool-calls.spec.js tests/activity-timing.spec.js tests/chat-activity.spec.js tests/clipboard.spec.js
           tests/workflow-inputs.spec.js tests/workflow-workspace.spec.js tests/schedule.spec.js tests/flow.spec.js tests/run-retention.spec.js tests/run-statistics.spec.js tests/outputs.spec.js tests/creative-apps.spec.js tests/storage.spec.js tests/navigation.spec.js tests/back-navigation.spec.js
           --workers=3 --shard=${{ matrix.shard }}/4 --reporter=dot,github
 
@@ -256,7 +256,7 @@ jobs:
           tests/settings-clarity.spec.js tests/account-devices.spec.js tests/management-activity.spec.js
           tests/chat-row.spec.js tests/chat-tree.spec.js tests/mcp-http-oauth.spec.js
           tests/live-connection.spec.js tests/navigation.spec.js tests/back-navigation.spec.js
-          tests/workflow-workspace.spec.js tests/mobile-design.spec.js
+          tests/workflow-workspace.spec.js tests/mobile-design.spec.js tests/chat-activity.spec.js
           --browser=webkit --workers=3 --shard=${{ matrix.shard }}/4 --reporter=dot,github
 
       - name: Targeted WebKit checks (screenshot, selection, mobile reconnect)

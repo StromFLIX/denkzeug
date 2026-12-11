@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { zstdDecompressSync } from "node:zlib";
 import OpenAI from "openai";
+import { streamSimple } from "@earendil-works/pi-ai/api/pi-messages";
 import { startGateway } from "../dist/index.js";
 
 const schema = {
@@ -45,11 +46,26 @@ function responsesUpstream(res, body) {
   const id = "resp_upstream";
   const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   send("response.created", { response: { id, status: "in_progress", output: [] } });
-  send("response.output_item.added", { output_index: 0, item });
-  if (!body.model.endsWith("final-only")) {
-    send(`response.${kind}.delta`, { output_index: 0, content_index: 0, item_id: item.id, delta: value });
+  const withNotes = body.model === "notes" || body.model === "notes-final-only" || body.input?.some?.(item => item.role === "user" && JSON.stringify(item).includes("Check staging"));
+  let outputIndex = 0;
+  if (withNotes) {
+    const note = { id: "rs_upstream", type: "reasoning", summary: [] };
+    send("response.output_item.added", { output_index: outputIndex, item: note });
+    send("response.reasoning_text.delta", { output_index: outputIndex, item_id: note.id, delta: "private reasoning" });
+    if (body.model !== "notes-final-only") {
+      for (const delta of ["**Review**\n\n", "Check staging."]) {
+        send("response.reasoning_summary_text.delta", { output_index: outputIndex, summary_index: 0, item_id: note.id, delta });
+      }
+    }
+    send("response.output_item.done", { output_index: outputIndex++, item: { ...note,
+      summary: [{ type: "summary_text", text: "**Review**\n\nCheck staging." }], encrypted_content: "opaque-replay-token",
+    } });
   }
-  send("response.output_item.done", { output_index: 0, item: doneItem });
+  send("response.output_item.added", { output_index: outputIndex, item });
+  if (!body.model.endsWith("final-only") || withNotes) {
+    send(`response.${kind}.delta`, { output_index: outputIndex, content_index: 0, item_id: item.id, delta: value });
+  }
+  send("response.output_item.done", { output_index: outputIndex, item: doneItem });
   if (body.model.endsWith("failed")) {
     send("response.failed", { response: { id, status: "failed", error: { code: "server_error", message: "Upstream failed" } } });
     res.end();
@@ -118,7 +134,7 @@ async function fixture(t) {
   const post = (endpoint, body, signal) => fetch(`${baseURL}/${endpoint}`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal,
   });
-  return { requests, upstream, post, client: new OpenAI({ baseURL, apiKey: "gateway", maxRetries: 0 }) };
+  return { requests, upstream, post, baseURL, client: new OpenAI({ baseURL, apiKey: "gateway", maxRetries: 0 }) };
 }
 
 function events(sse) {
@@ -131,6 +147,35 @@ function events(sse) {
     return payload;
   });
 }
+
+test("Pi receives only provider summaries as displayable model notes, including final-only summaries", async t => {
+  const { baseURL } = await fixture(t);
+  for (const id of ["openai/notes", "openai/notes-final-only", "openai-codex/gpt-6-astra", "copilot/gpt-6-sol", "custom/plain"]) {
+    const stream = streamSimple({
+      id, name: id, api: "pi-messages", provider: "nautionette", baseUrl: baseURL,
+      reasoning: true, input: ["text"], contextWindow: 32000, maxTokens: 4096,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    }, { messages: [{ role: "user", content: "Check staging", timestamp: 0 }] }, { apiKey: "gateway" });
+    const updates = [];
+    let finalAnswerStarted = false;
+    for await (const event of stream) {
+      if (event.modelNotes) {
+        assert.ok(event.modelNotes.every(note => !/private reasoning|opaque-replay-token/.test(note.text)));
+        assert.ok(!finalAnswerStarted);
+        updates.push(...event.modelNotes);
+      }
+      if (event.type === "text_delta") finalAnswerStarted = true;
+    }
+    const expected = [];
+    if (!id.startsWith("custom/") && !id.endsWith("final-only")) expected.push({ id: "0", text: "**Review**\n\n" }, { id: "0", text: "Check staging." });
+    if (!id.startsWith("custom/")) expected.push({ id: "0", text: "**Review**\n\nCheck staging.", replace: true });
+    assert.deepEqual(updates, expected, id);
+    const final = await stream.result();
+    assert.equal(final.stopReason, "stop");
+    assert.equal(final.content.at(-1).text, json);
+    assert.ok(!final.content.some(block => "modelNotes" in block));
+  }
+});
 
 test("routes structured formats using the actual upstream API, independent of the client endpoint", async t => {
   const { requests, client } = await fixture(t);

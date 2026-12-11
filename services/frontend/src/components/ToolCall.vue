@@ -1,5 +1,5 @@
 <template>
-  <div class="tool" :class="{ 'tool--open': open, 'tool--bad': step.ok === false }">
+  <div class="tool" :class="{ 'tool--open': open, 'tool--bad': step.ok === false, 'tool--compact': compact }">
     <button class="tool__row" :aria-expanded="open" @click="open = !open">
       <span class="material-icons tool__chevron">{{ open ? 'expand_more' : 'chevron_right' }}</span>
       <span class="material-icons tool__icon">{{ shown.icon }}</span>
@@ -8,6 +8,7 @@
       <span v-if="server" class="tool__server">{{ server }}</span>
       <span v-if="elapsed" class="tool__duration" :title="step.interrupted ? 'Time before interruption' : 'Tool execution time'">{{ elapsed }}</span>
       <span v-if="running" class="tool__pulse" role="img" aria-label="Tool running" />
+      <span v-if="compact && running" class="tool__duration" aria-hidden="true">Running…</span>
       <span v-else-if="step.ok === false" class="material-icons tool__failed">error_outline</span>
     </button>
 
@@ -22,8 +23,8 @@
         <pre class="tool__pre">{{ args }}</pre>
       </div>
       <div class="tool__block">
-        <div class="section-label">{{ step.ok === false ? 'Error' : 'Result' }}</div>
-        <pre class="tool__pre">{{ result || (running ? 'Still running…' : step.interrupted ? 'Interrupted.' : 'No output.') }}</pre>
+        <div class="section-label">{{ step.ok === false ? 'Error' : running || step.interrupted ? 'Progress' : 'Result' }}</div>
+        <pre class="tool__pre">{{ result || (running ? step.progress || 'Still running…' : step.interrupted ? [step.progress, 'Interrupted.'].filter(Boolean).join('\n') : 'No output.') }}</pre>
       </div>
     </div>
   </div>
@@ -38,7 +39,8 @@ import { store } from '../store'
 const props = defineProps({
   step: { type: Object, required: true },
   // Only a call in the answer being streamed right now can still be running.
-  live: { type: Boolean, default: false }
+  live: { type: Boolean, default: false },
+  compact: Boolean
 })
 
 const open = ref(false)
@@ -68,6 +70,15 @@ const result = computed(() => prettyJson(props.step.result))
 .tool--bad {
   border-color: var(--danger-soft);
 }
+
+.tool--compact {
+  margin: 2px 0;
+  border-color: transparent;
+  background: transparent;
+}
+
+.tool--compact .tool__row { padding-inline-start: 0; min-height: 34px; }
+.tool--compact .tool__row:focus-visible { outline-offset: -2px; }
 
 .tool__row {
   display: flex;

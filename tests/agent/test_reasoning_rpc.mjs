@@ -86,6 +86,63 @@ for (const [configuredFallback, benchmarkEffort] of [[undefined, undefined], ['m
   })
 }
 
+test('real Pi RPC carries display notes without adding metadata to native history', { timeout: 20000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reasoning-notes-'))
+  const session = join(dir, 'session.jsonl')
+  const server = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* consume request */ }
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    const emit = event => res.write(`data: ${JSON.stringify(event)}\n\n`)
+    emit({ type: 'start' })
+    emit({ type: 'thinking_start', contentIndex: 0 })
+    emit({ type: 'thinking_delta', contentIndex: 0, delta: 'Native reasoning', modelNotes: [{ id: '0', text: 'Read' }] })
+    emit({ type: 'thinking_end', contentIndex: 0, content: 'Native reasoning', modelNotes: [{ id: '0', text: 'Read report.', replace: true }] })
+    emit({ type: 'text_start', contentIndex: 1 })
+    emit({ type: 'text_delta', contentIndex: 1, delta: 'Tests passed.' })
+    emit({ type: 'text_end', contentIndex: 1, content: 'Tests passed.' })
+    emit({ type: 'done', reason: 'stop', usage: { input: 5, output: 3, cacheRead: 0, cacheWrite: 0, totalTokens: 8,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } })
+    res.end()
+  })
+  let child
+  try {
+    server.listen(0, '127.0.0.1'); await once(server, 'listening')
+    child = spawn('pi', ['--mode', 'rpc', '--session', session, '--provider', 'nautionette', '--model', 'test/notes',
+      '--no-extensions', '-e', extension, '--no-context-files', '--no-skills', '--no-prompt-templates'], {
+      cwd: dir, timeout: 10000, env: { ...process.env, HOME: dir, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: '1', PI_TELEMETRY: '0',
+        AGENTGATEWAY_URL: `http://127.0.0.1:${server.address().port}`, AGENT_MODEL: 'test/notes',
+        NAUTIONETTE_TOOLS_JSON: '[]', NAUTIONETTE_MODEL_FALLBACKS: '[]' },
+    })
+    let stderr = ''
+    child.stderr.on('data', chunk => { stderr += chunk })
+    const updates = []
+    await new Promise((resolve, reject) => {
+      child.once('error', reject)
+      child.once('exit', code => reject(new Error(`Pi exited ${code}: ${stderr}`)))
+      createInterface({ input: child.stdout }).on('line', line => {
+        try {
+          const event = JSON.parse(line)
+          const notes = event.assistantMessageEvent?.modelNotes
+          if (notes) updates.push(...notes)
+          if (event.type === 'response') assert.equal(event.success, true, line)
+          if (event.type === 'agent_settled') resolve()
+        } catch (error) { reject(error) }
+      })
+      child.stdin.write(JSON.stringify({ id: 'prompt', type: 'prompt', message: 'Check the report.' }) + '\n')
+    })
+    assert.deepEqual(updates, [{ id: '0', text: 'Read' }, { id: '0', text: 'Read report.', replace: true }])
+    const entries = await readFile(session, 'utf8')
+    assert.match(entries, /Tests passed/)
+    assert.doesNotMatch(entries, /modelNotes|Read report/)
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const closed = once(child, 'close'); child.kill(); await closed
+    }
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve))
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 for (const trigger of ['manual', 'threshold', 'overflow']) {
   for (const effort of ['', 'high']) {
     test(`real Pi ${trigger} compaction: always-thinking model, ${effort || 'provider default'} reasoning`, { timeout: 30000 }, async () => {

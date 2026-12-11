@@ -24,6 +24,14 @@ MAX_HISTORY_MESSAGES = 200
 DEFAULT_HISTORY_CHARS = 200_000
 MAX_MESSAGE_CHARS = 16_000
 TOOL_RESULT_CHARS = 4_000
+MAX_MODEL_NOTES = 24
+MODEL_NOTE_CHARS = 4_000
+
+
+class ModelNoteStep(TypedDict):
+    kind: Literal["model-note"]
+    id: str
+    text: str
 
 
 class TextStep(TypedDict):
@@ -42,6 +50,7 @@ class ToolStep(TypedDict):
     finished_at: NotRequired[float]
     duration_ms: NotRequired[int]
     interrupted: NotRequired[bool]
+    progress: NotRequired[str]
     app: NotRequired[Any]
     app_error: NotRequired[Any]
 
@@ -63,7 +72,7 @@ class RecoveryStep(TypedDict):
     fallback_model: NotRequired[str]
 
 
-TimelineStep = TextStep | ToolStep | CompactionStep | RecoveryStep
+TimelineStep = TextStep | ToolStep | CompactionStep | RecoveryStep | ModelNoteStep
 
 
 class HistoryMessage(TypedDict):
@@ -91,6 +100,7 @@ class Timeline:
         self.steps: list[TimelineStep] = []
         self.timing = ActivityTiming()
         self._tool_started: dict[str, float] = {}
+        self._notes: dict[str, ModelNoteStep] = {}
 
     def add_text(self, text: str) -> None:
         if not text:
@@ -99,6 +109,24 @@ class Timeline:
             self.steps[-1]["text"] += text
         else:
             self.steps.append({"kind": "text", "text": text})
+
+    def add_model_note(self, note_id: object, text: object, *, replace: bool = False) -> None:
+        if not isinstance(note_id, str) or not 1 <= len(note_id) <= 64 or not isinstance(text, str):
+            return
+        step: ModelNoteStep | None = self._notes.get(note_id)
+        if step is None:
+            if not text.strip() or len(self._notes) >= MAX_MODEL_NOTES:
+                return
+            step = {"kind": "model-note", "id": note_id, "text": ""}
+            self._notes[note_id] = step
+            self.steps.append(step)
+        step["text"] = (("" if replace else step["text"]) + text)[:MODEL_NOTE_CHARS]
+
+    def update_tool(self, call_id: object, text: object) -> None:
+        if isinstance(call_id, str) and isinstance(text, str) and text.strip():
+            step = self._pending(call_id)
+            if step is not None and not step.get("interrupted"):
+                step["progress"] = text[:TOOL_RESULT_CHARS]
 
     def start_tool(self, event: dict[str, Any]) -> ToolStep:
         step: ToolStep = {
@@ -122,6 +150,7 @@ class Timeline:
             self._tool_started.pop(step["id"], None)
             step.pop("started_at", None)
         self._finish_tool_clock(step)
+        step.pop("progress", None)
         step["ok"] = not event.get("error")
         step["result"] = (event.get("result") or "")[:TOOL_RESULT_CHARS]
         if event.get("app"):

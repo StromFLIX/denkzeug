@@ -12,6 +12,7 @@
       <div v-if="meta.attachments?.length" class="bubble__images">
         <ChatAttachment v-for="attachment in meta.attachments" :key="attachment.id" :attachment="attachment" :chat-id="chatId" />
       </div>
+      <TurnActivity v-if="live && meta.chat_activity && !steps.length && !status" :rows="[]" live current :phase="activityPhase" />
       <template v-for="(part, index) in groupedParts" :key="part.id || index">
         <template v-if="part.kind === 'tool-group'">
           <ToolCallGroup :steps="part.steps" :live="live" :current="part === latestToolGroup" :timing="meta.timing">
@@ -19,6 +20,8 @@
           </ToolCallGroup>
           <McpAppView v-for="step in part.steps.filter(step => step.app)" :key="step.app.id" :instance="step.app" :chat-id="chatId" />
         </template>
+        <TurnActivity v-else-if="part.kind === 'activity'" :rows="part.steps" :live="live" :current="part === latestActivity" :recent-count="recentCounts.get(part.id)" :timing="meta.timing" />
+        <McpAppView v-else-if="part.kind === 'activity-app'" :instance="part.app" :chat-id="chatId" />
         <details v-else-if="part.kind === 'recovery' && part.detail" class="bubble__recovery bubble__recovery--details caption" role="status">
           <summary class="bubble__recovery-summary">
             <span class="material-icons" aria-hidden="true">history</span>
@@ -74,6 +77,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import ToolCall from './ToolCall.vue'
 import ToolCallGroup from './ToolCallGroup.vue'
+import TurnActivity from './TurnActivity.vue'
 import ChatAttachment from './ChatAttachment.vue'
 import OutputRow from './OutputRow.vue'
 import McpAppView from './McpAppView.vue'
@@ -82,7 +86,7 @@ import AgentAvatar from './AgentAvatar.vue'
 import MessageOrigin from './MessageOrigin.vue'
 import { messageOrigin } from '../message-origin'
 import { store } from '../store'
-import { groupToolCalls } from '../timeline'
+import { groupChatActivity, groupToolCalls } from '../timeline'
 import MarkdownBody from './MarkdownBody.vue'
 import { useCopyStatus } from '../use-copy-status'
 import { shortTime } from '../format'
@@ -130,8 +134,24 @@ const parts = computed(() => {
   const spoken = steps.value.some((step) => step.kind === 'text' && step.text.trim())
   return spoken ? steps.value : [...steps.value, { kind: 'text', text: props.content }]
 })
-const groupedParts = computed(() => groupToolCalls(parts.value))
+const groupedParts = computed(() => props.meta.chat_activity ? groupChatActivity(parts.value) : groupToolCalls(parts.value))
 const latestToolGroup = computed(() => groupedParts.value.findLast((part) => part.kind === 'tool-group'))
+const latestActivity = computed(() => groupedParts.value.findLast(part => part.kind === 'activity'))
+const recentCounts = computed(() => {
+  const counts = new Map()
+  let remaining = 2
+  if (props.live) for (const part of groupedParts.value.toReversed()) {
+    if (!remaining) break
+    if (part.kind !== 'activity') continue
+    const count = Math.min(remaining, part.steps.length)
+    counts.set(part.id, count)
+    remaining -= count
+  }
+  return counts
+})
+const activityPhase = computed(() => ({
+  model: 'Waiting for the model…', thinking: 'Thinking…', tool_input: 'Preparing a tool call…'
+})[props.meta.timing?.active] || 'Starting…')
 // Copy the whole answer, including narration between tool groups, as Markdown.
 // Tool arguments/results and UI status labels are not part of the answer.
 const responseText = computed(() => [
