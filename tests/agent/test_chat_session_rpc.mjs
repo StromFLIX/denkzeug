@@ -69,7 +69,7 @@ test('native RPC budgets and continuity across failed/successful compaction, mod
     async function run(job, ok = true) {
       const output = []; outputs.push(output)
       await runInNewContext(runner.replace('const workspace = "/workspace";', `const workspace = ${JSON.stringify(workspace)};`), {
-        Buffer, console, appEventFields, createChatControl, createChatRecovery, fileReferences,
+        Buffer, console, performance, appEventFields, createChatControl, createChatRecovery, fileReferences,
         prepareSession: (job, ws) => prepareSession(job, ws, state),
         prepareFiles: (job, ws) => prepareFiles(job, ws, join(state, 'attachments')),
         createTelemetry () { return { start () {}, end () {}, finish () {}, async flush () {} } },
@@ -99,6 +99,9 @@ test('native RPC budgets and continuity across failed/successful compaction, mod
       '250k tokens must not trigger the obsolete 200k context threshold')
     assert.equal(requests.filter(r => r.phase === 'first').length, 2)
     assert.ok(first.find(e => e.type === 'tool_done').result.length < evidence.length)
+    const progress = first.filter(e => e.type === 'tool_update')
+    assert.ok(progress.length > 0, 'real Pi sends textual tool progress through the supervisor')
+    assert.ok(progress.every(e => e.id === 'write-once' && e.text.length <= 4000))
     phase = 'compact'
     const before = readFileSync(join(state, 'session.jsonl'), 'utf8')
     const failed = await run({ turn_id: 'old-budget', prompt: '/compact Preserve the completed operation.',
@@ -210,7 +213,7 @@ test('resumed native sessions project 15 tool screenshots cleanly onto Copilot G
     async function run(job, ok = true) {
       const output = []
       await runInNewContext(runner.replace('const workspace = "/workspace";', `const workspace = ${JSON.stringify(workspace)};`), {
-        Buffer, console, appEventFields, createChatControl, createChatRecovery, fileReferences,
+        Buffer, console, performance, appEventFields, createChatControl, createChatRecovery, fileReferences,
         prepareSession: (job, ws) => prepareSession(job, ws, state),
         prepareFiles: (job, ws) => prepareFiles(job, ws, join(state, 'attachments')),
         createTelemetry () { return { start () {}, end () {}, finish () {}, async flush () {} } },
