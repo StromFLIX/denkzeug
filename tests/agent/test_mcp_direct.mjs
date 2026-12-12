@@ -250,6 +250,17 @@ test('Searchable uses Codemode without declaring or replaying the tool schema, i
   assert.ok(!reqToolNames(restored[0]).includes('codemode'))
 }))
 
+test('a fresh Searchable-by-default chat does not declare unused MCP schemas or make remote calls', { timeout: 15000 }, () => fixture(async f => {
+  const requests = await f.run({ persistent: false, exposure: { default: 'searchable' } })
+  assert.equal(requests.length, 1)
+  const names = reqToolNames(requests[0])
+  assert.ok(names.includes('codemode'))
+  for (const name of ['remote_lookup', 'remote_secondary', 'remote_denied', 'mcp_call_with_timeout', 'tool_search']) {
+    assert.ok(!names.includes(name), `${name} must not be declared`)
+  }
+  assert.equal(f.calls.length, 0)
+}))
+
 test('stale schema-mode environment settings cannot reactivate deferred schemas', { timeout: 15000 }, () => fixture(async f => {
   const requests = await f.run({ oldMode: 'invalid-old-value' })
   assertDirect(requests[0])

@@ -55,7 +55,7 @@ for (const width of [1440, 901, 320]) {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 1000 })
     await page.goto('/settings/general')
     const categories = [
-      ['Appearance', 'Appearance'], ['Workspace', 'Workspace'], ['Agents & models', 'Agents & models'],
+      ['Appearance', 'Appearance'], ['Device preferences', 'Device preferences'], ['Agents & models', 'Agents & models'],
       ['Extension library', 'Extension library'], ['Tool connections', 'Tool connections'], ['Projects', 'Projects'], ['Git authorship', 'Git authorship'],
       ['Automation', 'Automation'], ['System', 'System health'], ['Activity', 'Activity'], ['Chat defaults', 'Chat defaults']
     ]

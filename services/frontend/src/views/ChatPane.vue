@@ -889,7 +889,7 @@ onUnmounted(() => {
 @container chat (max-height: 480px) {
   .thread__conversation:has(+ .thread__foot .composer--configuration) { min-height: 0; }
   .thread__body { padding-block: 0; }
-  .thread .pane-head--unified {
+  .thread .pane-head.pane-head--unified {
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas: 'back identity actions';
     gap: var(--space-2);
@@ -898,7 +898,14 @@ onUnmounted(() => {
   }
   .pane-head__back > span:nth-child(2), .pane-head__meta { display: none; }
   .thread .pane-head__title { font: var(--type-label); }
-  .pane-head__preferences { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .pane-head__preferences {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    /* Keep the composer budget even when WebKit lays out a clamped button at its intrinsic height. */
+    max-block-size: max(44px, 2lh);
+    overflow: hidden;
+  }
 }
 @container chat (max-height: 360px) {
   .thread__foot { --attachment-preview-size: 32px; --attachment-strip-top: 0px; --attachment-editor-budget: 44px; --attachment-bar-padding: 0px; padding-block: 2px max(2px, env(safe-area-inset-bottom)); }
@@ -913,6 +920,9 @@ onUnmounted(() => {
 }
 
 @media (max-width: 420px) {
+  /* A changing message count must not move the conversation's scrollport. */
+  .thread .pane-head__meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
   .pane-head__actions > .btn--outline {
     width: 36px;
     padding: 0;
