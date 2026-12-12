@@ -32,7 +32,7 @@ for (const width of [1440, 390]) {
     await page.screenshot({ path: testInfo.outputPath(`settings-workspace-${width}.png`) })
   })
 
-  test(`search preserves drafts and focuses optional details at ${width}px`, async ({ page, context }) => {
+  test(`search preserves drafts and focuses context compaction at ${width}px`, async ({ page, context }) => {
     const state = await mockDesign(context)
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/settings/general#subagent-limits')
@@ -45,9 +45,9 @@ for (const width of [1440, 390]) {
     await search.press('Escape')
     await expect(depth).toHaveValue('7')
     await searchWorkspace(page, 'settings', 'conversation memory')
-    await dialog.getByRole('option', { name: 'Conversation memory', exact: true }).click()
-    await expect(page.locator('#history')).toHaveAttribute('open', '')
-    await expect(page.locator('#history > summary')).toBeFocused()
+    await dialog.getByRole('option', { name: 'Context compaction', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Context compaction', exact: true, level: 2 })).toBeFocused()
+    await expect(page.getByRole('checkbox', { name: 'Automatic compaction' })).toBeVisible()
     await expect(depth).toHaveValue('7')
     expect(state.writes).toEqual([])
   })

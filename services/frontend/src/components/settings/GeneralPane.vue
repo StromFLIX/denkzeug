@@ -50,7 +50,7 @@
     </section>
 
     <section id="history" class="setting" aria-labelledby="context-compaction-heading">
-      <h2 id="context-compaction-heading" class="setting__group-title">Context compaction</h2>
+      <h2 id="context-compaction-heading" class="setting__group-title" data-settings-heading>Context compaction</h2>
       <div class="general-detail">
         <p class="caption muted">Pi summarizes older messages to make room for new ones. The original conversation stays in history. Saved settings apply on the next hosted chat turn, including in existing chats.</p>
         <label class="general-check"><input v-model="form.compaction_enabled" type="checkbox" :disabled="saving || !loaded" /> Automatic compaction</label>
