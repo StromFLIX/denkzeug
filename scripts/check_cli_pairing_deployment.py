@@ -77,13 +77,25 @@ def check(deploy_origin: str) -> None:
                 "cli:tools",
             }:
                 raise RuntimeError("Device consent did not describe the expected permissions")
-            if post("/decide", {**user_code, "approve": True, "allow_tools": False}, session) != {
+            available = {item["name"] for item in review["tools"]}
+            # Select one reviewed tool when possible; never invoke it in the smoke test.
+            selected = sorted(available & {"read_output"}) or sorted(available)[:1]
+            if post("/decide", {**user_code, "approve": True, "tool_names": selected}, session) != {
                 "approved": True
             }:
                 raise RuntimeError("CLI device approval failed")
             credential = post("/token", claim)
             if credential["status"] != "approved":
                 raise RuntimeError("Approved device could not claim a credential")
+            with session.open(Request(base + "/api/tokens"), timeout=20) as response:  # noqa: S310
+                issued = next(
+                    (item for item in json.load(response)["tokens"] if item["name"] == f"CLI · {name}"), None
+                )
+            expected = [{"scope": "cli:connect", "resources": None}]
+            if selected:
+                expected.append({"scope": "cli:tools", "resources": selected})
+            if issued is None or issued["grants"] != expected:
+                raise RuntimeError("Device key grants did not match the reviewed selection")
             agents = Request(  # noqa: S310 - fixed API path at validated origin
                 base + "/api/cli/v1/agents", headers={"Authorization": f"Bearer {credential['key']}"}
             )

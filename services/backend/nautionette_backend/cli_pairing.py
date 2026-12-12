@@ -11,8 +11,8 @@ from typing import Annotated, Literal, cast
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
-from . import api_keys
-from .api_policy import SCOPES
+from . import api_keys, cli_tools
+from .api_policy import CLI_TOOL_GRANT_LIMIT, CLI_TOOL_NAME_LIMIT, SCOPES
 from .auth_store import audit, digest, fail, secret, store, throttle
 from .cli_sessions import Form
 from .security import Principal, require_user
@@ -33,9 +33,12 @@ class Code(Form):
     user_code: str = Field(min_length=8, max_length=12, pattern=r"^[A-Za-z0-9 -]+$")
 
 
+ToolName = Annotated[str, Field(min_length=1, max_length=CLI_TOOL_NAME_LIMIT)]
+
+
 class Decision(Code):
     approve: bool = Field(strict=True)
-    allow_tools: bool = Field(default=True, strict=True)
+    tool_names: list[ToolName] = Field(max_length=CLI_TOOL_GRANT_LIMIT)
 
 
 class Poll(Form):
@@ -51,6 +54,8 @@ class PairingDetails(Form):
     name: str
     permissions: list[Permission]
     credential_days: int
+    tools: list[cli_tools.ToolSummary]
+    remote_tools_unavailable: bool = False
 
 
 class Started(Form):
@@ -113,11 +118,20 @@ def start(body: Start, request: Request) -> Started:
 
 
 @router.post("/review")
-def review(body: Code, who: Browser, request: Request) -> PairingDetails:
+async def review(body: Code, who: Browser, request: Request) -> PairingDetails:
     throttle(f"cli-pairing-review:{who.user_id}", 20, window=600)
     throttle(f"cli-pairing-review-ip:{source(request)}", 60, window=600)
     with store().transaction() as conn:
         row = pending(conn, body.user_code)
+    tools, unavailable = await cli_tools.pairing_inventory(who)
+    if len(tools) > CLI_TOOL_GRANT_LIMIT:
+        fail(
+            503,
+            "too_many_device_tools",
+            "Too many available tools to review for this device. Contact your administrator.",
+        )
+    with store().transaction() as conn:
+        pending(conn, body.user_code)
     return PairingDetails(
         name=row["name"],
         permissions=[
@@ -125,17 +139,34 @@ def review(body: Code, who: Browser, request: Request) -> PairingDetails:
             for scope in SCOPES_REQUESTED
         ],
         credential_days=api_keys.DEFAULT_DAYS,
+        tools=tools,
+        remote_tools_unavailable=unavailable,
     )
 
 
 @router.post("/decide")
-def decide(body: Decision, who: Browser, request: Request) -> dict[str, bool]:
+async def decide(body: Decision, who: Browser, request: Request) -> dict[str, bool]:
     throttle(f"cli-pairing-decide:{who.user_id}", 15, window=600)
     throttle(f"cli-pairing-decide-ip:{source(request)}", 60, window=600)
+    requested: list[dict[str, str | list[str] | None]] = []
     if body.approve:
+        with store().transaction() as conn:
+            pending(conn, body.user_code)
+        requested.append({"scope": "cli:connect", "resources": None})
+        selected = set(body.tool_names)
+        if selected:
+            available, unavailable = await cli_tools.pairing_inventory(who, selected=selected)
+            if selected.difference(tool["name"] for tool in available):
+                fail(
+                    409,
+                    "device_tools_changed",
+                    "Some selected tools couldn’t be loaded. Review your selection again."
+                    if unavailable
+                    else "Some selected tools are no longer available. Review your selection again.",
+                )
+            requested.append({"scope": "cli:tools", "resources": sorted(selected)})
         throttle(f"api-key-create:{who.user_id}", 30, window=3600)
-    scopes = SCOPES_REQUESTED if body.allow_tools else SCOPES_REQUESTED[:1]
-    grants = api_keys.validate_grants([{"scope": scope, "resources": None} for scope in scopes], who)
+    grants = api_keys.validate_grants(requested, who) if requested else []
     with store().transaction() as conn:
         row = pending(conn, body.user_code)
         state = "approved" if body.approve else "denied"
@@ -175,12 +206,14 @@ def token(body: Poll) -> PollResult:
             "AND s.revoked_at IS NULL AND s.expires_at>? AND s.access_expires_at>? AND s.last_seen_at>?",
             (row["session_id"], row["user_id"], row["role"], now, now, now - 86400),
         ).fetchone()
-        if not valid:
+        grants = json.loads(row["grants"])
+        if not valid or any(g["scope"] == "cli:tools" and g["resources"] is None for g in grants):
+            # In-flight approvals from the old picker may still have wildcard grants.
             return PollResult(status="denied")
         device = api_keys.issue(
             Principal(row["user_id"], row["role"], row["session_id"]),
             f"CLI · {row['name']}",
-            json.loads(row["grants"]),
+            grants,
             conn=conn,
             validated=True,
         )

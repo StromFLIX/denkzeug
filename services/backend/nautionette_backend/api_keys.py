@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, Request
 
-from .api_policy import SCOPES, Policy
+from .api_policy import CLI_TOOL_GRANT_LIMIT, SCOPES, Policy
 from .auth_store import audit, digest, identifier, secret, store, throttle
 
 if TYPE_CHECKING:
@@ -170,7 +170,8 @@ def validate_grants(grants: list[Any], who: Principal) -> list[dict[str, Any]]:
             raise HTTPException(403, "You cannot delegate this permission")
         kind = SCOPES[scope]["resource_kind"]
         if resources is not None:
-            if not kind or not isinstance(resources, list) or not 1 <= len(resources) <= 100:
+            limit = CLI_TOOL_GRANT_LIMIT if scope == "cli:tools" else 100
+            if not kind or not isinstance(resources, list) or not 1 <= len(resources) <= limit:
                 raise HTTPException(422, "Invalid resource restriction")
             if any(not isinstance(value, str) or not value or len(value) > 200 for value in resources):
                 raise HTTPException(422, "Invalid resource identifier")

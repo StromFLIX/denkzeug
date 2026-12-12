@@ -134,6 +134,9 @@ class FakeGateway:
             raise http_error(404, "not an MCP endpoint")
         return list(self.tools[key])
 
+    async def cli_tool_list(self, target: str) -> list[dict[str, str]]:
+        return [tool for tool in await self.mcp_tools() if tool.get("server") == target]
+
 
 class FakeBroker:
     def __init__(self) -> None:

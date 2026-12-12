@@ -26,7 +26,7 @@ For a manual install, download the `stromflix-denkzeug-cli-*.tgz` from a [Denkze
 
 ## Connect
 
-On first launch, `denkzeug` prints a one-time device code and your instance’s `/cli/connect` link. Open the link, sign in, enter the terminal code, and review the permissions. `cli:connect` allows the device to run accessible agents and sync its own chats. `cli:tools` enables remote tools, subagent tools, and Workspace actions the account and agent allow; you can turn it off before approving.
+On first launch, `denkzeug` prints a one-time device code and your instance’s `/cli/connect` link. Open the link, sign in, enter the terminal code, and review the permissions. `cli:connect` allows the device to run accessible agents and sync its own chats. Eligible remote tools, hosted subagent tools and Workspace actions are initially selected, with their groups collapsed. Expand a group or search to review individual tools, deselect a whole group, or clear all tools for a connection-only credential. Selection can include tools that write to connected systems. Approval saves only the selected names in `cli:tools`; tools added later are not automatically granted. The account and active agent must still allow each tool when the device calls it.
 
 The code expires after 10 minutes and cannot retrieve the credential by itself. After approval, the credential goes directly to the waiting terminal, which opens Pi without another command. The device credential lasts 90 days and is listed in **Settings → API keys**, where it can be revoked. `denkzeug logout` only removes the saved local copy.
 

@@ -352,7 +352,8 @@ class AccountBoundaryMiddleware:
                 )
                 if cli_request:
                     if request.url.path.startswith("/api/cli/v1/device/"):
-                        maximum = 4096
+                        # Only the authenticated consent request carries a tool allowlist.
+                        maximum = 2 * 1024 * 1024 if request.url.path.endswith("/decide") else 4096
                     elif request.url.path.endswith("/v1/messages"):
                         maximum = 32 * 1024 * 1024
                     elif request.url.path.endswith("/outputs"):

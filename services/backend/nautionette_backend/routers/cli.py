@@ -127,11 +127,7 @@ async def connect(body: cli_sessions.Connect, who: User) -> dict[str, Any]:
             (chat_id, str(body.runner_id)),
         )
         raise
-    output_actions = [
-        name
-        for name in ("publish_output", "update_output", "read_output")
-        if cli_tools.permitted(who, config, name)
-    ]
+    output_actions = [name for name in cli_tools.WORKSPACE_ACTIONS if cli_tools.permitted(who, config, name)]
     cli_sessions.device(who, chat_id, str(body.runner_id), renew=True)
     return {
         "chat_id": chat_id,

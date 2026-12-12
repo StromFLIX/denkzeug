@@ -4,7 +4,10 @@
     <EnvironmentBanner />
     <AccountGate v-if="showAccountGate" :fragment="authFragment" @done="authFragment = null" />
     <ReauthDialog />
-  <div v-if="showShell" :key="shellKey" class="shell" data-skin-part="shell" :style="{ '--side-width': `${sideWidth}px` }" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--settings-page': settingsPage, 'shell--settings': isSettings, 'shell--large-ui': preferences.interfaceSize >= 150, 'shell--collapsed': sideCollapsed }">
+    <main v-if="showShell && isPairing" :key="shellKey" class="shell__pairing">
+      <RouterView />
+    </main>
+  <div v-else-if="showShell" :key="shellKey" class="shell" data-skin-part="shell" :style="{ '--side-width': `${sideWidth}px` }" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--settings-page': settingsPage, 'shell--settings': isSettings, 'shell--large-ui': preferences.interfaceSize >= 150, 'shell--collapsed': sideCollapsed }">
     <NavRail class="shell__rail" :mobile="mobile" :sidebar-collapsed="sideCollapsed" @open-sidebar="openSidebar" />
     <template v-if="!fullPage">
       <aside v-show="!sideCollapsed" data-skin-part="sidebar" id="shell-sidebar" class="shell__side pane-sidebar">
@@ -75,10 +78,11 @@ watch(() => account.user?.id, (next, prev) => {
 })
 
 const welcomeOpen = computed(() => route.name === 'chats' && !route.params.id && route.query.welcome === '1')
-const hasSelection = computed(() => route.name === 'cli-pairing' || Boolean(route.params.id || route.params.name) || welcomeOpen.value || (route.name === 'workflows' && route.query.view === 'runs'))
+const isPairing = computed(() => route.name === 'cli-pairing')
+const hasSelection = computed(() => isPairing.value || Boolean(route.params.id || route.params.name) || welcomeOpen.value || (route.name === 'workflows' && route.query.view === 'runs'))
 // Settings replaces the list, but keeps the main navigation in reach.
 const isSettings = computed(() => route.name === 'settings')
-const fullPage = computed(() => isSettings.value || route.name === 'cli-pairing')
+const fullPage = computed(() => isSettings.value || isPairing.value)
 const settingsPage = computed(() => isSettings.value && Boolean(route.params.tab))
 const mobileMedia = window.matchMedia('(max-width: 900px)')
 const mobile = ref(mobileMedia.matches)
@@ -140,7 +144,7 @@ provideWorkspaceSearch(openSearch)
 watch([gate, () => account.epoch], () => { searchOpen.value = false })
 
 function shortcuts (event) {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  if (isPairing.value || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
   if (!gate.value && !searchOpen.value && route.name === 'settings' && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey &&
       !event.target.closest?.('input, textarea, select, [contenteditable], [role="dialog"]')) {
     event.preventDefault()
@@ -201,6 +205,14 @@ onUnmounted(() => {
 }
 :global(.desktop-fullscreen) .app-frame--desktop-overlay { padding-top: 0; }
 :global(.desktop-fullscreen) .desktop-titlebar { display: none; }
+
+.shell__pairing {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
 
 .shell {
   flex: 1;

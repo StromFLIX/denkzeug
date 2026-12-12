@@ -6,6 +6,7 @@ import json
 import httpx
 import pytest
 from nautionette_backend.clients.agentgateway import GatewayClient, MCPHTTPError, _rpc_result
+from nautionette_backend.config import settings
 
 
 async def test_config_reports_stdio_metadata_but_never_env_values(http):
@@ -82,6 +83,45 @@ async def test_mcp_sessions_are_closed_after_success_or_failure(http, failure):
     else:
         assert await client.mcp_tools("http://gateway.test/mcp") == [{"name": "search", "description": ""}]
     assert requests == ["initialize", "notifications/initialized", "tools/list", "DELETE"]
+
+
+async def test_cli_tool_listing_uses_only_the_authenticated_bridge(monkeypatch):
+    monkeypatch.setattr(settings, "internal_token", "test-bridge-secret")
+    methods = []
+
+    def reply(request):
+        assert request.url == httpx.URL("http://gateway.test/internal/cli/mcp")
+        assert request.headers["authorization"] == "Bearer test-bridge-secret"
+        assert request.headers["x-denkzeug-cli-target"] == "remote"
+        if request.method == "DELETE":
+            methods.append("DELETE")
+            assert request.headers["mcp-session-id"] == "test-session"
+            return httpx.Response(204)
+        method = json.loads(request.content)["method"]
+        methods.append(method)
+        if method == "initialize":
+            return httpx.Response(
+                200,
+                headers={"mcp-session-id": "test-session"},
+                json={"result": {"protocolVersion": "2025-06-18"}},
+            )
+        assert request.headers["mcp-session-id"] == "test-session"
+        if method == "notifications/initialized":
+            return httpx.Response(202)
+        assert method == "tools/list"
+        return httpx.Response(200, json={"result": {"tools": [{"name": "remote_echo"}]}})
+
+    client = httpx.AsyncClient
+
+    def transport(*, trust_env, follow_redirects):
+        assert not trust_env and not follow_redirects
+        return client(transport=httpx.MockTransport(reply))
+
+    monkeypatch.setattr(httpx, "AsyncClient", transport)
+    assert await GatewayClient("http://gateway.test").cli_tool_list("remote") == [
+        {"name": "remote_echo", "description": ""}
+    ]
+    assert methods == ["initialize", "notifications/initialized", "tools/list", "DELETE"]
 
 
 @pytest.mark.parametrize("failure", ["", "http", "rpc", "timeout", "no_first_party"])

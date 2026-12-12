@@ -543,6 +543,18 @@ class GatewayClient:
             with contextlib.suppress(httpx.HTTPError, TimeoutError):
                 await client.delete(url, headers=headers, timeout=3)
 
+    async def cli_tool_list(self, target: str) -> list[dict[str, Any]]:
+        """Discover one target through the same authenticated bridge as CLI calls."""
+        if not settings.internal_token:
+            raise ValueError("CLI gateway bridge requires configured authentication")
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+            return await self._mcp_tools(
+                client,
+                f"{self.base_url}/internal/cli/mcp",
+                {"Authorization": f"Bearer {settings.internal_token}", "X-Denkzeug-Cli-Target": target},
+                timeout=7,
+            )
+
     async def mcp_tools(
         self,
         url: str | None = None,
@@ -551,13 +563,16 @@ class GatewayClient:
         timeout: float = 90,
     ) -> list[dict[str, Any]]:
         """One handshake against an MCP endpoint, for the tool picker."""
-        url = url or settings.mcp_url
+        return await self._mcp_tools(shared(), url or settings.mcp_url, extra, timeout=timeout)
+
+    async def _mcp_tools(
+        self, client: httpx.AsyncClient, url: str, extra: dict[str, str] | None, *, timeout: float
+    ) -> list[dict[str, Any]]:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
             **(extra or {}),
         }
-        client = shared()
         request = client.build_request(
             "POST",
             url,

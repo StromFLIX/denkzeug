@@ -16,6 +16,10 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.requests import HTTPConnection
 from starlette.routing import Match, Mount, WebSocketRoute
 
+# Bounds shared by CLI tool calls, device consent and persistent key grants.
+CLI_TOOL_NAME_LIMIT = 160
+CLI_TOOL_GRANT_LIMIT = 2000
+
 # Scope descriptions are also the public key-creation catalogue.
 DOMAINS = {
     "workflows": ("read", "write", "delete", "trigger", "schedule"),
