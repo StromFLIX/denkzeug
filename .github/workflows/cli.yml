@@ -37,9 +37,23 @@ jobs:
           cache: npm
           cache-dependency-path: services/cli/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
+      - name: Test CLI and installer
+        shell: bash
         env:
           DENKZEUG_TEST_NODE_BOOTSTRAP: ${{ runner.os == 'Linux' && '1' || '0' }}
+        run: |
+          set +e
+          npm test 2>&1 | tee "$RUNNER_TEMP/denkzeug-cli-test.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            printf '::error::CLI test suite failed; see the test log in the run summary.\n'
+            {
+              printf '### CLI test failure (%s)\n\n```text\n' "$RUNNER_OS"
+              tail -80 "$RUNNER_TEMP/denkzeug-cli-test.log"
+              printf '\n```\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
       - name: Set package version for releases
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash

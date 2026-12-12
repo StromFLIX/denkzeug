@@ -20,7 +20,7 @@ function succeeded (r) {
   return r.stdout
 }
 
-test('installer streams from stdin, works in a home with spaces, and updates only its managed launcher', { timeout: 240_000 }, async () => {
+test('installer works in a home with spaces and updates only its managed launcher', { timeout: 240_000 }, async () => {
   // The shell installer intentionally refuses root. CI runner users are not root.
   if (!windows && process.getuid() === 0) return
   const sandbox = await mkdtemp(join(tmpdir(), 'denkzeug installer '))
@@ -41,8 +41,13 @@ test('installer streams from stdin, works in a home with spaces, and updates onl
     const env = { ...process.env, HOME: home, USERPROFILE: home }
     const path = Object.keys(env).find(key => key.toLowerCase() === 'path') ?? 'PATH'
     env[path] = `${dirname(process.execPath)}${delimiter}${env[path]}`
+    const fixture = join(target, 'instance-installer.ps1')
+    if (windows) await writeFile(fixture, script)
+    // Match the documented Windows command: evaluate downloaded text as a
+    // scriptblock, with no stdin reader left running in Windows PowerShell.
     const install = () => windows
-      ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '& ([scriptblock]::Create([Console]::In.ReadToEnd())) -NoPath'], { env, input: script })
+      ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '& ([scriptblock]::Create([IO.File]::ReadAllText($env:INSTALLER_FIXTURE))) -NoPath'],
+        { env: { ...env, INSTALLER_FIXTURE: fixture } })
       : run('sh', [], { env, input: script })
     const output = succeeded(install())
     assert.match(output, /Installed Denkzeug CLI/)
