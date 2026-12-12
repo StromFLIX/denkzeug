@@ -85,14 +85,20 @@ jobs:
           python3 -m scripts.check_chat_diagnostics_deployment & p2=$!
           python3 -m scripts.check_mcp_apps_deployment & p3=$!
           python3 scripts/check_cli_oauth_deployment.py & p4=$!
-          python3 -m scripts.check_cli_pairing_deployment & p5=$!
           status=0
-          for pid in "$p1" "$p2" "$p3" "$p4" "$p5"; do
+          for pid in "$p1" "$p2" "$p3" "$p4"; do
             if ! wait "$pid"; then
               status=1
             fi
           done
           exit "$status"
+      - name: Verify instance-hosted CLI pairing (staging only)
+        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
+          DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
+        run: python3 -m scripts.check_cli_pairing_deployment
       - name: Verify workflow disable and result delivery (staging only)
         if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')
         env:

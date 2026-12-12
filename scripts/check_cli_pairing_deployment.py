@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import re
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener
 from uuid import uuid4
@@ -15,20 +16,37 @@ from scripts.account_session import AccountSession, NoRedirect
 BASE = "/api/cli/v1/device"
 
 
-def check(base: str) -> None:
-    if not re.fullmatch(r"https://[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]+)?", base):
-        raise RuntimeError("Configure the canonical HTTPS staging APP_URL")
+def pairing_origin(deploy_origin: str) -> str:
+    if not re.fullmatch(r"https://[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]+)?", deploy_origin):
+        raise RuntimeError("Configure a valid HTTPS staging APP_URL")
+    # The existing deployment check may use the legacy ingress alias. Never
+    # derive the sign-in destination from bytes returned by an installer.
+    if deploy_origin == "https://app.nautionette.stage.stromflix.com":
+        brand = Path(__file__).resolve().parents[1] / "branding" / "brand.json"
+        return str(json.loads(brand.read_text(encoding="utf-8"))["stagingApp"])
+    return deploy_origin
+
+
+def check(deploy_origin: str) -> None:
+    base = pairing_origin(deploy_origin)
     public = build_opener(NoRedirect())
 
-    def get(path: str) -> bytes:
-        with public.open(Request(base + path), timeout=20) as response:  # noqa: S310 - fixed paths at validated origin
+    def get(path: str, origin: str = base) -> bytes:
+        with public.open(Request(origin + path), timeout=20) as response:  # noqa: S310 - fixed paths at validated origin
             body = response.read(128_001)
             if len(body) > 128_000:
                 raise RuntimeError("Unexpected CLI verification response size")
             return body
 
-    if json.loads(get("/healthz")).get("environment") != "staging":
+    health = json.loads(get("/healthz"))
+    if health.get("environment") != "staging":
         raise RuntimeError("CLI pairing smoke must use the dedicated staging account and instance")
+    if deploy_origin != base:
+        deployed = json.loads(get("/healthz", deploy_origin))
+        if not health.get("build_commit") or any(
+            health.get(field) != deployed.get(field) for field in ("environment", "build_commit")
+        ):
+            raise RuntimeError("The canonical staging app and deployment alias serve different builds")
     for script in ("install.sh", "install.ps1"):
         body = get(f"/{script}")
         binding = re.search(rb"Buffer\.from\('([A-Za-z0-9+/=]+)', 'base64'\)\.toString\('utf8'\)", body)
@@ -46,6 +64,7 @@ def check(base: str) -> None:
         with opener.open(request, timeout=20) as response:  # noqa: S310
             return json.load(response)
 
+    print("Self-hosted CLI installers verified at the canonical staging app.", flush=True)
     name = f"Staging CLI smoke {uuid4().hex}"
     with AccountSession.from_env(base) as session:
         device = post("/start", {"name": name})
@@ -96,5 +115,6 @@ if __name__ == "__main__":
         check(os.environ.get("APP_URL", "").rstrip("/"))
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         # Never log a response body or an exception that can include credentials.
-        raise SystemExit(f"CLI pairing staging check failed ({type(error).__name__}).") from None
+        status = f", HTTP {error.code}" if isinstance(error, HTTPError) else ""
+        raise SystemExit(f"CLI pairing staging check failed ({type(error).__name__}{status}).") from None
     print("Self-hosted CLI installers and one-time device pairing verified.")
