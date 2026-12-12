@@ -27,9 +27,15 @@ param([switch]$NoPath)
       $runtime = "node-@@NODE_VERSION@@-$platform"
       $node = Join-Path $root "$runtime\node.exe"
       if (-not (Test-Path -LiteralPath $node -PathType Leaf)) {
-        Write-Host "Downloading official Node.js @@NODE_VERSION@@ for $platform..."
-        $archive = Join-Path $work 'node.zip'
-        Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/@@NODE_VERSION@@/$runtime.zip" -OutFile $archive -TimeoutSec 300
+        Write-Host "`n  Denkzeug / Runtime setup"
+        Write-Host "  > Downloading official Node.js @@NODE_VERSION@@ for $platform"
+        # Avoid PowerShell's native download progress replacing the setup output.
+        $previousProgress = $ProgressPreference
+        $ProgressPreference = 'SilentlyContinue'
+        try {
+          $archive = Join-Path $work 'node.zip'
+          Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/@@NODE_VERSION@@/$runtime.zip" -OutFile $archive -TimeoutSec 300
+        } finally { $ProgressPreference = $previousProgress }
         if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha) {
           throw 'Node.js download checksum mismatch.'
         }

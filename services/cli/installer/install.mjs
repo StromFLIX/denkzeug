@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
+import { terminal, terminalText } from '../src/terminal.mjs'
 
 const marker = 'Denkzeug CLI managed launcher'
 const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`
@@ -35,6 +36,8 @@ async function installLauncher (bin, node, entry, windows) {
 }
 
 export async function install (source, runtime = '', instance = '') {
+  const ui = terminal()
+  ui.heading('CLI setup')
   const { serverOrigin } = await import('../src/client.mjs')
   const origin = instance ? serverOrigin(instance) : ''
   const windows = process.platform === 'win32'
@@ -60,20 +63,29 @@ export async function install (source, runtime = '', instance = '') {
     const path = Object.keys(env).find(key => key.toLowerCase() === 'path') || 'PATH'
     env[path] = [dirname(node), env[path]].filter(Boolean).join(delimiter)
     const options = { cwd: source, env, stdio: 'inherit' }
-    const flags = ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--global=false', '--omit=dev', '--include=optional']
-    run(npm ? node : 'npm', npm ? [npm, ...flags] : flags, options)
+    const quiet = { ...options, stdio: ['ignore', 'ignore', 'inherit'] }
+    const flags = ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--global=false', '--omit=dev', '--include=optional',
+      '--no-progress', '--no-update-notifier', '--loglevel=error']
+    ui.step('Installing dependencies')
+    run(npm ? node : 'npm', npm ? [npm, ...flags] : flags, quiet)
+    ui.step('Checking the Pi runtime')
     run(node, ['--input-type=module', '-e', 'await import("./src/pi.mjs")'], options)
-    run(node, ['bin/denkzeug.mjs', '--help'], { ...options, stdio: ['ignore', 'ignore', 'inherit'] })
+    run(node, ['bin/denkzeug.mjs', '--help'], quiet)
     try { await rename(source, destination) } catch (error) { if (!await installed()) throw error }
+  } else {
+    ui.step('Using the version already installed')
   }
   await mkdir(bin, { recursive: true, mode: 0o755 })
   const shim = await installLauncher(bin, node, entry, windows)
-  console.log(`\nInstalled Denkzeug CLI: ${shim}`)
   const path = Object.keys(process.env).find(key => key.toLowerCase() === 'path')
   const onPath = windows || process.env[path]?.split(delimiter).includes(bin)
   const command = onPath ? 'denkzeug' : '"$HOME/.local/bin/denkzeug"'
-  if (origin) console.log(`\nConnect to ${origin}:\n  ${command}`)
-  else console.log('\nThis is an unbound installer. Sign in with:\n  denkzeug login https://your-instance.example')
+  ui.write('')
+  ui.success('Installed Denkzeug CLI')
+  ui.write(`  Location: ${terminalText(shim)}`, '',
+    `  ${ui.strong(origin ? 'Open Pi and connect' : 'Sign in with an API key')}`,
+    ...(origin ? [`  Instance: ${origin}`] : []),
+    `    ${ui.strong(origin ? command : `${command} login https://your-instance.example`)}`, '')
 }
 
 async function sourceFiles (source) {

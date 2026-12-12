@@ -36,7 +36,7 @@ denkzeug_install() (
     runtime="node-@@NODE_VERSION@@-$os-$arch"
     node="$root/$runtime/bin/node"
     if [ ! -x "$node" ]; then
-      printf 'Downloading official Node.js %s for %s/%s…\n' '@@NODE_VERSION@@' "$os" "$arch"
+      printf '\n  Denkzeug / Runtime setup\n  > Downloading official Node.js %s for %s/%s\n' '@@NODE_VERSION@@' "$os" "$arch"
       archive="$work/node.tar.gz"
       curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --connect-timeout 15 --max-time 300 \
         "https://nodejs.org/dist/@@NODE_VERSION@@/$runtime.tar.gz" -o "$archive"

@@ -1,8 +1,9 @@
 import { hostname } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { makeClient, serverOrigin, validKey } from './client.mjs'
+import { terminal } from './terminal.mjs'
 
-export async function pairDevice (value, { fetcher = fetch, wait = sleep, print = console.log } = {}) {
+export async function pairDevice (value, { fetcher = fetch, wait = sleep, ui = terminal() } = {}) {
   const origin = serverOrigin(value)
   const request = makeClient({ origin }, null, fetcher)
   const start = await request('/device/start', { method: 'POST', body: { name: hostname().slice(0, 80) } })
@@ -11,8 +12,12 @@ export async function pairDevice (value, { fetcher = fetch, wait = sleep, print 
     !Number.isInteger(start.interval) || start.interval < 2 || start.interval > 60) {
     throw new Error('Denkzeug sent an invalid device pairing response.')
   }
-  print(`\nConnect this terminal to Denkzeug\n\n  Open: ${origin}/cli/connect\n  Code: ${start.user_code}\n\nSign in, enter the code, and approve the requested permissions.\nWaiting for approval… (Ctrl+C to cancel)`)
   const deadline = Date.now() + start.expires_in * 1000
+  ui.heading('Connect this terminal')
+  ui.write(`  ${ui.strong('1. Open in your browser')}`, `     ${origin}/cli/connect`, '',
+    `  ${ui.strong('2. Sign in, then enter this code')}`, `     ${ui.badge(start.user_code)}`, '',
+    '  Review the permissions in your browser.', '')
+  ui.step('Waiting for approval (Ctrl+C to cancel)')
   let interval = start.interval
   while (Date.now() < deadline) {
     await wait(interval * 1000)

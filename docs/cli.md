@@ -11,7 +11,7 @@ curl -fsSL https://your-instance.example/install.sh | sh
 denkzeug
 ```
 
-Use your self-hosted **app** URL. The instance serves the CLI built from its own version and embeds its configured `DENKZEUG_PUBLIC_URL`. The convenience URL `https://stage.denkzeug.ai/install.sh` redirects to the staging app’s installer. If your shell doesn’t already include `~/.local/bin` on `PATH`, run the path the installer prints or add it to `PATH`.
+Use your self-hosted **app** URL. The instance serves the CLI built from its own version and embeds its configured `DENKZEUG_PUBLIC_URL`. The convenience URL `https://stage.denkzeug.ai/install.sh` redirects to the staging app’s installer. If your shell doesn’t already include `~/.local/bin` on `PATH`, use the command shown at the end of setup or add that directory to `PATH`.
 
 **Windows (PowerShell):**
 
@@ -30,7 +30,9 @@ On first launch, `denkzeug` prints a one-time device code and your instance’s 
 
 The code expires after 10 minutes and cannot retrieve the credential by itself. After approval, the credential goes directly to the waiting terminal, which opens Pi without another command. The device credential lasts 90 days and is listed in **Settings → API keys**, where it can be revoked. `denkzeug logout` only removes the saved local copy.
 
-Manual key login (`denkzeug login https://your-instance.example`) is still available for installations from a tarball.
+Manual key login (`denkzeug login https://your-instance.example`) is still available for installations from a tarball. The terminal prompt hides the key as you type.
+
+Denkzeug uses color for setup and sign-in in interactive terminals. Set `NO_COLOR=1` for plain output; redirected output is also plain. Pi manages its own theme after launch.
 
 ```sh
 denkzeug agents

@@ -7,28 +7,52 @@ import { parseArgs } from 'node:util'
 import { credentials, credentialsPath, installedOrigin, makeClient, saveCredentials, serverOrigin, validKey } from '../src/client.mjs'
 import { pairDevice } from '../src/pairing.mjs'
 import { connectSession, disconnectSession, sessionDirectory } from '../src/sessions.mjs'
+import { terminal, terminalText } from '../src/terminal.mjs'
 
-const help = `Denkzeug CLI — native Pi with your Denkzeug account
+const out = terminal()
+const err = terminal(process.stderr)
 
-  denkzeug                       Pair if needed, then open native Pi
-  denkzeug login <instance-url>    Manually connect with a scoped API key (optional)
-  denkzeug logout                 Forget the local key (revoke it in Settings → API keys)
-  denkzeug agents                 List saved agents you can use
-  denkzeug [--agent <id|name>]    Start a new chat in this directory
-  denkzeug --resume <session-id>  Reopen a local session in its original directory
-  In Pi: /agent opens the agent picker; /denkzeug-tools lists available tools.
-  Add --allow-browser to accept prompts from the browser.
-
-A connected browser chat can send prompts to this Pi process, including prompts
-that use local tools. Run it only on a trusted machine and in a trusted directory.
-`
+function showHelp () {
+  const width = process.stdout.columns || 80
+  const group = (title, rows) => {
+    const column = 32
+    const inline = rows.every(([, description]) => column + description.length + 6 <= width)
+    out.write(`  ${out.strong(title)}`)
+    for (const [command, description] of rows) {
+      if (inline) out.write(`    ${out.strong(command)}${' '.repeat(column - command.length + 2)}${description}`)
+      else out.write(`    ${out.strong(command)}`, `      ${description}`)
+    }
+    out.write('')
+  }
+  out.heading('CLI')
+  out.write('  Run Pi with your Denkzeug account.', '')
+  group('Start a session', [
+    ['denkzeug', 'Pair if needed, then open Pi'],
+    ['denkzeug --agent <id|name>', 'Start with a saved agent'],
+    ['denkzeug --resume <session-id>', 'Reopen a local session']
+  ])
+  group('Account', [
+    ['denkzeug login <instance-url>', 'Sign in with an API key (optional)'],
+    ['denkzeug logout', 'Remove the local key'],
+    ['denkzeug agents', 'List saved agents you can use']
+  ])
+  group('In Pi', [
+    ['/agent', 'Pick an agent for a new chat'],
+    ['/denkzeug', 'Show the chat link and resume command'],
+    ['/denkzeug-tools', 'List available Denkzeug tools']
+  ])
+  out.write(`  ${out.strong('--allow-browser')}`,
+    '  Accept prompts from the same signed-in account.',
+    '  Prompts can use your local tools. Use only on',
+    '  a trusted machine and in a trusted directory.', '')
+}
 
 async function readKey () {
-  const terminal = Boolean(process.stdin.isTTY)
-  if (terminal) process.stderr.write('Denkzeug API key (hidden): ')
+  const interactive = Boolean(process.stdin.isTTY)
+  if (interactive) process.stderr.write(`  ${err.strong('API key')} (hidden): `)
   const input = createInterface({
     input: process.stdin,
-    ...(terminal ? { terminal, output: new Writable({ write (_chunk, _encoding, done) { done() } }) } : {}),
+    ...(interactive ? { terminal: true, output: new Writable({ write (_chunk, _encoding, done) { done() } }) } : {}),
     crlfDelay: Infinity
   })
   try {
@@ -36,7 +60,7 @@ async function readKey () {
     throw new Error('No key was entered.')
   } finally {
     input.close()
-    if (terminal) process.stderr.write('\n')
+    if (interactive) process.stderr.write('\n')
   }
 }
 
@@ -56,19 +80,29 @@ async function connectTo (origin, { resume = false, interactive = false } = {}) 
   if (!interactive) throw new Error('Run denkzeug in an interactive terminal to pair this device first.')
   const connection = await pairDevice(origin)
   await saveCredentials(connection, true)
+  out.success('Terminal connected')
   return connection
 }
 
 async function main (args) {
-  if (args[0] === '--help' || args[0] === '-h') return console.log(help)
+  if (args[0] === '--help' || args[0] === '-h') return showHelp()
   const pinned = await installedOrigin()
   if (args[0] === 'login' && args.length === 2) {
     const origin = serverOrigin(args[1])
     if (pinned && pinned !== origin) throw new Error('This installation is bound to another instance. Install from the instance you want to use.')
+    const interactive = process.stdin.isTTY
+    if (interactive) {
+      err.heading('Sign in with an API key')
+      err.write(`  Instance: ${origin}`, '  Use a key with CLI permissions from Settings > API keys.', '')
+    }
     const key = await readKey()
+    if (interactive) err.step('Verifying access')
     await makeClient({ origin, key })('/agents')
     await saveCredentials({ origin, key }, Boolean(pinned))
-    return console.log(`Connected to ${origin}. Run denkzeug to start.`)
+    if (!interactive || !process.stdout.isTTY) return console.log(`Connected to ${origin}. Run denkzeug to start.`)
+    out.write('')
+    out.success('Signed in')
+    return out.write(`  Next: ${out.strong('denkzeug')}`, '')
   }
   if (args[0] === 'logout' && args.length === 1) {
     await rm(credentialsPath(pinned), { force: true })
@@ -81,7 +115,7 @@ async function main (args) {
   }
   if (args[0] === 'agents' && args.length === 1) {
     const { agents } = await makeClient(await connectTo(pinned))('/agents')
-    for (const { id, name } of agents) console.log(`${id}\t${name.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')}`)
+    for (const { id, name } of agents) console.log(`${id}\t${terminalText(name)}`)
     if (!agents.length) console.log('No saved agents are available.')
     return
   }
@@ -112,7 +146,10 @@ async function main (args) {
   const session = await connectSession({ connection, id: values.resume, cwd: process.cwd(), agentId,
     resume: Boolean(original), browser: Boolean(values['allow-browser']) })
   try {
-    console.log(`Session: ${session.id}\nBrowser: ${connection.origin}/chats/${encodeURIComponent(session.bootstrap.chat_id)}\nResume: denkzeug --resume ${session.id}`)
+    out.heading(original ? 'Resume session' : 'New session')
+    out.write(`  ${out.strong('Session:')}  ${session.id}`,
+      `  ${out.strong('Browser:')}  ${connection.origin}/chats/${encodeURIComponent(session.bootstrap.chat_id)}`,
+      `  ${out.strong('Resume:')}   denkzeug --resume ${session.id}`, '')
     const { startPi } = await import('../src/pi.mjs')
     await startPi(session)
   } finally {
@@ -121,6 +158,6 @@ async function main (args) {
 }
 
 main(process.argv.slice(2)).catch(error => {
-  console.error(`Denkzeug: ${String(error.message).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')}`)
+  err.error(error.message)
   process.exitCode = 1
 })
