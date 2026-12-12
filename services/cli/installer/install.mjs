@@ -34,7 +34,9 @@ async function installLauncher (bin, node, entry, windows) {
   return shim
 }
 
-export async function install (source, runtime = '') {
+export async function install (source, runtime = '', instance = '') {
+  const { serverOrigin } = await import('../src/client.mjs')
+  const origin = instance ? serverOrigin(instance) : ''
   const windows = process.platform === 'win32'
   const home = homedir()
   const root = join(home, '.denkzeug-cli', 'install')
@@ -45,7 +47,7 @@ export async function install (source, runtime = '') {
 
   // The staged sources and lock are immutable. Re-running the same installer
   // with the same Node location reuses the already-tested version.
-  const digest = createHash('sha256').update(node)
+  const digest = createHash('sha256').update(node).update('\0').update(origin)
   for (const name of ['package.json', 'package-lock.json', ...await sourceFiles(source)]) {
     digest.update('\0').update(name).update('\0').update(await readFile(join(source, name)))
   }
@@ -53,6 +55,7 @@ export async function install (source, runtime = '') {
   const entry = join(destination, 'bin', 'denkzeug.mjs')
   const installed = () => lstat(entry).then(stat => stat.isFile(), error => { if (error.code === 'ENOENT') return false; throw error })
   if (!await installed()) {
+    if (origin) await writeFile(join(source, 'instance.json'), JSON.stringify({ origin }), { flag: 'wx', mode: 0o600 })
     const env = { ...process.env }
     const path = Object.keys(env).find(key => key.toLowerCase() === 'path') || 'PATH'
     env[path] = [dirname(node), env[path]].filter(Boolean).join(delimiter)
@@ -67,10 +70,10 @@ export async function install (source, runtime = '') {
   const shim = await installLauncher(bin, node, entry, windows)
   console.log(`\nInstalled Denkzeug CLI: ${shim}`)
   const path = Object.keys(process.env).find(key => key.toLowerCase() === 'path')
-  if (!windows && !process.env[path]?.split(delimiter).includes(bin)) {
-    console.log('To use denkzeug in this shell, run:\n  export PATH="$HOME/.local/bin:$PATH"')
-  }
-  console.log('\nCreate a CLI key in your instance’s Settings → API keys, then run:\n  denkzeug login https://your-instance.example')
+  const onPath = windows || process.env[path]?.split(delimiter).includes(bin)
+  const command = onPath ? 'denkzeug' : '"$HOME/.local/bin/denkzeug"'
+  if (origin) console.log(`\nConnect to ${origin}:\n  ${command}`)
+  else console.log('\nThis is an unbound installer. Sign in with:\n  denkzeug login https://your-instance.example')
 }
 
 async function sourceFiles (source) {

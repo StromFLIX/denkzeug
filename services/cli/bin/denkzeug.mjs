@@ -5,11 +5,13 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { credentials, credentialsPath, home, makeClient, saveCredentials, savePrivate, serverOrigin, validKey } from '../src/client.mjs'
+import { credentials, credentialsPath, home, installedOrigin, makeClient, saveCredentials, savePrivate, serverOrigin, validKey } from '../src/client.mjs'
+import { pairDevice } from '../src/pairing.mjs'
 
 const help = `Denkzeug CLI — native Pi with your Denkzeug account
 
-  denkzeug login <instance-url>    Read a scoped API key from the terminal or stdin
+  denkzeug                       Pair if needed, then open native Pi
+  denkzeug login <instance-url>    Manually connect with a scoped API key (optional)
   denkzeug logout                 Forget the local key (revoke it in Settings → API keys)
   denkzeug agents                 List saved agents you can use
   denkzeug [--agent <id|name>]    Start a new chat in this directory
@@ -37,21 +39,47 @@ async function readKey () {
   }
 }
 
+async function connectTo (origin, { resume = false, interactive = false } = {}) {
+  const saved = await credentials(origin)
+  if (saved && (!origin || resume || !interactive)) return saved
+  if (saved) {
+    try {
+      await makeClient(saved)('/agents')
+      return saved
+    } catch (error) {
+      if (error.status !== 401) throw error
+    }
+  }
+  if (!origin) throw new Error('Install from your Denkzeug instance, or run denkzeug login <instance-url>.')
+  if (resume) throw new Error('Resuming requires the original device credential. Run denkzeug to start a new chat.')
+  if (!interactive) throw new Error('Run denkzeug in an interactive terminal to pair this device first.')
+  const connection = await pairDevice(origin)
+  await saveCredentials(connection, true)
+  return connection
+}
+
 async function main (args) {
   if (args[0] === '--help' || args[0] === '-h') return console.log(help)
+  const pinned = await installedOrigin()
   if (args[0] === 'login' && args.length === 2) {
     const origin = serverOrigin(args[1])
+    if (pinned && pinned !== origin) throw new Error('This installation is bound to another instance. Install from the instance you want to use.')
     const key = await readKey()
     await makeClient({ origin, key })('/agents')
-    await saveCredentials({ origin, key })
+    await saveCredentials({ origin, key }, Boolean(pinned))
     return console.log(`Connected to ${origin}. Run denkzeug to start.`)
   }
   if (args[0] === 'logout' && args.length === 1) {
-    await rm(credentialsPath(), { force: true })
+    await rm(credentialsPath(pinned), { force: true })
+    if (pinned) {
+      // Remove a matching legacy login too, but never another instance's key.
+      const previous = await credentials(pinned)
+      if (previous) await rm(credentialsPath(), { force: true })
+    }
     return console.log('Local key removed. Revoke the device key in Denkzeug to disconnect other running processes.')
   }
   if (args[0] === 'agents' && args.length === 1) {
-    const { agents } = await makeClient(await credentials())('/agents')
+    const { agents } = await makeClient(await connectTo(pinned))('/agents')
     for (const { id, name } of agents) console.log(`${id}\t${name.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')}`)
     if (!agents.length) console.log('No saved agents are available.')
     return
@@ -62,7 +90,7 @@ async function main (args) {
   if (values.resume && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(values.resume)) {
     throw new Error('Use the session ID shown when the original CLI session started.')
   }
-  const connection = await credentials()
+  const connection = await connectTo(pinned, { resume: Boolean(values.resume), interactive: true })
   const runner = randomUUID()
   const id = values.resume || randomUUID()
   const directory = join(home(), 'sessions', id)

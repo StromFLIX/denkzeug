@@ -75,9 +75,9 @@ watch(() => account.user?.id, (next, prev) => {
 })
 
 const welcomeOpen = computed(() => route.name === 'chats' && !route.params.id && route.query.welcome === '1')
-const hasSelection = computed(() => Boolean(route.params.id || route.params.name) || welcomeOpen.value || (route.name === 'workflows' && route.query.view === 'runs'))
+const hasSelection = computed(() => route.name === 'cli-pairing' || Boolean(route.params.id || route.params.name) || welcomeOpen.value || (route.name === 'workflows' && route.query.view === 'runs'))
 // Settings replaces the list, but keeps the main navigation in reach.
-const fullPage = computed(() => route.name === 'settings')
+const fullPage = computed(() => ['settings', 'cli-pairing'].includes(route.name))
 const settingsPage = computed(() => fullPage.value && Boolean(route.params.tab))
 const mobileMedia = window.matchMedia('(max-width: 900px)')
 const mobile = ref(mobileMedia.matches)

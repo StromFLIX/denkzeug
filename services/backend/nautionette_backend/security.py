@@ -351,7 +351,9 @@ class AccountBoundaryMiddleware:
                     else (65536 if request.url.path.startswith("/api/auth/") else 1048576)
                 )
                 if cli_request:
-                    if request.url.path.endswith("/v1/messages"):
+                    if request.url.path.startswith("/api/cli/v1/device/"):
+                        maximum = 4096
+                    elif request.url.path.endswith("/v1/messages"):
                         maximum = 32 * 1024 * 1024
                     elif request.url.path.endswith("/outputs"):
                         from .chat_outputs import MAX_REQUEST_BYTES

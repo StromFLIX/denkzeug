@@ -1,10 +1,22 @@
-import { readFile, mkdir, rename, writeFile } from 'node:fs/promises'
+import { readFile, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 export const home = () => join(homedir(), '.denkzeug-cli')
-export const credentialsPath = () => join(home(), 'connection.json')
+export const credentialsPath = origin => origin
+  ? join(home(), `device-${createHash('sha256').update(origin).digest('hex')}.json`)
+  : join(home(), 'connection.json')
+
+export async function installedOrigin () {
+  try {
+    const file = await readFile(new URL('../instance.json', import.meta.url), 'utf8')
+    return serverOrigin(JSON.parse(file).origin)
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+}
 
 export function serverOrigin (value) {
   const url = new URL(value)
@@ -18,22 +30,28 @@ export function serverOrigin (value) {
 
 export async function savePrivate (path, data) {
   const temporary = `${path}.${randomUUID()}.tmp`
-  await writeFile(temporary, JSON.stringify(data), { mode: 0o600, flag: 'wx' })
-  await rename(temporary, path)
+  try {
+    await writeFile(temporary, JSON.stringify(data), { mode: 0o600, flag: 'wx' })
+    await rename(temporary, path)
+  } finally { await rm(temporary, { force: true }) }
 }
 
-export async function saveCredentials (credentials) {
+export async function saveCredentials (connection, pinned = false) {
   await mkdir(home(), { mode: 0o700, recursive: true })
-  await savePrivate(credentialsPath(), credentials)
+  await savePrivate(credentialsPath(pinned ? connection.origin : null), connection)
 }
 
-export async function credentials () {
-  let value
-  try { value = JSON.parse(await readFile(credentialsPath(), 'utf8')) } catch (error) {
-    if (error.code === 'ENOENT') throw new Error('Run denkzeug login <instance-url> first.')
-    throw error
+export async function credentials (origin = null) {
+  for (const path of new Set([credentialsPath(origin), credentialsPath()])) {
+    let value
+    try { value = JSON.parse(await readFile(path, 'utf8')) } catch (error) {
+      if (error.code === 'ENOENT') continue
+      throw error
+    }
+    const savedOrigin = serverOrigin(value.origin)
+    if (!origin || savedOrigin === origin) return { origin: savedOrigin, key: validKey(value.key) }
   }
-  return { origin: serverOrigin(value.origin), key: validKey(value.key) }
+  return null
 }
 
 export function validKey (key) {
@@ -52,7 +70,7 @@ export function makeClient ({ origin, key }, runner = null, fetcher = fetch) {
     const response = await fetcher(`${base}${path}`, {
       method,
       redirect: 'error',
-      headers: { ...headers, Authorization: `Bearer ${key}`, ...(runner ? { 'X-Denkzeug-Runner': runner } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers: { ...headers, ...(key ? { Authorization: `Bearer ${key}` } : {}), ...(runner ? { 'X-Denkzeug-Runner': runner } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout)
     })
@@ -60,7 +78,7 @@ export function makeClient ({ origin, key }, runner = null, fetcher = fetch) {
     const result = await response.json().catch(() => null)
     if (!response.ok || !result) {
       throw new RequestError(response.status, typeof result?.detail === 'string'
-        ? result.detail : `Denkzeug CLI request failed (HTTP ${response.status}).`)
+        ? result.detail : result?.detail?.message || `Denkzeug CLI request failed (HTTP ${response.status}).`)
     }
     return result
   }

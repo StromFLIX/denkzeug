@@ -9,8 +9,10 @@
     <p v-if="catalog?.warnings?.length" role="status" class="caption api-keys__warning">{{ catalog.warnings.join(' ') }}</p>
     <div v-if="!route.query.token" id="api-keys" class="api-keys__inventory">
       <SettingsDisclosure v-if="catalog?.scopes.some(scope => scope.scope === 'cli:connect')" title="Connect Denkzeug CLI">
-        <p>Run <code>denkzeug login {{ instanceOrigin }}</code> and paste a dedicated CLI key when prompted. Add <code>cli:tools</code> only for the tools this device needs.</p>
-        <button class="btn btn--outline btn--sm" type="button" :disabled="loading || busy" @click="openCreate(true)">Create CLI key</button>
+        <p>Install from this instance, then run <code>denkzeug</code> to get a device code.</p>
+        <pre class="api-keys__install"><code>curl -fsSL {{ instanceOrigin }}/install.sh | sh</code></pre>
+        <RouterLink class="btn btn--outline btn--sm" to="/cli/connect">Enter device code</RouterLink>
+        <a class="btn btn--sm" :href="`${instanceOrigin}/install.ps1`">Windows installer</a>
       </SettingsDisclosure>
       <div class="api-keys__toolbar">
         <label class="grow">Find a key<input v-model="query" type="search" class="field" placeholder="Name or prefix" /></label>
@@ -152,14 +154,9 @@ const matchingResources = scope => {
   return resourcesFor(scope).filter(item => `${item.name} ${item.id}`.toLowerCase().includes(query))
 }
 function toggleScope (scope, checked) { if (checked) selected[scope.scope] = { all: false, resources: [], query: '' }; else delete selected[scope.scope] }
-function openCreate (cli = false) {
+function openCreate () {
   name.value = ''; days.value = catalog.value.policy.default_days; expiryMode.value = 'days'; expiryDate.value = ''; scopeQuery.value = ''; createError.value = ''
   for (const scope of Object.keys(selected)) delete selected[scope]
-  if (cli) {
-    name.value = 'Denkzeug CLI'
-    scopeQuery.value = 'cli:'
-    toggleScope({ scope: 'cli:connect' }, true)
-  }
   creating.value = true
 }
 async function load () {
@@ -302,6 +299,7 @@ onUnmounted(() => { disposed = true; ++detailVersion; secret.value = null })
 .api-keys__form p, .api-keys__form h3 { margin: 0; }
 .api-keys__form h3 { font-size: 1rem; font-weight: 600; }
 .api-keys__form > .api-keys__actions { justify-content: end; margin-top: 1.5rem; }
+.api-keys__install { white-space: pre-wrap; overflow-wrap: anywhere; }
 .api-keys__scope { border-top: 1px solid var(--border); padding-top: .75rem; }
 .api-keys__check { display: flex; align-items: start; gap: .75rem; cursor: pointer; min-height: 44px; }
 .api-keys__check input { margin-top: .3rem; width: 1rem; height: 1rem; accent-color: var(--accent); flex-shrink: 0; }

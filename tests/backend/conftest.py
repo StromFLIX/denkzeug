@@ -33,6 +33,7 @@ _TABLES = (
     "workflow_app_diagnostics",
     "local_app_revisions",
     "local_apps",
+    "cli_pairings",
     "api_key_requests",
     "api_key_daily",
     "api_keys",

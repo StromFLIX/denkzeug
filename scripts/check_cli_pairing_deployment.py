@@ -1,0 +1,100 @@
+"""Verify the self-hosted installer and one-time pairing with the staging QA account."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+from urllib.error import HTTPError
+from urllib.request import Request, build_opener
+from uuid import uuid4
+
+from scripts.account_session import AccountSession, NoRedirect
+
+BASE = "/api/cli/v1/device"
+
+
+def check(base: str) -> None:
+    if not re.fullmatch(r"https://[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]+)?", base):
+        raise RuntimeError("Configure the canonical HTTPS staging APP_URL")
+    public = build_opener(NoRedirect())
+
+    def get(path: str) -> bytes:
+        with public.open(Request(base + path), timeout=20) as response:  # noqa: S310 - fixed paths at validated origin
+            body = response.read(128_001)
+            if len(body) > 128_000:
+                raise RuntimeError("Unexpected CLI verification response size")
+            return body
+
+    if json.loads(get("/healthz")).get("environment") != "staging":
+        raise RuntimeError("CLI pairing smoke must use the dedicated staging account and instance")
+    for script in ("install.sh", "install.ps1"):
+        body = get(f"/{script}")
+        binding = re.search(rb"Buffer\.from\('([A-Za-z0-9+/=]+)', 'base64'\)\.toString\('utf8'\)", body)
+        if not binding or base64.b64decode(binding[1]).decode() != base or b"@@INSTANCE_ORIGIN@@" in body:
+            raise RuntimeError(f"{script} did not pin the staging instance origin")
+
+    def post(path: str, payload: dict, session: AccountSession | None = None) -> dict:
+        request = Request(  # noqa: S310 - fixed API paths at validated origin
+            base + BASE + path,
+            method="POST",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        opener = session or public
+        with opener.open(request, timeout=20) as response:  # noqa: S310
+            return json.load(response)
+
+    name = f"Staging CLI smoke {uuid4().hex}"
+    with AccountSession.from_env(base) as session:
+        device = post("/start", {"name": name})
+        user_code = {"user_code": device["user_code"]}
+        claim = {"device_code": device["device_code"]}
+        try:
+            review = post("/review", user_code, session)
+            if review["name"] != name or {item["scope"] for item in review["permissions"]} != {
+                "cli:connect",
+                "cli:tools",
+            }:
+                raise RuntimeError("Device consent did not describe the expected permissions")
+            if post("/decide", {**user_code, "approve": True, "allow_tools": False}, session) != {
+                "approved": True
+            }:
+                raise RuntimeError("CLI device approval failed")
+            credential = post("/token", claim)
+            if credential["status"] != "approved":
+                raise RuntimeError("Approved device could not claim a credential")
+            agents = Request(  # noqa: S310 - fixed API path at validated origin
+                base + "/api/cli/v1/agents", headers={"Authorization": f"Bearer {credential['key']}"}
+            )
+            with public.open(agents, timeout=20) as response:  # noqa: S310
+                if not isinstance(json.load(response).get("agents"), list):
+                    raise RuntimeError("Paired credential could not use the CLI API")
+            try:
+                post("/token", claim)
+            except HTTPError as exc:
+                if exc.code != 404:
+                    raise
+            else:
+                raise RuntimeError("Device code could be claimed twice")
+        finally:
+            with session.open(Request(base + "/api/tokens"), timeout=20) as response:  # noqa: S310
+                for item in json.load(response)["tokens"]:
+                    if item["name"] == f"CLI · {name}" and item["revoked_at"] is None:
+                        if not re.fullmatch(r"key_[0-9a-f]+", item["id"]):
+                            raise RuntimeError("Unexpected CLI credential ID")
+                        revoke = Request(  # noqa: S310 - validated key ID and origin
+                            base + "/api/tokens/" + item["id"], method="DELETE"
+                        )
+                        with session.open(revoke, timeout=20):
+                            pass
+
+
+if __name__ == "__main__":
+    try:
+        check(os.environ.get("APP_URL", "").rstrip("/"))
+    except (OSError, ValueError, KeyError, RuntimeError) as error:
+        # Never log a response body or an exception that can include credentials.
+        raise SystemExit(f"CLI pairing staging check failed ({type(error).__name__}).") from None
+    print("Self-hosted CLI installers and one-time device pairing verified.")

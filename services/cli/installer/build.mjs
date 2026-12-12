@@ -7,6 +7,7 @@ import { gzipSync } from 'node:zlib'
 const here = dirname(fileURLToPath(import.meta.url))
 const cli = resolve(here, '..')
 const destination = process.argv[2]
+const instanceTemplate = process.argv[3] === '--instance-template'
 if (!destination) throw new Error('Usage: node installer/build.mjs <destination>')
 
 // Pin Node's official binaries and their SHA-256 digests. Update together from
@@ -37,6 +38,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 const [work, runtime] = process.argv.slice(2);
+const origin = Buffer.from('${instanceTemplate ? '@@INSTANCE_ORIGIN@@' : ''}', 'base64').toString('utf8');
 const source = join(work, 'cli');
 const files = JSON.parse(gunzipSync(Buffer.from(\`
 ${payload}
@@ -47,7 +49,7 @@ try {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, content, { flag: 'wx' });
   }
-  await (await import(pathToFileURL(join(source, 'installer/install.mjs')))).install(source, runtime);
+  await (await import(pathToFileURL(join(source, 'installer/install.mjs')))).install(source, runtime, origin);
 } catch (error) {
   console.error('Denkzeug installer: ' + error.message);
   process.exitCode = 1;
@@ -59,6 +61,6 @@ for (const file of ['install.sh', 'install.ps1']) {
   for (const [name, value] of Object.entries({ 'NODE_VERSION': node, 'PROGRAM': program, ...checksums })) {
     template = template.replaceAll(`@@${name}@@`, () => value)
   }
-  if (/@@[\w-]+@@/.test(template)) throw new Error(`Unexpanded placeholder in ${file}`)
+  if (/@@[\w-]+@@/.test(template.replace('@@INSTANCE_ORIGIN@@', ''))) throw new Error(`Unexpanded placeholder in ${file}`)
   await writeFile(join(destination, file), template)
 }

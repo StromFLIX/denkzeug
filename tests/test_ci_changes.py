@@ -26,9 +26,9 @@ def test_frontend_only_change_skips_backend_and_temporal():
     assert [img["name"] for img in result["images"]] == ["frontend"]
 
 
-def test_cli_source_change_rebuilds_public_installer_in_website_image():
+def test_cli_source_change_rebuilds_the_self_hosted_backend_installer():
     result = classify(["services/cli/package-lock.json"])
-    assert result["images"] == [{"name": "website", "context": ".", "file": "services/website/Dockerfile"}]
+    assert result["images"] == [{"name": "backend", "context": ".", "file": "services/backend/Dockerfile"}]
 
 
 def test_temporal_change_triggers_upgrade_rehearsal_and_temporal_images():

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import AsyncIterator
 from copy import deepcopy
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
@@ -18,6 +20,7 @@ from .. import account_streams, catalog, chat_outputs, cli_sessions, cli_tools, 
 from ..auth_store import throttle
 from ..clients.agentgateway import gateway
 from ..clients.http import shared
+from ..config import settings
 from ..db import db
 from ..events import bus
 from ..runtime import runtime
@@ -25,6 +28,37 @@ from ..security import Principal, require_user
 from .chat_outputs import _limiter, _payload
 
 router = APIRouter(prefix="/api/cli/v1", tags=["CLI"])
+installer_router = APIRouter(tags=["CLI"])
+INSTALLERS = Path("/opt/denkzeug-cli")
+
+
+def installer(filename: str) -> PlainTextResponse:
+    # Host and forwarded headers are never used to bind a credential destination.
+    if not settings.public_url:
+        raise HTTPException(503, "Set DENKZEUG_PUBLIC_URL to this instance's canonical origin.")
+    path = INSTALLERS / filename
+    try:
+        template = path.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise HTTPException(503, "The CLI installer was not built into this image.") from exc
+    if template.count("@@INSTANCE_ORIGIN@@") != 1:
+        raise HTTPException(503, "The CLI installer template is invalid.")
+    encoded = base64.b64encode(settings.public_url.encode("utf-8")).decode("ascii")
+    return PlainTextResponse(
+        template.replace("@@INSTANCE_ORIGIN@@", encoded), headers={"Cache-Control": "no-store"}
+    )
+
+
+@installer_router.api_route("/install.sh", methods=["GET", "HEAD"], include_in_schema=False)
+def install_sh() -> PlainTextResponse:
+    return installer("install.sh")
+
+
+@installer_router.api_route("/install.ps1", methods=["GET", "HEAD"], include_in_schema=False)
+def install_powershell() -> PlainTextResponse:
+    return installer("install.ps1")
+
+
 User = Annotated[Principal, Depends(require_user)]
 Runner = Annotated[UUID, Header(alias="X-Denkzeug-Runner")]
 Turn = Annotated[str, Header(alias="X-Denkzeug-Turn", min_length=1, max_length=128)]

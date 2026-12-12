@@ -11,6 +11,7 @@ const routes = [
   { path: '/workflows/:name/runs/:id', name: 'workflow-run', meta: { section: 'workflows' }, component: () => import('./views/RunPane.vue') },
   { path: '/runs', redirect: '/workflows?view=runs' },
   { path: '/runs/:id', name: 'runs', meta: { section: 'workflows' }, component: () => import('./views/RunPane.vue') },
+  { path: '/cli/connect', name: 'cli-pairing', component: () => import('./views/CliPairing.vue') },
   { path: '/settings/:tab?/:destination?', name: 'settings', component: () => import('./views/SettingsPane.vue') },
   { path: '/:catchAll(.*)', redirect: '/chats' }
 ]

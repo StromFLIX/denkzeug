@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from .. import access
+from .. import access, cli_pairing
 from . import (
     agents,
     apps,
@@ -42,6 +42,8 @@ ROUTERS = (
     auth.router,
     tokens.router,
     cli.router,
+    cli.installer_router,
+    cli_pairing.router,
     system.router,
     settings.router,
     usage.router,

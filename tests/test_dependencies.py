@@ -53,9 +53,11 @@ def test_python_services_copy_uv_into_the_same_patch_pinned_python_runtime():
     dockerfiles = [
         ROOT / "services" / name / "Dockerfile" for name in ("backend", "worker", "workflow-mcp", "stt")
     ]
-    bases = {path.read_text().splitlines()[0] for path in dockerfiles}
-    assert len(bases) == 1
-    assert re.fullmatch(r"FROM python:3\.13\.\d+-slim-bookworm", bases.pop())
+    # The backend may build static installers in a separate Node stage.
+    python_stage = r"^FROM python:3\.13\.\d+-slim-bookworm$"
+    bases = [re.findall(python_stage, path.read_text(), re.MULTILINE) for path in dockerfiles]
+    assert all(len(runtime) == 1 for runtime in bases)
+    assert len({runtime[0] for runtime in bases}) == 1
     uv_pins = set()
     for path in [
         *dockerfiles[:-1],

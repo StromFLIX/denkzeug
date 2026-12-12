@@ -87,7 +87,8 @@ SCOPES["mcp:execute"]["description"] = (
 )
 SCOPES["cli:connect"]["description"] = "Run accessible agents from this CLI device and sync its own chats"
 SCOPES["cli:tools"].update(
-    resource_kind="tool", description="Call the selected agent's permitted remote tools from this CLI device"
+    resource_kind="tool",
+    description="Use remote tools, subagents and Workspace actions allowed by the account and agent",
 )
 # Only the static frontend and session-protected documentation are unscoped.
 # A future API must choose a domain even if it only accepts human sessions.

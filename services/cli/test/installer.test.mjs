@@ -32,8 +32,11 @@ test('installer streams from stdin, works in a home with spaces, and updates onl
     const settings = join(home, '.denkzeug-cli', 'connection.json')
     await mkdir(dirname(settings), { recursive: true })
     await writeFile(settings, 'keep this account configuration')
-    succeeded(run(process.execPath, [build, target]))
-    const script = await readFile(join(target, windows ? 'install.ps1' : 'install.sh'), 'utf8')
+    const origin = 'https://instance.example:8443'
+    succeeded(run(process.execPath, [build, target, '--instance-template']))
+    const template = await readFile(join(target, windows ? 'install.ps1' : 'install.sh'), 'utf8')
+    assert.equal(template.split('@@INSTANCE_ORIGIN@@').length, 2)
+    const script = template.replace('@@INSTANCE_ORIGIN@@', Buffer.from(origin).toString('base64'))
     assert.doesNotMatch(script, /@@[\w-]+@@/)
     const env = { ...process.env, HOME: home, USERPROFILE: home }
     const path = Object.keys(env).find(key => key.toLowerCase() === 'path') ?? 'PATH'
@@ -41,7 +44,9 @@ test('installer streams from stdin, works in a home with spaces, and updates onl
     const install = () => windows
       ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '& ([scriptblock]::Create([Console]::In.ReadToEnd())) -NoPath'], { env, input: script })
       : run('sh', [], { env, input: script })
-    assert.match(succeeded(install()), /Installed Denkzeug CLI/)
+    const output = succeeded(install())
+    assert.match(output, /Installed Denkzeug CLI/)
+    assert.ok(output.includes(`Connect to ${origin}:`))
     const help = windows
       ? run('cmd.exe', ['/d', '/c', 'call', launcher, '--help'], { env })
       : run(launcher, ['--help'], { env })
@@ -51,7 +56,10 @@ test('installer streams from stdin, works in a home with spaces, and updates onl
     assert.equal(await readFile(launcher, 'utf8'), original)
     assert.equal(await readFile(settings, 'utf8'), 'keep this account configuration')
     const installs = await readdir(join(home, '.denkzeug-cli', 'install'))
-    assert.equal(installs.filter(name => name.startsWith('cli-')).length, 1)
+    const deployed = installs.filter(name => name.startsWith('cli-'))
+    assert.equal(deployed.length, 1)
+    const binding = await readFile(join(home, '.denkzeug-cli', 'install', deployed[0], 'instance.json'), 'utf8')
+    assert.deepEqual(JSON.parse(binding), { origin })
     assert.ok(!installs.some(name => name.startsWith('.setup.')))
     await writeFile(launcher, 'existing unmanaged command')
     const refused = install()

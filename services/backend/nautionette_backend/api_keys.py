@@ -402,6 +402,7 @@ def finish_request(request_id: int | None, status: int, elapsed: float, request:
 
 async def maintenance() -> None:
     while True:
+        store().execute("DELETE FROM cli_pairings WHERE expires_at<=?", (time.time(),))
         store().execute(
             "DELETE FROM api_key_requests WHERE created_at<?", (time.time() - DETAIL_DAYS * 86400,)
         )

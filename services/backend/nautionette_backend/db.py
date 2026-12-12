@@ -722,6 +722,14 @@ class Database:
                     )
             install_search_index(self._conn)
             install_auth_schema(self._conn)
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS cli_pairings ("
+                "device_hash TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, "
+                "expires_at REAL NOT NULL, poll_after REAL NOT NULL DEFAULT 0, "
+                "state TEXT NOT NULL DEFAULT 'pending', session_id TEXT, user_id TEXT, "
+                "role TEXT, grants TEXT)"
+            )
+            self._conn.execute("CREATE INDEX IF NOT EXISTS cli_pairings_expiry ON cli_pairings(expires_at)")
             from .access import install_access_schema
 
             install_access_schema(self._conn)

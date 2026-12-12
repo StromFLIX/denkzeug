@@ -1,3 +1,11 @@
+FROM node:24.24.0-bookworm-slim AS cli-installer
+WORKDIR /build/services/cli
+COPY services/cli/package.json services/cli/package-lock.json ./
+COPY services/cli/installer/ installer/
+COPY services/cli/bin/ bin/
+COPY services/cli/src/ src/
+RUN node installer/build.mjs /installers --instance-template
+
 FROM python:3.13.18-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /usr/local/bin/
 
@@ -23,6 +31,7 @@ COPY services/worker/pyproject.toml services/worker/
 COPY libs/ libs/
 COPY images/pi-base/artcraft/catalog.json /etc/nautionette/artcraft-catalog.json
 COPY services/backend/ services/backend/
+COPY --from=cli-installer /installers/ /opt/denkzeug-cli/
 RUN uv sync --locked --no-dev --package nautionette-backend
 # Bake the ~67 MB CPU model into the image; no first-start download or API key.
 RUN python -c "from nautionette_backend.search_model import load_encoder; load_encoder('/opt/nautionette-search-model')" \

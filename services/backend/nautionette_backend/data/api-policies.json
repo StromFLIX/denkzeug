@@ -1,4 +1,12 @@
 {
+  "GET /install.sh": {"scope": "cli:connect", "authentication": "public", "resource": null},
+  "HEAD /install.sh": {"scope": "cli:connect", "authentication": "public", "resource": null},
+  "GET /install.ps1": {"scope": "cli:connect", "authentication": "public", "resource": null},
+  "HEAD /install.ps1": {"scope": "cli:connect", "authentication": "public", "resource": null},
+  "POST /api/cli/v1/device/start": {"scope": "cli:connect", "authentication": "protocol", "resource": null},
+  "POST /api/cli/v1/device/token": {"scope": "cli:connect", "authentication": "protocol", "resource": null},
+  "POST /api/cli/v1/device/review": {"scope": "cli:connect", "authentication": "session", "resource": null},
+  "POST /api/cli/v1/device/decide": {"scope": "cli:connect", "authentication": "session", "resource": null},
   "GET /api/cli/v1/agents": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
   "POST /api/cli/v1/sessions": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
   "POST /api/cli/v1/sessions/{chat_id}/poll": {"scope": "cli:connect", "authentication": "api_key", "resource": null},

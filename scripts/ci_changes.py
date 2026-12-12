@@ -48,14 +48,14 @@ ALL_IMAGES: list[dict[str, str]] = [
 ]
 
 IMAGE_TRIGGERS: dict[str, tuple[str, ...]] = {
-    "backend": ("services/backend/", "libs/nautionette/", "pyproject.toml", "uv.lock"),
+    "backend": ("services/backend/", "services/cli/", "libs/nautionette/", "pyproject.toml", "uv.lock"),
     "app-sandbox": ("services/app-sandbox/", "services/backend/nautionette_backend/app_sandbox.py"),
     "worker": ("services/worker/", "libs/nautionette/", "pyproject.toml", "uv.lock"),
     "workflow-mcp": ("services/workflow-mcp/", "libs/nautionette/", "pyproject.toml", "uv.lock"),
     "docker-broker-rust-staging": ("services/docker-broker-rust/", "images/source-fingerprints.json"),
     "docker-broker-rust-scratch": ("services/docker-broker-rust/", "images/source-fingerprints.json"),
     "frontend": ("services/frontend/",),
-    "website": ("services/website/", "services/cli/"),
+    "website": ("services/website/",),
     "agentgateway": ("services/agentgateway/",),
     "stt": ("services/stt/",),
     "temporal": ("infra/temporal/",),
