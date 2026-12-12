@@ -54,7 +54,7 @@ def test_readme_is_a_short_branded_front_page_with_real_images_and_status_badges
     brand = json.loads((ROOT / "branding/brand.json").read_text())
     assert f">{brand['name']}</h1>" in text
     assert brand["tagline"] in text
-    assert len(text.splitlines()) <= 60
+    assert len(text.splitlines()) < 230
     assert "sslip.io" not in text
     assert "actions/workflows/ci.yml/badge.svg?branch=main" in text
     repository = brand["repository"].removeprefix("https://github.com/")
@@ -69,7 +69,14 @@ def test_readme_is_a_short_branded_front_page_with_real_images_and_status_badges
     ]
     assert all(brand["name"] in image.get("alt", "") for image in screenshots)
     assert "MCP App" in screenshots[-1]["alt"]
-    assert "### Show" in text
+    for heading in (
+        "## Free. Remote. Extensible.",
+        "### Create",
+        "### Process",
+        "### Show",
+        "## Use it from your devices",
+    ):
+        assert heading in text
     assert "(docs/mcp-apps.md)" in text
     assert "workspace-demo" not in text
     assert "data:image" not in text
@@ -81,6 +88,7 @@ def test_readme_is_a_short_branded_front_page_with_real_images_and_status_badges
 
 
 def test_readme_and_setup_use_the_real_compose_entrypoint_and_required_secrets():
+    readme = README.read_text()
     setup = (ROOT / "docs/self-hosting.md").read_text()
     env = (ROOT / ".env.example").read_text()
     compose = (ROOT / "docker-compose.yaml").read_text()
@@ -88,17 +96,21 @@ def test_readme_and_setup_use_the_real_compose_entrypoint_and_required_secrets()
     assert "WEBSITE_PORT=8081" in env
     assert '"127.0.0.1:${BACKEND_PORT:-8080}:8080"' in compose
     for key in ["DENKZEUG_PUBLIC_URL", "INTERNAL_TOKEN", "POSTGRES_PASSWORD", "MAXIO_SECRET_KEY"]:
-        assert f"`{key}`" in setup
+        assert f"`{key}`" in readme and f"`{key}`" in setup
         assert f"{key}=" in env
     for command in [
         "cp .env.example .env",
         "docker compose config --quiet",
         "docker compose up -d --build",
     ]:
-        assert command in setup
-    assert "http://localhost:8080" in setup
-    assert "28+" in setup
-    assert "openssl rand -hex 32" in setup
+        assert command in readme and command in setup
+    for text in (readme, setup):
+        assert "http://localhost:8080" in text
+        assert "28+" in text
+        assert "openssl rand -hex 32" in text
+        assert text.index("temporal-upgrade.md#fresh-compose-installations") < text.index(
+            "docker compose up -d --build"
+        )
     temporal_setup = (
         (ROOT / "docs/temporal-upgrade.md").read_text().split("## Fresh Compose installations")[1]
     )
@@ -139,4 +151,5 @@ def test_existing_website_readme_deep_links_keep_working():
 
 def test_guides_are_brief():
     for page in PAGES:
-        assert len(page.read_text().splitlines()) <= 60, page.relative_to(ROOT)
+        if page != README:
+            assert len(page.read_text().splitlines()) <= 60, page.relative_to(ROOT)
