@@ -5,6 +5,9 @@ import { reviewedStdioCwd } from "./stdio.js";
 import type { McpTargetValue } from "./types.js";
 
 const BRAVE_PROGRAM = fileURLToPath(new URL("../node_modules/@brave/brave-search-mcp-server/dist/index.js", import.meta.url));
+// Recognize the standard unpinned Settings config as well as existing pins.
+// This only identifies the integration; we always run the bundled version.
+const BRAVE_PACKAGE = /^@brave\/brave-search-mcp-server(?:@2\.(?:1\.3|2\.0))?$/u;
 export const CLI_BRAVE_TOOLS = new Set([
   "brave_web_search", "brave_local_search", "brave_video_search", "brave_image_search",
   "brave_news_search", "brave_summarizer", "brave_llm_context", "brave_place_search",
@@ -19,7 +22,7 @@ export function cliMcpTarget(target: McpTargetValue): (McpTargetValue & { [revie
   const stdio = target.stdio;
   const args = stdio?.args;
   if (target.mcp || stdio?.cmd !== "npx" || args?.length !== 4 || args[0] !== "-y" ||
-    !/^@brave\/brave-search-mcp-server@2\.(?:1\.3|2\.0)$/.test(args[1]) ||
+    !BRAVE_PACKAGE.test(args[1]) ||
     args[2] !== "--transport" || args[3] !== "stdio") return;
   const key = stdio.env?.BRAVE_API_KEY;
   if (typeof key !== "string" || !key.trim()) return;

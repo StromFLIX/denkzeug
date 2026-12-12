@@ -10,7 +10,7 @@ const brave = {
   name: "brave-search",
   stdio: {
     cmd: "npx",
-    args: ["-y", "@brave/brave-search-mcp-server@2.1.3", "--transport", "stdio"],
+    args: ["-y", "@brave/brave-search-mcp-server", "--transport", "stdio"],
     env: { BRAVE_API_KEY: "test-key", PATH: "/never-used", NODE_OPTIONS: "--invalid-option" },
   },
 };
@@ -24,9 +24,14 @@ test("CLI accepts only the stock Brave configuration and supplies its own execut
   for (const patch of [
     { cmd: "bash" },
     { args: [...brave.stdio.args, "--brave-api-key-file", "/secret"] },
-    { args: brave.stdio.args.map(arg => arg.replace("2.1.3", "latest")) },
+    { args: ["-y", "@example/brave-search-mcp-server", "--transport", "stdio"] },
+    { args: ["-y", "@brave/brave-search-mcp-server@latest", "--transport", "stdio"] },
     { env: {} },
   ]) assert.equal(cliMcpTarget({ ...brave, stdio: { ...brave.stdio, ...patch } }), undefined);
+  for (const version of ["2.1.3", "2.2.0"]) {
+    const args = ["-y", `@brave/brave-search-mcp-server@${version}`, "--transport", "stdio"];
+    assert.deepEqual(cliMcpTarget({ ...brave, stdio: { ...brave.stdio, args } }), target);
+  }
 });
 
 test("private CLI gateway authenticates, lists real Brave tools, and denies arbitrary stdio or other tools", async () => {

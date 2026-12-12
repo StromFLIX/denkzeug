@@ -16,6 +16,10 @@ from scripts.account_session import AccountSession, NoRedirect
 BASE = "/api/cli/v1/device"
 
 
+class MissingSearchTool(RuntimeError):
+    pass
+
+
 def pairing_origin(deploy_origin: str) -> str:
     if not re.fullmatch(r"https://[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]+)?", deploy_origin):
         raise RuntimeError("Configure a valid HTTPS staging APP_URL")
@@ -82,7 +86,7 @@ def check(deploy_origin: str) -> None:
             # be grantable; pairing without tools does not verify tool discovery.
             selected = sorted(name for name in available if name.endswith("_brave_web_search"))[:1]
             if not selected:
-                raise RuntimeError("The staging CLI consent list is missing Brave Web Search")
+                raise MissingSearchTool
             if post("/decide", {**user_code, "approve": True, "tool_names": selected}, session) != {
                 "approved": True
             }:
@@ -128,6 +132,8 @@ def check(deploy_origin: str) -> None:
 if __name__ == "__main__":
     try:
         check(os.environ.get("APP_URL", "").rstrip("/"))
+    except MissingSearchTool:
+        raise SystemExit("The staging CLI consent list is missing Brave Web Search.") from None
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         # Never log a response body or an exception that can include credentials.
         status = f", HTTP {error.code}" if isinstance(error, HTTPError) else ""
