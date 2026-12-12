@@ -49,13 +49,26 @@
       </div>
     </section>
 
-    <SettingsDisclosure id="history" title="Conversation memory">
+    <section id="history" class="setting" aria-labelledby="context-compaction-heading">
+      <h2 id="context-compaction-heading" class="setting__group-title">Context compaction</h2>
       <div class="general-detail">
-        <p class="caption muted">Chats resume their native Pi session, including tool commands, results and extension session entries. Expanding or collapsing the timeline does not affect the agent's context.</p>
-        <p class="caption dim">Pi automatically summarizes older context when needed; the original session remains available to the agent through read-only history retrieval. Send <code>/compact</code> to compact manually. Original attachments persist; other scratch files do not.</p>
-        <p class="caption dim">Existing chats import their stored timeline once. Original tool output may already be truncated, and earlier compaction summaries cannot be recovered.</p>
+        <p class="caption muted">Pi summarizes older messages to make room for new ones. The original conversation stays in history. Saved settings apply on the next hosted chat turn, including in existing chats.</p>
+        <label class="general-check"><input v-model="form.compaction_enabled" type="checkbox" :disabled="saving || !loaded" /> Automatic compaction</label>
+        <div class="general-limits general-compaction">
+          <div>
+            <label for="compaction-reserve">Free tokens before compaction</label>
+            <input id="compaction-reserve" v-model.number="form.compaction_reserve_tokens" class="field" type="number" min="0" :max="Number.MAX_SAFE_INTEGER" step="1" required :disabled="saving || !loaded" aria-describedby="compaction-reserve-help" />
+            <p id="compaction-reserve-help" class="caption muted">A larger reserve makes Pi compact sooner. Used only for automatic compaction.</p>
+          </div>
+          <div>
+            <label for="compaction-recent">Recent tokens to keep</label>
+            <input id="compaction-recent" v-model.number="form.compaction_keep_recent_tokens" class="field" type="number" min="0" :max="Number.MAX_SAFE_INTEGER" step="1" required :disabled="saving || !loaded" aria-describedby="compaction-recent-help" />
+            <p id="compaction-recent-help" class="caption muted">How much recent context Pi aims to keep verbatim, including when you compact manually.</p>
+          </div>
+        </div>
+        <p class="caption muted">Send <code>/compact</code> anytime, even with automatic compaction off. Add instructions after the command to tell Pi what to preserve in the summary. Terminal Pi sessions use their own settings.</p>
       </div>
-    </SettingsDisclosure>
+    </section>
 
     <button class="btn btn--outline" type="button" :disabled="saving || !loaded" @click="resetSettings">Restore defaults</button>
     <SettingsSaveBar class="settings__save" save-label="Save changes" :discard="discardChanges"
@@ -81,7 +94,10 @@ import { api } from '../../api'
 
 const $q = useQuasar()
 const saving = ref(false), loading = ref(true), loaded = ref(false), loadError = ref(''), saveError = ref(''), notice = ref('')
-const form = reactive({ default_agent_id: null, subagent_max_depth: 3, subagent_max_width: 5, subagent_max_parallel: 4 })
+const form = reactive({
+  default_agent_id: null, subagent_max_depth: 3, subagent_max_width: 5, subagent_max_parallel: 4,
+  compaction_enabled: true, compaction_reserve_tokens: 16384, compaction_keep_recent_tokens: 20000
+})
 const config = ref(globalChatConfig(store.catalog)), configDefaults = ref(globalChatConfig(store.catalog)), baseline = ref({}), factoryForm = ref({})
 const payload = () => ({ ...form, ...Object.fromEntries(CONFIG_KEYS.map(key => [`default_${key}`, config.value[key]])) })
 const dirty = computed(() => loaded.value && settingsSnapshot(payload()) !== settingsSnapshot(baseline.value))
@@ -114,7 +130,9 @@ async function persist (changes) {
     apply(saved)
     actions.applyAgentSettings(saved.settings)
     $q.notify({ type: 'positive', message: 'Saved' })
-    notice.value = 'Shared defaults saved. Device preferences and existing chat configurations are unchanged. Delegation limits apply as described above.'
+    notice.value = Object.keys(changes).some(key => key.startsWith('compaction_'))
+      ? 'Shared settings saved. Compaction changes apply on the next hosted chat turn.'
+      : 'Shared defaults saved. Device preferences and existing chat configurations are unchanged. Delegation limits apply as described above.'
     actions.loadCatalog(true).then(refreshed => {
       if (!refreshed && store.catalogError && !disposed && !dirty.value) notice.value = 'Shared defaults saved. Choices could not refresh; the saved values are retained.'
     })
@@ -171,6 +189,10 @@ onUnmounted(() => { disposed = true; generation++ })
 .general-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
 .general-limits label { display: block; min-height: 2.8em; margin-bottom: 6px; font-size: .75rem; line-height: 1.4; color: var(--text-muted); }
 .general-limits input { width: 100%; min-width: 0; }
+.general-check { display: flex; align-items: center; gap: 8px; min-height: 36px; width: fit-content; }
+.general-compaction { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.general-compaction label { min-height: 0; }
+.general-compaction p { margin: 6px 0 0; }
 @media (max-width: 600px) {
   .general-device .btn { width: 100%; white-space: normal; }
   .general-device { padding: 14px; }

@@ -198,7 +198,7 @@ async function main() {
   }
 
   const packages = telemetry.start("agent.bootstrap.packages", {}, undefined, bootstrap);
-  const packageEnvironment = preparePackages();
+  const packageEnvironment = preparePackages({ compaction: job.compaction });
   telemetry.end(packages);
   const nativeSession = telemetry.start("agent.bootstrap.session", {}, undefined, bootstrap);
   const continuity = durable ? prepareSession(job, workspace) : null;
@@ -352,6 +352,7 @@ async function main() {
   });
 
   let assistantSequence = 0;
+  let commandNotice = '';
   function translate(event) {
     control?.receive(event);
     recovery.observe(event);
@@ -363,7 +364,11 @@ async function main() {
           emit({ type: "error", message: recovery.error });
           child.kill();
         } else if (event.method === "notify") {
-          emit({ type: "status", state: "package", message: String(event.message || "").slice(0, 500) });
+          const message = String(event.message || '').slice(0, 500);
+          // Pi can emit the notification before the get_commands response;
+          // only the handled-command completion path uses this as reply text.
+          if (prompt.startsWith('/')) commandNotice = message || commandNotice;
+          emit({ type: "status", state: "package", message });
         }
         break;
       case "extension_error":
@@ -395,7 +400,7 @@ async function main() {
           }
         }
         if (event.id === "command-completion" && event.success && !event.data?.isStreaming && !event.data?.isCompacting && !event.data?.pendingMessageCount) {
-          if (!finalText && !recovery.error) finalText = "Extension command completed.";
+          if (!finalText && !recovery.error) finalText = commandNotice || "Extension command completed.";
           commandCompleted = true;
           child.kill();
         }

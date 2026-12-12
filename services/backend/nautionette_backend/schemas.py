@@ -373,6 +373,9 @@ class SettingsUpdateRequest(BaseModel):
     model_failover_sticky_enabled: StrictBool | None = None
     model_failover_sticky_minutes: StrictInt | None = None
     history_chars: int | str | None = None
+    compaction_enabled: StrictBool | None = None
+    compaction_reserve_tokens: StrictInt | None = Field(default=None, ge=0, le=2**53 - 1)
+    compaction_keep_recent_tokens: StrictInt | None = Field(default=None, ge=0, le=2**53 - 1)
     show_system_workflows: StrictBool | None = None
     show_system_agents: StrictBool | None = None
     git_authorship_mode: str | None = None

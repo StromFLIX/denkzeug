@@ -19,6 +19,9 @@ DEFAULTS = {
     "model_failover_sticky_enabled": True,
     "model_failover_sticky_minutes": 60,
     "history_chars": 0,
+    "compaction_enabled": True,
+    "compaction_reserve_tokens": 16_384,
+    "compaction_keep_recent_tokens": 20_000,
     "show_system_workflows": False,
     "show_system_agents": False,
     "git_authorship_mode": "automation",
@@ -73,6 +76,33 @@ def test_history_chars_is_clamped_to_a_usable_range(client):
 def test_a_history_of_zero_or_less_means_work_it_out_from_the_model(client):
     assert client.put("/api/settings", json={"history_chars": 0}).json()["settings"]["history_chars"] == 0
     assert client.put("/api/settings", json={"history_chars": -1}).json()["settings"]["history_chars"] == 0
+
+
+def test_compaction_settings_round_trip_and_reset(client):
+    changes = {
+        "compaction_enabled": False,
+        "compaction_reserve_tokens": 35_000,
+        "compaction_keep_recent_tokens": 0,
+    }
+    saved = client.put("/api/settings", json=changes)
+    assert saved.status_code == 200
+    assert {key: client.get("/api/settings").json()["settings"][key] for key in changes} == changes
+    restored = client.put("/api/settings", json=dict.fromkeys(changes)).json()["settings"]
+    assert {key: restored[key] for key in changes} == {key: DEFAULTS[key] for key in changes}
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"compaction_enabled": "false"},
+        {"compaction_reserve_tokens": -1},
+        {"compaction_reserve_tokens": 2**53},
+        {"compaction_keep_recent_tokens": 1.5},
+        {"compaction_keep_recent_tokens": True},
+    ],
+)
+def test_compaction_settings_reject_invalid_values(client, patch):
+    assert client.put("/api/settings", json=patch).status_code == 422
 
 
 def test_saving_settings_drops_the_catalog_cache(client):

@@ -79,6 +79,32 @@ for (const width of [1440, 901, 320]) {
   })
 }
 
+test('workspace compaction settings save and reload at mobile width', async ({ page, context }) => {
+  const state = await mockDesign(context)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/settings/general#history')
+  const automatic = page.getByRole('checkbox', { name: 'Automatic compaction' })
+  const reserve = page.getByLabel('Free tokens before compaction')
+  const recent = page.getByLabel('Recent tokens to keep')
+  await expect(automatic).toBeChecked()
+  await expect(reserve).toHaveValue('16384')
+  await expect(recent).toHaveValue('20000')
+  await automatic.uncheck()
+  await reserve.fill('24000')
+  await recent.fill('12000')
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect.poll(() => state.writes.at(-1)).toEqual({
+    compaction_enabled: false, compaction_reserve_tokens: 24000, compaction_keep_recent_tokens: 12000
+  })
+  await expect(page.getByText('Shared settings saved.', { exact: false })).toBeVisible()
+  await page.reload()
+  await expect(automatic).not.toBeChecked()
+  await expect(reserve).toHaveValue('24000')
+  await expect(recent).toHaveValue('12000')
+  await recent.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: '/tmp/denkzeug-compaction-settings.png' })
+})
+
 for (const width of [1440, 320]) {
   test(`settings search reveals nested controls without losing unsaved values at ${width}px`, async ({ page, context }) => {
     const state = await mockDesign(context)
@@ -89,7 +115,7 @@ for (const width of [1440, 320]) {
     await page.locator('.q-menu').getByRole('button', { name: 'research', exact: true }).click()
     await expect(page.locator('.q-menu')).toHaveCount(0)
     const search = await searchWorkspace(page, 'settings', 'compaction')
-    await expect(workspaceSearch(page).getByRole('option', { name: 'Conversation memory', exact: true })).toBeVisible()
+    await expect(workspaceSearch(page).getByRole('option', { name: 'Context compaction', exact: true })).toBeVisible()
     await search.press('Escape')
     await expect(agentSet).toContainText('research')
     await page.locator('h1').click()

@@ -3,13 +3,15 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSyn
 import { join, resolve } from 'node:path';
 
 export function preparePackages({ file = '/tmp/nautionette-packages.json', agentDir = process.env.PI_CODING_AGENT_DIR,
-  artifactDir = '/opt/nautionette-packages', inheritedEnv = process.env } = {}) {
-  if (!existsSync(file)) return {};
-  const items = JSON.parse(readFileSync(file, 'utf8'));
-  unlinkSync(file);
+  artifactDir = '/opt/nautionette-packages', inheritedEnv = process.env, compaction } = {}) {
+  const hasPackages = existsSync(file);
+  if (!hasPackages && !compaction) return {};
+  const items = hasPackages ? JSON.parse(readFileSync(file, 'utf8')) : [];
+  if (hasPackages) unlinkSync(file);
   if (!agentDir) throw new Error('Missing managed Pi home');
   mkdirSync(agentDir, { recursive: true });
   const settingsPath = join(agentDir, 'settings.json');
+  if (existsSync(settingsPath) && lstatSync(settingsPath).isSymbolicLink()) throw new Error('Pi settings cannot be a symlink');
   const settings = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, 'utf8')) : {};
   const sources = [];
   const env = {};
@@ -34,10 +36,10 @@ export function preparePackages({ file = '/tmp/nautionette-packages.json', agent
       paths.add(path);
     }
   }
-  if (existsSync(settingsPath) && lstatSync(settingsPath).isSymbolicLink()) throw new Error('Pi settings cannot be a symlink');
   // Append managed local sources. Do not replace gateway extensions or
   // allow npm/git fetching at turn startup. Artifact volumes stay read-only.
-  settings.packages = [...(settings.packages || []), ...sources];
+  if (sources.length) settings.packages = [...(settings.packages || []), ...sources];
+  if (compaction) settings.compaction = compaction;
   writeFileSync(settingsPath, JSON.stringify(settings), { mode: 0o600 });
   return env;
 }

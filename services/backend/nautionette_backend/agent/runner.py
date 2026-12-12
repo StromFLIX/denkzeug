@@ -290,6 +290,7 @@ async def stream_agent(job: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
     # browser payload. Shared member conversations do not imply local code or
     # control-plane access. Full coding remains an administrator capability.
     from ..access import member_tools
+    from ..runtime import runtime
 
     selected_tools = member_tools(job.get("tools"), owner["id"]) if member else job.get("tools")
     restricted = member or bool(job.get("cli_restricted"))
@@ -300,6 +301,13 @@ async def stream_agent(job: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         "artcraft": [] if restricted else artcraft.for_run(),
         "mcp_targets": await mcp_selection.for_run(selected_tools),
     }
+    if job.get("chat_id"):
+        # Snapshot workspace settings at launch, including for existing and queued chats.
+        outgoing["compaction"] = {
+            "enabled": runtime("compaction_enabled"),
+            "reserveTokens": runtime("compaction_reserve_tokens"),
+            "keepRecentTokens": runtime("compaction_keep_recent_tokens"),
+        }
     if restricted:
         # Shared member and CLI-delegated conversations use the reviewed direct-only runtime.
         outgoing.update(packages=[], project_credentials=[], package_runtime=[])

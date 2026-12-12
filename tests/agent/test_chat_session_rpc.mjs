@@ -15,6 +15,7 @@ import { createChatControl } from '../../images/pi-base/chat-control.mjs'
 import { prepareFiles, fileReferences } from '../../images/pi-base/chat-files.mjs'
 import { createChatRecovery } from '../../images/pi-base/chat-recovery.mjs'
 import { prepareSession } from '../../images/pi-base/chat-session.mjs'
+import { preparePackages } from '../../images/pi-base/package-runtime.mjs'
 
 const runner = readFileSync(new URL('../../images/pi-base/agent-run.mjs', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '')
 const extension = fileURLToPath(new URL('../../images/pi-base/chat-session-extension.mjs', import.meta.url))
@@ -65,7 +66,7 @@ test('native RPC budgets and continuity across failed/successful compaction, mod
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, ...modelLimits() }))
     }); pi.on('session_start', (_e, ctx) => {
       if (!ctx.sessionManager.getEntries().some(e => e.customType === 'test.state')) pi.appendEntry('test.state', { counter: 7 });
-    }); }`)
+    }); pi.registerCommand('test-status', { description: 'Report test status', handler: (_args, ctx) => ctx.ui.notify('Detailed command status.', 'info') }); }`)
     async function run(job, ok = true) {
       const output = []; outputs.push(output)
       await runInNewContext(runner.replace('const workspace = "/workspace";', `const workspace = ${JSON.stringify(workspace)};`), {
@@ -74,7 +75,8 @@ test('native RPC budgets and continuity across failed/successful compaction, mod
         prepareFiles: (job, ws) => prepareFiles(job, ws, join(state, 'attachments')),
         createTelemetry () { return { start () {}, end () {}, finish () {}, async flush () {} } },
         mkdirSync, existsSync: path => path === '/workspace-defaults' || path === '/root/.pi/agent' ? false : existsSync(path), writeFileSync,
-        readFileSync, preparePackages () { return {} }, projectEnvironment () { return {} }, contextUsage () { return null },
+        readFileSync, preparePackages: options => preparePackages({ ...options, agentDir: config, file: join(dir, 'no-package-delivery') }),
+        projectEnvironment () { return {} }, contextUsage () { return null },
         listenForChatControl () { return { close () {} } },
         process: { env: { AGENT_JOB: Buffer.from(JSON.stringify({ chat_id: 'native-test', model: 'test-model', model_limits: {
           context_window: 1050000, max_input_tokens: 922000, max_output_tokens: 128000
@@ -112,7 +114,15 @@ test('native RPC budgets and continuity across failed/successful compaction, mod
     assert.ok(!after.split('\n').filter(Boolean).map(JSON.parse).some(e => e.type === 'compaction'),
       'an incomplete summary must never become a native checkpoint')
     assert.equal(requests.at(-1).request.max_completion_tokens ?? requests.at(-1).request.max_tokens, 8192)
-    const compact = await run({ turn_id: 'two', prompt: '/compact Preserve the completed operation.' })
+    const compaction = { enabled: false, reserveTokens: 1050000, keepRecentTokens: 1 }
+    phase = 'managed-disabled'
+    const disabled = await run({ turn_id: 'managed-disabled', prompt: 'A new turn with automatic compaction off.', compaction })
+    assert.equal(disabled.filter(e => e.type === 'compaction').length, 0)
+    const piSettings = JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'))
+    assert.deepEqual(piSettings.compaction, compaction)
+    assert.deepEqual(piSettings.retry, { enabled: false })
+    phase = 'compact'
+    const compact = await run({ turn_id: 'two', prompt: '/compact Preserve the completed operation.', compaction })
     assert.ok(compact.some(e => e.type === 'compaction' && e.state === 'completed'))
     assert.equal(requests.at(-1).request.max_completion_tokens ?? requests.at(-1).request.max_tokens, 128000)
     // Delete scratch state; originals survive outside /workspace.
@@ -144,6 +154,13 @@ test('native RPC budgets and continuity across failed/successful compaction, mod
     assert.ok(resumed[0].messages.some(m => JSON.stringify(m).includes('Summary: a write-once operation')))
     assert.ok(resumed[0].messages.some(m => JSON.stringify(m).includes('Current permissions and fresh instructions')))
     assert.ok(resumed.at(-1).messages.some(m => m.role === 'tool' && m.content.includes('END-EVIDENCE')))
+    phase = 'managed-enabled'
+    const enabled = await run({ turn_id: 'managed-enabled', prompt: 'A new turn with automatic compaction on.', compaction: { ...compaction, enabled: true } })
+    assert.ok(enabled.some(e => e.type === 'compaction' && e.state === 'completed' && !e.error && !e.aborted))
+    phase = 'extension-command'
+    const status = await run({ turn_id: 'status', prompt: '/test-status' })
+    assert.equal(status.at(-1).text, 'Detailed command status.', JSON.stringify(status))
+    assert.ok(!requests.some(r => r.phase === phase), 'a status command does not call the model')
   } finally {
     if (child && child.exitCode === null && child.signalCode === null) { const closed = once(child, 'close'); child.kill(); await closed }
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve))

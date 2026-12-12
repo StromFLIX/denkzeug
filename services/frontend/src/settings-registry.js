@@ -39,7 +39,7 @@ const sections = [
       entry('default-tools', 'Default tools', 'All, no, or selected MCP tools for new chats.', 'permissions capabilities access'),
       entry('default-projects', 'Default projects', 'Writable projects selected for new chats.', 'repositories git workspace'),
       entry('subagent-limits', 'Agent delegation limits', 'Instance-wide call tree depth, width and parallel calls.', 'subagents concurrency nested children recursion'),
-      entry('history', 'Conversation memory', 'Native Pi sessions, persistent tools and automatic compaction.', 'context tokens history compact memory'),
+      entry('history', 'Context compaction', 'Configure automatic compaction and Pi’s token budgets.', 'conversation tokens history compact memory'),
     ]
   },
   {

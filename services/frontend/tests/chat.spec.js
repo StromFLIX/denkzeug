@@ -167,6 +167,42 @@ async function filteredChats (context, preferences = {}) {
   return state
 }
 
+test('chat command picker supports keyboard selection, dismissal and an explicit send', async ({ page, context }) => {
+  const state = initial()
+  state.chats.alpha.chat.package_commands = [
+    { name: 'freehand', description: 'Show context status' },
+    { name: 'llama', description: 'Manage llama.cpp router models' },
+    { name: 'mcp', description: 'Manage MCP servers' }
+  ]
+  await mockChats(context, state)
+  await page.goto('/chats/alpha')
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true })
+  const commands = page.getByRole('listbox', { name: 'Chat commands' })
+  await draft.fill('/')
+  await expect(commands.getByRole('option', { selected: true })).toContainText('/compact')
+  await expect(commands.getByText('/llama', { exact: true })).toHaveCount(0)
+  await expect(commands.getByText('Show Pi’s MCP status.', { exact: false })).toBeVisible()
+  await draft.press('ArrowDown')
+  await expect(commands.getByRole('option', { selected: true })).toContainText('/freehand')
+  await page.screenshot({ path: '/tmp/denkzeug-chat-commands.png' })
+  await draft.press('Tab')
+  await expect(draft).toHaveValue('/freehand ')
+  await expect(draft).toBeFocused()
+  await expect(commands).toHaveCount(0)
+  expect(state.payloads).toEqual([])
+  await draft.fill('/com')
+  await draft.press('Escape')
+  await expect(commands).toHaveCount(0)
+  await expect(draft).toHaveValue('/com')
+  await draft.fill('/comp')
+  await draft.press('Enter')
+  await expect(draft).toHaveValue('/compact ')
+  expect(state.payloads).toEqual([])
+  await draft.pressSequentially('Keep the decisions.')
+  await draft.press('Enter')
+  await expect.poll(() => state.payloads.map(payload => payload.text)).toEqual(['/compact Keep the decisions.'])
+})
+
 async function connectionGeometry (page) {
   return page.evaluate(() => Object.fromEntries(['.pane-head', '.thread__body', '.composer'].map(selector => {
     const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()

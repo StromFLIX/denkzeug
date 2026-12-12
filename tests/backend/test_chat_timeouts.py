@@ -67,7 +67,7 @@ def test_exemption_is_reversible_per_chat_and_cannot_be_set_by_message(client, b
 
 
 @pytest.mark.parametrize("exempt", [False, True])
-async def test_stream_runner_passes_the_correct_timeout_to_broker(live, monkeypatch, exempt):
+async def test_stream_runner_passes_the_correct_timeout_to_broker(live, db, monkeypatch, exempt):
     calls = []
 
     async def run(job, timeout):
@@ -88,7 +88,19 @@ async def test_stream_runner_passes_the_correct_timeout_to_broker(live, monkeypa
     assert "artcraft" not in job
     assert outgoing.pop("member_mode") is False
     assert "member_mode" not in job
-    assert outgoing == job  # Private configuration and resolved account policy never mutate the saved job.
+    assert outgoing.pop("compaction") == {
+        "enabled": True,
+        "reserveTokens": 16_384,
+        "keepRecentTokens": 20_000,
+    }
+    assert outgoing == job  # Workspace and account settings never mutate the saved job.
+    db.save_settings({"compaction_enabled": False, "compaction_reserve_tokens": 32_000})
+    _ = [event async for event in agent.stream_agent(job)]
+    assert calls[-1][0]["compaction"] == {
+        "enabled": False,
+        "reserveTokens": 32_000,
+        "keepRecentTokens": 20_000,
+    }
     # Workflow budgets are not affected even if the flag is accidentally copied.
     job["mode"] = "workflow"
     _ = [event async for event in agent.stream_agent(job)]

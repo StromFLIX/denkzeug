@@ -16,15 +16,25 @@
     <p v-if="imageError" class="composer__notice caption" role="alert">{{ imageError }}</p>
     <p v-if="voiceNotice" class="composer__notice caption" role="status">{{ voiceNotice }}</p>
     <p v-if="imageSupport !== true && hasImages" class="composer__notice caption" role="status">{{ imageNotice }}</p>
-    <div v-if="commandSuggestions.length" class="composer__commands" aria-label="Pi command suggestions">
-      <button v-for="command in commandSuggestions" :key="command.name" class="pick-menu__item" type="button" :disabled="busy" @click="chooseCommand(command.name)">
-        <strong>/{{ command.name }}</strong><span class="caption dim truncate">{{ command.description }}</span>
-      </button>
+    <div v-if="commandPickerOpen" class="composer__commands">
+      <div v-if="commandSuggestions.length" :id="`${commandId}-list`" ref="commandList" class="composer__command-list" role="listbox" aria-label="Chat commands">
+        <div v-for="(command, index) in commandSuggestions" :id="`${commandId}-${index}`" :key="command.name"
+          class="pick-menu__item composer__command" role="option" :aria-selected="index === activeCommand"
+          @mousedown="preserveDraftFocus" @click="chooseCommand(command.name)">
+          <strong>/{{ command.name }}</strong><span class="caption muted">{{ command.description || 'Provided by Pi or an installed extension.' }}</span>
+        </div>
+      </div>
+      <p :id="`${commandId}-hint`" class="caption muted composer__command-hint">
+        {{ commandSuggestions.length ? '↑↓ Navigate · Enter or Tab to insert · Send to run · Esc to close' : 'No matching chat commands. Escape to dismiss.' }}
+      </p>
     </div>
     <!-- Disabling or making the native editor readonly dismisses the IME.
          Freeze edits during preparation without taking away editor focus. -->
     <textarea ref="input" class="composer__input" :value="modelValue" :placeholder="placeholder" aria-label="Message" :readonly="readOnly"
       :rows="variant === 'welcome' && !narrow ? 3 : 1" :aria-disabled="busy || voiceActive || undefined"
+      aria-autocomplete="list" :aria-controls="commandSuggestions.length ? `${commandId}-list` : undefined"
+      :aria-activedescendant="commandSuggestions[activeCommand] ? `${commandId}-${activeCommand}` : undefined"
+      :aria-describedby="commandPickerOpen ? `${commandId}-hint` : undefined"
       @beforeinput="(busy || voiceActive) && $event.preventDefault()" @input="onInput"
       @focus="focused = true" @blur="focused = false" @keydown="onKeydown" />
 
@@ -160,7 +170,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import ModelPicker from './ModelPicker.vue'
 import VoiceControl from './VoiceControl.vue'
 import AgentPicker from './AgentPicker.vue'
@@ -276,9 +286,26 @@ const toolCount = computed(() => props.tools === null ? allTools.value.length : 
 const toolLabel = computed(() => props.tools === null ? `${allTools.value.length} tools` : `${props.tools.length}/${allTools.value.length} tools`)
 const meter = computed(() => contextMeter(props.context, modelContextWindow(store.catalog, props.context?.model || props.model)))
 const shortModel = computed(() => selectedModel.value?.name || tierLabelForId(props.model || store.catalog.default_model, store.catalog.model_tiers) || (props.model || store.catalog.default_model || 'Choose model').split('/').pop())
-const commandSuggestions = computed(() => /^\/[^\s]*$/.test(props.modelValue)
-  ? props.commands.filter(command => command.name.startsWith(props.modelValue.slice(1))).slice(0, 8) : [])
-function chooseCommand (name) { emit('update:modelValue', `/${name} `); input.value?.focus() }
+const commandId = useId()
+const commandList = ref(null)
+const activeCommand = ref(0)
+const commandsDismissed = ref(false)
+const commandPickerOpen = computed(() => !props.readOnly && !props.externalRunner && !props.busy && !voiceActive.value && !commandsDismissed.value && /^\/[^\s]*$/.test(props.modelValue))
+const chatCommands = computed(() => [
+  { name: 'compact', description: 'Summarize older context without deleting history. Optionally add what to keep.' },
+  ...props.commands.filter(command => !['compact', 'llama'].includes(command.name)).map(command => command.name === 'mcp'
+    ? { ...command, description: 'Show Pi’s MCP status. To manage hosted connections, go to Settings → Tool connections.' }
+    : command)
+])
+const commandSuggestions = computed(() => commandPickerOpen.value
+  ? chatCommands.value.filter(command => command.name.startsWith(props.modelValue.slice(1))) : [])
+watch(() => props.modelValue, () => { commandsDismissed.value = false; activeCommand.value = 0 })
+watch(commandSuggestions, () => { activeCommand.value = 0 })
+function chooseCommand (name) {
+  emit('update:modelValue', `/${name} `)
+  input.value?.focus({ preventScroll: true })
+  nextTick(() => { input.value?.setSelectionRange(props.modelValue.length, props.modelValue.length); resizeInput() })
+}
 function onInput (event) {
   // IME/autofill input is not always preceded by a cancelable beforeinput.
   if (props.busy || voiceActive.value) { event.target.value = props.modelValue; return }
@@ -287,8 +314,26 @@ function onInput (event) {
   event.target.style.height = `${Math.min(220, event.target.scrollHeight)}px`
 }
 function onKeydown (event) {
-  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) return
+  if (event.isComposing || event.keyCode === 229) return
   const modifier = event.ctrlKey || event.metaKey
+  if (commandPickerOpen.value && !modifier && !event.shiftKey && !event.altKey) {
+    if (event.key === 'Escape') {
+      event.preventDefault(); event.stopPropagation(); commandsDismissed.value = true
+      return
+    }
+    const count = commandSuggestions.value.length
+    if (count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault()
+      activeCommand.value = (activeCommand.value + (event.key === 'ArrowDown' ? 1 : count - 1)) % count
+      nextTick(() => commandList.value?.children[activeCommand.value]?.scrollIntoView({ block: 'nearest' }))
+      return
+    }
+    if (count && (event.key === 'Enter' || event.key === 'Tab')) {
+      event.preventDefault(); chooseCommand(commandSuggestions.value[activeCommand.value].name)
+      return
+    }
+  }
+  if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
   if (preferences.sendShortcut === 'enter' ? modifier : !modifier) return
   event.preventDefault()
   submit()
@@ -332,8 +377,11 @@ defineExpose({
 }
 @keyframes composer-light-orbit { to { --composer-orbit-angle: 360deg; } }
 .composer__agent-avatar { --agent-avatar-size: 24px; }
-.composer__commands { max-height: 180px; overflow: auto; border-bottom: 1px solid var(--border); padding: 6px; }
-.composer__commands strong { white-space: nowrap; }
+.composer__commands { border-bottom: 1px solid var(--border); padding: 6px; }
+.composer__command-list { max-height: 180px; overflow: auto; }
+.composer__command { flex-wrap: wrap; column-gap: 8px; row-gap: 2px; cursor: pointer; overflow-wrap: anywhere; }
+.composer__command[aria-selected='true'] { background: var(--surface-active); }
+.composer__command-hint { margin: 4px 8px 2px; }
 .composer__attachments { display: flex; flex-wrap: wrap; gap: 10px; padding: 0 14px; }
 .composer__attachment { position: relative; padding-top: 12px; max-width: 150px; }
 .composer__attachment > button { position: absolute; right: 0; top: 8px; background: var(--surface-input); }
