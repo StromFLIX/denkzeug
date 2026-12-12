@@ -14,9 +14,7 @@
         <span v-if="draftCount" class="pane-head__badge">{{ draftCount }}</span>
       </button>
       <div class="pane-head__identity">
-        <h1 class="pane-head__title" :aria-label="chat?.title || 'Chat'"><button class="pane-head__preferences" type="button" :aria-label="`Chat settings for ${chat?.title || 'Chat'}`"
-          title="Chat settings" :disabled="workflowRunning || Boolean(chat?.cli)" :aria-expanded="composer?.configurationOpen || false" :aria-controls="composer?.configurationId"
-          @click="openChatSettings">{{ chat?.title || 'Chat' }}</button></h1>
+        <h1 class="pane-head__title">{{ chat?.title || 'Chat' }}</h1>
         <p class="pane-head__meta">
           {{ chat?.workflow_run ? `Workflow · ${workflowStatus}` : `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}${chat?.agent_name ? ` · ${chat.agent_name}` : ''}` }}
           <span v-if="chat?.cli"> · {{ chat.cli.connected ? 'CLI connected' : 'CLI offline' }}</span>
@@ -268,11 +266,6 @@ const scroller = ref(null)
 const newMessages = ref(false)
 const composer = ref(null)
 const composerKey = ref(0)
-
-function openChatSettings (event) {
-  activeTab.value = 'chat'
-  composer.value?.openConfiguration(event)
-}
 
 // /chats/new is a local draft, never a backend chat ID.
 const isNewChat = computed(() => route.name === 'chats' && route.params.id === 'new')
@@ -832,23 +825,6 @@ onUnmounted(() => {
   margin: 0 0 var(--space-2);
 }
 
-.pane-head__preferences {
-  display: block;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  text-align: start;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.pane-head__preferences:not(:disabled):hover { color: var(--accent); }
-.pane-head__preferences:disabled { cursor: default; }
-@media (pointer: coarse) { .pane-head__preferences { min-height: 44px; } }
 .thread .pane-head__actions { min-width: 0; }
 .thread .pane-head__back { padding-inline: 0 var(--space-2); }
 
@@ -901,12 +877,12 @@ onUnmounted(() => {
     align-items: center;
   }
   .pane-head__back > span:nth-child(2), .pane-head__meta { display: none; }
-  .thread .pane-head__title { font: var(--type-label); }
-  .pane-head__preferences {
+  .thread .pane-head__title {
+    font: var(--type-label);
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    /* Keep the composer budget even when WebKit lays out a clamped button at its intrinsic height. */
+    /* Keep the composer budget even when WebKit uses the intrinsic title height. */
     max-block-size: max(44px, 2lh);
     overflow: hidden;
   }

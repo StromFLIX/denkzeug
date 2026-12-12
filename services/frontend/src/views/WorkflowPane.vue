@@ -330,7 +330,7 @@
         </section>
       </template>
 
-      <section v-else-if="tab === 'Definition' && definitionTab === 'Code'" class="block block--wide">
+      <section v-else-if="tab === 'Definition' && definitionTab === 'Code'" class="block">
         <CodeViewer :files="files" />
       </section>
 
@@ -854,21 +854,15 @@ onUnmounted(() => { loadVersion++; refreshVersion++; off() })
 .pane-body .section-label { margin: 0 0 8px; color: var(--text); font-size: 0.9375rem; font-weight: 600; text-transform: none; letter-spacing: -0.015em; }
 .block__intro { max-width: 65ch; margin: 0 0 18px; color: var(--text-muted); font-size: 0.875rem; line-height: 1.7; }
 .block {
-  max-width: 760px;
   margin-bottom: 32px;
   padding-bottom: 28px;
   border-bottom: 1px solid var(--border);
-}
-
-.block--wide {
-  max-width: 1100px;
 }
 
 .notice {
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: 760px;
   margin-bottom: 20px;
   padding: 10px 12px;
   border-radius: var(--radius-md);

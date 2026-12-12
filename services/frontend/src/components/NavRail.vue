@@ -69,18 +69,28 @@ const items = computed(() => {
 <style scoped>
 .rail {
   display: grid;
-  grid-template-columns: minmax(max-content, 1fr) minmax(180px, 30vw) minmax(max-content, 1fr);
+  /* Reserve the same space as the pane's sidebar and article gutters below. */
+  --rail-offset: var(--article-offset, 0px);
+  --rail-article-margin: calc((100% - var(--rail-offset) - var(--article-width)) / 2);
+  grid-template-columns: calc(var(--rail-offset) + max(var(--pane-min-start), var(--rail-article-margin))) minmax(0, 1fr) max(var(--pane-min-end), var(--rail-article-margin));
   align-items: center;
-  gap: 16px;
   min-width: 0;
-  padding: 8px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+  padding-block: 8px;
   background: var(--surface-panel);
   border-bottom: 1px solid var(--border);
 }
 .rail__start, .rail__nav { display: flex; align-items: center; gap: 4px; }
-.rail__start { gap: 10px; }
-.rail__search { width: 100%; max-width: 420px; justify-self: center; }
-.rail__new { justify-self: end; gap: 6px; white-space: nowrap; }
+.rail__start { gap: 10px; margin-inline-start: var(--pane-min-start); }
+.rail__search { grid-column: 2; }
+.rail__new { justify-self: end; gap: 6px; white-space: nowrap; margin-inline-end: var(--pane-min-end); }
+
+/* Give search its own row when the gutters can't also hold the navigation. */
+@media (900px < width <= 2400px) {
+  .rail { row-gap: var(--space-2); }
+  .rail__start { grid-column: 1 / -1; grid-row: 1; justify-self: start; }
+  .rail__new { grid-column: 1 / -1; grid-row: 1; }
+  .rail__search { grid-row: 2; }
+}
 .rail__brand { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--radius-md); }
 .rail__brand :deep(.brand-mark) { width: 30px; height: 30px; }
 
@@ -120,7 +130,6 @@ const items = computed(() => {
 }
 
 @media (900px < width <= 1040px) {
-  .rail { gap: 10px; padding-inline: 12px; }
   .rail__start { gap: 6px; }
   .rail__item { padding-inline: 7px; }
   .rail__item > .material-icons { display: none; }
@@ -137,7 +146,7 @@ const items = computed(() => {
     border-radius: var(--radius-pill);
     box-shadow: var(--shadow-md);
   }
-  .rail__start { flex: 1; min-width: 0; align-items: stretch; gap: 0; }
+  .rail__start { flex: 1; min-width: 0; align-items: stretch; gap: 0; margin-inline-start: 0; }
   /* Connection feedback must not reserve a fourth, empty tab while healthy. */
   .rail__start > :deep(.connection-slot) {
     position: absolute;

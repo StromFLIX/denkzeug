@@ -193,7 +193,7 @@ for (const width of [1440, 901]) {
 }
 
 for (const width of [1440, 390]) {
-  test(`new chat header opens chat settings during and after creation at ${width}px`, async ({ page, context }) => {
+  test(`composer opens chat settings during and after creation at ${width}px`, async ({ page, context }) => {
     const state = await mockAgents(context)
     const agent = state.addAgent('Header agent')
     state.settings.default_agent_id = agent.id
@@ -205,13 +205,13 @@ for (const width of [1440, 390]) {
     await expect.poll(() => requests.length).toBe(1)
     await message(page).fill('Keep my draft when opening settings')
     await page.locator('input[type=file]').setInputFiles(image)
-    const header = page.getByRole('button', { name: 'Chat settings for New chat', exact: true })
+    const header = page.getByRole('button', { name: 'Chat configuration', exact: true })
     const panel = page.getByRole('region', { name: 'Chat preferences', exact: true })
     await expect(header).toHaveAttribute('aria-expanded', 'false')
     await header.click()
     await expect(panel).toBeVisible()
-    await expect(header).toHaveAttribute('aria-expanded', 'true')
-    await expect(header).toHaveAttribute('aria-controls', await panel.getAttribute('id'))
+    await expect(page.locator('.composer__config-toggle')).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.locator('.composer__config-toggle')).toHaveAttribute('aria-controls', await panel.getAttribute('id'))
     await expect(page.getByRole('button', { name: 'Close chat preferences', exact: true })).toBeFocused()
     await expect(page).toHaveURL(/\/chats\/new$/)
     expect(state.created).toEqual([])
@@ -223,7 +223,7 @@ for (const width of [1440, 390]) {
     await expect(header).toBeFocused()
     await expect(header).toHaveAttribute('aria-expanded', 'false')
     await expect(message(page)).toHaveValue('Keep my draft when opening settings')
-    await expect(page.locator('.composer img')).toHaveCount(1)
+    await expect(page.locator('.composer__attachments img')).toHaveCount(1)
     await header.click()
     await expect(panel).toBeVisible()
     await page.getByRole('button', { name: 'Close chat preferences', exact: true }).press('Escape')
@@ -234,21 +234,24 @@ for (const width of [1440, 390]) {
     expect(state.sent).toEqual([])
   })
 
-  test(`existing chat header opens editable settings from Outputs with keyboard access at ${width}px`, async ({ page, context }) => {
+  test(`existing chat title is plain text and composer settings are keyboard accessible at ${width}px`, async ({ page, context }) => {
     const state = await mockAgents(context)
     state.data.chat.title = 'Existing chat with a long title '.repeat(5)
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/chats/alpha')
     await message(page).fill('Keep the existing draft')
-    const header = page.getByRole('button', { name: /^Chat settings for Existing chat/ })
+    const heading = page.getByRole('heading', { level: 1, name: /^Existing chat/ })
+    await expect(heading).toBeInViewport()
+    await expect(heading.getByRole('button').or(heading.getByRole('link'))).toHaveCount(0)
+    const header = page.getByRole('button', { name: 'Chat configuration', exact: true })
     const panel = page.getByRole('region', { name: 'Chat preferences', exact: true })
-    await expect(header).toBeInViewport()
     await page.getByRole('tab', { name: 'Workspace', exact: true }).click()
+    await expect(header).toBeHidden()
+    await page.getByRole('tab', { name: 'Chat', exact: true }).click()
     await header.focus()
     await header.press('Enter')
     await expect(page.getByRole('tab', { name: 'Chat', exact: true })).toHaveAttribute('aria-selected', 'true')
     await expect(panel).toBeVisible()
-    await expect(header).toHaveAttribute('aria-expanded', 'true')
     await page.getByRole('button', { name: 'Select model', exact: true }).click()
     await expect(page.getByPlaceholder('Search models')).toBeFocused()
     await page.getByPlaceholder('Search models').fill('Plain')

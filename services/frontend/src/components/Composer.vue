@@ -215,16 +215,14 @@ const configurationOpen = ref(false)
 const selectedAgent = computed(() => store.catalog.agents?.find(agent => agent.id === props.agentId) || null)
 const configurationToggle = ref(null)
 const configurationClose = ref(null)
-let configurationTrigger = null
-function openConfiguration (event) {
+function openConfiguration () {
   if (voiceActive.value || props.readOnly || props.externalRunner) return
-  configurationTrigger = event?.currentTarget || configurationToggle.value
   configurationOpen.value = true
   nextTick(() => configurationClose.value?.focus({ preventScroll: true }))
 }
 function closeConfiguration () {
   configurationOpen.value = false
-  nextTick(() => (configurationTrigger?.isConnected ? configurationTrigger : configurationToggle.value)?.focus({ preventScroll: true }))
+  nextTick(() => configurationToggle.value?.focus({ preventScroll: true }))
 }
 const profileDefaults = computed(() => agentConfig(store.catalog, props.agentId))
 const profileLabel = computed(() => props.agentId ? (profileDefaults.value?.agent_name || props.agentName || 'Removed agent') : 'Global defaults')
@@ -308,8 +306,7 @@ function submit () {
   if (input.value) input.value.style.height = 'auto'
 }
 defineExpose({
-  focus: () => (configurationOpen.value ? configurationClose.value : input.value)?.focus(),
-  openConfiguration, configurationOpen, configurationId
+  focus: () => (configurationOpen.value ? configurationClose.value : input.value)?.focus()
 })
 </script>
 

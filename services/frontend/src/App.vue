@@ -4,7 +4,7 @@
     <EnvironmentBanner />
     <AccountGate v-if="showAccountGate" :fragment="authFragment" @done="authFragment = null" />
     <ReauthDialog />
-  <div v-if="showShell" :key="shellKey" class="shell" data-skin-part="shell" :style="{ '--side-width': `${sideWidth}px` }" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--settings-page': settingsPage, 'shell--collapsed': sideCollapsed }">
+  <div v-if="showShell" :key="shellKey" class="shell" data-skin-part="shell" :style="{ '--side-width': `${sideWidth}px` }" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--settings-page': settingsPage, 'shell--settings': isSettings, 'shell--large-ui': preferences.interfaceSize >= 150, 'shell--collapsed': sideCollapsed }">
     <NavRail class="shell__rail" :mobile="mobile" :sidebar-collapsed="sideCollapsed" @open-sidebar="openSidebar" />
     <template v-if="!fullPage">
       <aside v-show="!sideCollapsed" data-skin-part="sidebar" id="shell-sidebar" class="shell__side pane-sidebar">
@@ -77,8 +77,9 @@ watch(() => account.user?.id, (next, prev) => {
 const welcomeOpen = computed(() => route.name === 'chats' && !route.params.id && route.query.welcome === '1')
 const hasSelection = computed(() => route.name === 'cli-pairing' || Boolean(route.params.id || route.params.name) || welcomeOpen.value || (route.name === 'workflows' && route.query.view === 'runs'))
 // Settings replaces the list, but keeps the main navigation in reach.
-const fullPage = computed(() => ['settings', 'cli-pairing'].includes(route.name))
-const settingsPage = computed(() => fullPage.value && Boolean(route.params.tab))
+const isSettings = computed(() => route.name === 'settings')
+const fullPage = computed(() => isSettings.value || route.name === 'cli-pairing')
+const settingsPage = computed(() => isSettings.value && Boolean(route.params.tab))
 const mobileMedia = window.matchMedia('(max-width: 900px)')
 const mobile = ref(mobileMedia.matches)
 const updateMobile = event => { mobile.value = event.matches }
@@ -219,6 +220,11 @@ onUnmounted(() => {
 
 @media (width > 900px) {
   .shell__rail { grid-column: 1 / -1; }
+  .shell:not(.shell--full, .shell--collapsed), .shell--settings { --article-offset: var(--side-width); }
+}
+/* Match the compact Settings index: its category rail no longer takes a column. */
+@media (900px < width <= 1024px) {
+  .shell--settings.shell--large-ui { --article-offset: 0px; }
 }
 
 .shell__side {

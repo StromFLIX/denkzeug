@@ -5,7 +5,9 @@ import { PREFERENCES_KEY } from '../src/preferences-schema.js'
 for (const { width, scale, theme } of [
   { width: 3440, scale: 125, theme: 'denkzeug' },
   { width: 3440, scale: 150, theme: 'denkzeug-night' },
+  { width: 1920, scale: 125, theme: 'denkzeug' },
   { width: 1280, scale: 125, theme: 'denkzeug' },
+  { width: 1000, scale: 150, theme: 'denkzeug-night' },
   { width: 768, scale: 150, theme: 'denkzeug-night' },
   { width: 390, scale: 125, theme: 'denkzeug' },
   { width: 320, scale: 150, theme: 'denkzeug-night' }
@@ -35,6 +37,18 @@ for (const { width, scale, theme } of [
     await expect(page.getByRole('heading', { name: 'Schedule', exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'No runs yet' })).toBeVisible()
     const inset = async locator => locator.evaluate(el => Math.round(el.getBoundingClientRect().left))
+    const bounds = locator => locator.evaluate(el => {
+      const { left, right, width } = el.getBoundingClientRect()
+      return { left, right, width }
+    })
+    const search = page.getByRole('button', { name: 'Search workspace', exact: true })
+    const checkSearch = async article => {
+      const [bar, content] = await Promise.all([bounds(search), bounds(article)])
+      expect(bar.left).toBeCloseTo(content.left, 0)
+      expect(bar.right).toBeCloseTo(content.right, 0)
+      expect(bar.width).toBeLessThanOrEqual(54 * 16 * scale / 100)
+    }
+    if (width > 900) await checkSearch(page.getByRole('navigation', { name: 'Workflow views' }))
     expect(await inset(heading('Morning digest'))).toBe(await inset(page.getByRole('heading', { name: 'Schedule', exact: true })))
     await check('Morning digest', 'workflow')
     const sidebar = page.locator('.shell__side')
@@ -49,6 +63,7 @@ for (const { width, scale, theme } of [
     await expect(times).toHaveText(clock)
     await expect(page.getByRole('heading', { name: 'Result', exact: true })).toBeVisible()
     await check('Morning digest run', 'run')
+    if (width > 900) await checkSearch(page.getByRole('navigation', { name: 'Run views' }))
     await page.getByRole('link', { name: 'Open workflow chat' }).click()
     await check('Design review', 'chat')
     const chatRailTitle = width > 900 ? await page.locator('.side__title').boundingBox() : null
@@ -64,18 +79,21 @@ for (const { width, scale, theme } of [
       const { left, right, width } = el.querySelector(selector).getBoundingClientRect()
       return { left, right, width }
     }))
+    if (width > 900) await checkSearch(chatPane.locator('.thread__foot .composer'))
     expect(transcript.left).toBeCloseTo(tabs.left, 0)
     expect(composer.left).toBeCloseTo(tabs.left, 0)
     expect(composer.right).toBeCloseTo(tabs.right, 0)
     // Native scrollbars may reserve a few pixels in the transcript only.
     expect(Math.abs(outgoing.right - composer.right)).toBeLessThanOrEqual(10)
-    if (width > 1280) expect(prose.width).toBeLessThan(transcript.width / 2)
+    if (width > 1280) expect(prose.width).toBeLessThan(transcript.width);
     await page.getByRole('tab', { name: 'Workspace', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'No outputs yet' })).toBeVisible()
 
     await page.goto('/settings/workspace')
     await check('Device preferences', 'settings')
-    if (width > 900) {
+    if (width > 900) await checkSearch(page.locator('.settings__inner'))
+    const compactSettings = width <= 900 || (width <= 1024 && scale >= 150)
+    if (!compactSettings) {
       const settingsRail = page.getByRole('complementary', { name: 'Settings sidebar' })
       await expect(settingsRail).toHaveCSS('background-color', sidebarBackground)
       await expect(settingsRail).toHaveCSS('width', '560px')
@@ -90,7 +108,7 @@ for (const { width, scale, theme } of [
     await expect(page.locator('.preference-jumps')).not.toHaveAttribute('open', '')
     await page.goto('/settings')
     await expect(page.getByRole('button', { name: 'Search settings', exact: true })).toHaveCount(1)
-    if (width > 900) await expect(page.getByRole('complementary', { name: 'Settings sidebar' }).getByRole('button', { name: 'Search settings', exact: true })).toBeVisible()
+    if (!compactSettings) await expect(page.getByRole('complementary', { name: 'Settings sidebar' }).getByRole('button', { name: 'Search settings', exact: true })).toBeVisible()
     await check('Settings', 'settings-index')
   })
 }

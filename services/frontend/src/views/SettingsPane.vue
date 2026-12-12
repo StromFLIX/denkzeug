@@ -33,7 +33,7 @@
     </aside>
 
     <div ref="body" class="settings__body scroll-y" tabindex="-1" @scroll.passive="rememberScroll">
-      <div class="settings__inner" :class="{ 'settings__inner--wide': wide }">
+      <div class="settings__inner">
         <nav v-if="section && destination && !editorBack" class="settings__breadcrumbs" aria-label="Settings path">
           <RouterLink :to="settingsPath(category)">{{ section.label }}</RouterLink>
         </nav>
@@ -102,7 +102,6 @@ const destination = computed(() => section.value?.destinations?.find(item => ite
 const hub = computed(() => Boolean(section.value?.destinations && !destination.value))
 const editorBack = shallowRef(null)
 const parentLabel = computed(() => editorBack.value?.label || (destination.value ? section.value.label : 'Settings'))
-const wide = computed(() => ['usage', 'apps', 'api-keys'].includes(category.value) || destination.value === 'providers' || (category.value === 'model-tiers' && destination.value === 'overview'))
 const lastLeafCategory = ref('')
 const hasVisited = computed(() => Boolean(!hub.value || section.value?.hubContent || lastLeafCategory.value === category.value))
 watch([category, hub], ([key, isHub], [previous] = []) => {

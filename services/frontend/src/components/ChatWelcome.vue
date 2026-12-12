@@ -173,10 +173,10 @@ function override (key, value) {
 </script>
 
 <style scoped>
-.welcome { position: relative; isolation: isolate; flex: 1; display: flex; justify-content: center; padding: clamp(48px, 10vh, 110px) 40px 40px; background: var(--surface-app); }
+.welcome { position: relative; isolation: isolate; flex: 1; display: flex; justify-content: center; padding: clamp(48px, 10vh, 110px) var(--pane-end) var(--space-6) var(--pane-start); background: var(--surface-app); }
 .welcome::before { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none; background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px); background-size: 28px 28px; opacity: .35; mask-image: radial-gradient(ellipse at 50% 0, #000, transparent 72%); }
 .welcome__back { display: none; }
-.welcome__inner { width: 100%; max-width: 760px; min-width: 0; }
+.welcome__inner { width: 100%; min-width: 0; }
 .welcome__intro { text-align: center; margin-bottom: 32px; }
 .welcome__wordmark { display: flex; justify-content: center; align-items: center; gap: 14px; margin-bottom: 36px; }
 .welcome__wordmark > span { font-size: clamp(1.7rem, 3.2vw, 2.5rem); font-weight: 600; letter-spacing: -.075em; line-height: 1.2; }

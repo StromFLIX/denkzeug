@@ -3,8 +3,6 @@
 
 .settings {
   --settings-gutter: var(--pane-gutter);
-  --settings-width: clamp(var(--measure-form), 45cqi, 54rem);
-  --settings-wide-width: clamp(52rem, 55cqi, 68rem);
   --settings-scroll-end: var(--space-6);
   display: grid;
   grid-template-columns: var(--side-width) minmax(0, 1fr);
@@ -70,14 +68,12 @@
   .settings :is(.settings__category, .settings__child)[aria-current='page']:hover { background: var(--accent-soft); }
 }
 .settings__body {
-  container-type: inline-size;
   min-width: 0;
-  padding: var(--space-5) max(var(--settings-gutter), env(safe-area-inset-right)) var(--settings-scroll-end) max(var(--settings-gutter), env(safe-area-inset-left));
+  padding: var(--space-5) var(--pane-end) var(--settings-scroll-end) var(--pane-start);
   scroll-padding: var(--space-3) var(--space-2) var(--space-6);
   overflow-wrap: anywhere;
 }
-.settings__inner { width: 100%; max-width: var(--settings-width); container: settings-content / inline-size; }
-.settings__inner--wide { max-width: var(--settings-wide-width); }
+.settings__inner { container: settings-content / inline-size; }
 .settings__breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; margin-bottom: var(--space-4); color: var(--text-muted); font-size: .75rem; }
 .settings__breadcrumbs a { padding-block: .2rem; color: var(--accent); text-decoration: none; }
 .settings__breadcrumbs a:hover { text-decoration: underline; }
