@@ -4,7 +4,7 @@
       <h3 id="cli-remote-tools">Remote tools <span class="optional">Optional</span></h3>
       <span class="cli-tools__count" role="status">{{ selected.size }} of {{ tools.length }} selected</span>
     </div>
-    <p class="cli-tools__help">Choose exactly what this device can call.</p>
+    <p class="cli-tools__help">Choose tools for this device. Agent settings still apply.</p>
     <div v-if="unavailable" class="cli-tools__notice">
       <p class="cli-tools__help" role="status">Some connected tools couldn’t be loaded. Only tools shown here can be authorized.</p>
       <button type="button" class="btn clear-tools" :disabled="disabled" @click="$emit('retry')">Reload available tools</button>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import Iterator
 from typing import Any, Literal, TypedDict
 
@@ -12,11 +13,13 @@ import httpx
 from fastapi import HTTPException
 from pydantic import Field, ValidationError
 
-from . import access, agent_profiles, catalog, chat_outputs, cli_sessions, subagents
+from . import access, catalog, chat_outputs, cli_sessions, subagents
 from .api_policy import CLI_TOOL_NAME_LIMIT, POLICIES
 from .clients.agentgateway import PublicMcpTarget, gateway
 from .db import db
 from .security import Principal
+
+log = logging.getLogger(__name__)
 
 
 class ToolCall(cli_sessions.Form):
@@ -240,8 +243,11 @@ async def _pairing_remote_tools(
         try:
             async with asyncio.timeout(7), slots:
                 return await gateway.cli_tool_list(target)
-        except (httpx.HTTPError, TimeoutError, ValueError):
-            return None
+        except httpx.HTTPStatusError as exc:
+            log.warning("CLI tool discovery failed for %r (HTTP %s)", target, exc.response.status_code)
+        except (httpx.HTTPError, TimeoutError, ValueError) as exc:
+            log.warning("CLI tool discovery failed for %r (%s)", target, type(exc).__name__)
+        return None
 
     results = await asyncio.gather(*(probe(name) for name in targets))
     live = [
@@ -255,41 +261,34 @@ async def _pairing_remote_tools(
 async def pairing_inventory(
     who: Principal, *, selected: set[str] | None = None
 ) -> tuple[list[ToolSummary], bool]:
-    """The union of CLI tools available across the account's accessible agents."""
-    if who.role != "admin" and not cli_sessions.profiles(who):
-        return [], False
+    """Offer device-level grants. A particular agent's narrower selection still applies at use."""
     include_remote = selected is None or not selected.issubset(WORKSPACE_ACTIONS.keys() | DELEGATION.keys())
+    if include_remote and who.role != "admin" and not cli_sessions.profiles(who):
+        return [], False
     live, unavailable = await _pairing_remote_tools(selected) if include_remote else ([], False)
-    # Read mutable authorization state after discovery, not before network I/O.
     agents = cli_sessions.profiles(who)
-    base = agent_profiles.global_config()
-    resolved = [(agent, agent_profiles.resolve_profile(agent, base)) for agent in agents]
-    profiles = [config for _, config in resolved]
-    if who.role == "admin":
-        profiles.append(base)
+    if who.role != "admin" and not agents:
+        return [], False
 
-    def allowed(name: str, candidates: list[dict[str, Any]]) -> bool:
-        return any(_profile_allows(config, name) for config in candidates) and access.allowed(
-            "tool", name, who
-        )
+    def allowed(name: str) -> bool:
+        return access.allowed("tool", name, who)
 
     tools = [
         _summary(name, "Workspace", description)
         for name, description in WORKSPACE_ACTIONS.items()
-        if allowed(name, profiles)
+        if allowed(name)
     ]
     agent_ids = {agent["id"] for agent in agents}
-    delegating = [config for agent, config in resolved if agent_ids.intersection(agent["allowed_subagents"])]
-    tools.extend(
-        _summary(name, "Agents", description)
-        for name, (description, _) in DELEGATION.items()
-        if allowed(name, delegating)
-    )
-
+    if any(agent_ids.intersection(agent["allowed_subagents"]) for agent in agents):
+        tools.extend(
+            _summary(name, "Agents", description)
+            for name, (description, _) in DELEGATION.items()
+            if allowed(name)
+        )
     tools.extend(
         _summary(tool["name"], tool["server"], tool.get("description"), tool.get("title"))
         for tool in live
-        if allowed(tool["name"], profiles)
+        if allowed(tool["name"])
     )
     return sorted(tools, key=lambda tool: (tool["server"].casefold(), tool["name"].casefold())), unavailable
 

@@ -78,8 +78,11 @@ def check(deploy_origin: str) -> None:
             }:
                 raise RuntimeError("Device consent did not describe the expected permissions")
             available = {item["name"] for item in review["tools"]}
-            # Select one reviewed tool when possible; never invoke it in the smoke test.
-            selected = sorted(available & {"read_output"}) or sorted(available)[:1]
+            # Staging has Brave Search configured. Require its tool to appear and
+            # be grantable; pairing without tools does not verify tool discovery.
+            selected = sorted(name for name in available if name.endswith("_brave_web_search"))[:1]
+            if not selected:
+                raise RuntimeError("The staging CLI consent list is missing Brave Web Search")
             if post("/decide", {**user_code, "approve": True, "tool_names": selected}, session) != {
                 "approved": True
             }:

@@ -166,7 +166,8 @@ def test_review_and_approval_share_cli_tool_rules(client, anonymous, db, gateway
     assert boot["output_actions"] == ["read_output"]
 
 
-def test_member_review_requires_both_account_and_accessible_agent_selection(client, member, db, gateway):
+@pytest.mark.usefixtures("available")
+def test_member_review_shows_shared_tools_but_each_agent_keeps_its_own_selection(client, member, db, gateway):
     gateway.file_targets = [{"name": "remote", "host": "https://example.test/mcp"}]
     gateway.tools[""] = [
         {"name": name, "server": "remote", "inputSchema": {"type": "object"}}
@@ -193,17 +194,60 @@ def test_member_review_requires_both_account_and_accessible_agent_selection(clie
     ]:
         db.execute("INSERT INTO access_grants VALUES(?,?,'member',?)", (kind, resource, time.time()))
     review = member.post(f"{BASE}/review", json=code)
-    assert {tool["name"] for tool in review.json()["tools"]} == {"remote_allowed", "read_output"}
+    assert {tool["name"] for tool in review.json()["tools"]} == {
+        "remote_allowed",
+        "remote_account_only",
+        "read_output",
+    }
     db.execute("INSERT INTO access_grants VALUES('agent',?,'member',?)", (child, time.time()))
     review = member.post(f"{BASE}/review", json=code)
     assert {tool["name"] for tool in review.json()["tools"]} == {
         "remote_allowed",
+        "remote_account_only",
         "read_output",
         "call_subagent",
     }
     db.execute("DELETE FROM access_grants WHERE kind='tool' AND resource_id='remote_allowed'")
     stale = member.post(f"{BASE}/decide", json={**code, "approve": True, "tool_names": ["remote_allowed"]})
     assert stale.status_code == 409, stale.text
+    selected = ["remote_account_only", "read_output", "call_subagent"]
+    approved = member.post(f"{BASE}/decide", json={**code, "approve": True, "tool_names": selected})
+    assert approved.status_code == 200, approved.text
+    claim = member.post(f"{BASE}/token", json={"device_code": device["device_code"]})
+    _, _, boot = connect(external(claim.json()["key"]), agent_id=agent)
+    assert [tool["name"] for tool in boot["tools"]] == ["call_subagent"]
+    assert boot["output_actions"] == ["read_output"]
+
+
+def test_admin_can_authorize_live_search_with_narrow_global_and_agent_defaults(
+    client, db, gateway, live, monkeypatch
+):
+    db.set_setting("default_tools", [])
+    assert (
+        client.post("/api/agents", json={"name": "Strict agent", "config": {"tools": []}}).status_code == 201
+    )
+    gateway.file_targets = [
+        {"name": "brave-search", "host": "", "transport": "stdio", "cli_stdio_tools": ["brave_web_search"]},
+        {"name": "disconnected", "host": "https://disconnected.test/mcp"},
+    ]
+    search = "brave-search_brave_web_search"
+
+    async def discover(target):
+        if target == "disconnected":
+            from .fakes import http_error
+
+            raise http_error(401, "credentials expired")
+        assert target == "brave-search"
+        return [{"name": search, "server": target, "inputSchema": {"type": "object"}}]
+
+    monkeypatch.setattr(live.gateway, "cli_tool_list", discover)
+    device = start(client)
+    code = {"user_code": device["user_code"]}
+    review = client.post(f"{BASE}/review", json=code).json()
+    assert review["remote_tools_unavailable"] is True
+    assert {tool["name"] for tool in review["tools"]} == {search, *cli_tools.WORKSPACE_ACTIONS}
+    decision = client.post(f"{BASE}/decide", json={**code, "approve": True, "tool_names": [search]})
+    assert decision.status_code == 200, decision.text
 
 
 def test_pairing_handles_large_selections_without_a_wildcard(client, db, gateway):
