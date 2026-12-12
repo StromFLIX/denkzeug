@@ -25,9 +25,9 @@ for (const width of [1440, 390]) {
       await expect(group.getByRole('link')).toHaveCount(keys.length)
       for (const key of keys) await expect(group.locator(`a[href="/settings/${key}"]`)).toHaveCount(1)
     }
-    await navigation.getByRole('link', { name: 'Workspace', exact: true }).click()
-    await expect(heading(page, 'Workspace')).toBeFocused()
-    await expect(page.getByText('Adjust navigation, chat and accessibility. Changes are saved automatically on this device.')).toBeVisible()
+    await navigation.getByRole('link', { name: 'Device preferences', exact: true }).click()
+    await expect(heading(page, 'Device preferences')).toBeFocused()
+    await expect(page.getByText('Changes save automatically on this device.')).toBeVisible()
     expect(await body(page).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.screenshot({ path: testInfo.outputPath(`settings-workspace-${width}.png`) })
   })

@@ -2,12 +2,12 @@
    these cannot be scoped to one of them. */
 
 .settings {
-  --settings-gutter: var(--space-6);
-  --settings-width: 40rem;
+  --settings-gutter: var(--pane-gutter);
+  --settings-width: var(--measure-form);
   --settings-wide-width: 52rem;
   --settings-scroll-end: var(--space-6);
   display: grid;
-  grid-template-columns: minmax(12rem, 19vw) minmax(0, 1fr);
+  grid-template-columns: minmax(12rem, var(--side-width)) minmax(0, 1fr);
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -20,7 +20,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding-top: var(--space-5);
+  padding-top: var(--space-4);
   background: var(--surface-rail);
   border-inline-end: 1px solid var(--border);
 }
@@ -28,8 +28,7 @@
   align-self: flex-start;
   margin: 0 var(--space-4) var(--space-3);
   color: var(--text);
-  font-size: 1.25rem;
-  font-weight: 650;
+  font: var(--type-section);
   text-decoration: none;
 }
 .settings .workspace-search.settings__rail-search {
@@ -82,17 +81,15 @@
   scroll-padding: var(--space-3) var(--space-2) var(--space-6);
   overflow-wrap: anywhere;
 }
-.settings__inner { width: 100%; max-width: var(--settings-width); margin-inline: auto; container: settings-content / inline-size; }
+.settings__inner { width: 100%; max-width: var(--settings-width); container: settings-content / inline-size; }
 .settings__inner--wide { max-width: var(--settings-wide-width); }
 .settings__breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; margin-bottom: var(--space-4); color: var(--text-muted); font-size: .75rem; }
 .settings__breadcrumbs a { padding-block: .2rem; color: var(--accent); text-decoration: none; }
 .settings__breadcrumbs a:hover { text-decoration: underline; }
 .settings__breadcrumbs .material-icons { font-size: .9rem; }
 .settings__title {
-  margin: 0 0 6px;
-  font-size: 1.625rem;
-  font-weight: 600;
-  line-height: 1.3;
+  margin: 0;
+  font: var(--type-title);
   letter-spacing: -0.025em;
 }
 
@@ -106,7 +103,7 @@
 
 .settings-page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); margin-bottom: var(--space-5); }
 .settings-page-header__copy { min-width: 0; }
-.settings-page-header__description { max-width: 65ch; margin: var(--space-2) 0 0; color: var(--text-muted); font-size: .8125rem; line-height: 1.6; }
+.settings-page-header__description { max-width: var(--measure-reading); margin: var(--space-1) 0 0; color: var(--text-muted); font: var(--type-meta); }
 .settings-page-header__scope { display: flex; gap: var(--space-2); align-items: baseline; margin: var(--space-2) 0 0; color: var(--text-muted); font-size: .6875rem; font-weight: 600; }
 .settings-page-header__scope::before { flex: none; width: .38rem; height: .38rem; border-radius: 2px; background: var(--accent); content: ''; }
 .settings-page-header__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
@@ -239,7 +236,7 @@ select.field {
 }
 
 .setting .row > .field { flex: 1; }
-.setting__group-title { font-size: .9rem; font-weight: 650; margin-bottom: var(--space-2); }
+.setting__group-title { font: var(--type-section); margin-bottom: var(--space-2); }
 .settings-jumps { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); padding-block: var(--space-2); border-block: 1px solid var(--border); }
 .settings-jumps a { display: inline-flex; align-items: center; min-height: 36px; color: var(--accent); font-size: .75rem; text-decoration: none; }
 .settings-jumps a:hover { text-decoration: underline; }
@@ -427,7 +424,6 @@ select.field {
 }
 
 @media (max-width: 760px) {
-  .settings__title { font-size: 1.375rem; }
   .settings__intro { font-size: 0.8125rem; }
   .integration-add { padding: 16px; }
   .setting > .row,

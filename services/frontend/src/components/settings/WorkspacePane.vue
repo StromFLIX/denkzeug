@@ -1,31 +1,34 @@
 <template>
-  <SettingsPageHeader title="Workspace" description="Adjust navigation, chat and accessibility. Changes are saved automatically on this device." :scope="false" />
-  <nav class="settings-jumps" aria-label="Jump to a workspace section">
-    <RouterLink v-for="group in WORKSPACE_GROUPS" :key="group" :to="{ hash: `#${groupId(group)}` }">{{ group }}</RouterLink>
-  </nav>
+  <SettingsPageHeader title="Device preferences" description="Changes save automatically on this device." :scope="false" />
+  <details ref="jumps" class="settings-disclosure preference-jumps">
+    <summary>On this page</summary>
+    <nav class="settings-jumps" aria-label="Jump to a device preference section">
+      <RouterLink v-for="group in WORKSPACE_GROUPS" :key="group" :to="{ hash: `#${groupId(group)}` }" @click="jumps.open = false">{{ group }}</RouterLink>
+    </nav>
+  </details>
   <section v-for="group in WORKSPACE_GROUPS" :id="groupId(group)" :key="group" class="setting">
     <h2 class="setting__group-title">{{ group }}</h2>
     <div v-for="field in fields.filter(item => item.group === group)" :id="field.key" :key="field.key" class="preference-row">
       <div class="grow">
         <label :for="`preference-${field.key}`" class="setting__label">{{ field.label }}</label>
-        <p v-if="field.description" class="caption muted">{{ field.description }}</p>
+        <p v-if="field.description" class="caption muted" :id="`preference-help-${field.key}`">{{ field.description }}</p>
       </div>
       <input v-if="field.type === 'boolean'" :id="`preference-${field.key}`" type="checkbox" role="switch"
-        :checked="preferences[field.key]" :aria-checked="preferences[field.key]" @change="setPreference(field.key, $event.target.checked)" />
+        :aria-describedby="`preference-help-${field.key}`" :checked="preferences[field.key]" :aria-checked="preferences[field.key]" @change="setPreference(field.key, $event.target.checked)" />
       <select v-else-if="field.type === 'select'" :id="`preference-${field.key}`" class="field preference-row__control"
-        :value="field.options.some(([value]) => value === preferences[field.key]) ? preferences[field.key] : field.value" @change="selectValue(field, $event.target.value)">
+        :aria-describedby="`preference-help-${field.key}`" :value="field.options.some(([value]) => value === preferences[field.key]) ? preferences[field.key] : field.value" @change="selectValue(field, $event.target.value)">
         <option v-for="[value, label] in field.options" :key="value" :value="value">{{ label }}</option>
       </select>
       <div v-else class="row preference-row__control">
-        <input :id="`preference-${field.key}`" class="field" type="number" :value="preferences[field.key]"
+        <input :id="`preference-${field.key}`" class="field" type="number" :aria-describedby="`preference-help-${field.key}`" :value="preferences[field.key]"
           :min="field.min" :max="field.max" :step="field.step" @change="numberValue(field, $event)" />
         <span class="caption dim">{{ field.unit }}</span>
       </div>
     </div>
   </section>
   <footer class="settings__footer">
-    <span class="caption muted grow" :role="preferenceError ? 'alert' : 'status'">{{ preferenceError || 'Saved automatically on this device' }}</span>
-    <button class="btn btn--sm btn--outline" @click="resetWorkspace">Reset workspace</button>
+    <span v-if="preferenceError" class="caption grow" role="alert">{{ preferenceError }}</span>
+    <button class="btn btn--outline" @click="resetWorkspace">Restore device defaults</button>
   </footer>
 </template>
 
@@ -37,6 +40,7 @@ import { preferences, preferenceError, resetWorkspace, setPreference } from '../
 import SettingsPageHeader from './SettingsPageHeader.vue'
 import { WORKSPACE_GROUPS, WORKSPACE_SETTINGS } from '../../preferences-schema'
 
+const jumps = ref(null)
 const languages = ref([])
 watch(() => account.epoch, async (epoch) => {
   languages.value = []
@@ -64,13 +68,15 @@ function numberValue (field, event) {
 </script>
 
 <style scoped>
-.preference-row { display: flex; align-items: center; gap: 28px; padding: 18px 0; border-bottom: 1px solid var(--border); }
-.preference-row:last-child { border-bottom: 0; }
-.preference-row__control { flex: none; width: 210px; }
-.preference-row > input[type='checkbox'] { flex: none; margin: 0 4px; cursor: pointer; }
-.preference-row__control input { width: 100%; }
+.preference-jumps { margin: 0 0 var(--space-5); }
+.preference-jumps .settings-jumps { border: 0; }
+.preference-row { display: flex; align-items: center; gap: var(--space-5); padding-block: var(--space-4); border-top: 1px solid var(--border); }
+.preference-row__control { flex: none; width: 10.5rem; min-height: 44px; }
+.preference-row > input[type='checkbox'] { flex: none; margin: 0; cursor: pointer; }
+.preference-row label { cursor: pointer; }
+.preference-row__control input { width: 100%; min-height: 44px; }
 @container settings-content (width < 30rem) {
-  .preference-row { flex-wrap: wrap; gap: 12px; }
+  .preference-row { flex-wrap: wrap; gap: var(--space-3); }
   .preference-row__control { flex-basis: 100%; width: 100%; }
 }
 </style>

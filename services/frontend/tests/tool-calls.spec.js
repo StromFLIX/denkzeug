@@ -389,7 +389,7 @@ for (const width of [1440, 320]) {
     await summary.click()
     await expect(page.locator('.tool-group__timeline')).toBeVisible()
     await summary.click()
-    await settings.getByRole('button', { name: 'Reset workspace', exact: true }).click()
+    await settings.getByRole('button', { name: 'Restore device defaults', exact: true }).click()
     await expectAnimations([true, true, true])
     await settings.close()
     await page.screenshot({ path: `test-results/tool-indicator-running-${width}.png` })

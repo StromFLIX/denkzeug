@@ -1,13 +1,13 @@
 <template>
-  <section class="chat-outputs scroll-y grow">
+  <section class="chat-outputs pane-body--unified scroll-y grow">
     <div v-if="!outputs.length" class="chat-outputs__empty">
       <span class="material-icons" aria-hidden="true">inventory_2</span>
       <h2 ref="heading" tabindex="-1">No outputs yet</h2>
-      <p class="dim">Files the agent publishes in this chat will appear here.</p>
+      <p class="dim">Ask the agent to create something with you. Files it publishes in this chat will appear here.</p>
     </div>
     <div v-else class="chat-outputs__inner">
       <header class="workspace-heading">
-        <h2 ref="heading" tabindex="-1">Published outputs</h2>
+        <h2 ref="heading" class="pane-section__title" tabindex="-1">Published outputs</h2>
         <p class="caption dim">{{ countLabel(outputs.length, 'output') }}</p>
       </header>
       <ul class="workspace-gallery" aria-label="Published outputs">
@@ -144,11 +144,10 @@ onUnmounted(() => { controller?.abort(); unsubscribe() })
 </script>
 
 <style scoped>
-.chat-outputs { min-height: 0; padding: clamp(18px, 3vw, 36px); background: var(--surface-app); }
-.chat-outputs__inner { max-width: 68rem; margin-inline: auto; }
-.workspace-heading { margin-bottom: 18px; }
-.workspace-heading h2 { margin: 0; font-size: 1.25rem; line-height: 1.3; font-weight: 650; letter-spacing: -0.025em; }
-.workspace-heading p { margin: 5px 0 0; }
+.chat-outputs { min-height: 0; background: var(--surface-app); }
+.chat-outputs__inner { max-width: 68rem; }
+.workspace-heading { margin-bottom: var(--space-4); }
+.workspace-heading p { margin: 0; }
 .workspace-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); align-items: start; gap: 14px; list-style: none; margin: 0; padding: 0; }
 .workspace-gallery li { min-width: 0; }
 .workspace-tile { position: relative; display: block; width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); color: var(--text); background: var(--surface-panel); font: inherit; text-align: left; cursor: pointer; }
@@ -182,7 +181,6 @@ onUnmounted(() => { controller?.abort(); unsubscribe() })
 .workspace-detail__body { flex: 1; min-height: 0; padding: 20px max(18px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
 .workspace-detail__pending h2 { margin: 0; overflow-wrap: anywhere; font-size: 1.125rem; }
 @media (max-width: 650px) {
-  .chat-outputs { padding: 16px max(12px, env(safe-area-inset-right)) 16px max(12px, env(safe-area-inset-left)); }
   .workspace-gallery { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

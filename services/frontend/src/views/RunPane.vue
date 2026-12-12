@@ -2,42 +2,63 @@
   <EmptyState v-if="!id" icon="history" title="Inspect an execution" description="Runs are the history of your workflows. Select a run to see its steps, inputs, and outcome, or open a workflow to start one." to="/workflows" action="Open workflows" />
 
   <div v-else-if="detail" class="stack grow run-pane">
-    <header class="pane-head" data-skin-part="header">
-      <button class="btn btn--icon pane-head__back" aria-label="Back to workflow runs" @click="backTo(backLocation)">
-        <span class="material-icons">arrow_back</span>
+    <header class="pane-head pane-head--unified pane-head--task" data-skin-part="header">
+      <button class="btn btn--icon pane-head__back pane-head__back--always" aria-label="Back to workflow runs" @click="backTo(backLocation)">
+        <span class="material-icons" aria-hidden="true">arrow_back</span><span>Runs</span>
       </button>
-      <div class="run-identity" aria-hidden="true"><span class="material-icons">history</span></div>
-      <div class="grow">
-        <div class="pane-head__title truncate">{{ workflowTitle || run?.workflow || temporal?.workflow_type || id }}</div>
-        <div class="caption dim mono truncate">{{ id }}</div>
+      <div class="pane-head__identity grow">
+        <h1 class="pane-head__title">{{ runTitle }}</h1>
+        <div class="pane-head__meta">
+          <span v-if="isSystem" class="chip">System</span>
+          <span class="chip" :class="RUN_TONE[status] && `chip--${RUN_TONE[status]}`">{{ runStatusLabel(status) }}</span>
+          <span v-if="startedAt">{{ startedAt }}</span>
+        </div>
       </div>
-      <RouterLink v-if="detail.chat_id" class="btn btn--icon" :to="chatLocation(detail.chat_id)" title="Open workflow chat" aria-label="Open workflow chat">
-        <span class="material-icons" aria-hidden="true">chat_bubble_outline</span>
-      </RouterLink>
-      <span v-if="isSystem" class="chip">System</span>
-      <span class="chip" :class="`chip--${RUN_TONE[status] || ''}`">{{ status }}</span>
-      <RouterLink v-if="canOpenWorkflow" class="btn btn--icon" :to="`/workflows/${run.workflow}`" title="Open workflow" aria-label="Open workflow">
-        <span class="material-icons">account_tree</span>
-      </RouterLink>
-      <button v-if="isLive" class="btn btn--danger btn--sm" :disabled="cancelPending" @click="cancel">{{ cancelPending ? 'Cancellation requested' : 'Cancel' }}</button>
+      <div v-if="canRerun || detail.chat_id || canOpenWorkflow || isLive" class="pane-head__actions">
+        <RouterLink v-if="canRerun" class="btn btn--sm" :class="isLive ? 'btn--outline' : 'btn--primary'" :to="{ path: `/workflows/${encodeURIComponent(run.workflow)}`, query: { run: 'new' } }" @click="prepareRerun">
+          <span class="material-icons" aria-hidden="true">play_arrow</span> Run again…
+        </RouterLink>
+        <RouterLink v-if="detail.chat_id" class="btn btn--icon" :to="chatLocation(detail.chat_id)" title="Open workflow chat" aria-label="Open workflow chat">
+          <span class="material-icons" aria-hidden="true">chat_bubble_outline</span>
+        </RouterLink>
+        <RouterLink v-if="canOpenWorkflow" class="btn btn--icon" :to="`/workflows/${run.workflow}`" title="Open workflow" aria-label="Open workflow">
+          <span class="material-icons" aria-hidden="true">account_tree</span>
+        </RouterLink>
+        <button v-if="isLive" class="btn btn--danger btn--sm" :disabled="cancelPending" @click="cancel">{{ cancelPending ? 'Cancellation requested' : 'Cancel run' }}</button>
+      </div>
     </header>
 
     <div v-if="detail.history_status === 'expired'" class="run-history-notice" role="status">
       <span class="material-icons" aria-hidden="true">history</span>
       <span>{{ detail.note }}</span>
     </div>
-    <div class="run-context"><RouterLink :to="backLocation">{{ run?.workflow || 'Workflows' }} / Runs</RouterLink><RouterLink v-if="canRerun" class="btn btn--outline btn--sm" :to="{ path: `/workflows/${encodeURIComponent(run.workflow)}`, query: { run: 'new' } }" @click="prepareRerun">Run again…</RouterLink></div>
-    <nav class="tabs" aria-label="Run views">
+    <nav class="tabs tabs--unified" aria-label="Run views">
       <button v-for="item in ['Execution', 'Details', 'Statistics']" :key="item" class="tab" :class="{ 'tab--active': tab === item }" :aria-pressed="tab === item" @click="tab = item">{{ item }}</button>
     </nav>
     <ExecutionFlow v-if="tab === 'Execution'" :key="id" :workflow-id="id" :initial-view="route.query.tab === 'Flow' ? 'Graph' : 'Timings'" @status="updateStatus" @saved-details="tab = 'Details'" />
-    <div v-else-if="tab === 'Statistics'" class="pane-body scroll-y grow">
+    <div v-else-if="tab === 'Statistics'" class="pane-body pane-body--unified scroll-y grow">
       <RunStatistics :statistics="detail.statistics" />
     </div>
-    <div v-else class="pane-body scroll-y grow">
-      <section v-if="['failed', 'terminated', 'timed_out'].includes(status)" class="run-failure" role="status"><strong>This execution {{ status.replaceAll('_', ' ') }}.</strong></section>
-      <section v-if="detail.self_healing?.triggered || detail.self_healing?.retried_from" class="block">
-        <h2 class="section-label">Self-healing</h2>
+    <div v-else class="pane-body pane-body--unified scroll-y grow">
+      <section class="pane-section">
+        <h2 class="pane-section__title">Timing &amp; trigger</h2>
+        <dl class="facts">
+          <div>
+            <dt>Trigger</dt>
+            <dd>{{ runTriggerLabel(run?.trigger) }}</dd>
+          </div>
+          <div>
+            <dt>Started</dt>
+            <dd>{{ startedAt || '—' }}</dd>
+          </div>
+          <div>
+            <dt>Finished</dt>
+            <dd>{{ fullTime(temporal?.close_time) || (isLive ? 'Still running' : '—') }}</dd>
+          </div>
+        </dl>
+      </section>
+      <section v-if="detail.self_healing?.triggered || detail.self_healing?.retried_from" class="pane-section">
+        <h2 class="pane-section__title">Self-healing</h2>
         <div v-if="detail.self_healing?.triggered" class="self-heal-banner">
           <span>Attempt {{ detail.self_healing.triggered.attempt }}/{{ detail.self_healing.triggered.max_attempts }} · <strong>{{ detail.self_healing.triggered.status }}</strong></span>
           <span v-if="detail.self_healing.triggered.error" class="caption dim">{{ detail.self_healing.triggered.error }}</span>
@@ -54,44 +75,37 @@
           </div>
         </div>
       </section>
-      <section class="block">
-        <div class="facts">
-          <div class="fact-cell">
-            <div class="section-label">Trigger</div>
-            <div>{{ run?.trigger || '—' }}</div>
-          </div>
-          <div class="fact-cell">
-            <div class="section-label">Started</div>
-            <div>{{ fullTime(run?.created_at) || temporal?.start_time || '—' }}</div>
-          </div>
-          <div class="fact-cell">
-            <div class="section-label">Finished</div>
-            <div>{{ temporal?.close_time || (run?.status === 'running' ? 'still running' : '—') }}</div>
-          </div>
-        </div>
+      <section class="pane-section">
+        <h2 class="pane-section__title">Input</h2>
+        <pre class="code">{{ pretty(run?.input) }}</pre>
       </section>
 
-      <section class="block">
-        <h2 class="section-label">Input</h2>
-        <pre class="code" style="margin-top: 8px">{{ pretty(run?.input) }}</pre>
-      </section>
-
-      <section class="block">
-        <h2 class="section-label">Output</h2>
+      <section class="pane-section">
+        <h2 class="pane-section__title">Result</h2>
         <ExecutionOutput :key="id" :workflow-id="id" :result="run?.result ?? temporal?.result"
           :app="detail.app" :app-diagnostic="detail.app_diagnostic" />
       </section>
 
-      <section v-if="detail.delivery" class="block"><h2 class="section-label">Delivery</h2><p>{{ { pending: 'Delivery pending. The saved result will be retried without rerunning this workflow.', delivered: 'Result delivered to its conversation.', skipped: 'No reply requested.' }[detail.delivery.state] || 'Delivery status unavailable.' }}</p><RouterLink v-if="detail.delivery.chat_id" class="btn btn--outline" :to="`/chats/${detail.delivery.chat_id}`">Open conversation</RouterLink></section>
-      <details class="block run-diagnostics">
-        <summary>Temporal details</summary>
-        <pre class="code" style="margin-top: 8px">{{ pretty(temporal) }}</pre>
+      <section v-if="detail.delivery" class="pane-section run-delivery">
+        <h2 class="pane-section__title">Delivery</h2>
+        <p>{{ { pending: 'Delivery pending. The saved result will be retried without rerunning this workflow.', delivered: 'Result delivered to its conversation.', skipped: 'No reply requested.' }[detail.delivery.state] || 'Delivery status unavailable.' }}</p>
+        <RouterLink v-if="detail.delivery.chat_id && detail.delivery.chat_id !== detail.chat_id" class="btn btn--outline btn--sm" :to="chatLocation(detail.delivery.chat_id)">Open conversation</RouterLink>
+      </section>
+      <details class="pane-section run-diagnostics">
+        <summary class="pane-section__title">Technical details</summary>
+        <dl class="facts">
+          <div>
+            <dt>Run ID</dt>
+            <dd class="mono">{{ id }}</dd>
+          </div>
+        </dl>
+        <pre v-if="temporal" class="code">{{ pretty(temporal) }}</pre>
       </details>
     </div>
   </div>
 
   <div v-else class="empty">
-    <span>{{ loadError || 'Loading...' }}</span>
+    <span>{{ loadError || 'Loading run…' }}</span>
     <button v-if="loadError" class="btn btn--outline" @click="load">Retry</button>
   </div>
 </template>
@@ -100,7 +114,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useRoute } from 'vue-router'
-import { RUN_TONE, fullTime } from '../format'
+import { RUN_TONE, fullTime, runStatusLabel, runTriggerLabel } from '../format'
 import { account } from '../auth-session.js'
 import { cloneInputs } from '../workflow-inputs'
 import { backTo, chatLocation } from '../router'
@@ -135,6 +149,11 @@ const backLocation = computed(() => {
 })
 function prepareRerun () { store.workflowInputDraft = { name: run.value.workflow, input: cloneInputs(run.value.input || {}), account: account.user?.id } }
 const temporal = computed(() => detail.value?.temporal)
+const runTitle = computed(() => {
+  const name = workflowTitle.value || run.value?.workflow || temporal.value?.workflow_type
+  return name ? `${name} run` : 'Workflow run'
+})
+const startedAt = computed(() => fullTime(temporal.value?.start_time) || fullTime(run.value?.created_at))
 const status = computed(() => (temporal.value?.status || run.value?.status || 'unknown').toLowerCase())
 const isLive = computed(() => detail.value?.history_status !== 'expired' && ['running', 'started'].includes(status.value))
 
@@ -190,77 +209,20 @@ onUnmounted(() => { off(); clearInterval(refreshTimer); loadVersion++ })
 
 <style scoped>
 .run-pane { min-width: 0; min-height: 0; }
-.run-context { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; align-items: center; padding: 12px 22px; font-size: 0.8125rem; overflow-wrap: anywhere; }
-.run-context > a:first-child { color: var(--accent); text-decoration: none; }
-.run-failure { padding: 20px; margin-bottom: 24px; border-radius: var(--radius-md); background: var(--danger-soft); font-size: 0.875rem; }
-.run-pane .pane-head__back { display: grid; }
-.run-identity { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-muted); background: var(--surface-panel); }
-.run-identity .material-icons { font-size: 1.25rem; }
-.pane-body {
-  padding: 28px 32px 48px;
-}
-.pane-body .section-label { margin: 0 0 10px; font-size: 0.875rem; font-weight: 600; color: var(--text); text-transform: none; letter-spacing: 0; }
-
-.block {
-  max-width: 860px;
-  margin-bottom: 28px;
-}
+.run-pane .pane-head__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.run-pane .pane-section > .code { margin: 0; }
+.run-delivery p { margin: 0 0 8px; }
 
 .run-history-notice { display: flex; align-items: center; gap: 10px; padding: 12px 22px; background: var(--warning-soft); color: var(--warning); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .run-history-notice > .material-icons { font-size: 1.125rem; flex-shrink: 0; }
 
-.run-diagnostics { padding-top: 20px; border-top: 1px solid var(--border); }
-.run-diagnostics > summary { padding-block: 8px; font-size: 0.875rem; color: var(--text-muted); cursor: pointer; }
-
-.facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
-}
-
-.fact-cell {
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-panel);
-  font-size: 0.875rem;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-
-.fact-cell .section-label {
-  color: var(--text-muted);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  margin-bottom: 8px;
-}
-
-.pane-head__back {
-  display: none;
-}
-
-@media (max-width: 900px) {
-  .pane-head__back {
-    display: grid;
-  }
-
-  .pane-body {
-    padding: 16px max(14px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-  }
-}
-
-@media (max-width: 420px) {
-  .run-identity { display: none; }
-  .pane-head .chip {
-    max-width: 84px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .pane-head .btn--danger {
-    padding: 0 8px;
-  }
-}
+.run-diagnostics { border-top: 1px solid var(--border); }
+.run-diagnostics > summary { padding-block: var(--space-2); min-height: 44px; cursor: pointer; font: var(--type-label); }
+.run-diagnostics .facts { margin-bottom: var(--space-3); }
+.facts { margin: 0; border-top: 1px solid var(--border); }
+.facts > div { display: grid; grid-template-columns: minmax(0, min(32%, 9rem)) minmax(0, 1fr); gap: var(--space-2); padding-block: var(--space-2); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.facts dt { color: var(--text-muted); font: var(--type-label); }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 .self-heal-banner { display: grid; gap: 8px; margin-top: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-panel); font-size: 0.875rem; }
 .self-heal-banner__links { gap: 8px; flex-wrap: wrap; }

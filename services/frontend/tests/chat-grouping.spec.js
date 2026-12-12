@@ -58,7 +58,7 @@ test('chat list defaults to all time and date grouping, and only Settings contro
   await expect(page.locator('.side__group--chats')).toHaveCount(0)
   await window.selectOption('60')
   await expect(page.getByRole('button', { name: 'Show 1 older', exact: true })).toBeVisible()
-  await settings.getByRole('button', { name: 'Reset workspace', exact: true }).click()
+  await settings.getByRole('button', { name: 'Restore device defaults', exact: true }).click()
   await expect(titles(page)).toHaveCount(6)
   await expect(page.locator('.side__group-date').first()).toBeVisible()
 })

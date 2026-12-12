@@ -55,7 +55,7 @@ const sections = [
     ]
   },
   {
-    key: 'workspace', label: 'Workspace', icon: 'space_dashboard', group: 'Your experience', scope: 'This device',
+    key: 'workspace', label: 'Device preferences', aliases: ['Workspace', 'Workspace preferences'], icon: 'space_dashboard', group: 'Your experience', scope: 'This device',
     scopeNote: 'Layout and accessibility preferences apply only to this browser or app.',
     load: () => import('./components/settings/WorkspacePane.vue'),
     entries: WORKSPACE_SETTINGS.map(field => entry(field.key, field.label, field.description || field.group, field.group))

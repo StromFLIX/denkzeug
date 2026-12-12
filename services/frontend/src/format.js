@@ -29,8 +29,11 @@ export function shortTime (seconds) {
   return date.toLocaleDateString([], { day: '2-digit', month: 'short' })
 }
 
-export function fullTime (seconds) {
-  return seconds ? new Date(seconds * 1000).toLocaleString() : ''
+export function fullTime (value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return ''
+  const seconds = Number(value)
+  const date = new Date(Number.isFinite(seconds) ? seconds * 1000 : value)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString()
 }
 
 export function scheduleTime (value, timezone) {
@@ -70,7 +73,22 @@ export const RUN_TONE = {
   started: 'accent',
   failed: 'danger',
   terminated: 'danger',
+  timed_out: 'danger',
   canceled: 'warning'
+}
+
+export function runStatusLabel (value) {
+  const label = (value || 'unknown').toLowerCase().replaceAll('_', ' ')
+  return label[0].toUpperCase() + label.slice(1)
+}
+
+export function runTriggerLabel (value) {
+  const trigger = value?.toLowerCase()
+  if (trigger === 'schedule') return 'Scheduled'
+  if (trigger === 'self_heal') return 'Self-heal'
+  if (!trigger) return '—'
+  const label = trigger.replaceAll('_', ' ')
+  return label[0].toUpperCase() + label.slice(1)
 }
 
 /** Turns a unified diff into lines the template can colour without a parser. */

@@ -238,7 +238,7 @@ test('latest execution and run details open the saved app independently of chat'
   await original.click()
   await expect(summary).toBeVisible()
   await page.getByRole('link', { name: 'View result' }).click()
-  await expect(page.getByRole('heading', { name: 'Output', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Result', exact: true })).toBeVisible()
   await expect(view.locator('#result')).toHaveText('# Pinned release notes')
   await expect(summary).toBeHidden()
   await original.click()

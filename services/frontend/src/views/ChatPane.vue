@@ -7,27 +7,23 @@
   <ChatWelcome v-else-if="!chatId && !isNewChat" :busy="starting" @start="start" />
 
   <div v-else class="thread stack grow">
-    <header class="pane-head" data-skin-part="header">
+    <header class="pane-head pane-head--unified" data-skin-part="header">
       <button class="btn btn--icon pane-head__back" :aria-label="route.query.archive === '1' ? 'Back to archived chats' : 'Back to chats'" @click="backTo(chatLocation())">
-        <span class="material-icons">arrow_back</span>
+        <span class="material-icons" aria-hidden="true">arrow_back</span>
+        <span>{{ route.query.archive === '1' ? 'Archived chats' : 'Chats' }}</span>
         <span v-if="draftCount" class="pane-head__badge">{{ draftCount }}</span>
       </button>
-      <button class="pane-head__preferences grow" type="button" :aria-label="`Chat settings for ${chat?.title || 'Chat'}`"
-        title="Chat settings" :disabled="workflowRunning" :aria-expanded="composer?.configurationOpen || false" :aria-controls="composer?.configurationId"
-        @click="openChatSettings">
-        <AgentAvatar v-if="chat?.workflow_run" icon="account_tree" />
-        <AgentAvatar v-else-if="profile" :agent="profile" />
-        <span v-else class="avatar-sm" :style="avatarStyle(chatId)">{{ initials(chat?.title || '?') }}</span>
-        <span class="pane-head__identity grow">
-          <span class="pane-head__title truncate" :class="{ 'workflow-chat-title': chat?.workflow_run }">{{ chat?.title || 'Chat' }}</span>
-          <span class="caption dim truncate">
-            {{ chat?.workflow_run ? `Workflow · ${workflowStatus}` : `${messages.length} messages · ${chat?.agent_name || chat?.agent_set}` }}
-            <span v-if="chat?.timeout_exempt" title="Agent timeout disabled for newly sent messages in this chat"> · No agent timeout</span>
-            <template v-if="chat?.promoted_to"> · → {{ chat.promoted_to }}</template>
-          </span>
-        </span>
-      </button>
-      <RouterLink v-if="chat?.promoted_to" class="btn btn--outline btn--sm" :to="`/workflows/${chat.promoted_to}`">
+      <div class="pane-head__identity">
+        <h1 class="pane-head__title" :aria-label="chat?.title || 'Chat'"><button class="pane-head__preferences" type="button" :aria-label="`Chat settings for ${chat?.title || 'Chat'}`"
+          title="Chat settings" :disabled="workflowRunning" :aria-expanded="composer?.configurationOpen || false" :aria-controls="composer?.configurationId"
+          @click="openChatSettings">{{ chat?.title || 'Chat' }}</button></h1>
+        <p class="pane-head__meta">
+          {{ chat?.workflow_run ? `Workflow · ${workflowStatus}` : `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}${chat?.agent_name ? ` · ${chat.agent_name}` : ''}` }}
+          <span v-if="chat?.timeout_exempt" title="Agent timeout disabled for newly sent messages in this chat"> · No agent timeout</span>
+        </p>
+      </div>
+      <div class="pane-head__actions thread__actions">
+      <RouterLink v-if="chat?.promoted_to" class="btn btn--outline btn--sm" :aria-label="`Open workflow ${chat.promoted_to}`" :to="`/workflows/${chat.promoted_to}`">
         <span class="material-icons" style="font-size: 0.9375rem">account_tree</span>
         {{ chat.promoted_to }}
       </RouterLink>
@@ -42,6 +38,7 @@
             @toggle-timeout="patch({ timeout_exempt: $event })" @delete="remove" />
         </q-menu>
       </button>
+      </div>
     </header>
 
     <p v-if="chat?.parent_chat_id" class="caption dim thread__branch" role="note">
@@ -49,9 +46,9 @@
       Messages and project work are independent. Earlier outputs remain in the original chat.
     </p>
 
-    <div v-if="chatId" class="thread__tabs" role="tablist" aria-label="Chat workspace" @keydown="navigateTabs">
-      <button id="chat-conversation-tab" type="button" role="tab" :aria-selected="activeTab === 'chat'" :tabindex="activeTab === 'chat' ? 0 : -1" aria-controls="chat-conversation-panel" @click="activeTab = 'chat'">Chat</button>
-      <button id="chat-outputs-tab" type="button" role="tab" :aria-selected="activeTab === 'outputs'" :tabindex="activeTab === 'outputs' ? 0 : -1" aria-controls="chat-outputs-panel" @click="activeTab = 'outputs'">Workspace<span v-if="outputs.length" class="thread__output-count">{{ outputs.length }}</span></button>
+    <div v-if="chatId" class="tabs tabs--unified thread__tabs" role="tablist" aria-label="Chat views" @keydown="navigateTabs">
+      <button id="chat-conversation-tab" class="tab" :class="{ 'tab--active': activeTab === 'chat' }" type="button" role="tab" :aria-selected="activeTab === 'chat'" :tabindex="activeTab === 'chat' ? 0 : -1" aria-controls="chat-conversation-panel" @click="activeTab = 'chat'">Chat</button>
+      <button id="chat-outputs-tab" class="tab" :class="{ 'tab--active': activeTab === 'outputs' }" type="button" role="tab" :aria-selected="activeTab === 'outputs'" :tabindex="activeTab === 'outputs' ? 0 : -1" aria-controls="chat-outputs-panel" @click="activeTab = 'outputs'">Workspace<span v-if="outputs.length" class="thread__output-count">{{ outputs.length }}</span></button>
     </div>
 
     <ChatOutputs v-if="chatId && activeTab === 'outputs'" id="chat-outputs-panel" :key="chatId" role="tabpanel" aria-labelledby="chat-outputs-tab"
@@ -179,7 +176,6 @@ import { useQuasar } from 'quasar'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import ChatWelcome from '../components/ChatWelcome.vue'
 import ChatMenuItems from '../components/ChatMenuItems.vue'
-import AgentAvatar from '../components/AgentAvatar.vue'
 import Composer from '../components/Composer.vue'
 import ContextRing from '../components/ContextRing.vue'
 import ProjectChanges from '../components/ProjectChanges.vue'
@@ -190,7 +186,6 @@ import ChatAttachment from '../components/ChatAttachment.vue'
 import ChatOutputs from '../components/ChatOutputs.vue'
 import { uploadAttachments } from '../attachments'
 import { chatDrafts, useChatDraft } from '../chat-drafts'
-import { avatarStyle, initials } from '../format'
 import { backTo, chatLocation } from '../router'
 import { actions, chatSettings, draftCount, onLiveEvent, store } from '../store'
 import { api, chatStream } from '../api'
@@ -216,7 +211,6 @@ const workflowStatus = computed(() => {
 })
 const workflowRunning = computed(() => ['running', 'healing', 'finishing'].includes(chat.value?.workflow_run?.status))
 const { branch, branchBusy } = useChatBranch(() => chat.value)
-const profile = computed(() => store.catalog.agents?.find(agent => agent.id === chat.value?.agent_id))
 const savedMessages = ref([])
 const outputs = ref([])
 const activeTab = ref('chat')
@@ -757,8 +751,7 @@ onUnmounted(() => {
 .archive-overview h2 { margin: 12px 0 8px; color: var(--text); font-size: 1.25rem; font-weight: 600; }
 .archive-overview p { margin: 0; }
 .workflow-chat-note { margin: 0 4px 6px; }
-@media (max-width: 480px) { .workflow-chat-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: .84rem; line-height: 1.2; } }
-.thread__branch { margin: 0; padding: 8px 16px; }
+.thread__branch { margin: 0; padding: var(--space-2) var(--pane-end) var(--space-2) var(--pane-start); }
 .thread__branch a { color: inherit; text-decoration: underline; }
 .msg--search-match { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-sm); scroll-margin: 24px; }
 .thread__queued-images { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -768,15 +761,12 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-.thread__tabs { display: flex; flex: none; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--border); }
-.thread__tabs > button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-muted); font: inherit; font-size: 0.875rem; line-height: 1; cursor: pointer; }
-.thread__tabs > button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); }
 .thread__output-count { padding: 0 6px; border-radius: var(--radius-pill); background: var(--surface-active); color: var(--text); font-size: 0.75rem; }
 
 .thread__conversation { position: relative; display: flex; flex-direction: column; min-height: 36px; }
 .thread__new-messages { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 1; background: var(--surface-raised); border: 1px solid var(--border); box-shadow: var(--shadow-sm); white-space: nowrap; min-height: 44px; }
 .thread__body {
-  padding: 18px 0;
+  padding: var(--space-4) var(--pane-end) var(--space-4) var(--pane-start);
 }
 
 .thread__inner {
@@ -784,9 +774,7 @@ onUnmounted(() => {
   flex-direction: column;
   justify-content: flex-start;
   min-height: 100%;
-  max-width: calc(var(--content-width) + 48px);
-  margin: 0 auto;
-  padding: 0 24px;
+  max-width: var(--content-width);
 }
 
 .thread__hint {
@@ -821,17 +809,16 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 12px 24px 20px;
+  padding: var(--space-2) var(--pane-end) max(var(--space-4), env(safe-area-inset-bottom)) var(--pane-start);
   background: var(--surface-app);
 }
 
 .thread__foot > :deep(.composer) {
   width: 100%;
   max-width: var(--content-width);
-  margin: 0 auto;
 }
 
-.thread__notices { flex: 0 1 auto; min-height: 0; width: 100%; max-width: var(--content-width); margin-inline: auto; }
+.thread__notices { flex: 0 1 auto; min-height: 0; width: 100%; max-width: var(--content-width); }
 .thread__notices:empty { display: none; }
 .thread__foot:has(.composer--configuration) .thread__notices { max-height: 48px; }
 .thread__notices > p:last-child { margin-bottom: 10px; }
@@ -841,42 +828,25 @@ onUnmounted(() => {
   margin: 0 auto 10px;
 }
 
-.avatar-sm {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-sm);
-  color: var(--agent-color);
-  font-size: 0.75rem;
-  font-weight: 650;
-}
-
 .pane-head__preferences {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
+  display: block;
+  max-width: 100%;
   min-height: 44px;
-  padding: 4px 0;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  letter-spacing: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
-
-.pane-head__preferences:hover .pane-head__title {
-  color: var(--accent);
-}
-
-.pane-head__identity {
-  display: flex;
-  flex-direction: column;
-}
+.pane-head__preferences:not(:disabled):hover { color: var(--accent); }
+.pane-head__preferences:disabled { cursor: default; }
+.thread .pane-head__actions { min-width: 0; }
+.thread .pane-head__back { padding-inline: 0 var(--space-2); }
 
 .pane-head__back {
   display: none;
@@ -902,38 +872,37 @@ onUnmounted(() => {
 
 @media (max-width: 900px) {
   .pane-head__back {
-    display: grid;
+    display: inline-flex;
   }
 
-  .thread__conversation { min-height: min(72px, 16%); }
-  .thread__body {
-    min-height: min(72px, 16%);
-    padding-top: 12px;
-    padding-bottom: 12px;
-  }
-
-  .thread__inner {
-    padding-right: max(12px, env(safe-area-inset-right));
-    padding-left: max(12px, env(safe-area-inset-left));
-  }
+  .thread__conversation,
+  .thread__body { min-height: min(72px, 16%); }
 
   .thread:has(.composer--configuration) .thread__conversation,
   .thread:has(.composer--configuration) .thread__body { min-height: 0; }
 
   .thread__foot {
-    padding: 8px max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    padding-block: var(--space-2) max(var(--space-2), env(safe-area-inset-bottom));
   }
 }
 
 @container chat (max-height: 480px) {
   .thread__conversation:has(+ .thread__foot .composer--configuration) { min-height: 0; }
   .thread__body { padding-block: 0; }
-  .pane-head { min-height: calc(56px + env(safe-area-inset-top)); }
-  .pane-head__identity > .caption { display: none; }
+  .thread .pane-head--unified {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'back identity actions';
+    gap: var(--space-2);
+    padding-block: max(0px, env(safe-area-inset-top)) 0;
+    align-items: center;
+  }
+  .pane-head__back > span:nth-child(2), .pane-head__meta { display: none; }
+  .thread .pane-head__title { font: var(--type-label); }
+  .pane-head__preferences { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 }
 @container chat (max-height: 360px) {
   .thread__foot { --attachment-preview-size: 32px; --attachment-strip-top: 0px; --attachment-editor-budget: 44px; --attachment-bar-padding: 0px; padding-block: 2px max(2px, env(safe-area-inset-bottom)); }
-  .thread__tabs > button { padding-block: 6px; min-height: 38px; }
+  .thread__tabs > button { padding-block: var(--space-1); }
 }
 @container chat (min-height: 300px) and (max-height: 360px) {
   /* A wrapping notice should scroll before it displaces attachment previews.
@@ -944,30 +913,13 @@ onUnmounted(() => {
 }
 
 @media (max-width: 420px) {
-  .avatar-sm {
-    width: 32px;
-    height: 32px;
-  }
-
-  .pane-head > .btn--outline {
+  .pane-head__actions > .btn--outline {
     width: 36px;
     padding: 0;
     overflow: hidden;
     font-size: 0;
   }
 
-  .pane-head > .btn--outline .material-icons {
-    font-size: 1.0625rem !important;
-  }
-
-  .thread__inner {
-    padding-right: max(10px, env(safe-area-inset-right));
-    padding-left: max(10px, env(safe-area-inset-left));
-  }
-
-  .thread__foot {
-    padding-right: max(8px, env(safe-area-inset-right));
-    padding-left: max(8px, env(safe-area-inset-left));
-  }
+  .pane-head__actions > .btn--outline .material-icons { font-size: 1.0625rem; }
 }
 </style>

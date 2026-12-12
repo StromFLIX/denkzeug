@@ -94,7 +94,7 @@ for (const group of ['All', 'Date', 'Project']) {
     const settings = await context.newPage()
     await settings.goto('/settings/workspace')
     await expect(settings.getByLabel('Chat order', { exact: true })).toHaveCount(0)
-    await settings.getByRole('button', { name: 'Reset workspace', exact: true }).click()
+    await settings.getByRole('button', { name: 'Restore device defaults', exact: true }).click()
     await expect(titles(page)).toHaveText(expected)
   })
 }

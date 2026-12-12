@@ -9,7 +9,7 @@
           v-for="item in items" :key="item.name" class="rail__item"
           :to="item.name !== 'settings' && sidebarCollapsed && active === item.name ? route.fullPath : item.to"
           :class="{ 'rail__item--active': active === item.name, 'rail__settings': item.name === 'settings' }"
-          :style="{ '--nav-color': item.tone }" :aria-current="active === item.name ? 'page' : undefined"
+          :aria-current="active === item.name ? 'page' : undefined"
           :title="item.title" @click="item.name !== 'settings' && $emit('open-sidebar')"
         >
           <svg v-if="mobile && item.name === 'workflows'" class="rail__icon" viewBox="0 -960 960 960" aria-hidden="true" focusable="false">
@@ -26,7 +26,7 @@
 
     <WorkspaceSearchButton v-if="!mobile" class="rail__search" label="Search workspace" scope="all" :shortcut="searchShortcut"
       aria-keyshortcuts="Meta+K Control+K" />
-    <button v-if="!mobile" type="button" class="btn btn--primary rail__new" aria-label="New chat" title="New chat" :disabled="route.params.id === 'new'"
+    <button v-if="!mobile" type="button" class="btn rail__new" :class="active === 'chats' && !chatHeader && route.query.archive !== '1' ? 'btn--primary' : 'btn--outline'" aria-label="New chat" title="New chat" :disabled="route.params.id === 'new'"
       @click="router.push(chatLocation('new'))">
       <span class="material-icons" aria-hidden="true">add</span><span class="rail__label">New chat</span>
     </button>
@@ -58,9 +58,9 @@ const items = computed(() => {
   const settings = { name: 'settings', label: 'Settings', icon: 'settings',
     to: '/settings',
     title: health.value === 'degraded' ? 'Settings — something needs attention' : 'Settings' }
-  const workspace = [{ name: 'chats', label: 'Chats', icon: 'chat_bubble_outline', tone: 'var(--agent-color)', to: route.query.archive === '1' ? chatLocation('', null) : chatLocation() }]
+  const workspace = [{ name: 'chats', label: 'Chats', icon: 'chat_bubble_outline', to: route.query.archive === '1' ? chatLocation('', null) : chatLocation() }]
   if (admin || store.workflows.length || store.runs.length) {
-    workspace.push({ name: 'workflows', label: 'Workflows', icon: 'account_tree', tone: 'var(--workflow-color)', to: '/workflows', badge: draftCount.value || 0 })
+    workspace.push({ name: 'workflows', label: 'Workflows', icon: 'account_tree', to: '/workflows', badge: draftCount.value || 0 })
   }
   return [...workspace, settings]
 })
@@ -103,7 +103,7 @@ const items = computed(() => {
   transition: background var(--transition), color var(--transition);
 }
 .rail__item:hover { background: var(--surface-hover); color: var(--text); }
-.rail__item--active { background: color-mix(in srgb, var(--nav-color, var(--accent)) 9%, transparent); color: var(--nav-color, var(--accent)); }
+.rail__item--active { background: var(--accent-soft); color: var(--accent); }
 .rail__settings-dot { position: absolute; top: 4px; right: 3px; border: 2px solid var(--surface-panel); }
 .rail__label { font-size: 0.75rem; font-weight: 500; }
 .rail__badge {

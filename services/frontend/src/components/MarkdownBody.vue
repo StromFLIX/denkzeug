@@ -90,9 +90,10 @@ function copyCode (event) {
 .bubble__body .markdown-segment > :first-child { margin-top: 0; }
 .bubble__body .markdown-segment > :last-child { margin-bottom: 0; }
 .bubble__body .markdown-segment + .markdown-segment { margin-top: 8px; }
-.bubble__body p { margin: 0 0 8px; line-height: 1.55; }
+.bubble__body p { margin: 0 0 var(--space-2); line-height: 1.55; text-wrap: pretty; }
 .bubble__body ul,
-.bubble__body ol { margin: 0 0 8px; padding-left: 20px; }
+.bubble__body ol { margin: 0 0 var(--space-2); padding-inline-start: var(--space-4); }
+.msg--assistant .bubble__body :is(p, ul, ol, blockquote, h1, h2, h3, h4) { max-inline-size: var(--measure-reading); }
 .bubble__body li { margin-bottom: 3px; }
 
 .bubble__body .math-display {
@@ -107,10 +108,15 @@ function copyCode (event) {
 .bubble__body h2,
 .bubble__body h3,
 .bubble__body h4 {
-  margin: 12px 0 6px;
-  font-size: calc(var(--chat-font-size) * 1.12);
+  margin: var(--space-4) 0 var(--space-2);
   font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
 }
+.bubble__body h1 { font-size: calc(var(--chat-font-size) * 1.3); }
+.bubble__body h2 { font-size: calc(var(--chat-font-size) * 1.2); }
+.bubble__body h3 { font-size: calc(var(--chat-font-size) * 1.1); }
+.bubble__body h4 { font-size: var(--chat-font-size); }
 
 .bubble__body code { padding: 1px 5px; border-radius: var(--radius-xs); background: var(--surface-active); }
 .bubble__body pre {

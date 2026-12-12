@@ -77,7 +77,7 @@ test('workflow title, run action and settings tab fit on a narrow phone', async 
   const state = await mockDesign(context)
   state.workflow.schedule = { description: 'Every weekday at 09:00', timezone: 'Europe/Berlin', next_run: Date.now() / 1000 + 300 }
   await page.goto('/workflows/digest')
-  const title = page.locator('.workflow-head__identity .pane-head__title')
+  const title = page.getByRole('heading', { name: 'Morning digest', exact: true })
   await expect(title).toHaveText('Morning digest')
   expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await expect(page.getByRole('button', { name: 'Run workflow' })).toBeInViewport({ ratio: 1 })

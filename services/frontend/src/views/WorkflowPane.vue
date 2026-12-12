@@ -1,7 +1,12 @@
 <template>
   <div v-if="!name && route.query.view === 'runs'" class="stack grow process-pane">
-    <header class="pane-head"><button class="btn btn--icon" aria-label="Back to workflows" @click="backTo('/workflows')"><span class="material-icons">arrow_back</span></button><div class="pane-head__title">All runs</div></header>
-    <div class="pane-body scroll-y grow"><WorkflowRuns /></div>
+    <header class="pane-head pane-head--unified" data-skin-part="header">
+      <button class="btn btn--icon pane-head__back pane-head__back--always" aria-label="Back to workflows" @click="backTo('/workflows')">
+        <span class="material-icons" aria-hidden="true">arrow_back</span><span>Workflows</span>
+      </button>
+      <div class="pane-head__identity grow"><h1 class="pane-head__title">All runs</h1></div>
+    </header>
+    <div class="pane-body pane-body--unified scroll-y grow"><WorkflowRuns /></div>
   </div>
   <EmptyState v-else-if="!name" icon="account_tree" tone="workflow" :title="store.workflows.length ? 'Choose a workflow' : 'Make a process repeatable'"
     :description="store.workflows.length ? 'Workflows are repeatable processes. Select one to inspect its steps, run it, or set a schedule.' : 'Describe a task in chat and ask your agent to turn it into a workflow. Run it when you need it, or give it a schedule.'"
@@ -9,28 +14,29 @@
 
   <!-- a draft waiting for a human -->
   <div v-else-if="draft" class="stack grow process-pane">
-    <header class="pane-head draft-head" data-skin-part="header">
+    <header class="pane-head pane-head--unified pane-head--task" data-skin-part="header">
       <button class="btn btn--icon pane-head__back" aria-label="Back to workflows" @click="backTo('/workflows')">
         <span class="material-icons">arrow_back</span>
       </button>
-      <div class="grow">
-        <div class="pane-head__title truncate">{{ draft.name }}</div>
-        <div class="caption dim truncate">{{ draft.meta?.message || 'Draft' }}</div>
+      <div class="pane-head__identity grow">
+        <h1 class="pane-head__title">{{ draft.name }}</h1>
+        <div class="pane-head__meta">
+          <span class="caption dim truncate">{{ draft.meta?.message || 'Draft' }}</span>
+          <span class="chip" :class="validation?.valid ? 'chip--success' : 'chip--danger'">
+            {{ validation?.valid ? 'Validates' : 'Has errors' }}
+          </span>
+        </div>
       </div>
-      <span class="chip" :class="validation?.valid ? 'chip--success' : 'chip--danger'">
-        {{ validation?.valid ? 'validates' : 'has errors' }}
-      </span>
-      <button class="btn btn--danger btn--sm" @click="discard">Discard</button>
-      <button
-        class="btn btn--primary btn--sm" :disabled="!validation?.valid || approving"
-        @click="approve"
-      >
-        {{ approving ? 'Deploying…' : 'Approve and deploy' }}
-      </button>
+      <div class="pane-head__actions">
+        <button class="btn btn--danger btn--sm" @click="discard">Discard</button>
+        <button class="btn btn--primary btn--sm" :disabled="!validation?.valid || approving" @click="approve">
+          {{ approving ? 'Deploying…' : 'Approve and deploy' }}
+        </button>
+      </div>
     </header>
 
-    <nav class="tabs" aria-label="Draft views">
-      <button v-for="item in ['Flow', 'Code diff']" :key="item" class="tab" :class="{ 'tab--active': tab === item }" @click="tab = item">{{ item }}</button>
+    <nav class="tabs tabs--unified" aria-label="Draft views">
+      <button v-for="item in ['Flow', 'Code diff']" :key="item" class="tab" :class="{ 'tab--active': tab === item }" :aria-pressed="tab === item" @click="tab = item">{{ item }}</button>
     </nav>
     <WorkflowGraph v-if="tab === 'Flow'" :graph="draftGraph">
       <template #source>
@@ -41,7 +47,7 @@
         </select>
       </template>
     </WorkflowGraph>
-    <div v-else class="pane-body scroll-y grow">
+    <div v-else class="pane-body pane-body--unified scroll-y grow">
       <section v-if="validation?.steps?.length" class="block">
         <div class="row" style="flex-wrap: wrap">
           <span
@@ -69,57 +75,53 @@
 
   <!-- a published workflow -->
   <div v-else-if="workflow" class="stack grow process-pane">
-    <header class="pane-head workflow-head" data-skin-part="header">
+    <header class="pane-head pane-head--unified pane-head--task" data-skin-part="header">
       <button class="btn btn--icon pane-head__back" aria-label="Back to workflows" @click="backTo('/workflows')">
-        <span class="material-icons">arrow_back</span>
+        <span class="material-icons" aria-hidden="true">arrow_back</span><span>Workflows</span>
       </button>
-      <div class="avatar-sq" aria-hidden="true">
-        <span class="material-icons">{{ isSystem ? 'settings_suggest' : 'account_tree' }}</span>
+      <div class="pane-head__identity grow">
+        <div class="grow">
+          <h1 class="pane-head__title">{{ workflow.title || workflow.name }}</h1>
+          <div v-if="workflow.description || isSystem || disabled" class="pane-head__meta">
+            <span v-if="workflow.description">{{ workflow.description }}</span>
+            <span v-if="isSystem" class="chip">System</span>
+            <span v-if="disabled" class="chip chip--warning">Disabled</span>
+          </div>
+        </div>
       </div>
-      <div class="grow workflow-head__identity">
-        <div class="pane-head__title truncate">{{ workflow.title || workflow.name }}</div>
-        <div class="caption dim truncate">{{ workflow.description || workflow.name }}</div>
+      <div class="pane-head__actions">
+        <button ref="runTrigger" class="btn btn--primary btn--sm run-action" aria-label="Run workflow" :disabled="disabled" @click="openRun">
+          <span class="material-icons" aria-hidden="true">play_arrow</span> Run workflow
+        </button>
+        <button v-if="account.user?.role === 'admin' && !isSystem" class="btn btn--icon" aria-label="Workflow actions">
+          <span class="material-icons" aria-hidden="true">more_vert</span>
+          <q-menu anchor="bottom right" self="top right" class="pick-menu">
+            <button class="pick-menu__item" :disabled="togglingDisabled" @click="toggleDisabled">
+              <span class="material-icons pick__icon" aria-hidden="true">{{ disabled ? 'play_circle' : 'pause_circle' }}</span>
+              {{ disabled ? 'Enable' : 'Disable' }}
+            </button>
+            <button class="pick-menu__item" @click="remove">
+              <span class="material-icons pick__icon" style="color: var(--danger)" aria-hidden="true">delete</span>Delete
+            </button>
+          </q-menu>
+        </button>
       </div>
-      <span v-if="isSystem" class="chip workflow-head__status">System</span>
-      <span v-if="disabled" class="chip chip--warning workflow-head__status">disabled</span>
-      <span
-        v-else-if="nextSchedule" class="chip chip--accent workflow-head__schedule"
-        :title="`${nextSchedule.description} · ${nextSchedule.timezone}`"
-      >
-        <span class="material-icons" style="font-size: 0.8125rem">schedule</span>
-        Next {{ scheduleTime(nextSchedule.next_run, nextSchedule.timezone) }}
-      </span>
-      <button ref="runTrigger" class="btn btn--primary btn--sm run-action" aria-label="Run workflow" :disabled="disabled" @click="openRun">
-        <span class="material-icons" aria-hidden="true">play_arrow</span><span class="run-action-label">Run workflow</span>
-      </button>
-      <button v-if="account.user?.role === 'admin' && !isSystem" class="btn btn--icon" aria-label="Workflow actions">
-        <span class="material-icons" aria-hidden="true">more_vert</span>
-        <q-menu anchor="bottom right" self="top right" class="pick-menu">
-          <button class="pick-menu__item" :disabled="togglingDisabled" @click="toggleDisabled">
-            <span class="material-icons pick__icon" aria-hidden="true">{{ disabled ? 'play_circle' : 'pause_circle' }}</span>
-            {{ disabled ? 'Enable' : 'Disable' }}
-          </button>
-          <button class="pick-menu__item" @click="remove">
-            <span class="material-icons pick__icon" style="color: var(--danger)">delete</span>Delete
-          </button>
-        </q-menu>
-      </button>
     </header>
 
-    <section v-if="workflowControlError" class="notice" role="alert">
+    <section v-if="workflowControlError" class="notice workflow-control-notice" role="alert">
       <span class="material-icons" aria-hidden="true">warning</span>
       <span class="grow">{{ workflowControlError }}</span>
       <button class="btn btn--sm btn--outline" :disabled="togglingDisabled" @click="syncDisabled()">Retry sync</button>
     </section>
-    <nav class="tabs" aria-label="Workflow views">
+    <nav class="tabs tabs--unified" aria-label="Workflow views">
       <button
         v-for="item in visibleTabs" :key="item" class="tab"
-        :class="{ 'tab--active': tab === item }" @click="tab = item"
+        :class="{ 'tab--active': tab === item }" :aria-pressed="tab === item" @click="tab = item"
       >{{ item }}</button>
     </nav>
 
-    <nav v-if="tab === 'Definition'" class="tabs definition-tabs" aria-label="Definition views">
-      <button v-for="item in workflow.workspace ? ['Steps', 'Flow', 'Code'] : ['Flow', 'Code']" :key="item" class="tab" :class="{ 'tab--active': definitionTab === item }" @click="definitionTab = item">{{ item }}</button>
+    <nav v-if="tab === 'Definition'" class="tabs tabs--unified definition-tabs" aria-label="Definition views">
+      <button v-for="item in workflow.workspace ? ['Steps', 'Flow', 'Code'] : ['Flow', 'Code']" :key="item" class="tab" :class="{ 'tab--active': definitionTab === item }" :aria-pressed="definitionTab === item" @click="definitionTab = item">{{ item }}</button>
     </nav>
     <WorkflowWorkspaceEditor v-if="tab === 'Definition' && definitionTab === 'Steps' && workflow.workspace"
       :key="workflow.workspace.revision" :workspace="workflow.workspace" :workflow="name" :inputs="inputSchema"
@@ -142,29 +144,25 @@
         </template>
       </WorkflowGraph>
     </template>
-    <div v-else class="pane-body scroll-y grow">
+    <div v-else class="pane-body pane-body--unified scroll-y grow">
       <template v-if="tab === 'Overview'">
-        <section class="block overview-intro"><h2>A process, and everything it has done.</h2><p class="block__intro">Run once, inspect the result, or leave it on a schedule.</p></section>
-        <section class="block overview-schedule">
-          <div><h2 class="section-label">Next execution</h2>
-            <p v-if="workflow.schedule_status === 'unavailable'">Schedule unavailable. Retry when the scheduler is ready.</p>
-            <p v-else-if="disabled">Disabled. Existing executions continue.</p>
-            <template v-else-if="nextSchedule"><strong>{{ scheduleTime(nextSchedule.next_run, nextSchedule.timezone) }}</strong><p class="caption dim">{{ nextSchedule.timezone }}</p></template>
-            <p v-else class="caption dim">{{ account.user?.role !== 'admin' ? 'Schedule configuration is managed by an administrator.' : schedules.length ? 'No upcoming scheduled runs.' : 'Run when needed. No schedules are saved.' }}</p>
+        <section class="pane-section overview-schedule">
+          <h2 class="pane-section__title">Schedule</h2>
+          <div class="overview-schedule__row">
+            <div>
+              <p v-if="workflow.schedule_status === 'unavailable'" class="dim">Schedule unavailable.</p>
+              <p v-else-if="disabled" class="dim">Disabled. Existing runs continue.</p>
+              <div v-else-if="nextSchedule">
+                <h3 class="caption dim">Next run</h3>
+                <strong>{{ scheduleTime(nextSchedule.next_run, nextSchedule.timezone) }}</strong>
+                <p class="caption dim">{{ nextSchedule.description }} · {{ nextSchedule.timezone }}</p>
+              </div>
+              <p v-else class="dim">{{ account.user?.role !== 'admin' ? 'Schedules are managed by an administrator.' : schedules.length ? 'No upcoming runs.' : 'No schedules set.' }}</p>
+            </div>
+            <button v-if="account.user?.role === 'admin'" class="btn btn--outline" @click="tab = 'Settings'">Manage schedules</button>
           </div>
-          <button v-if="account.user?.role === 'admin'" class="btn btn--outline" @click="tab = 'Settings'">Manage schedules</button>
         </section>
-        <section class="block"><h2 class="section-label">Latest execution</h2>
-          <div v-if="latestRun" class="latest-run">
-            <span class="chip" :class="`chip--${RUN_TONE[latestRun.status] || ''}`">{{ latestRun.status }}</span>
-            <p class="caption dim">{{ fullTime(latestRun.created_at) }} · {{ latestRun.trigger }}</p>
-            <ExecutionOutput :key="latestRun.workflow_id" class="latest-output" preview :workflow-id="latestRun.workflow_id"
-              :result="latestRun.result" :app="latestRun.app" :app-diagnostic="latestRun.app_diagnostic" />
-            <RouterLink class="btn btn--outline" :to="runLocation(name, latestRun.workflow_id)">View result</RouterLink>
-          </div>
-          <p v-else class="caption dim">No runs yet. Run this workflow to create its first execution record.</p>
-        </section>
-        <section class="block block--wide"><WorkflowRuns :workflow="name" preview @run="openRun" /></section>
+        <WorkflowRuns :workflow="name" :latest-run="latestRun" :can-run="!disabled" preview @run="openRun" />
       </template>
       <template v-else-if="tab === 'Settings'">
         <section v-if="disabled" class="notice">
@@ -336,7 +334,7 @@
         <CodeViewer :files="files" />
       </section>
 
-      <section v-else-if="tab === 'Runs'" class="block block--wide"><WorkflowRuns :workflow="name" @run="openRun" /></section>
+      <WorkflowRuns v-else-if="tab === 'Runs'" :workflow="name" :can-run="!disabled" @run="openRun" />
 
       <section v-else-if="tab === 'Integrate'" class="block">
         <h2 class="section-label">Trigger</h2>
@@ -385,7 +383,6 @@ import TriggerSnippet from '../components/TriggerSnippet.vue'
 import WorkflowGraph from '../components/WorkflowGraph.vue'
 import WorkflowWorkspaceEditor from '../components/WorkflowWorkspaceEditor.vue'
 import ExecutionFlow from '../components/ExecutionFlow.vue'
-import ExecutionOutput from '../components/ExecutionOutput.vue'
 import WorkflowInputForm from '../components/WorkflowInputForm.vue'
 import WorkflowRuns from '../components/WorkflowRuns.vue'
 import ModelPicker from '../components/ModelPicker.vue'
@@ -394,7 +391,7 @@ import { tierLabelForId } from '../model-tiers'
 import { initialInputs, inputKey, runLocation } from '../workflow-inputs'
 import { nextWorkflowSchedule, workflowSchedules } from '../workflow-schedules'
 import { compareGraphs } from '../flow'
-import { RUN_TONE, diffLines, fullTime, scheduleTime } from '../format'
+import { diffLines, fullTime, scheduleTime } from '../format'
 import { backTo, chatLocation } from '../router'
 import { actions, onLiveEvent, store } from '../store'
 import { api } from '../api'
@@ -823,24 +820,9 @@ onUnmounted(() => { loadVersion++; refreshVersion++; off() })
 </script>
 
 <style scoped>
-.overview-intro { border: 0; padding-bottom: 0; }
-.overview-intro h2 { font-size: 1.25rem; margin: 0 0 12px; }
-.overview-schedule { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 22px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-panel); }
-.latest-run { padding: 22px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-panel); }
-.latest-output { margin-block: 12px; }
+.overview-schedule__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding-block-start: var(--space-3); border-top: 1px solid var(--border); }
+.overview-schedule p, .overview-schedule h3 { margin: 0; }
 .definition-tabs { background: var(--surface-panel); }
-.process-pane > .tabs { min-width: 0; overflow-x: auto; }
-@media (max-width: 560px) {
-  .process-pane > .tabs { flex-wrap: wrap; overflow: visible; padding-inline: 4px; }
-  .process-pane > .tabs .tab { padding-inline: 8px; font-size: 0.75rem; min-height: 44px; }
-  .workflow-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; padding: max(4px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left)); }
-  .workflow-head__identity { grid-row: 2; grid-column: 1 / -1; }
-  .workflow-head__identity .pane-head__title { white-space: normal; overflow-wrap: anywhere; }
-  .workflow-head__schedule { display: none; }
-  .workflow-head__status { grid-column: 2; justify-self: start; }
-  .workflow-head .run-action { grid-column: 3; }
-  .workflow-head [aria-label='Workflow actions'] { grid-column: 4; }
-}
 .scheduled-inputs { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--border); }
 .run-dialog { display: flex; flex-direction: column; width: min(820px, calc(100vw - 32px)); max-width: 820px; max-height: 90dvh; background: var(--surface-panel); color: var(--text); border-radius: var(--radius-lg); }
 .run-dialog__head { display: flex; justify-content: space-between; gap: 16px; padding: 24px; border-bottom: 1px solid var(--border); }
@@ -848,7 +830,7 @@ onUnmounted(() => { loadVersion++; refreshVersion++; off() })
 .run-dialog__head p { margin: 0; font-size: 0.8125rem; color: var(--text-muted); }
 .run-dialog__body { padding: 24px; min-height: 0; }
 .run-dialog__footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 18px 24px; border-top: 1px solid var(--border); }
-@media (max-width: 560px) { .run-action-label { display: none; } .run-action { min-width: 44px; min-height: 44px; padding: 8px; } .pane-head .avatar-sq { display: none; } .overview-schedule { flex-wrap: wrap; } .run-dialog { max-height: calc(100dvh - 24px); } .run-dialog__head, .run-dialog__body { padding: 16px; } .run-dialog__footer { padding: 14px; } }
+@media (max-width: 560px) { .run-action { min-width: 44px; min-height: 44px; padding: 8px; } .run-dialog { max-height: calc(100dvh - 24px); } .run-dialog__head, .run-dialog__body { padding: 16px; } .run-dialog__footer { padding: 14px; } }
 .flow-picker {
   width: 100%;
   max-width: 290px;
@@ -859,27 +841,18 @@ onUnmounted(() => { loadVersion++; refreshVersion++; off() })
   text-overflow: ellipsis;
 }
 
-.draft-head {
-  flex-wrap: wrap;
-}
-
-.draft-head > .grow {
-  min-width: 100px;
-}
-
 .process-pane { min-width: 0; min-height: 0; }
-
-.pane-body {
-  padding: 28px 32px 48px;
+.process-pane .pane-head__title { overflow-wrap: anywhere; }
+.process-pane .pane-head__meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.pane-head__back:not(.pane-head__back--always) { display: none; }
+@media (max-width: 900px) { .pane-head__back:not(.pane-head__back--always) { display: inline-flex; } }
+@media (max-width: 560px) {
+  .process-pane > .tabs--unified { flex-wrap: wrap; column-gap: var(--space-1); row-gap: 0; }
+  .process-pane > .tabs--unified .tab { padding-inline: 0; min-height: 44px; }
 }
 
 .pane-body .section-label { margin: 0 0 8px; color: var(--text); font-size: 0.9375rem; font-weight: 600; text-transform: none; letter-spacing: -0.015em; }
 .block__intro { max-width: 65ch; margin: 0 0 18px; color: var(--text-muted); font-size: 0.875rem; line-height: 1.7; }
-.history-empty { padding: 28px 20px; margin-top: 20px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); text-align: center; }
-.history-empty > .material-icons { color: var(--text-muted); font-size: 1.75rem; }
-.history-empty h3 { margin: 12px 0 6px; font-size: 1rem; }
-.history-empty p { margin: 0 0 18px; color: var(--text-muted); font-size: 0.875rem; line-height: 1.6; }
-
 .block {
   max-width: 760px;
   margin-bottom: 32px;
@@ -903,6 +876,8 @@ onUnmounted(() => { loadVersion++; refreshVersion++; off() })
   color: var(--warning);
   font-size: 0.8125rem;
 }
+
+.workflow-control-notice { margin-inline: var(--pane-start) var(--pane-end); }
 
 .notice .material-icons {
   font-size: 1.125rem;
@@ -931,7 +906,6 @@ onUnmounted(() => { loadVersion++; refreshVersion++; off() })
 
 @media (hover: hover) and (pointer: fine) {
   .segment:hover { color: var(--text); }
-  .run-row:hover { background: var(--surface-hover); }
 }
 .segment:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .segment:active { background: var(--surface-hover); }
@@ -1026,46 +1000,7 @@ onUnmounted(() => { loadVersion++; refreshVersion++; off() })
   padding-inline: 0;
 }
 
-.run-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 10px;
-  border-bottom: 1px solid var(--border);
-  border-radius: var(--radius-xs);
-  color: inherit;
-  text-decoration: none;
-}
-
-.avatar-sq {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 38px;
-  height: 38px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--warning-soft);
-  color: var(--warning);
-}
-
-.avatar-sq .material-icons {
-  font-size: 1.125rem;
-}
-
-.pane-head__back {
-  display: none;
-}
-
 @media (max-width: 900px) {
-  .pane-head__back {
-    display: grid;
-  }
-
-  .pane-body {
-    padding: 16px max(14px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-  }
-
   .pane-body .row {
     flex-wrap: wrap;
   }
@@ -1077,29 +1012,6 @@ onUnmounted(() => { loadVersion++; refreshVersion++; off() })
 }
 
 @media (max-width: 560px) {
-  .pane-head .chip {
-    max-width: 92px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .pane-head .btn--danger {
-    padding: 0 8px;
-  }
-
-  .draft-head .btn--primary {
-    flex: 1 1 100%;
-    min-height: 40px;
-  }
-
-  .run-row {
-    flex-wrap: wrap;
-  }
-
-  .run-row .mono {
-    flex-basis: calc(100% - 90px);
-  }
-
   .schedule-current {
     grid-template-columns: auto minmax(0, 1fr);
   }

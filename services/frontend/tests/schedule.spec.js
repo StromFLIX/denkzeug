@@ -57,7 +57,7 @@ test('Settings lists schedules; editing and removing one leaves the other intact
   const other = { ...legacy, id: 'schedule-morning_digest--other', at: '08:30', description: 'Every day at 08:30', input: { topic: 'support' }, timezone: 'Europe/Zurich', next_run: '2026-09-08T06:30:00+00:00' }
   const state = await mockApi(page, [other, legacy])
   await page.goto('/workflows/morning_digest')
-  await expect(page.getByRole('heading', { name: 'Next execution' }).locator('..')).toContainText('Europe/Berlin')
+  await expect(page.getByRole('heading', { name: 'Next run' }).locator('..')).toContainText('Europe/Berlin')
   await settingsButton(page).click()
   await expect(page.getByRole('list', { name: 'Saved schedules' }).getByRole('listitem')).toHaveCount(2)
   await expect(row(page, legacy.description)).toContainText('Next run')

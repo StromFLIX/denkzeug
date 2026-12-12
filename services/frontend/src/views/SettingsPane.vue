@@ -9,7 +9,7 @@
     </header>
 
     <aside class="settings__rail" aria-label="Settings sidebar">
-      <RouterLink class="settings__rail-title" to="/settings" aria-label="Settings index">Categories</RouterLink>
+      <RouterLink class="settings__rail-title" to="/settings" aria-label="Settings index">Settings</RouterLink>
       <WorkspaceSearchButton class="settings__rail-search" label="Search settings" scope="settings" shortcut="/" />
       <nav ref="tree" class="settings__tree scroll-y" aria-label="Settings categories">
         <section v-for="group in groups" :key="group" class="settings__group">
@@ -34,11 +34,8 @@
 
     <div ref="body" class="settings__body scroll-y" tabindex="-1" @scroll.passive="rememberScroll">
       <div class="settings__inner" :class="{ 'settings__inner--wide': wide }">
-        <nav v-if="section && !editorBack" class="settings__breadcrumbs" aria-label="Settings path">
-          <RouterLink to="/settings">Settings</RouterLink>
-          <template v-if="destination">
-            <span class="material-icons" aria-hidden="true">chevron_right</span><RouterLink :to="settingsPath(category)">{{ section.label }}</RouterLink>
-          </template>
+        <nav v-if="section && destination && !editorBack" class="settings__breadcrumbs" aria-label="Settings path">
+          <RouterLink :to="settingsPath(category)">{{ section.label }}</RouterLink>
         </nav>
         <div v-if="store.refreshError" class="settings-state settings-state--warning" role="status">{{ store.refreshError }} <button class="btn btn--sm" type="button" @click="actions.refreshAll()">Retry workspace data</button></div>
 

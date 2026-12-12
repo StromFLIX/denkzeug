@@ -232,7 +232,7 @@ test('output display switches existing rows live across tabs and resets to inlin
   await expect(row.locator('.output-image')).toHaveCount(0)
   await select.selectOption('thumbnails')
   await expect(row.locator('img')).toBeVisible()
-  await settings.getByRole('button', { name: 'Reset workspace', exact: true }).click()
+  await settings.getByRole('button', { name: 'Restore device defaults', exact: true }).click()
   await expect(select).toHaveValue('inline')
   await expect(row.locator('.output-image')).toHaveCount(0)
   await settings.close()

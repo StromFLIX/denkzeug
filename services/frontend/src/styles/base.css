@@ -430,6 +430,81 @@ pre.code {
   background: var(--accent);
 }
 
+/* Shared pane frame. Full-bleed editors and graphs can opt out of the body inset. */
+.pane-head.pane-head--unified {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'identity actions';
+  align-items: start;
+  gap: var(--space-2) var(--space-4);
+  min-height: 0;
+  padding: var(--space-5) var(--pane-end) var(--space-3) var(--pane-start);
+  border-bottom: 0;
+}
+.pane-head.pane-head--unified:where(:has(> .pane-head__back--always)) {
+  grid-template-areas: 'back back' 'identity actions';
+}
+.pane-head--unified > .pane-head__back { grid-area: back; justify-self: start; }
+.pane-head--unified > .pane-head__identity { grid-area: identity; min-width: 0; }
+.pane-head--unified .pane-head__title {
+  margin: 0;
+  font: var(--type-title);
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+.pane-head--unified .pane-head__meta {
+  margin: var(--space-1) 0 0;
+  color: var(--text-muted);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+.pane-head__actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.pane-head__actions .btn { white-space: normal; text-decoration: none; }
+.pane-head--unified:not(:has(> .pane-head__actions, > .pane-head__back)) { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'identity'; }
+.pane-head.pane-head--unified > .pane-head__back { width: auto; height: auto; padding-inline: 0 var(--space-2); }
+.pane-head__back.pane-head__back--always { display: inline-flex; }
+.tabs.tabs--unified {
+  display: flex;
+  flex: none;
+  gap: var(--space-3);
+  margin-inline: var(--pane-start) var(--pane-end);
+  padding: 0;
+  overflow-x: auto;
+  scroll-padding-inline: var(--space-2);
+}
+.tabs--unified .tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  padding: var(--space-2) 0;
+  white-space: nowrap;
+  font: var(--type-meta);
+  font-weight: 500;
+}
+.tabs--unified .tab--active { font-weight: 650; }
+.tabs--unified .tab--active::after { inset-inline: 0; bottom: 0; }
+.tabs--unified .tab:focus-visible { outline-offset: -2px; }
+.pane-body--unified { padding: var(--space-4) var(--pane-end) max(var(--space-6), env(safe-area-inset-bottom)) var(--pane-start); }
+.pane-section + .pane-section { margin-block-start: var(--space-6); }
+.pane-section__title { margin: 0 0 var(--space-2); font: var(--type-section); }
+
+@media (width <= 900px) {
+  .pane-head.pane-head--unified {
+    grid-template-areas: 'back back' 'identity actions';
+    padding-block-start: max(var(--space-2), env(safe-area-inset-top));
+  }
+  .pane-head--unified > .pane-head__actions { justify-content: flex-end; }
+  .pane-head--unified.pane-head--task {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'back' 'identity' 'actions';
+  }
+  .pane-head--task > .pane-head__actions { justify-content: flex-start; }
+  .pane-head--unified :is(.pane-head__back, .pane-head__actions .btn) { min-height: 44px; }
+  .pane-head.pane-head--unified .pane-head__actions .btn--icon { width: 44px; height: 44px; }
+}
+
 /* ---------------------------------------------- quasar surface overrides */
 
 /* Quasar's dialog fields/buttons otherwise keep their fixed-pixel defaults. */

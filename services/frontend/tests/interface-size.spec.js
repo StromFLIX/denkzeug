@@ -49,7 +49,7 @@ test('interface size applies immediately, persists and syncs without resetting t
   await page.reload()
   await expect(size).toHaveValue('150')
   await expect(page.locator('html')).toHaveCSS('font-size', '24px')
-  await page.getByRole('button', { name: 'Reset workspace', exact: true }).click()
+  await page.getByRole('button', { name: 'Restore device defaults', exact: true }).click()
   await expect(size).toHaveValue('125')
   await expect(second.locator('html')).toHaveCSS('font-size', '20px')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'sand')
