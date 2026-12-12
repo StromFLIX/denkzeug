@@ -30,19 +30,19 @@
 
     </div>
     <input ref="fileInput" type="file" :disabled="busy" multiple hidden @change="chooseFiles" />
-    <div class="composer__bar" :inert="readOnly" :class="{ 'composer__bar--paused': readOnly }">
-      <button class="pick pick--icon" type="button" :disabled="busy" :title="attachmentNotice" aria-label="Attach files" @click="fileInput?.click()">
+    <div class="composer__bar" :inert="readOnly && !showStop" :class="{ 'composer__bar--paused': readOnly && !showStop }">
+      <button v-if="!externalRunner" class="pick pick--icon" type="button" :disabled="busy" :title="attachmentNotice" aria-label="Attach files" @click="fileInput?.click()">
         <span class="material-icons" aria-hidden="true">add</span>
         <q-tooltip>{{ attachmentNotice }}</q-tooltip>
       </button>
-      <button v-if="account.user?.role === 'admin'" ref="configurationToggle" class="pick pick--icon composer__config-toggle" type="button"
+      <button v-if="!externalRunner && account.user?.role === 'admin'" ref="configurationToggle" class="pick pick--icon composer__config-toggle" type="button"
         aria-label="Chat configuration" :aria-expanded="configurationOpen" :aria-controls="configurationId"
         :disabled="voiceActive" @click="openConfiguration">
         <span class="material-icons" aria-hidden="true">tune</span>
         <span v-if="customConfiguration && !configurationOpen" class="composer__configured" aria-label="Custom configuration" />
         <q-tooltip>Chat settings · model, reasoning, tools, projects & extensions{{ customConfiguration ? ' · customized' : '' }}</q-tooltip>
       </button>
-      <button v-if="!configurationOpen && (account.user?.role === 'admin' || variant === 'welcome')" class="pick composer__quick-agent" type="button" aria-label="Select agent"
+      <button v-if="!externalRunner && !configurationOpen && (account.user?.role === 'admin' || variant === 'welcome')" class="pick composer__quick-agent" type="button" aria-label="Select agent"
         :disabled="configurationBusy || configurationSaving || voiceActive || !configurationReady" aria-haspopup="menu">
         <AgentAvatar :agent="selectedAgent" class="composer__agent-avatar" />
         <span class="truncate">{{ profileLabel }}</span>
@@ -52,7 +52,7 @@
       </button>
       <span class="grow" />
       <div class="composer__actions" :class="{ 'composer__actions--recording': voiceActive }">
-      <VoiceControl v-model="voiceDraft" :disabled="configurationBusy || !configurationReady" :language="preferences.dictationLanguage"
+      <VoiceControl v-if="!readOnly" v-model="voiceDraft" :disabled="configurationBusy || !configurationReady" :language="preferences.dictationLanguage"
         @active="voiceActive = $event" @notice="voiceNotice = $event" />
       <span class="composer__divider" aria-hidden="true" />
       <button type="button" :class="showStop ? 'composer__stop' : ['composer__send', { 'composer__send--busy': busy }]"
@@ -181,7 +181,7 @@ import { contextMeter, modelContextWindow } from '../context'
 const props = defineProps({
   modelValue: { type: String, default: '' }, attachments: { type: Array, default: () => [] },
   agentId: { type: String, default: null }, agentName: { type: String, default: '' },
-  readOnly: Boolean, agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
+  readOnly: Boolean, externalRunner: Boolean, agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
   agentSet: { type: String, default: '' }, model: { type: String, default: '' },
   reasoningEffort: { type: String, default: null }, tools: { type: Array, default: null },
   toolExposure: { type: Object, default: null },
@@ -217,7 +217,7 @@ const configurationToggle = ref(null)
 const configurationClose = ref(null)
 let configurationTrigger = null
 function openConfiguration (event) {
-  if (voiceActive.value || props.readOnly) return
+  if (voiceActive.value || props.readOnly || props.externalRunner) return
   configurationTrigger = event?.currentTarget || configurationToggle.value
   configurationOpen.value = true
   nextTick(() => configurationClose.value?.focus({ preventScroll: true }))
@@ -240,11 +240,11 @@ const selectedModel = computed(() => {
 const imageSupport = computed(() => selectedModel.value?.supports_images)
 const hasImages = computed(() => props.attachments.some(isImage))
 const hasDraft = computed(() => Boolean(props.modelValue.trim() || props.attachments.length))
-const showStop = computed(() => props.running && !hasDraft.value)
+const showStop = computed(() => props.running && (props.externalRunner || !hasDraft.value))
 // Preparing a new chat gates server-dependent actions, never typing or attachments.
 const configurationBusy = computed(() => props.busy || props.preparing)
 const effectiveModelId = computed(() => props.model || store.catalog.default_model)
-const canSubmit = computed(() => !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && (Boolean(effectiveModelId.value) || props.canSendWithoutModel) && hasDraft.value && !(hasImages.value && imageSupport.value === false))
+const canSubmit = computed(() => !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && (props.externalRunner ? !props.running && Boolean(props.modelValue.trim()) && !props.attachments.length : (Boolean(effectiveModelId.value) || props.canSendWithoutModel) && hasDraft.value && !(hasImages.value && imageSupport.value === false)))
 const imageNotice = computed(() => {
   if (imageSupport.value === true) return selectedModel.value?.image_support_reason || 'Image input supported.'
   if (imageSupport.value === false) return `${selectedModel.value?.image_support_reason || 'Image input is unavailable for this model/API route.'} Choose another model${hasImages.value ? ' or remove the images' : ''}.`
@@ -252,7 +252,7 @@ const imageNotice = computed(() => {
 })
 const attachmentNotice = computed(() => `Paste, drop or attach files · up to 4, 5 MiB each.${imageSupport.value === true ? '' : ` ${imageNotice.value} Other files remain available.`}`)
 function attach (files) {
-  if (props.busy || !files?.length) return
+  if (props.busy || props.externalRunner || !files?.length) return
   if (imageSupport.value === false && Array.from(files).some(isImage)) { imageError.value = imageNotice.value; return }
   try { emit('update:attachments', addAttachments(props.attachments, files)); imageError.value = '' }
   catch (error) { imageError.value = error.message }

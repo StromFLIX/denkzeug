@@ -327,10 +327,22 @@ class AccountBoundaryMiddleware:
                     return await self.reject(request, exc.status_code, exc.detail, receive, send, exc.headers)
                 return await self.app(scope, receive, send)
             benchmark_key = request.url.path == "/api/model-tiers/benchmark"
+            cli_request = request.url.path.startswith("/api/cli/v1/")
+            if cli_request:
+                # Reject unauthenticated callers before buffering large CLI uploads.
+                from .main import app as root_app
+
+                try:
+                    await admit(request, root_app)
+                except HTTPException as exc:
+                    audit_id = api_keys.begin_request(request)
+                    api_keys.finish_request(audit_id, exc.status_code, time.monotonic() - started, request)
+                    return await self.reject(request, exc.status_code, exc.detail, receive, send, exc.headers)
             credential_json = (
                 benchmark_key
                 or request.url.path.startswith(("/api/auth/", "/api/tokens"))
                 or request.url.path.endswith("/webhook-token")
+                or cli_request
             )
             if credential_json and request.method in {"POST", "PUT", "PATCH"}:
                 maximum = (
@@ -338,6 +350,13 @@ class AccountBoundaryMiddleware:
                     if benchmark_key
                     else (65536 if request.url.path.startswith("/api/auth/") else 1048576)
                 )
+                if cli_request:
+                    if request.url.path.endswith("/v1/messages"):
+                        maximum = 32 * 1024 * 1024
+                    elif request.url.path.endswith("/outputs"):
+                        from .chat_outputs import MAX_REQUEST_BYTES
+
+                        maximum = MAX_REQUEST_BYTES
                 # Bound credential-bearing JSON before FastAPI parses it, including
                 # chunked uploads without Content-Length. Other binary APIs retain
                 # their own larger, purpose-specific admission budgets.
@@ -378,9 +397,10 @@ class AccountBoundaryMiddleware:
                 from .main import app as root_app
 
                 resolve(request, root_app)
-                if raw.startswith(("dz_key_", "dz_wht_")):
-                    api_keys.identify(raw, request)
-                await admit(request, root_app)
+                if not cli_request:
+                    if raw.startswith(("dz_key_", "dz_wht_")):
+                        api_keys.identify(raw, request)
+                    await admit(request, root_app)
                 who = getattr(request.state, "principal", None)
                 path_params = getattr(request.state, "api_params", None) or scope.get("path_params") or {}
                 bind_context(
@@ -398,7 +418,10 @@ class AccountBoundaryMiddleware:
                 audit_id = api_keys.begin_request(request)
                 api_keys.finish_request(audit_id, exc.status_code, time.monotonic() - started, request)
                 return await self.reject(request, exc.status_code, exc.detail, receive, send, exc.headers)
-            audit_id = api_keys.begin_request(request)
+            # Idle heartbeats and acknowledged transcript batches are transport
+            # traffic, not user operations. Audit admission failures above.
+            if not (cli_request and request.url.path.endswith(("/poll", "/events"))):
+                audit_id = api_keys.begin_request(request)
             # Ownership guards may have parsed JSON. Replay its cached body to the
             # router's Request, without ever losing bytes or re-consuming a stream.
             if hasattr(request, "_body"):
@@ -430,7 +453,9 @@ class AccountBoundaryMiddleware:
                     if who is not None and not who.service:
                         headers.append((b"x-denkzeug-account", who.user_id.encode("ascii")))
                     if (
-                        request.url.path.startswith(("/api/auth/", "/api/tokens", "/api/triggers/"))
+                        request.url.path.startswith(
+                            ("/api/auth/", "/api/tokens", "/api/triggers/", "/api/cli/v1/")
+                        )
                         or request.url.path.endswith("/webhook-token")
                         or benchmark_key
                     ):

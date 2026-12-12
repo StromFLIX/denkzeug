@@ -23,8 +23,8 @@ Your agents and workflows. A self-hosted home for the work that comes next.</p>
 
 Denkzeug connects conversations, useful files and repeatable work. Chat with agents
 that use your tools, create things you can open and edit, then turn a useful process
-into a durable workflow. Your agents run on your server; you connect from your
-computer or phone.
+into a durable workflow. Connect to agents on your server from a computer or phone,
+or run Pi on your own machine with the [Denkzeug CLI](docs/cli.md).
 
 <p align="center">
   <a href="services/website/assets/product-tour/chat.png"><img src="services/website/assets/product-tour/chat.png" width="73%" alt="Denkzeug at desktop size: agents and chats beside a conversation and its published output." /></a>

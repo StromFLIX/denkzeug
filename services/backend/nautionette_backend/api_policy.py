@@ -23,6 +23,7 @@ DOMAINS = {
     "mcp": ("read", "execute", "manage"),
     "integrations": ("read", "manage"),
     "chats": ("read", "write", "delete"),
+    "cli": ("connect", "tools"),
     "agents": ("read", "write"),
     "projects": ("read", "write"),
     "outputs": ("read", "write"),
@@ -83,6 +84,10 @@ SCOPES["mcp:read"]["resource_kind"] = None
 SCOPES["mcp:manage"]["resource_kind"] = None
 SCOPES["mcp:execute"]["description"] = (
     "Execute selected backend MCP tools (also requires each tool's API scope)"
+)
+SCOPES["cli:connect"]["description"] = "Run accessible agents from this CLI device and sync its own chats"
+SCOPES["cli:tools"].update(
+    resource_kind="tool", description="Call the selected agent's permitted remote tools from this CLI device"
 )
 # Only the static frontend and session-protected documentation are unscoped.
 # A future API must choose a domain even if it only accepts human sessions.

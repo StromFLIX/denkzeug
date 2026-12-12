@@ -37,6 +37,8 @@ MEMBER_SCOPES = frozenset(
         "runs:cancel",
         "runs:terminate",
         "chats:read",
+        "cli:connect",
+        "cli:tools",
         "chats:write",
         "chats:delete",
         "agents:read",

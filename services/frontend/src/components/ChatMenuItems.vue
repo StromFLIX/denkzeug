@@ -5,8 +5,8 @@
   </button>
   <button v-close-popup class="pick-menu__item" :disabled="!chat || branchBusy || chat.answering || chat.queued_count > 0" @click="$emit('branch')">
     <span class="material-icons pick__icon" aria-hidden="true">call_split</span>
-    {{ branchBusy ? 'Branching chat…' : 'Branch chat' }}
-    <q-tooltip>{{ chat?.answering || chat?.queued_count > 0 ? 'Wait for the response and queued messages to finish' : 'Copy the conversation and project work into an independent chat' }}</q-tooltip>
+    {{ branchBusy ? 'Branching chat…' : chat?.cli ? 'Continue in hosted branch' : 'Branch chat' }}
+    <q-tooltip>{{ chat?.answering || chat?.queued_count > 0 ? 'Wait for the response and queued messages to finish' : chat?.cli ? 'Copy the transcript without files from this CLI machine' : 'Copy the conversation and project work into an independent chat' }}</q-tooltip>
   </button>
   <button v-close-popup class="pick-menu__item" @click="$emit('rename')">
     <span class="material-icons pick__icon" aria-hidden="true">edit</span>Rename
@@ -14,7 +14,7 @@
   <button v-close-popup class="pick-menu__item" :disabled="titleBusy || !hasMessages" @click="$emit('regenerate-title')">
     <span class="material-icons pick__icon" aria-hidden="true">autorenew</span>{{ titleBusy ? 'Regenerating title…' : 'Regenerate title' }}
   </button>
-  <button v-close-popup class="pick-menu__item" role="menuitemcheckbox" :aria-checked="Boolean(chat?.timeout_exempt)"
+  <button v-if="!chat?.cli" v-close-popup class="pick-menu__item" role="menuitemcheckbox" :aria-checked="Boolean(chat?.timeout_exempt)"
     :disabled="!chat || settingsBusy" @click="$emit('toggle-timeout', !chat?.timeout_exempt)">
     <span class="material-icons pick__icon" aria-hidden="true">{{ chat?.timeout_exempt ? 'timer_off' : 'timer' }}</span>
     <span class="stack grow">

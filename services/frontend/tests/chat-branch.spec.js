@@ -55,6 +55,19 @@ for (const width of [1440, 390]) {
   })
 }
 
+test('an offline CLI offers a hosted branch on mobile without accepting prompts', async ({ page, context }) => {
+  const state = await fixture(context)
+  state.data.chat.cli = { connected: false, browser_enabled: true }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/chats/alpha')
+  await expect(page.getByText('The CLI is offline.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).not.toBeEditable()
+  await expect(page.getByRole('button', { name: 'Attach files' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Continue in hosted branch', exact: true }).click()
+  await expect(page).toHaveURL(/\/chats\/branched$/)
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEditable()
+})
+
 test('branch action works from the chat list without first opening the source', async ({ page, context }) => {
   const state = await fixture(context)
   await page.goto('/chats')

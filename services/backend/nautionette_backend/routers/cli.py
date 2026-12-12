@@ -1,0 +1,298 @@
+"""Versioned account boundary for external agent runners. The gateway stays private."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from copy import deepcopy
+from typing import Annotated, Any
+from uuid import UUID
+
+import httpx
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import Field
+from starlette.concurrency import run_in_threadpool
+
+from .. import account_streams, catalog, chat_outputs, cli_sessions, cli_tools, model_tiers
+from ..auth_store import throttle
+from ..clients.agentgateway import gateway
+from ..clients.http import shared
+from ..db import db
+from ..events import bus
+from ..runtime import runtime
+from ..security import Principal, require_user
+from .chat_outputs import _limiter, _payload
+
+router = APIRouter(prefix="/api/cli/v1", tags=["CLI"])
+User = Annotated[Principal, Depends(require_user)]
+Runner = Annotated[UUID, Header(alias="X-Denkzeug-Runner")]
+Turn = Annotated[str, Header(alias="X-Denkzeug-Turn", min_length=1, max_length=128)]
+
+
+class ModelRequest(cli_sessions.Form):
+    model: str = Field(min_length=1, max_length=256)
+    context: dict[str, Any]
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+def model_wire(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        k: item.get(k)
+        for k in (
+            "id",
+            "name",
+            "supports_images",
+            "supports_reasoning",
+            "reasoning_efforts",
+            "reasoning_format",
+            "context_length",
+            "max_input_tokens",
+            "max_output_tokens",
+        )
+    }
+
+
+async def resolved_config(
+    who: Principal, config: dict[str, Any]
+) -> tuple[str, str | None, list[dict[str, Any]]]:
+    selected = await model_tiers.resolve_selection(config.get("model") or runtime("default_model"))
+    primary = str(selected["primary_model"])
+    info = selected["model_info"]
+    if not info:
+        raise HTTPException(409, "The agent has no available model; configure it in Denkzeug")
+    allowed: dict[str, dict[str, Any]] = {primary: {**info, "id": primary}}
+    if who.role == "admin":
+        data = await catalog.build()
+        allowed.update({m["id"]: m for m in data.get("models", [])})
+    else:
+        allowed.update({m["id"]: dict(m) for m in selected["fallbacks"]})
+    effort = selected.get("automatic_reasoning_effort") or config.get("reasoning_effort")
+    return primary, effort, [model_wire(item) for item in allowed.values()]
+
+
+@router.get("/agents")
+async def agents(who: User) -> dict[str, Any]:
+    return {
+        "agents": [
+            {key: value[key] for key in ("id", "name", "description")} for value in cli_sessions.profiles(who)
+        ]
+    }
+
+
+@router.post("/sessions")
+async def connect(body: cli_sessions.Connect, who: User) -> dict[str, Any]:
+    throttle(f"cli-connect:{who.token_id}", 60, window=60)
+    chat_id, config = cli_sessions.connect(who, body)
+    try:
+        primary, effort, models = await resolved_config(who, config)
+        tools = await cli_tools.inventory(who, config)
+    except (HTTPException, httpx.HTTPError, TimeoutError):
+        db.execute(
+            "UPDATE cli_chats SET connected_until=0 WHERE chat_id=? AND runner_id=?",
+            (chat_id, str(body.runner_id)),
+        )
+        raise
+    output_actions = [
+        name
+        for name in ("publish_output", "update_output", "read_output")
+        if cli_tools.permitted(who, config, name)
+    ]
+    cli_sessions.device(who, chat_id, str(body.runner_id), renew=True)
+    return {
+        "chat_id": chat_id,
+        "agent_id": config["agent_id"],
+        "agent_name": config["agent_name"],
+        "system_prompt": config.get("system_prompt") or "",
+        "model": primary,
+        "reasoning_effort": effort,
+        "models": models,
+        "tools": tools,
+        "output_actions": output_actions,
+    }
+
+
+@router.post("/sessions/{chat_id}/poll")
+async def poll(chat_id: str, runner: Runner, who: User, idle: bool = False) -> dict[str, Any]:
+    cli_sessions.device(who, chat_id, str(runner), renew=True)
+    return cli_sessions.poll(chat_id, str(runner), idle=idle)
+
+
+@router.delete("/sessions/{chat_id}", status_code=204)
+async def disconnect(chat_id: str, runner: Runner, who: User) -> None:
+    cli_sessions.device(who, chat_id, str(runner), renew=True)
+    cli_sessions.disconnect(chat_id, str(runner))
+
+
+@router.post("/sessions/{chat_id}/turns")
+async def start(chat_id: str, body: cli_sessions.Prompt, runner: Runner, who: User) -> dict[str, Any]:
+    config = cli_sessions.device(who, chat_id, str(runner))
+    return cli_sessions.accept(chat_id, body.text, f"trn_{body.id.hex}", str(runner), config)
+
+
+@router.post("/sessions/{chat_id}/turns/{turn_id}/events")
+async def events(
+    chat_id: str, turn_id: str, runner: Runner, who: User, body: cli_sessions.Events
+) -> dict[str, int]:
+    cli_sessions.device(who, chat_id, str(runner), renew=True)
+    return {"ack": cli_sessions.ingest(chat_id, str(runner), turn_id, body)}
+
+
+@router.post("/sessions/{chat_id}/turns/{turn_id}/tools")
+async def call_tool(
+    chat_id: str, turn_id: str, runner: Runner, who: User, body: cli_tools.ToolCall, request: Request
+) -> dict[str, Any]:
+    request.state.api_tool = body.tool
+    throttle(f"cli-tool:{who.token_id}", 240, window=60)
+    result = await cli_tools.invoke(who, chat_id, str(runner), turn_id, body)
+    if result.get("isError"):
+        request.state.api_rpc_outcome = "failed"
+    return result
+
+
+@router.post("/sessions/{chat_id}/turns/{turn_id}/outputs")
+async def publish_output(
+    chat_id: str, turn_id: str, runner: Runner, who: User, request: Request
+) -> dict[str, Any]:
+    tool = (
+        "update_output" if request.headers.get("x-denkzeug-output-action") == "update" else "publish_output"
+    )
+    config = cli_sessions.active(who, chat_id, str(runner), turn_id)
+    if not cli_tools.permitted(who, config, tool):
+        raise HTTPException(403, "This device cannot publish Workspace outputs")
+    async with _limiter():
+        # Validate through the existing inline publication contract. The grant
+        # is injected on the server and is never part of the external API.
+        schema: dict[str, Any] = deepcopy(chat_outputs.PUBLISH_SCHEMA["oneOf"][1])
+        schema["required"].remove("grant")
+        del schema["properties"]["grant"]
+        payload = await _payload(request, schema, chat_outputs.MAX_REQUEST_BYTES)
+        required = {"output_id", "expected_revision"} if tool == "update_output" else set()
+        if payload.keys() & {"output_id", "expected_revision"} != required:
+            raise HTTPException(422, "Output action and revision fields do not match")
+        config = cli_sessions.active(who, chat_id, str(runner), turn_id)
+        if not cli_tools.permitted(who, config, tool):
+            raise HTTPException(403, "The output grant was revoked")
+        with chat_outputs.publication_grant(chat_id, turn_id) as grant:
+            assert grant is not None
+            output = await run_in_threadpool(chat_outputs.publish, {**payload, **grant})
+    bus.publish(
+        "chat.output.published",
+        {"chat_id": chat_id, "output_id": output["id"], "revision": output["revision"]},
+    )
+    return output
+
+
+@router.post("/sessions/{chat_id}/turns/{turn_id}/outputs/read")
+async def read_output(
+    chat_id: str, turn_id: str, runner: Runner, who: User, request: Request
+) -> dict[str, Any]:
+    schema: dict[str, Any] = deepcopy(chat_outputs.READ_SCHEMA)
+    schema["required"] = []
+    del schema["properties"]["grant"]
+    del schema["properties"]["binary"]
+    payload = await _payload(request, schema, 4096)
+    config = cli_sessions.active(who, chat_id, str(runner), turn_id)
+    if not cli_tools.permitted(who, config, "read_output"):
+        raise HTTPException(403, "This device cannot read Workspace outputs")
+    with chat_outputs.publication_grant(chat_id, turn_id) as grant:
+        assert grant is not None
+        result = await run_in_threadpool(chat_outputs.read, {**payload, **grant, "binary": True})
+    cli_sessions.active(who, chat_id, str(runner), turn_id)
+    return result
+
+
+@router.post("/sessions/{chat_id}/v1/messages")
+async def messages(
+    chat_id: str, runner: Runner, turn: Turn, who: User, body: ModelRequest, request: Request
+) -> StreamingResponse:
+    throttle(f"cli-model:{who.token_id}", 120, window=60)
+    config = cli_sessions.active(who, chat_id, str(runner), turn)
+    _, _, models = await resolved_config(who, config)
+    if body.model not in {model["id"] for model in models}:
+        raise HTTPException(403, "This model is not available to the CLI agent")
+    current = cli_sessions.active(who, chat_id, str(runner), turn)
+    if current.get("model") != config.get("model"):
+        raise HTTPException(409, "The agent model changed; reconnect to refresh it")
+    if not isinstance(body.context.get("messages"), list):
+        raise HTTPException(422, "The model context must contain a message list")
+    # Deliberately do not forward client-supplied identity headers, URLs or options
+    # that affect routing. Provider protocol fields are not authentication inputs.
+    headers = {"Accept": "text/event-stream"}
+    if request.headers.get("x-denkzeug-explicit-off") == "1":
+        headers["X-Denkzeug-Explicit-Off"] = "1"
+    options = {
+        k: v
+        for k, v in body.options.items()
+        if k in {"temperature", "maxTokens", "reasoning", "cacheRetention"}
+    }
+    options["sessionId"] = chat_id  # Cache identity is server-owned, not supplied by the device.
+    client = shared()
+    outbound = client.build_request(
+        "POST",
+        f"{gateway.base_url}/v1/messages",
+        headers=headers,
+        json={"model": body.model, "context": body.context, "options": options},
+        timeout=120,
+    )
+    try:
+        upstream = await client.send(outbound, stream=True, follow_redirects=False)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "The model gateway is unavailable") from exc
+    if upstream.status_code != 200 or not upstream.headers.get("content-type", "").startswith(
+        "text/event-stream"
+    ):
+        await upstream.aclose()
+        raise HTTPException(502, "The model gateway could not open a stream")
+
+    async def stream() -> AsyncIterator[bytes]:
+        try:
+            async for line in account_streams.guarded(upstream.aiter_lines(), who):
+                if not line.startswith("data: "):
+                    continue
+                try:
+                    cli_sessions.active(who, chat_id, str(runner), turn)
+                    event = json.loads(line[6:])
+                except (HTTPException, ValueError):
+                    break
+                if not isinstance(event, dict):
+                    break
+                # Provider diagnostics can contain internal addresses or secrets.
+                event.pop("modelNotes", None)
+                if event.get("type") in {"done", "error"} and isinstance(event.get("usage"), dict):
+                    # Only the gateway can report provider usage; transcript writers
+                    # cannot submit synthetic usage into the account's metrics.
+                    fields = {"input", "output", "cacheRead", "cacheWrite", "totalTokens"}
+                    usage = {
+                        k: v
+                        for k, v in event["usage"].items()
+                        if k in fields and type(v) is int and 0 <= v <= 1_000_000_000
+                    }
+                    token_input = sum(usage.get(key, 0) for key in ("input", "cacheRead", "cacheWrite"))
+                    story = cli_sessions.timeline(turn)
+                    db.record_chat_progress(
+                        turn,
+                        {
+                            "type": "usage",
+                            "source": "cli-model",
+                            "usage": usage,
+                            "context": {
+                                "model": body.model,
+                                "source": "provider",
+                                "input_tokens": token_input,
+                            },
+                        },
+                        story.steps,
+                        "",
+                    )
+                if event.get("type") == "error":
+                    event["errorMessage"] = "The configured provider could not complete the request."
+                yield b"data: " + json.dumps(event).encode() + b"\n\n"
+        finally:
+            await upstream.aclose()
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"},
+    )

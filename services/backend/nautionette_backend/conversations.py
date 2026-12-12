@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 import traceback
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -136,7 +137,9 @@ async def control_turn(
             except HTTPException:
                 db.stop_chat_turn(chat_id, turn_id)
                 turn["stop_requested"] = 1
-            if subagents.ancestor_stopped(turn_id):
+            from .cli_sessions import key_inactive
+
+            if subagents.ancestor_stopped(turn_id) or (job.get("cli_restricted") and key_inactive(turn_id)):
                 db.stop_chat_turn(chat_id, turn_id)
                 turn["stop_requested"] = 1
             if turn["stop_requested"]:
@@ -626,13 +629,18 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
 def recover_interrupted() -> None:
     db.execute(
         "UPDATE chats SET queue_paused = 1 WHERE id IN "
-        "(SELECT chat_id FROM chat_turns WHERE state = 'running')"
+        "(SELECT chat_id FROM chat_turns WHERE state = 'running' "
+        "AND id NOT IN (SELECT turn_id FROM cli_turns))"
     )
+    # Mark offline without losing the grace period for runners reconnecting after restart.
+    db.execute("UPDATE cli_chats SET connected_until=MIN(connected_until,?)", (time.time(),))
     db.execute(
         "UPDATE projects SET status = 'failed', error = 'Download interrupted; retry' "
         "WHERE status = 'cloning'"
     )
-    for turn in db.query("SELECT * FROM chat_turns WHERE state = 'running'"):
+    for turn in db.query(
+        "SELECT * FROM chat_turns WHERE state='running' AND id NOT IN (SELECT turn_id FROM cli_turns)"
+    ):
         steps = json.loads(turn["steps"])
         failure = (
             "The answer was interrupted by a backend restart before completion could be confirmed. "

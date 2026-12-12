@@ -226,6 +226,29 @@ CREATE INDEX IF NOT EXISTS chat_turn_event_failures ON chat_turn_events(turn_id,
     (json_extract(payload, '$.type') = 'result' AND json_extract(payload, '$.ok') = 0) OR
     (json_extract(payload, '$.type') = 'done' AND
     COALESCE(json_extract(payload, '$.message.meta.error'), '') != ''));
+CREATE TABLE IF NOT EXISTS cli_chats (
+    chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    runner_id TEXT NOT NULL,
+    connected_until REAL NOT NULL,
+    browser_enabled INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(device_id, session_id)
+);
+CREATE TABLE IF NOT EXISTS cli_turns (
+    turn_id TEXT PRIMARY KEY REFERENCES chat_turns(id) ON DELETE CASCADE,
+    runner_id TEXT,
+    browser_prompt INTEGER NOT NULL DEFAULT 0,
+    last_seq INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS cli_tool_calls (
+    turn_id TEXT NOT NULL REFERENCES cli_turns(turn_id) ON DELETE CASCADE,
+    call_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    result TEXT,
+    PRIMARY KEY(turn_id, call_id)
+);
 -- Keep identity tombstones after chat deletion: a workflow retry must not replay side effects.
 CREATE TABLE IF NOT EXISTS workflow_agent_tasks (
     key TEXT PRIMARY KEY,
@@ -802,39 +825,47 @@ class Database:
         agent_customized: bool = False,
         owner_user_id: str | None = None,
         tool_exposure: Mapping[str, object] | None = None,
+        cli: tuple[str, str, str, float, bool] | None = None,
     ) -> dict[str, Any]:
         now = time.time()
         chat_id = chat_id or new_id("ch")
-        self.execute(
-            "INSERT INTO chats (id, title, agent_set, model, tools, reasoning_effort,"
-            " created_at, updated_at, title_state, project_ids, agent_id, agent_name, packages,"
-            " last_message_at, last_user_message_at, last_activity_at, timeout_exempt,"
-            " system_prompt, agent_customized, owner_user_id, tool_exposure)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                chat_id,
-                title,
-                agent_set,
-                model,
-                _dump_tools(tools),
-                reasoning_effort,
-                now,
-                now,
-                "provisional" if title in {"New chat", ""} else "manual",
-                json.dumps(project_ids or []),
-                agent_id,
-                agent_name,
-                json.dumps(packages or []),
-                now,
-                now,
-                now,
-                timeout_exempt,
-                system_prompt,
-                agent_customized,
-                owner_user_id,
-                json.dumps(tool_exposure) if tool_exposure is not None else None,
-            ),
-        )
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO chats (id, title, agent_set, model, tools, reasoning_effort,"
+                " created_at, updated_at, title_state, project_ids, agent_id, agent_name, packages,"
+                " last_message_at, last_user_message_at, last_activity_at, timeout_exempt,"
+                " system_prompt, agent_customized, owner_user_id, tool_exposure)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    chat_id,
+                    title,
+                    agent_set,
+                    model,
+                    _dump_tools(tools),
+                    reasoning_effort,
+                    now,
+                    now,
+                    "provisional" if title in {"New chat", ""} else "manual",
+                    json.dumps(project_ids or []),
+                    agent_id,
+                    agent_name,
+                    json.dumps(packages or []),
+                    now,
+                    now,
+                    now,
+                    timeout_exempt,
+                    system_prompt,
+                    agent_customized,
+                    owner_user_id,
+                    json.dumps(tool_exposure) if tool_exposure is not None else None,
+                ),
+            )
+            if cli is not None:
+                conn.execute(
+                    "INSERT INTO cli_chats (chat_id,device_id,session_id,runner_id,"
+                    "connected_until,browser_enabled) VALUES (?,?,?,?,?,?)",
+                    (chat_id, *cli),
+                )
         chat = self.get_chat(chat_id)
         if chat is None:
             raise RuntimeError(f"Inserted chat {chat_id} could not be loaded")
@@ -877,6 +908,19 @@ class Database:
             row["project_ids"] = json.loads(row["project_ids"])
             row["packages"] = json.loads(row["packages"])
             row["package_commands"] = json.loads(row["package_commands"])
+            now = time.time()
+            if runner := self.one(
+                "SELECT r.browser_enabled, r.connected_until, k.revoked_at, k.expires_at, k.id "
+                "FROM cli_chats r LEFT JOIN api_keys k ON k.id=r.device_id WHERE r.chat_id=?",
+                (chat_id,),
+            ):
+                row["cli"] = {
+                    "connected": bool(runner["id"])
+                    and runner["connected_until"] > now
+                    and runner["revoked_at"] is None
+                    and (runner["expires_at"] is None or runner["expires_at"] > now),
+                    "browser_enabled": bool(runner["browser_enabled"]),
+                }
             workflow = self.workflow_chat_state(chat_id)
             if workflow:
                 row["workflow_run"] = workflow
@@ -1270,6 +1314,8 @@ class Database:
         attachment_ids: list[str] | None = None,
         sender: dict[str, Any] | None = None,
         origin: dict[str, Any] | None = None,
+        cli_job: dict[str, Any] | None = None,
+        cli_runner: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         with observed_lock(self._lock, "chat_accept"), self._conn:
             existing = self._conn.execute(
@@ -1330,6 +1376,14 @@ class Database:
                 "INSERT INTO chat_turns (id, chat_id, user_id, state) VALUES (?,?,?,?)",
                 (message_id, chat_id, message_id, state),
             )
+            if cli_job is not None:
+                self._conn.execute(
+                    "UPDATE chat_turns SET job=? WHERE id=?", (json.dumps(cli_job), message_id)
+                )
+                self._conn.execute(
+                    "INSERT INTO cli_turns (turn_id,runner_id,browser_prompt) VALUES (?,?,?)",
+                    (message_id, cli_runner, cli_runner is None),
+                )
             for project_id in project_ids or []:
                 ready = self._conn.execute(
                     "SELECT id FROM projects WHERE id = ? AND status = 'ready'",
@@ -1393,8 +1447,9 @@ class Database:
         with observed_lock(self._lock, "chat_dequeue"), self._conn:
             if self._conn.execute(
                 "SELECT 1 FROM chats WHERE id = ? AND queue_paused = 1 "
-                "UNION ALL SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'running'",
-                (chat_id, chat_id),
+                "UNION ALL SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'running' "
+                "UNION ALL SELECT 1 FROM cli_chats WHERE chat_id = ?",
+                (chat_id, chat_id, chat_id),
             ).fetchone():
                 return None
             turn = self._conn.execute(
@@ -1456,9 +1511,20 @@ class Database:
         steps: Sequence[Mapping[str, Any]],
         status: str,
         timing: dict[str, Any] | None = None,
+        *,
+        cli_sequence: int | None = None,
     ) -> bool:
         """Persist live activity for snapshots/filtering without advancing list order."""
         with observed_lock(self._lock, "chat_progress"), self._conn:
+            if (
+                cli_sequence is not None
+                and not self._conn.execute(
+                    "UPDATE cli_turns SET last_seq=? WHERE turn_id=? AND last_seq=? "
+                    "AND EXISTS (SELECT 1 FROM chat_turns WHERE id=? AND state='running')",
+                    (cli_sequence, turn_id, cli_sequence - 1, turn_id),
+                ).rowcount
+            ):
+                return False
             if event.get("type") in {"usage", "result"} and "context" in event:
                 self._conn.execute(
                     "UPDATE chat_turns SET context = ? WHERE id = ?",
@@ -1492,12 +1558,22 @@ class Database:
                 ).rowcount
             )
 
-    def finish_chat_turn(self, turn_id: str, content: str, meta: dict[str, Any]) -> None:
+    def finish_chat_turn(
+        self, turn_id: str, content: str, meta: dict[str, Any], *, cli_sequence: int | None = None
+    ) -> None:
         with observed_lock(self._lock, "chat_finish"), self._conn:
             turn = self._conn.execute(
                 "SELECT * FROM chat_turns WHERE id = ? AND state = 'running'", (turn_id,)
             ).fetchone()
             if not turn:
+                return
+            if (
+                cli_sequence is not None
+                and not self._conn.execute(
+                    "UPDATE cli_turns SET last_seq=? WHERE turn_id=? AND last_seq=?",
+                    (cli_sequence, turn_id, cli_sequence - 1),
+                ).rowcount
+            ):
                 return
             message = self._append_chat_answer(turn, content, meta)
             self._conn.execute(

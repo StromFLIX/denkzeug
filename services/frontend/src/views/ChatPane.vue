@@ -15,10 +15,11 @@
       </button>
       <div class="pane-head__identity">
         <h1 class="pane-head__title" :aria-label="chat?.title || 'Chat'"><button class="pane-head__preferences" type="button" :aria-label="`Chat settings for ${chat?.title || 'Chat'}`"
-          title="Chat settings" :disabled="workflowRunning" :aria-expanded="composer?.configurationOpen || false" :aria-controls="composer?.configurationId"
+          title="Chat settings" :disabled="workflowRunning || Boolean(chat?.cli)" :aria-expanded="composer?.configurationOpen || false" :aria-controls="composer?.configurationId"
           @click="openChatSettings">{{ chat?.title || 'Chat' }}</button></h1>
         <p class="pane-head__meta">
           {{ chat?.workflow_run ? `Workflow · ${workflowStatus}` : `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}${chat?.agent_name ? ` · ${chat.agent_name}` : ''}` }}
+          <span v-if="chat?.cli"> · {{ chat.cli.connected ? 'CLI connected' : 'CLI offline' }}</span>
           <span v-if="chat?.timeout_exempt" title="Agent timeout disabled for newly sent messages in this chat"> · No agent timeout</span>
         </p>
       </div>
@@ -127,10 +128,15 @@
       <ProjectChanges v-if="chatId && chat?.project_ids?.length" :key="chatId"
         :chat-id="chatId" :project-ids="chat.project_ids" :running="streaming" />
       <p v-if="workflowRunning" class="caption dim workflow-chat-note" role="status">Follow-up messages open when the run ends.</p>
+      <div v-if="chat?.cli && (!chat.cli.connected || !chat.cli.browser_enabled)" class="thread__cli-note" role="status">
+        <p>{{ chat.cli.connected ? 'Browser prompts are off for this CLI.' : 'The CLI is offline.' }} <span class="dim">Continue in a hosted branch without local files, or reopen the terminal session with browser prompts enabled.</span></p>
+        <button class="btn btn--outline btn--sm" type="button" :disabled="streaming || branchBusy" @click="branch">{{ branchBusy ? 'Creating branch…' : 'Continue in hosted branch' }}</button>
+      </div>
       <Composer
         :key="composerKey"
-        :placeholder="chat?.workflow_run ? 'Ask about this run…' : 'Message…'"
-        :read-only="workflowRunning"
+        :placeholder="chat?.cli ? 'Message the connected CLI…' : chat?.workflow_run ? 'Ask about this run…' : 'Message…'"
+        :read-only="workflowRunning || cliReadOnly"
+        :external-runner="Boolean(chat?.cli)"
         ref="composer"
         v-model="draft"
         v-model:attachments="attachments"
@@ -210,6 +216,7 @@ const workflowStatus = computed(() => {
   return ({ running: 'Running', healing: 'Self-healing', finishing: 'Saving result', completed: 'Completed', failed: 'Failed', timed_out: 'Timed out', canceled: 'Canceled', terminated: 'Terminated' })[run?.status] || 'Pending'
 })
 const workflowRunning = computed(() => ['running', 'healing', 'finishing'].includes(chat.value?.workflow_run?.status))
+const cliReadOnly = computed(() => Boolean(chat.value?.cli && (!chat.value.cli.connected || !chat.value.cli.browser_enabled)))
 const { branch, branchBusy } = useChatBranch(() => chat.value)
 const savedMessages = ref([])
 const outputs = ref([])
@@ -539,7 +546,7 @@ async function start ({ text, configuration, attachments: images = [] }) {
 }
 
 async function send () {
-  if (sendingDraft.value || !chatId.value || workflowRunning.value) return
+  if (sendingDraft.value || !chatId.value || workflowRunning.value || cliReadOnly.value || (chat.value?.cli && streaming.value)) return
   const id = chatId.value
   const version = generation
   const original = draft.value
@@ -553,7 +560,7 @@ async function send () {
     const uploaded = await uploadAttachments(id, images, api.uploadAttachment)
     if (version !== generation || id !== chatId.value) return
     delivery.enqueue(id, text, selectedProjects, uploaded)
-    chatSettings.remember(chat.value)
+    if (!chat.value?.cli) chatSettings.remember(chat.value)
     // Do not erase edits made while file uploads were in progress.
     if (draft.value === original && attachments.value.map(item => item.id).join() === images.map(item => item.id).join()) {
       draft.value = ''
@@ -753,6 +760,8 @@ onUnmounted(() => {
 .workflow-chat-note { margin: 0 4px 6px; }
 .thread__branch { margin: 0; padding: var(--space-2) var(--pane-end) var(--space-2) var(--pane-start); }
 .thread__branch a { color: inherit; text-decoration: underline; }
+.thread__cli-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; }
+.thread__cli-note p { flex: 1 1 22rem; margin: 0; font-size: .875rem; }
 .msg--search-match { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-sm); scroll-margin: 24px; }
 .thread__queued-images { display: flex; flex-wrap: wrap; gap: 8px; }
 .thread {

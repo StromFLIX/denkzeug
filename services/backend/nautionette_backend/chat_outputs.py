@@ -14,6 +14,7 @@ import io
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import uuid
@@ -186,7 +187,7 @@ def grant_scope(token: str) -> tuple[str, str]:
     return scope
 
 
-def _active(conn: Any, scope: tuple[str, str]) -> None:
+def _active(conn: sqlite3.Connection, scope: tuple[str, str]) -> None:
     if not conn.execute(
         "SELECT 1 FROM chat_turns t JOIN chats c ON c.id=t.chat_id "
         "LEFT JOIN auth_users u ON u.id=c.owner_user_id WHERE t.chat_id=? AND t.id=? "
@@ -195,6 +196,10 @@ def _active(conn: Any, scope: tuple[str, str]) -> None:
         scope,
     ).fetchone():
         raise HTTPException(409, "This turn can no longer access chat outputs")
+    from .cli_sessions import key_inactive
+
+    if key_inactive(scope[1], conn=conn):
+        raise HTTPException(403, "The CLI device key is no longer active")
 
 
 def _text(value: str) -> str:

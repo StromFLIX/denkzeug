@@ -1,0 +1,24 @@
+{
+  "name": "@stromflix/denkzeug-cli",
+  "version": "0.1.0",
+  "description": "Use Denkzeug models, tools and chats from Pi on your own machine",
+  "type": "module",
+  "bin": {
+    "denkzeug": "./bin/denkzeug.mjs"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.9.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
+    "@earendil-works/pi-mcp": "1.9.0"
+  }
+}

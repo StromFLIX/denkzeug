@@ -529,6 +529,11 @@ class ChatWorkflowRun(BaseModel):
     status: str
 
 
+class ChatCliConnection(BaseModel):
+    connected: bool
+    browser_enabled: bool
+
+
 class ChatRecord(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -542,6 +547,7 @@ class ChatRecord(BaseModel):
     timeout_exempt: bool = False
     tool_exposure: ToolExposurePolicy | None = None
     workflow_run: ChatWorkflowRun | None = None
+    cli: ChatCliConnection | None = None
     project_ids: list[str] = Field(default_factory=list)
     created_at: float
     updated_at: float

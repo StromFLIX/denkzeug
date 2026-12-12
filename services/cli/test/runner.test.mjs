@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { makeClient, serverOrigin } from '../src/client.mjs'
+import { adapter, bindModelFetch, buildModel } from '../src/pi.mjs'
+import { TurnEvents } from '../src/replication.mjs'
+
+const origin = 'https://denkzeug.example'
+const baseUrl = `${origin}/api/cli/v1/sessions/ch/v1`
+const key = 'dz_key_testfixture00000000000000'
+
+test('launcher and Pi adapter import on this platform', () => {
+  const launcher = fileURLToPath(new URL('../bin/denkzeug.mjs', import.meta.url))
+  assert.match(execFileSync(process.execPath, [launcher, '--help'], { encoding: 'utf8' }), /--allow-browser/)
+  assert.equal(buildModel({ id: 'm', supports_images: true }).input[1], 'image')
+})
+
+test('device authentication is pinned to one HTTPS origin without redirects', async () => {
+  for (const bad of ['http://example.test', 'https://user:pass@example.test', 'https://example.test/path', 'https://example.test/#secret']) {
+    assert.throws(() => serverOrigin(bad))
+  }
+  assert.equal(serverOrigin('http://127.0.0.1:8000'), 'http://127.0.0.1:8000')
+  let observed
+  const client = makeClient({ origin, key }, 'runner', async (url, init) => {
+    observed = [url, init]
+    return Response.json({ agents: [] })
+  })
+  await assert.rejects(client('//elsewhere'))
+  assert.deepEqual(await client('/agents'), { agents: [] })
+  assert.equal(observed[0], `${origin}/api/cli/v1/agents`)
+  assert.equal(observed[1].redirect, 'error')
+  assert.equal(observed[1].headers.Authorization, `Bearer ${key}`)
+  const send = bindModelFetch({ baseUrl, key, runner: 'runner', turnId: 'turn' }, (url, init) => [url, init])
+  assert.throws(() => send('https://elsewhere.test/messages', {}))
+  assert.throws(() => send(`${baseUrl}/messages?redirect=true`, {}))
+  const [, init] = send(`${baseUrl}/messages`, {})
+  assert.equal(init.redirect, 'error')
+  assert.equal(init.headers.get('x-denkzeug-turn'), 'turn')
+})
+
+test('an unacknowledged event batch is immutable even as more deltas arrive', async () => {
+  let retry = false
+  const received = []
+  const events = new TurnEvents(async (_path, { body }) => {
+    received.push(structuredClone(body.events))
+    if (!retry) throw new Error('response lost after server committed')
+    return { ack: body.events.at(-1).seq }
+  }, '/events')
+  events.append({ type: 'delta', text: 'one' })
+  await assert.rejects(events.flush(), /response lost/)
+  events.append({ type: 'delta', text: ' two' })
+  events.append({ type: 'delta', text: ' three' })
+  events.append({ type: 'finish' })
+  retry = true
+  await events.flush({ all: true })
+  assert.deepEqual(received, [
+    [{ seq: 1, type: 'delta', text: 'one' }],
+    [{ seq: 1, type: 'delta', text: 'one' }, { seq: 2, type: 'delta', text: ' two three' }, { seq: 3, type: 'finish' }]
+  ])
+  assert.equal(events.pending, false)
+})
+
+test('adapter forwards remote tools and publishes a local file, without putting the secret in Pi config', async () => {
+  const handlers = new Map(), tools = new Map(), requests = []
+  const cwd = await mkdtemp(join(tmpdir(), 'denkzeug-cli-test-'))
+  const ctx = { cwd, model: { provider: 'denkzeug', id: 'm' }, ui: { notify: () => {} } }
+  let provider
+  try {
+    const run = adapter({
+      connection: { origin, key }, runner: 'runner', sessionPath: '/s', id: 'the-session',
+      bootstrap: { models: [{ id: 'm' }], tools: [{ name: 'remote_echo', inputSchema: { type: 'object' } }], output_actions: ['publish_output'] },
+      request: async (path, opts) => {
+        requests.push([path, opts.body])
+        if (path === '/s/turns') return { turn_id: 'thisturn' }
+        if (path.endsWith('/events')) return { ack: opts.body.events.at(-1).seq }
+        if (path.endsWith('/tools')) return { content: [{ type: 'text', text: 'echo' }] }
+        return { id: 'output' }
+      }
+    })
+    run({ on: (event, fn) => handlers.set(event, fn), registerCommand: () => {},
+      registerTool: tool => tools.set(tool.name, tool), registerProvider: (_name, config) => { provider = config } })
+    assert.ok(!JSON.stringify(provider).includes(key))
+    await handlers.get('input')({ source: 'interactive', text: 'test' }, ctx)
+    handlers.get('before_agent_start')({ systemPromptOptions: { promptGuidelines: [] } })
+    const reply = await tools.get('remote_echo').execute('opaque|tool-id', { a: 1 })
+    assert.equal(reply.content[0].text, 'echo')
+    assert.match(requests[1][1].call_id, /^[0-9a-f]{64}$/)
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(join(cwd, 'hello.txt'), 'hello')
+    await tools.get('publish_output').execute('upload', { title: 'Hello', files: [{ path: 'hello.txt' }] }, undefined, undefined, ctx)
+    assert.equal(requests[2][1].files[0].data, 'aGVsbG8=')
+    assert.equal(requests[2][1].files[0].mime_type, 'text/plain')
+    await handlers.get('agent_settled')({ aborted: false }, ctx)
+    assert.equal(requests[3][1].events.at(-1).type, 'finish')
+  } finally { await rm(cwd, { force: true, recursive: true }) }
+})

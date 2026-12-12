@@ -1,4 +1,14 @@
 {
+  "GET /api/cli/v1/agents": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
+  "POST /api/cli/v1/sessions": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
+  "POST /api/cli/v1/sessions/{chat_id}/poll": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
+  "DELETE /api/cli/v1/sessions/{chat_id}": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
+  "POST /api/cli/v1/sessions/{chat_id}/turns": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
+  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/events": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
+  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/tools": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
+  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/outputs": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
+  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/outputs/read": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
+  "POST /api/cli/v1/sessions/{chat_id}/v1/messages": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
   "GET /api/apps": {
     "scope": "apps:read",
     "authentication": "account",

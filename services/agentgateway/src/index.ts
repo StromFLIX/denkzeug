@@ -62,6 +62,7 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
   const modelsRegistry = createGatewayModels(credentialStore);
   const oauth = new GatewayOAuthManager(modelsRegistry, credentialStore, store);
   const mcp = new McpFederation();
+  const cliMcp = new McpFederation();
   const upstreamTelemetry = createUpstreamTelemetry();
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -127,6 +128,18 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
       if (url.pathname === "/mcp") {
         await mcp.handleHttp(req, res, rawBody, {
           targets: store.allMcpTargets(),
+          prefixTools: true,
+          failOpen: true,
+        });
+        return;
+      }
+
+      // Private CLI bridge: never fall back to another target or launch a
+      // server-side command. The backend authorizes the target and tool name.
+      if (url.pathname === "/internal/cli/mcp") {
+        const name = req.headers["x-denkzeug-cli-target"];
+        await cliMcp.handleHttp(req, res, rawBody, {
+          targets: store.allMcpTargets().filter((target) => target.name === name && target.mcp && !target.stdio),
           prefixTools: true,
           failOpen: true,
         });
@@ -211,7 +224,7 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
     port: actualPort,
     close: async () => {
       oauth.close();
-      await mcp.closeAll();
+      await Promise.all([mcp.closeAll(), cliMcp.closeAll()]);
       await Promise.all([
         new Promise<void>((resolve) => server.close(() => resolve())),
         healthServer ? new Promise<void>((resolve) => healthServer.close(() => resolve())) : Promise.resolve(),

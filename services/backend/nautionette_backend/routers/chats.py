@@ -23,6 +23,7 @@ from .. import (
     chat_branches,
     chat_drafts,
     chat_sessions,
+    cli_sessions,
     model_health,
     model_tiers,
     project_changes,
@@ -235,6 +236,10 @@ async def branch_chat(chat_id: str) -> ChatRecord:
 @router.patch("/api/chats/{chat_id}")
 async def update_chat(chat_id: str, payload: dict[str, Any] = Body(default={})) -> ChatRecord:
     current = _chat_or_404(chat_id)
+    if current.get("cli") and set(payload) - {"title"}:
+        raise HTTPException(
+            409, "Change the model in the terminal or start a new CLI session with a different agent"
+        )
     fields: dict[str, Any] = {}
     if "timeout_exempt" in payload:
         fields["timeout_exempt"] = _timeout_exempt(payload)
@@ -462,6 +467,8 @@ async def send_message(
     # A delegated agent can also reach this route. Only a signed-in human may
     # opt a turn into its owner's private dream; never take identity from payload.
     session = getattr(request.state, "auth_session", None)
+    if _chat_or_404(chat_id).get("cli"):
+        return JSONResponse(cli_sessions.browser_prompt(chat_id, payload), status_code=202)
     return await submit_message(
         chat_id,
         payload,
@@ -492,11 +499,14 @@ async def submit_message(
     reasoning_effort_override: ReasoningEffort | None | InheritedEffort = InheritedEffort.INHERIT,
     select_tools: Callable[[list[str] | None], list[str] | None] | None = None,
     before_accept: Callable[[dict[str, Any]], None] | None = None,
+    cli_restricted: bool = False,
 ) -> Response | dict[str, Any]:
     """Submit through the normal chat pipeline, including its durable follow-up queue."""
     access.require_owner_execution("chats", chat_id)
     _require_chat_admission()
     chat = _chat_or_404(chat_id)
+    if chat.get("cli"):
+        raise HTTPException(409, "Only the connected CLI can execute this chat")
     if not isinstance(payload.get("text", ""), str):
         raise HTTPException(422, "text must be a string")
     text = payload.get("text", "").strip()
@@ -567,7 +577,7 @@ async def submit_message(
     default_selection = (
         json.loads(existing["meta"]).get("project_ids", []) if existing else chat["project_ids"]
     )
-    project_ids = payload.get("project_ids", default_selection)
+    project_ids = [] if cli_restricted else payload.get("project_ids", default_selection)
     if not existing:
         project_ids = projects.selection(project_ids)
     # Model discovery above may have yielded while a shutdown signal arrived.
@@ -619,7 +629,7 @@ async def submit_message(
     job = agent_job(
         prompt=text,
         mode="interactive",
-        agent_set=chat["agent_set"],
+        agent_set="default" if cli_restricted else chat["agent_set"],
         model=effective_model_id,
         tools=tools,
         run_id=f"chat-{chat_id}",
@@ -643,7 +653,8 @@ async def submit_message(
         delegation=delegation,
         timeout_exempt=chat["timeout_exempt"],
         project_ids=project_ids,
-        packages=chat.get("packages", []),
+        packages=[] if cli_restricted else chat.get("packages", []),
+        cli_restricted=cli_restricted,
         attachments=user_message["meta"].get("attachments", []),
         supports_images=model_info.get("supports_images"),
         model_api=model_info.get("api"),
@@ -755,13 +766,15 @@ async def submit_message(
 
 @router.post("/api/chats/{chat_id}/stop")
 async def stop_chat(chat_id: str, payload: ChatStopRequest = Body(...)) -> ChatSnapshotResponse:
-    _chat_or_404(chat_id)
+    chat = _chat_or_404(chat_id)
     turn_id = payload.turn_id
     if not isinstance(turn_id, str) or not turn_id:
         raise HTTPException(status_code=422, detail="turn_id is required")
     if not db.stop_chat_turn(chat_id, turn_id):
         raise HTTPException(status_code=409, detail="This turn is no longer running")
-    if not turn_has_owner(turn_id):
+    if chat.get("cli"):
+        cli_sessions.stopped(chat_id, turn_id)
+    elif not turn_has_owner(turn_id):
         # A previous owner may have died inside finalization. There is no live
         # controller to consume stop_requested in that case. Confirm exact-agent
         # cleanup and settle the durable checkpoint instead of waiting forever.
@@ -772,7 +785,8 @@ async def stop_chat(chat_id: str, payload: ChatStopRequest = Body(...)) -> ChatS
 @router.post("/api/chats/{chat_id}/queue/resume")
 async def resume_chat_queue(chat_id: str) -> ChatSnapshotResponse:
     _require_chat_admission()
-    _chat_or_404(chat_id)
+    if _chat_or_404(chat_id).get("cli"):
+        raise HTTPException(409, "Reconnect the CLI to continue this chat")
     if db.one("SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'running'", (chat_id,)):
         raise HTTPException(status_code=409, detail="Wait for the current turn to stop")
     db.execute("UPDATE chats SET queue_paused = 0 WHERE id = ?", (chat_id,))
@@ -798,6 +812,8 @@ async def discard_queued_message(chat_id: str, message_id: str) -> ChatSnapshotR
 @router.post("/api/chats/{chat_id}/promote")
 async def promote(chat_id: str) -> ChatPromoteResponse:
     chat = _chat_or_404(chat_id)
+    if chat.get("cli"):
+        raise HTTPException(409, "Continue in a hosted branch before promoting to a workflow")
     messages = db.list_messages(chat_id)
     if not messages:
         raise HTTPException(status_code=400, detail="nothing to promote yet")

@@ -17,6 +17,7 @@ from nautionette.ids import new_id
 
 from . import agent_profiles, chat_outputs, provenance
 from .db import db
+from .events import bus
 from .reasoning import InheritedEffort, ReasoningEffort
 from .runtime import runtime
 
@@ -40,8 +41,10 @@ def caller(grant: str, tool: str | None = None) -> tuple[str, str, dict[str, Any
     job = json.loads(turn["job"])
     if tool and job.get("tools") is not None and tool not in job["tools"]:
         raise HTTPException(403, "This delegation tool is disabled in the turn's tool selection")
-    if ancestor_stopped(turn_id):
-        raise HTTPException(409, "An ancestor was stopped or failed")
+    from .cli_sessions import key_inactive
+
+    if key_inactive(turn_id) or ancestor_stopped(turn_id):
+        raise HTTPException(409, "An ancestor was stopped or lost access")
     return chat_id, turn_id, job
 
 
@@ -133,6 +136,7 @@ async def start(
     model: str | None = None,
     reasoning_effort: ReasoningEffort | None | InheritedEffort = InheritedEffort.INHERIT,
     tools: list[str] | None = None,
+    cli_restricted: bool = False,
 ) -> dict[str, Any]:
     from .routers.chats import new_chat, submit_message
 
@@ -140,6 +144,10 @@ async def start(
         {key: value for key, value in (("model", model), ("tools", tools)) if value is not None}
     )
     arguments = {"agent_id": agent_id, "text": text, "chat_id": chat_id, **overrides}
+    if cli_restricted:
+        arguments["cli_restricted"] = True
+        if tools is None:
+            raise ValueError("CLI delegation requires a pinned tool allowlist")
     if reasoning_effort is not InheritedEffort.INHERIT:
         arguments["reasoning_effort"] = reasoning_effort
     request_hash = hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()
@@ -221,7 +229,22 @@ async def start(
                 parent_owner = db.one("SELECT owner_user_id FROM chats WHERE id=?", (parent_chat,))
                 if parent_owner is None:
                     raise HTTPException(404, "Parent chat not found")
-                chat = await new_chat({"agent_id": agent_id}, owner_user_id=parent_owner["owner_user_id"])
+                if cli_restricted:
+                    profile = agent_profiles.for_chat(agent_id)
+                    chat = db.create_chat(
+                        "New chat",
+                        "default",
+                        agent_id=agent_id,
+                        agent_name=profile["agent_name"],
+                        owner_user_id=parent_owner["owner_user_id"],
+                        model=profile["model"],
+                        reasoning_effort=profile["reasoning_effort"],
+                        system_prompt=profile["system_prompt"],
+                        tools=tools,
+                    )
+                    bus.publish("chat.created", {"chat_id": chat["id"], "title": chat["title"]})
+                else:
+                    chat = await new_chat({"agent_id": agent_id}, owner_user_id=parent_owner["owner_user_id"])
                 chat_id = str(chat["id"])
                 db.execute("UPDATE chats SET delegated_parent_chat_id=? WHERE id=?", (parent_chat, chat_id))
                 db.execute("UPDATE agent_calls SET child_chat_id=? WHERE id=?", (chat_id, call_id))
@@ -262,6 +285,7 @@ async def start(
                 reasoning_effort_override=reasoning_effort,
                 select_tools=lambda target: select_tools(job.get("tools"), target, overrides.get("tools")),
                 before_accept=before_accept,
+                cli_restricted=cli_restricted,
             )
         except Exception as exc:
             # A turn already accepted by submit_message is not replayed on retry.

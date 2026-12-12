@@ -2,12 +2,16 @@
   <div class="api-keys">
     <button v-if="route.query.token" class="btn settings-editor-back" type="button" @click="closeDetail"><span class="material-icons" aria-hidden="true">arrow_back</span>Back to API keys</button>
     <SettingsPageHeader :title="route.query.token ? detail?.name || 'Key activity' : 'API keys'" :description="route.query.token ? 'Review permissions and recent requests for this credential.' : 'Give each integration its own key and limit what it can do.'">
-      <template v-if="!route.query.token" #actions><button class="btn btn--primary" :disabled="loading || !catalog || busy" @click="openCreate"><span class="material-icons" aria-hidden="true">add</span>Create API key</button></template>
+      <template v-if="!route.query.token" #actions><button class="btn btn--primary" :disabled="loading || !catalog || busy" @click="openCreate()"><span class="material-icons" aria-hidden="true">add</span>Create API key</button></template>
     </SettingsPageHeader>
     <p v-if="error" class="api-keys__error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status" class="api-keys__notice">{{ notice }}</p>
     <p v-if="catalog?.warnings?.length" role="status" class="caption api-keys__warning">{{ catalog.warnings.join(' ') }}</p>
     <div v-if="!route.query.token" id="api-keys" class="api-keys__inventory">
+      <SettingsDisclosure v-if="catalog?.scopes.some(scope => scope.scope === 'cli:connect')" title="Connect Denkzeug CLI">
+        <p>Run <code>denkzeug login {{ instanceOrigin }}</code> and paste a dedicated CLI key when prompted. Add <code>cli:tools</code> only for the tools this device needs.</p>
+        <button class="btn btn--outline btn--sm" type="button" :disabled="loading || busy" @click="openCreate(true)">Create CLI key</button>
+      </SettingsDisclosure>
       <div class="api-keys__toolbar">
         <label class="grow">Find a key<input v-model="query" type="search" class="field" placeholder="Name or prefix" /></label>
         <label>Status<select v-model="filter" class="field"><option value="all">All keys</option><option value="Active">Active</option><option value="Expired">Expired</option><option value="Revoked">Revoked</option></select></label>
@@ -118,7 +122,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
-import { api } from '../../api.js'
+import { api, server } from '../../api.js'
 import { dailyTokenUsage, tokenDate, tokenExpiry, tokenExpiryDate, tokenPayload, tokenState } from '../../api-keys.js'
 import TokenSecretDialog from '../TokenSecretDialog.vue'
 import SettingsActionsMenu from './SettingsActionsMenu.vue'
@@ -127,6 +131,7 @@ import SettingsPageHeader from './SettingsPageHeader.vue'
 import { backTo } from '../../router.js'
 import { useSettingsEditor } from '../../settings-destination.js'
 const route = useRoute(), router = useRouter(), $q = useQuasar()
+const instanceOrigin = computed(() => server.url || window.location.origin)
 const catalog = ref(null), tokens = ref([]), loading = ref(true), busy = ref(false), error = ref(''), notice = ref('')
 const query = ref(''), filter = ref('all'), creating = ref(false), name = ref(''), days = ref(90), selected = reactive({}), scopeQuery = ref(''), createError = ref(''), secret = ref(null)
 const expiryMode = ref('days'), expiryDate = ref('')
@@ -147,9 +152,14 @@ const matchingResources = scope => {
   return resourcesFor(scope).filter(item => `${item.name} ${item.id}`.toLowerCase().includes(query))
 }
 function toggleScope (scope, checked) { if (checked) selected[scope.scope] = { all: false, resources: [], query: '' }; else delete selected[scope.scope] }
-function openCreate () {
+function openCreate (cli = false) {
   name.value = ''; days.value = catalog.value.policy.default_days; expiryMode.value = 'days'; expiryDate.value = ''; scopeQuery.value = ''; createError.value = ''
   for (const scope of Object.keys(selected)) delete selected[scope]
+  if (cli) {
+    name.value = 'Denkzeug CLI'
+    scopeQuery.value = 'cli:'
+    toggleScope({ scope: 'cli:connect' }, true)
+  }
   creating.value = true
 }
 async function load () {

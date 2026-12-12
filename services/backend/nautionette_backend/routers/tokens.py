@@ -104,6 +104,21 @@ async def catalog(request: Request) -> dict[str, Any]:
             operation = backend_mcp.operations[tool.name]
             if POLICIES[f"{operation['method']} {operation['path']}"].authentication == "account":
                 resources.append({"kind": "tool", "id": tool.name, "name": tool.name.replace("_", " ")})
+    from ..runtime import catalog_snapshot
+
+    snapshot = catalog_snapshot()[1]
+    cli_names = {item["name"] for item in snapshot[1].get("tools", [])} if snapshot else set()
+    cli_names.update({"publish_output", "update_output", "read_output"})
+    cli_names.update(
+        row["resource_id"]
+        for row in store().query(
+            "SELECT resource_id FROM access_grants WHERE kind='tool' AND user_id=?", (principal.user_id,)
+        )
+    )
+    listed_tools = {item["id"] for item in resources if item["kind"] == "tool"}
+    for name in sorted(cli_names - listed_tools):
+        if access.allowed("tool", name, principal):
+            resources.append({"kind": "tool", "id": name, "name": name})
     for row in store().query(
         "SELECT o.id,r.manifest FROM chat_outputs o JOIN chats c ON c.id=o.chat_id "
         "JOIN chat_output_revisions r ON r.output_id=o.id AND r.revision=o.current_revision "
@@ -125,7 +140,7 @@ async def catalog(request: Request) -> dict[str, Any]:
             for scope, value in SCOPES.items()
             if (principal.role == "admin" or scope in api_keys.MEMBER_SCOPES)
             and (
-                scope in {"mcp:read", "mcp:execute"}
+                scope in {"mcp:read", "mcp:execute", "cli:connect", "cli:tools"}
                 or any(
                     policy.scope == scope and policy.authentication == "account"
                     for policy in POLICIES.values()

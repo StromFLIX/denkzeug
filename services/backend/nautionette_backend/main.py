@@ -26,6 +26,7 @@ from . import (
     artcraft,
     auth,
     auth_mail,
+    cli_sessions,
     dream_workflow,
     github_mentions,
     mcp_oauth,
@@ -73,6 +74,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     Path(settings.artifacts_dir).mkdir(parents=True, exist_ok=True)
     initialize_workflow_storage()
     recover_interrupted()
+    spawn(cli_sessions.reap(), name="cli-lease-recovery")
     pi_packages.recover_installations()
     artcraft.recover_installations()
     spawn(artcraft.maintenance(), name="creative-app-maintenance")

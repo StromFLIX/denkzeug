@@ -475,6 +475,62 @@ class GatewayClient:
         # Wildcard entries describe integration routes, not selectable models.
         return [item for item in payload.get("data", []) if item.get("id") and "*" not in item["id"]]
 
+    async def cli_tool(self, name: str, target: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Use a fresh private session; never forward client credentials or session IDs."""
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "X-Denkzeug-Cli-Target": target,
+        }
+        client = shared()
+        url = f"{self.base_url}/internal/cli/mcp"
+        initial = await client.post(
+            url,
+            headers=headers,
+            timeout=30,
+            json=_rpc(
+                1,
+                "initialize",
+                {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "denkzeug-cli-bridge", "version": "1"},
+                },
+            ),
+        )
+        _mcp_status(initial, "initialize")
+        session = initial.headers.get("mcp-session-id")
+        if not session:
+            raise ValueError("Gateway did not create an MCP session")
+        headers["Mcp-Session-Id"] = session
+        try:
+            version = _rpc_result(initial).get("protocolVersion")
+            if not isinstance(version, str):
+                raise ValueError("Invalid gateway protocol version")
+            headers["MCP-Protocol-Version"] = version
+            ready = await client.post(
+                url, headers=headers, timeout=30, json=_rpc(None, "notifications/initialized")
+            )
+            _mcp_status(ready, "initialized")
+            # Never retry this operation: the upstream may already have applied it.
+            result = await client.post(
+                url,
+                headers=headers,
+                timeout=620,
+                json=_rpc(
+                    2,
+                    "tools/call",
+                    {
+                        "name": name,
+                        "arguments": arguments,
+                    },
+                ),
+            )
+            _mcp_status(result, "tools/call")
+            return _rpc_result(result)
+        finally:
+            with contextlib.suppress(httpx.HTTPError, TimeoutError):
+                await client.delete(url, headers=headers, timeout=3)
+
     async def mcp_tools(
         self,
         url: str | None = None,

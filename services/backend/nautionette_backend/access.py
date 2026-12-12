@@ -147,6 +147,10 @@ def actor_for_grant(token: str) -> Principal:
 
     if ancestor_stopped(turn_id):
         raise HTTPException(403, "The delegated parent turn has stopped")
+    from .cli_sessions import key_inactive
+
+    if key_inactive(turn_id):
+        raise HTTPException(403, "The CLI device key is no longer active")
     require_owner_execution("chats", chat_id)
     return Principal(row["owner_user_id"], row["role"])
 
@@ -516,6 +520,8 @@ async def authorize_request(request: Request, who: Principal) -> None:
         return  # Nonsecret browser configuration; no application authority.
     if path == "/api/apps" or path.startswith("/api/apps/"):
         return  # Registry handlers enforce acting-account ownership, even for admins.
+    if path.startswith("/api/cli/v1/") and who.token_id:
+        return  # The manifest and CLI handlers enforce device and chat ownership.
     if path.startswith("/api/tokens"):
         return  # Key metadata/history handlers enforce ownership, even for admins.
     if path.startswith("/api/triggers/") or (

@@ -292,15 +292,16 @@ async def stream_agent(job: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
     from ..access import member_tools
 
     selected_tools = member_tools(job.get("tools"), owner["id"]) if member else job.get("tools")
+    restricted = member or bool(job.get("cli_restricted"))
     outgoing = {
         **job,
-        "member_mode": member,
+        "member_mode": restricted,
         "tools": selected_tools,
-        "artcraft": [] if member else artcraft.for_run(),
+        "artcraft": [] if restricted else artcraft.for_run(),
         "mcp_targets": await mcp_selection.for_run(selected_tools),
     }
-    if member:
-        # Shared member conversations keep their reviewed direct-only runtime.
+    if restricted:
+        # Shared member and CLI-delegated conversations use the reviewed direct-only runtime.
         outgoing.update(packages=[], project_credentials=[], package_runtime=[])
         outgoing.pop("tool_exposure", None)
     elif job.get("packages"):
