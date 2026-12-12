@@ -87,8 +87,10 @@ async def test_fail_open_isolates_failed_upstream_and_scoping_skips_unselected_t
             client = GatewayClient(gw_url)
             # Full discovery: broken target is isolated, healthy + backend succeed, disabled is skipped.
             tools = await client.mcp_tools(f"{gw_url}/mcp")
-            names = {t["name"] for t in tools}
-            assert names == {"backend_status", "alpha_ping"}
+            assert {t["name"]: t["server"] for t in tools} == {
+                "backend_status": "backend",
+                "alpha_ping": "alpha",
+            }
 
             # Scoped discovery: header selects only alpha (plus backend); broken is never even touched.
             broken_before = broken_handler.hits

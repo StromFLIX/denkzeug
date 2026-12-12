@@ -64,6 +64,7 @@ def test_global_defaults_round_trip_as_native_types_and_reach_every_new_chat(cli
         **{key: values[setting] for key, setting in agent_profiles.SETTING_KEYS.items()},
         "packages": [],
         "system_prompt": "",
+        "tool_exposure": None,
     }
     available = client.get("/api/catalog").json()
     assert available["global_chat_defaults"] == expected
@@ -90,6 +91,53 @@ def test_tool_selections_never_collapse_to_all_and_reach_the_durable_job(client,
     assert backend.broker.jobs[-1]["tools"] == tools
 
 
+def test_tool_exposure_is_independent_of_access_and_snapshotted_into_jobs(client, backend):
+    exposure = {
+        "default": "searchable",
+        "groups": {"team_ops": "direct"},
+        "tools": {"team_ops_search": "searchable", "unapproved": "direct"},
+    }
+    tools = ["team_ops_search"]
+    agent = create(client, {"tools": tools, "tool_exposure": exposure})
+    chat = new_chat(client, agent_id=agent["id"])
+    assert chat["tool_exposure"] == exposure
+    assert client.get("/api/chats").json()["chats"][0]["tool_exposure"] == exposure
+    branch = client.post(f"/api/chats/{chat['id']}/branch")
+    assert branch.is_success, branch.text
+    assert branch.json()["tool_exposure"] == exposure
+    patched = client.patch(f"/api/agents/{agent['id']}", json={"config": {"tools": tools}})
+    assert patched.is_success
+    assert new_chat(client, agent_id=agent["id"])["tool_exposure"] is None
+    assert client.post(
+        f"/api/chats/{chat['id']}/messages", json={"text": "Hi", "message_id": "exposure"}
+    ).is_success
+    job = json.loads(backend.db.one("SELECT job FROM chat_turns WHERE id = 'exposure'")["job"])
+    for payload in (job, backend.broker.jobs[-1]):
+        assert payload["tool_exposure"] == exposure
+        assert payload["tools"] == tools
+    reapplied = client.patch(f"/api/chats/{chat['id']}", json={"agent_id": agent["id"]})
+    assert reapplied.is_success
+    assert reapplied.json()["tool_exposure"] is None
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        {"default": "deferred"},
+        {"groups": []},
+        {"tools": {"": "direct"}},
+        {"tools": {"name": True}},
+        {"extra": 1},
+    ],
+)
+def test_invalid_tool_exposure_does_not_save_profile(client, policy):
+    response = client.post(
+        "/api/agents", json={"name": "Invalid exposure", "config": {"tool_exposure": policy}}
+    )
+    assert response.status_code == 422
+    assert not client.get("/api/agents").json()["agents"]
+
+
 def test_agents_inherit_by_omission_and_explicit_choices_override_each_field(client, configured):
     save_defaults(
         client,
@@ -108,6 +156,7 @@ def test_agents_inherit_by_omission_and_explicit_choices_override_each_field(cli
         "reasoning_effort": None,
         "packages": [],
         "system_prompt": "",
+        "tool_exposure": None,
     }
     save_defaults(client, default_agent_id=agent["id"])
     first = new_chat(client)

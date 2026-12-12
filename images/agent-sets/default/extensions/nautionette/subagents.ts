@@ -1,7 +1,8 @@
 /** Local wrappers: the turn capability is never model input or tool history. */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { publicationRequestId } from "./outputs.ts";
 import { EFFORTS } from "./reasoning.ts";
+import { exposureFor } from "./tool-exposure.ts";
 
 type Rpc = (method: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, any>>;
 type SubagentSummary = { id: string; name: string; description: string };
@@ -15,7 +16,13 @@ export const SUBAGENT_TOOLS = new Set([
 ]);
 
 export function registerSubagentTools(pi: ExtensionAPI, rpc: Rpc, grant: { grant: string } | null, allowed: Set<string> | null = null) {
-  if (!grant) return;
+  const registered: { name: string; exposure: "direct" | "codemode" }[] = [];
+  if (!grant) return registered;
+  function register(tool: ToolDefinition) {
+    const exposure = exposureFor(tool.name, "Agents");
+    pi.registerTool({ ...tool, exposure, namespace: { name: "Agents", description: "Delegate to allowed agents" } });
+    registered.push({ name: tool.name, exposure });
+  }
   async function transport(name: string, body: Record<string, unknown>, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const result = await rpc("tools/call", { name, arguments: { body: { ...body, ...grant } } }, signal);
@@ -24,7 +31,7 @@ export function registerSubagentTools(pi: ExtensionAPI, rpc: Rpc, grant: { grant
     return JSON.parse(text);
   }
   const response = (value: any) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], details: value });
-  if (allowed === null || allowed.has("list_subagents")) pi.registerTool({
+  if (allowed === null || allowed.has("list_subagents")) register({
     name: "list_subagents", label: "Allowed subagents",
     description: "List allowed subagent IDs, names, short descriptions, and tree limits. Set compact=false for full descriptions. Avatars and profile configuration are never included.",
     parameters: { type: "object", properties: { compact: { type: "boolean", default: true } }, additionalProperties: false },
@@ -39,7 +46,7 @@ export function registerSubagentTools(pi: ExtensionAPI, rpc: Rpc, grant: { grant
       });
     },
   });
-  if (allowed === null || allowed.has("call_subagent")) pi.registerTool({
+  if (allowed === null || allowed.has("call_subagent")) register({
     name: "call_subagent", label: "Call agent",
     description: "Start an allowed agent asynchronously. Omit chat_id for a new conversation, or continue a chat previously opened by this caller chat with that agent. Returns a durable call ID and chat ID. Use wait_for_subagent for results. Depth, total children per turn and whole-tree parallelism are enforced server-side. At capacity, wait for an existing child before retrying; nested parents retain slots. Messages are attributed to the sending agent, not the human. Optional model, reasoning effort and selectable-tool overrides apply only to the child turn.",
     parameters: { type: "object", required: ["agent_id", "text"], additionalProperties: false, properties: {
@@ -54,7 +61,7 @@ export function registerSubagentTools(pi: ExtensionAPI, rpc: Rpc, grant: { grant
       return response(await transport("backend_call_subagent", { ...params, request_id: publicationRequestId(id) }, signal));
     },
   });
-  if (allowed === null || allowed.has("wait_for_subagent")) pi.registerTool({
+  if (allowed === null || allowed.has("wait_for_subagent")) register({
     name: "wait_for_subagent", label: "Wait for agent",
     description: "Wait for this turn's child call to finish, or poll with timeout_seconds=0. Defaults to 300 seconds; a timeout returns current state without cancelling the child. Repeat if still running. Returns completion, bounded answer text, and errors; a started call is not a successful result.",
     parameters: { type: "object", required: ["call_id"], additionalProperties: false, properties: {
@@ -72,4 +79,5 @@ export function registerSubagentTools(pi: ExtensionAPI, rpc: Rpc, grant: { grant
       return response(result);
     },
   });
+  return registered;
 }

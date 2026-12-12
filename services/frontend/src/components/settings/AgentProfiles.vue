@@ -77,8 +77,22 @@
         <p v-if="draft.model_source" class="caption muted">This task uses no tools, projects, extensions or subagents.</p>
         <p v-else-if="draft.system" class="caption muted">This task cannot access writable projects or subagents. Its external tool access is limited by its built-in role.</p>
         <template v-else>
-          <p class="caption dim">Review the external tools and writable projects this agent can use.</p>
-          <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['tools', 'project_ids']" inheritable :disabled="busy" />
+          <q-tabs v-model="accessTab" class="profile-access-tabs" align="left" active-color="primary" no-caps aria-label="Tools and projects">
+            <q-tab name="tools" label="Tool access" />
+            <q-tab name="exposure" label="Tool exposure" />
+            <q-tab name="projects" label="Projects" />
+          </q-tabs>
+          <div v-show="accessTab === 'tools'">
+            <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['tools']" inheritable :disabled="busy" />
+          </div>
+          <div v-show="accessTab === 'exposure'" id="agent-config-tool-exposure">
+            <ToolExposure v-if="accessTab === 'exposure'" :key="draft.id" :model-value="draft.config.tool_exposure" :agent-name="draft.name.trim()"
+              :tools="store.catalog.tools || []" :allowed="effectiveTools" :catalog-error="Boolean(store.catalogError)" :disabled="busy"
+              @update:model-value="setExposure" />
+          </div>
+          <div v-show="accessTab === 'projects'">
+            <AgentConfigFields v-model="draft.config" :defaults="globalConfig" :field-keys="['project_ids']" inheritable :disabled="busy" />
+          </div>
         </template>
       </section>
       <section v-if="!draft.model_source" id="agent-editor-panel-advanced" tabindex="-1">
@@ -168,6 +182,8 @@ import { useSettingsLeaveGuard } from '../../settings-leave-guard'
 import { useSettingsEditor } from '../../settings-destination.js'
 import { tierLabelForId } from '../../model-tiers'
 import AgentConfigFields from './AgentConfigFields.vue'
+import ToolExposure from './ToolExposure.vue'
+import { copyToolExposure, exposureLabel } from '../../tool-exposure.js'
 import AgentDream from './AgentDream.vue'
 import AgentAvatar from '../AgentAvatar.vue'
 import AgentPackages from './AgentPackages.vue'
@@ -281,6 +297,12 @@ const delegatableAgents = computed(() => agents.value.filter(agent => !agent.sys
 const filteredAgents = computed(() => agents.value.filter(agent => (!agent.system || showSystemAgents.value) && `${agent.name} ${agent.description || ''}`.toLowerCase().includes(query.value.trim().toLowerCase())))
 const defaultId = computed(() => store.catalog.default_agent_id ?? null)
 const globalConfig = computed(() => globalChatConfig(store.catalog))
+const accessTab = ref('tools')
+const effectiveTools = computed(() => Object.hasOwn(draft.config, 'tools') ? draft.config.tools : globalConfig.value.tools)
+function setExposure (policy) {
+  if (policy) draft.config.tool_exposure = policy
+  else delete draft.config.tool_exposure
+}
 const editorDefaults = computed(() => draft.model_source ? { ...globalConfig.value, model: null, reasoning_effort: null } : globalConfig.value)
 function modelSourceLabel (agent) {
   return agent.model_source === 'chat' ? 'Chat model' : agent.model_source === 'agent' ? 'Reflecting agent’s model' : ''
@@ -294,6 +316,7 @@ function open (agent = null, duplicate = false, opener = null) {
   if (packageBusy.value || dreamBusy.value) return
   if (editing.value && anyDirty.value && !window.confirm('Discard unsaved changes and edit another agent?')) return
   error.value = notice.value = ''
+  accessTab.value = 'tools'
   Object.assign(draft, {
     id: duplicate ? null : agent?.id ?? null,
     system: duplicate ? false : Boolean(agent?.system),
@@ -377,7 +400,16 @@ async function makeDefault (id) {
   finally { busy.value = false }
 }
 function revealSetting (id) {
-  if (editing.value && id !== 'agent-profiles' && !document.getElementById(id)?.getClientRects().length) jumpTo(id.startsWith('agent-dream') ? 'dream' : id.startsWith('agent-editor-panel-') ? id.slice(19) : agentEditorSection(id))
+  if (!editing.value || id === 'agent-profiles') return
+  const accessTarget = /^agent-config-(tool-exposure|tools|projects)$/.exec(id)?.[1]
+  if (accessTarget) {
+    accessTab.value = accessTarget === 'tool-exposure' ? 'exposure' : accessTarget
+    if (!document.getElementById(id)?.getClientRects().length) nextTick(() => {
+      document.getElementById(id)?.scrollIntoView?.({ block: 'center' })
+    })
+    return
+  }
+  if (!document.getElementById(id)?.getClientRects().length) jumpTo(id.startsWith('agent-dream') ? 'dream' : id.startsWith('agent-editor-panel-') ? id.slice(19) : agentEditorSection(id))
 }
 function jumpFromMenu (key, event) {
   sectionMenu.value?.hide(event)
@@ -401,6 +433,14 @@ function jumpTo (key) {
 watch(() => route.hash, hash => { if (hash) nextTick(() => revealSetting(hash.slice(1))) })
 function changeLabel (change, side) {
   const value = change[side]
+  if (change.key === 'tool_exposure') {
+    const policy = copyToolExposure(value)
+    const groups = Object.keys(policy.groups).length, tools = Object.keys(policy.tools).length
+    const summary = [`${exposureLabel(policy.default)} by default`]
+    if (groups) summary.push(`${groups} group ${groups === 1 ? 'override' : 'overrides'}`)
+    if (tools) summary.push(`${tools} tool ${tools === 1 ? 'override' : 'overrides'}`)
+    return summary.join(' · ')
+  }
   if (change[`inherited${side === 'before' ? 'Before' : 'After'}`]) return 'Global default'
   if (change.key === 'system_prompt') return value ? `${value.length.toLocaleString()} characters` : 'No additional instructions'
   if (change.key === 'image') return value ? 'Custom image' : 'Default avatar'
@@ -444,6 +484,9 @@ function remove (agent) {
 .profile-editor__main :deep(.config-fields) { grid-template-columns: minmax(0, 1fr); }
 .profile-editor__main section[id^='agent-editor-panel-'] { scroll-margin-block: var(--space-3); padding-block-start: var(--space-4); margin-block-start: var(--space-5); border-top: 1px solid var(--border); }
 .profile-editor__main #agent-editor-panel-identity { margin-block-start: 0; }
+.profile-access-tabs { border-bottom: 1px solid var(--border); }
+.profile-access-tabs :deep(.q-tab) { min-height: 44px; padding-inline: var(--space-2); }
+.profile-access-tabs :deep(.q-tab__label) { font-size: .75rem; }
 .profiles__head h3 { margin: 0; }
 .profiles__head p { margin: 6px 0 0; }
 .profiles__head > .btn { flex: none; }

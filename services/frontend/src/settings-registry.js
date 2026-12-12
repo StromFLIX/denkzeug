@@ -64,7 +64,7 @@ const sections = [
     key: 'agents', label: 'Agents & models', icon: 'memory', group: 'Build & connect', scope: 'Workspace-wide',
     load: () => import('./components/settings/AgentsPane.vue'),
     entries: [
-      entry('agent-profiles', 'Saved agents', 'Reusable configurations with their own image, system prompt, model, tools and projects.', 'profile preset defaults inherit override duplicate avatar portrait persona instructions grouping'),
+      entry('agent-profiles', 'Saved agents', 'Reusable configurations with their own image, system prompt, model, tools and projects.', 'profile preset defaults inherit override duplicate avatar portrait persona instructions grouping tool exposure searchable codemode'),
       { ...entry('agent-profiles', 'Agent visibility', 'Hide or show saved agents in your own chat lists.', 'hide show eye picker sidebar'), scope: 'Your account' },
       entry('system-agent-settings', 'Show system agents', 'View and edit the built-in agents for chat titles, dream reflection, workflow authoring and repair.', 'system agents title writer dreaming self-healing healer hidden workflow'),
       entry('agent-profiles', 'Allowed subagents', 'Per-agent allowlist, empty by default. Enable delegation separately in the Agents tool group.', 'call wait permissions delegation'),

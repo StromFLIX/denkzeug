@@ -184,6 +184,7 @@ const props = defineProps({
   readOnly: Boolean, agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
   agentSet: { type: String, default: '' }, model: { type: String, default: '' },
   reasoningEffort: { type: String, default: null }, tools: { type: Array, default: null },
+  toolExposure: { type: Object, default: null },
   packages: { type: Array, default: () => [] }, commands: { type: Array, default: () => [] },
   projectIds: { type: Array, default: () => [] }, busy: { type: Boolean, default: false }, preparing: Boolean,
   running: { type: Boolean, default: false }, stopping: { type: Boolean, default: false },
@@ -229,7 +230,8 @@ const profileDefaults = computed(() => agentConfig(store.catalog, props.agentId)
 const profileLabel = computed(() => props.agentId ? (profileDefaults.value?.agent_name || props.agentName || 'Removed agent') : 'Global defaults')
 const customConfiguration = computed(() => props.agentCustomized || !sameConfig(profileDefaults.value, {
   agent_set: props.agentSet || 'default', model: props.model || store.catalog.default_model,
-  reasoning_effort: props.reasoningEffort, tools: props.tools, project_ids: props.projectIds, packages: props.packages, system_prompt: props.systemPrompt
+  reasoning_effort: props.reasoningEffort, tools: props.tools, tool_exposure: props.toolExposure,
+  project_ids: props.projectIds, packages: props.packages, system_prompt: props.systemPrompt
 }))
 const selectedModel = computed(() => {
   const id = props.model || store.catalog.default_model

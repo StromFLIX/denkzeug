@@ -161,7 +161,15 @@ async def tool_catalog(
     owner_of: dict[str, str] = {}
     # Asking every server directly is the fallback for a gateway that does not
     # prefix, and a remote server is slow, so only pay for it when a name needs it.
-    if len(targets) > 1 and any(not prefixed(tool["name"]) for tool in federated):
+    target_names = {target["name"] for target in targets}
+
+    def gateway_server(tool: Mapping[str, Any]) -> str:
+        server = tool.get("server")
+        return server if isinstance(server, str) and server in target_names else ""
+
+    if len(targets) > 1 and any(
+        not gateway_server(tool) and not prefixed(tool["name"]) for tool in federated
+    ):
         http_targets = [
             target
             for target in targets
@@ -181,7 +189,7 @@ async def tool_catalog(
         single_target = len(targets) == 1
         return str(owner_of.get(name) or prefixed(name) or (targets[0]["name"] if single_target else "other"))
 
-    tools = [{**tool, "server": server_for(tool["name"])} for tool in federated]
+    tools = [{**tool, "server": gateway_server(tool) or server_for(tool["name"])} for tool in federated]
     from . import mcp_auth_wait
 
     if generation is None or generation == catalog_snapshot()[0]:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
@@ -454,6 +454,20 @@ class WorktreeStatusResponse(BaseModel):
 # ------------------------------------------------------------------ agents / chats
 
 
+ToolExposureMode = Literal["direct", "searchable"]
+ToolExposureKey = Annotated[str, Field(min_length=1, max_length=256)]
+
+
+class ToolExposurePolicy(BaseModel):
+    """How already-allowed federated MCP tools reach the model; not an allowlist."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    default: ToolExposureMode = "direct"
+    groups: dict[ToolExposureKey, ToolExposureMode] = Field(default_factory=dict, max_length=2000)
+    tools: dict[ToolExposureKey, ToolExposureMode] = Field(default_factory=dict, max_length=2000)
+
+
 class AgentConfigPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -526,6 +540,7 @@ class ChatRecord(BaseModel):
     agent_name: str | None = None
     agent_customized: bool = False
     timeout_exempt: bool = False
+    tool_exposure: ToolExposurePolicy | None = None
     workflow_run: ChatWorkflowRun | None = None
     project_ids: list[str] = Field(default_factory=list)
     created_at: float

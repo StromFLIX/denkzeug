@@ -20,6 +20,7 @@ import { modelLimits } from "./model-limits.ts";
 import { reasoningConfig } from "./reasoning.ts";
 import { allowedTools } from "./tool-selection.ts";
 import { registerMcpTools } from "./mcp-tools.ts";
+import { exposureFor, manageToolExposure, toolGroup } from "./tool-exposure.ts";
 import { isOutputTransportTool, loadOutputGrant, registerOutputTools } from "./outputs.ts";
 import { CRAFT_TOOL_NAMES, registerCraftTools } from "./artcraft.ts";
 import { SUBAGENT_TOOLS, registerSubagentTools } from "./subagents.ts";
@@ -159,7 +160,7 @@ export default async function (pi: ExtensionAPI) {
   const grant = loadOutputGrant();
   const chatGrant = process.env.NAUTIONETTE_TURN_ID ? grant : null;
   registerOutputTools(pi, control.rpc, chatGrant);
-  registerSubagentTools(pi, control.rpc, chatGrant, ALLOWED);
+  const delegation = registerSubagentTools(pi, control.rpc, chatGrant, ALLOWED);
   const member = process.env.NAUTIONETTE_MEMBER_MODE === "true";
   if (!member) registerCraftTools(pi);
 
@@ -167,6 +168,7 @@ export default async function (pi: ExtensionAPI) {
   // migration, but don't make any MCP requests until a local wrapper needs one.
   if (ALLOWED?.size === 0) {
     registerMcpTools(pi, []);
+    manageToolExposure(pi, delegation);
     return;
   }
 
@@ -197,11 +199,11 @@ export default async function (pi: ExtensionAPI) {
 
     const definitions = tools.map(tool => ({
         name: tool.name,
-        namespace: { name: tool.server || tool.name.split("_")[0] || "mcp", description: "Selected MCP capabilities" },
+        exposure: exposureFor(tool.name, toolGroup(tool.name, tool.server)),
+        namespace: { name: toolGroup(tool.name, tool.server), description: "Selected MCP capabilities" },
         annotations: tool.annotations,
         label: tool.title ?? tool.name,
         description: tool.description ?? `MCP tool ${tool.name}`,
-        promptSnippet: tool.description?.split("\n")[0],
         parameters: workflowAuthoringSchema({ ...tool, inputSchema: appAuthoringSchema(tool, member) }, member)
           ?? { type: "object", properties: {} },
         async execute(_toolCallId: string, params: unknown, signal?: AbortSignal) {
@@ -238,10 +240,13 @@ export default async function (pi: ExtensionAPI) {
         },
       }));
     registerMcpTools(pi, definitions);
-    registerMcpTimeoutTool(pi, definitions.map(tool => tool.name));
+    manageToolExposure(pi, [...definitions, ...delegation]);
+    registerMcpTimeoutTool(pi, definitions.filter(tool => tool.exposure === "direct").map(tool => tool.name));
     console.error(`[nautionette] bridged ${tools.length} of ${all.length} MCP tool(s) from ${MCP_URL}`);
   } catch (error) {
     // A missing gateway must not cost the agent its built-in tools.
     console.error(`[nautionette] MCP bridge unavailable: ${(error as Error).message}`);
+    registerMcpTools(pi, []);
+    manageToolExposure(pi, delegation);
   }
 }

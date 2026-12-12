@@ -77,6 +77,16 @@ def test_tools_are_attributed_to_the_server_that_federated_them(client, stocked)
     ]
 
 
+def test_gateway_attribution_beats_an_overlapping_prefix(client, stocked):
+    stocked.gateway.resources["mcp.target"]["linear_ops"] = {
+        "name": "linear_ops",
+        "mcp": {"host": "https://mcp.ops.test/mcp"},
+    }
+    stocked.gateway.tools = {"": [{"name": "linear_ops_search", "server": "linear_ops"}]}
+    tool = client.get("/api/catalog").json()["tools"][0]
+    assert tool["server"] == "linear_ops"
+
+
 async def test_catalog_mcp_is_compact_without_changing_browser_catalog(stocked, monkeypatch):
     asset = "data:image/webp;base64," + "A" * 10000
     schema = {"type": "object", "description": "schema detail " * 1000}

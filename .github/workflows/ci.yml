@@ -243,7 +243,7 @@ jobs:
           tests/projects.spec.js tests/settings-navigation.spec.js tests/usage.spec.js tests/command-palette.spec.js tests/hybrid-search.spec.js tests/mobile-design.spec.js tests/website.spec.js
           tests/branding.spec.js tests/settings-redesign.spec.js tests/process-redesign.spec.js tests/skins.spec.js tests/sidebar.spec.js
           tests/workspace-polish.spec.js tests/build-version.spec.js tests/mcp-apps.spec.js tests/apps.spec.js
-          tests/git-authorship.spec.js tests/system.spec.js tests/agent-profiles.spec.js tests/agent-dreams.spec.js tests/composer-agent.spec.js tests/agent-views.spec.js tests/subagents.spec.js
+          tests/git-authorship.spec.js tests/system.spec.js tests/agent-profiles.spec.js tests/tool-exposure.spec.js tests/agent-dreams.spec.js tests/composer-agent.spec.js tests/agent-views.spec.js tests/subagents.spec.js
           tests/settings-clarity.spec.js tests/account-devices.spec.js tests/connection-management.spec.js tests/management-activity.spec.js tests/model-tiers.spec.js tests/system-bars.spec.js
           tests/packages.spec.js tests/new-chat-settings.spec.js tests/new-chat.spec.js
           tests/copilot-login.spec.js tests/mcp-oauth.spec.js tests/mcp-http-oauth.spec.js tests/mcp-stdio.spec.js tests/tool-calls.spec.js tests/activity-timing.spec.js tests/chat-activity.spec.js tests/clipboard.spec.js

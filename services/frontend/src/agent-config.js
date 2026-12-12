@@ -1,4 +1,6 @@
 /** Shared defaults / agent / chat semantics. Null and empty lists are deliberate choices. */
+import { copyToolExposure, sameToolExposure } from './tool-exposure.js'
+
 export const CONFIG_FIELDS = [
   { key: 'model', id: 'model', label: 'Model' },
   { key: 'agent_set', id: 'agent', label: 'Environment' },
@@ -7,9 +9,10 @@ export const CONFIG_FIELDS = [
   { key: 'project_ids', id: 'projects', label: 'Projects' }
 ]
 export const DEFAULT_CONFIG_KEYS = CONFIG_FIELDS.map(field => field.key)
-export const CONFIG_KEYS = [...DEFAULT_CONFIG_KEYS, 'packages', 'system_prompt']
-const copy = value => Array.isArray(value) ? [...value] : value
-export const copyConfig = config => Object.fromEntries(Object.entries(config).map(([key, value]) => [key, copy(value)]))
+
+export const CONFIG_KEYS = [...DEFAULT_CONFIG_KEYS, 'packages', 'system_prompt', 'tool_exposure']
+const copy = (key, value) => key === 'tool_exposure' && value != null ? copyToolExposure(value) : Array.isArray(value) ? [...value] : value
+export const copyConfig = config => Object.fromEntries(Object.entries(config).map(([key, value]) => [key, copy(key, value)]))
 
 export function globalChatConfig (catalog) {
   return copyConfig({ system_prompt: '', ...(catalog.global_chat_defaults || {
@@ -44,6 +47,7 @@ export function sameConfig (left, right) {
     const a = key === 'packages' ? left[key] || [] : left[key], b = key === 'packages' ? right[key] || [] : right[key]
     if (key === 'system_prompt') return (a || '') === (b || '')
     if (key === 'packages') return JSON.stringify(a) === JSON.stringify(b)
+    if (key === 'tool_exposure') return sameToolExposure(a, b)
     if (Array.isArray(a) && Array.isArray(b)) return JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())
     return a === b
   })

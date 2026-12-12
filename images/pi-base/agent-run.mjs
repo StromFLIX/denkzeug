@@ -211,7 +211,12 @@ async function main() {
   const interactive = Boolean(job.chat_id);
   const args = ["--mode", interactive ? "rpc" : "json", ...(historyFile ? ["--session", historyFile] : ["--no-session"]),
                 "--provider", "nautionette", "--model", model, "--approve"];
+  const toolExposure = job.member_mode ? null : job.tool_exposure;
   if (job.member_mode) args.push("--no-builtin-tools", "--exclude-tools", "read,write,edit,bash,grep,find,ls,codemode,tool_search");
+  else if (toolExposure && [toolExposure.default, ...Object.values(toolExposure.groups ?? {}), ...Object.values(toolExposure.tools ?? {})].includes("searchable")) {
+    // Native tool_search can promote codemode tools into direct declarations.
+    args.push("--exclude-tools", "tool_search");
+  }
   if (interactive) args.push("--extension", "/usr/local/lib/nautionette/chat-compaction-extension.mjs");
   if (continuity) args.push("--extension", "/usr/local/lib/nautionette/chat-session-extension.mjs");
   const systemInstructions = [job.system_prompt];
@@ -262,6 +267,7 @@ async function main() {
       NAUTIONETTE_ARTCRAFT_JSON: job.artcraft === undefined ? "" : JSON.stringify(job.artcraft),
       // JSON preserves null (all) versus [] (none) and tool names containing commas.
       NAUTIONETTE_TOOLS_JSON: JSON.stringify(job.tools ?? null),
+      NAUTIONETTE_TOOL_EXPOSURE_JSON: JSON.stringify(toolExposure ?? null),
       NAUTIONETTE_MCP_TARGETS_JSON: JSON.stringify(job.mcp_targets ?? null),
       // Compatibility for older/custom agent sets. New bridges use the lossless value above.
       NAUTIONETTE_TOOLS: Array.isArray(job.tools) ? job.tools.join(",") : "",

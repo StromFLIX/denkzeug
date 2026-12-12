@@ -14,7 +14,7 @@ export function chatSettingsSnapshot (value) {
       !(value.system_prompt == null || typeof value.system_prompt === 'string') ||
       !(value.agent_customized == null || typeof value.agent_customized === 'boolean' || value.agent_customized === 0 || value.agent_customized === 1)) return null
   const config = { agent_id: value.agent_id ?? null,
-    ...Object.fromEntries(CONFIG_KEYS.map(key => [key, value[key]])),
+    ...Object.fromEntries(CONFIG_KEYS.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]])),
     reasoning_effort: value.reasoning_effort ?? null, packages: value.packages ?? [],
     system_prompt: value.system_prompt ?? '', agent_customized: Boolean(value.agent_customized) }
   // Extension revision IDs pin their configuration. Never share mutable selections with a draft.

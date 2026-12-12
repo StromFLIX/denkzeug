@@ -553,7 +553,7 @@ class GatewayClient:
                     {
                         **{
                             key: tool[key]
-                            for key in ("inputSchema", "annotations", "title", "_meta")
+                            for key in ("inputSchema", "annotations", "title", "_meta", "server")
                             if key in tool
                         },
                         "name": tool.get("name", "?"),

@@ -500,6 +500,8 @@ export class McpFederation {
         tools.push({
           ...tool,
           name: session.prefixTools ? `${target.name}_${tool.name}` : tool.name,
+          // Federated group identity comes from the gateway, not the upstream or the name prefix.
+          ...(session.prefixTools ? { server: target.name } : {}),
         });
       }
       const next = result.nextCursor;

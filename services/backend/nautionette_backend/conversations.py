@@ -170,6 +170,7 @@ async def control_turn(
                             "model_api",
                             "model_limits",
                             "tools",
+                            "tool_exposure",
                             "project_ids",
                             "packages",
                             "timeout_exempt",

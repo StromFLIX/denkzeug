@@ -56,6 +56,8 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
         config = agent_profiles.normalize(config)
         definition = SYSTEM_AGENTS.get(current["id"]) if current else None
         if definition:
+            if config.get("tool_exposure") is not None:
+                raise HTTPException(422, "System agents use direct tool exposure")
             tools = config.setdefault("tools", list(definition.tools))
             if tools is None or not set(tools).issubset(definition.tools):
                 raise HTTPException(422, "System agents cannot use tools outside their built-in allowlist")

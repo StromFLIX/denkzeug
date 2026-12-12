@@ -129,6 +129,14 @@ it, or sign in with a GitHub account that has Copilot access. Then choose a mode
 and start a chat. Provider subscriptions, API access and usage charges are separate
 from Denkzeug.
 
+To keep large tool schemas out of the model's initial request, open **Settings →
+Agents & models → Saved agents**, edit an agent, and choose **Tools & projects →
+Tool exposure**. **Searchable** tools are discovered and called on demand via
+Codemode; **Direct** tools are ready from the first request. A tool override
+wins over its group default, which wins over the agent default. This changes
+how allowed tools are loaded, not which tools are allowed. Saved changes apply
+to new chats; use **Reapply agent defaults** to update an existing chat.
+
 [Full setup, HTTPS, updates and backups](docs/self-hosting.md) ·
 [Configuration template](.env.example)
 

@@ -633,6 +633,8 @@ async def submit_message(
     if chat.get("system_prompt"):
         # Persona instructions supplement, never replace, the app's operating rules.
         job["system_prompt"] += "\n\nAgent instructions:\n" + chat["system_prompt"]
+    if chat.get("tool_exposure") is not None:
+        job["tool_exposure"] = chat["tool_exposure"]
     job.update(
         chat_id=chat_id,
         turn_id=message_id,

@@ -148,6 +148,7 @@
         :can-send-without-model="Boolean(chatId && !chat && reconnecting)"
         :reasoning-effort="chat?.reasoning_effort ?? null"
         :tools="chat?.tools ?? null"
+        :tool-exposure="chat?.tool_exposure"
         :project-ids="chat?.project_ids || []"
         :packages="chat?.packages || []"
         :configuration-saving="settingsPending > 0"

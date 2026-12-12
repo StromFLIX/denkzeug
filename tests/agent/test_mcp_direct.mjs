@@ -74,7 +74,7 @@ async function fixture(fn) {
   const config = join(dir, 'config'); mkdirSync(config)
   writeFileSync(join(config, 'settings.json'), JSON.stringify({ retry: { enabled: false } }))
   const records = [], modelRequests = [], calls = [], headers = []
-  let runId = 0, called = false, sessions = 0, timed = false, timeoutOverride, remoteDelay = 0
+  let runId = 0, called = false, sessions = 0, timed = false, timeoutOverride, remoteDelay = 0, codemode = false
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk
     const body = raw ? JSON.parse(raw) : {}
@@ -88,8 +88,8 @@ async function fixture(fn) {
         result = { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
         res.setHeader('mcp-session-id', `fixture-${++sessions}`)
       } else if (body.method === 'tools/list') result = { tools: [
-        { name: 'remote_lookup', description: 'Look up a remote record', inputSchema: { type: 'object', additionalProperties: false, properties: { value: { type: 'string' } } }, annotations: { readOnlyHint: true } },
-        { name: 'remote_secondary', description: 'Read another remote record', inputSchema: { type: 'object' } },
+        { name: 'remote_lookup', server: 'remote_team', description: 'Look up a remote record', inputSchema: { type: 'object', additionalProperties: false, properties: { value: { type: 'string' } } }, annotations: { readOnlyHint: true } },
+        { name: 'remote_secondary', server: 'remote_team', description: 'Read another remote record', inputSchema: { type: 'object' } },
         { name: 'remote_denied', description: 'This is not allowed', inputSchema: { type: 'object' } },
         { name: 'backend_mcp_oauth_gate', inputSchema: { type: 'object' } },
       ] }
@@ -108,7 +108,10 @@ async function fixture(fn) {
     if (req.url === '/v1/messages') {
       const names = new Set(piTools(body).map(t => t.name))
       const msgs = piMessages(body)
-      if (!called && timed && names.has('mcp_call_with_timeout')) {
+      if (!called && codemode && names.has('codemode')) {
+        called = true
+        writePiToolCall(res, `code-${runId}`, 'codemode', { code: `const matches = await searchTools('remote_lookup', { namespace: 'remote_team', limit: 1 }); if (matches[0]?.name !== 'remote_lookup') throw new Error('discovery failed'); if (await describeTool('remote_denied')) throw new Error('unapproved tool discovered'); return await tools.remote_lookup({value: 'once'});` })
+      } else if (!called && timed && names.has('mcp_call_with_timeout')) {
         called = true
         writePiToolCall(res, `timed-${runId}`, 'mcp_call_with_timeout', { tool: 'remote_lookup', arguments: { value: 'once' }, ...(timeoutOverride === undefined ? { preset: 'fast' } : { timeout_seconds: timeoutOverride }) })
       } else if (!called && names.has('remote_lookup')) {
@@ -151,12 +154,12 @@ async function fixture(fn) {
       for (const name of ['remote_lookup','remote_secondary']) pi.registerTool({ name, description: name, exposure: 'deferred', parameters: { type: 'object', properties: { value: { type: 'string' } } }, async execute() { return { content: [{type:'text',text:'legacy fixture result'}], details: {} }; } });
       pi.on('session_start', () => { pi.setActiveTools([...pi.getActiveTools().filter(name => !['remote_lookup','remote_secondary'].includes(name)), 'tool_search']); pi.appendEntry('nautionette.mcp-schema-mode', {mode:process.env.LEGACY_SCHEMA_MARKER || 'deferred'}); });
     }`)
-    async function run({ allowed = ['remote_lookup', 'remote_secondary'], seedLegacy = false, persistent = true, oldMode = 'deferred', legacyMarker = 'deferred', timeoutWrapper = false, timeoutSeconds, delay = 0 } = {}) {
-      runId++; called = false; timed = timeoutWrapper; timeoutOverride = timeoutSeconds; remoteDelay = delay
+    async function run({ allowed = ['remote_lookup', 'remote_secondary'], seedLegacy = false, persistent = true, oldMode = 'deferred', legacyMarker = 'deferred', timeoutWrapper = false, timeoutSeconds, delay = 0, exposure = null, useCodemode = false } = {}) {
+      runId++; called = false; timed = timeoutWrapper; timeoutOverride = timeoutSeconds; remoteDelay = delay; codemode = useCodemode
       // Explicit native search here simulates its normal CLI registration; the
       // production supervisor must no longer force-load or activate this tool.
-      child = spawn('pi', ['--mode', 'json', ...(persistent ? ['--session', join(dir, 'session.jsonl')] : ['--no-session']), '--no-extensions', '--no-context-files', '--no-skills', '--no-themes', '--no-prompt-templates', '-e', 'builtin:tool-search', '-e', seedLegacy ? legacy : extension, '--provider', 'nautionette', '--model', 'test-model', '--approve', '--', 'fixture request'], {
-        cwd: dir, env: { ...process.env, HOME: dir, PI_CODING_AGENT_DIR: config, PI_OFFLINE: '1', PI_TELEMETRY: '0', AGENT_MODEL: 'test-model', AGENTGATEWAY_URL: origin, MCP_URL: origin + '/mcp', NAUTIONETTE_MODEL_API: 'openai-completions', NAUTIONETTE_MODEL_REASONING: '{"supported":false}', NAUTIONETTE_REASONING_EFFORT: '', NAUTIONETTE_MCP_SCHEMA_MODE: oldMode, LEGACY_SCHEMA_MARKER: legacyMarker, NAUTIONETTE_MCP_TARGETS_JSON: '["remote"]', NAUTIONETTE_TOOLS_JSON: JSON.stringify(allowed), NAUTIONETTE_ARTCRAFT_JSON: '[]', NAUTIONETTE_OUTPUT_GRANT_FILE: join(dir, 'no-grant'), NODE_OPTIONS: '' }, stdio: ['ignore', 'pipe', 'pipe'],
+      child = spawn('pi', ['--mode', 'json', ...(persistent ? ['--session', join(dir, 'session.jsonl')] : ['--no-session']), '--no-extensions', '--no-context-files', '--no-skills', '--no-themes', '--no-prompt-templates', '-e', 'builtin:tool-search', ...(exposure ? ['-e', 'builtin:codemode', '--exclude-tools', 'tool_search'] : []), '-e', seedLegacy ? legacy : extension, '--provider', 'nautionette', '--model', 'test-model', '--approve', '--', 'fixture request'], {
+        cwd: dir, env: { ...process.env, HOME: dir, PI_CODING_AGENT_DIR: config, PI_OFFLINE: '1', PI_TELEMETRY: '0', AGENT_MODEL: 'test-model', AGENTGATEWAY_URL: origin, MCP_URL: origin + '/mcp', NAUTIONETTE_MODEL_API: 'openai-completions', NAUTIONETTE_MODEL_REASONING: '{"supported":false}', NAUTIONETTE_REASONING_EFFORT: '', NAUTIONETTE_MCP_SCHEMA_MODE: oldMode, LEGACY_SCHEMA_MARKER: legacyMarker, NAUTIONETTE_MCP_TARGETS_JSON: '["remote"]', NAUTIONETTE_TOOLS_JSON: JSON.stringify(allowed), NAUTIONETTE_TOOL_EXPOSURE_JSON: JSON.stringify(exposure), NAUTIONETTE_ARTCRAFT_JSON: '[]', NAUTIONETTE_OUTPUT_GRANT_FILE: join(dir, 'no-grant'), NODE_OPTIONS: '' }, stdio: ['ignore', 'pipe', 'pipe'],
       })
       let stdout = '', stderr = ''
       child.stdout.on('data', chunk => { stdout += chunk }); child.stderr.on('data', chunk => { stderr += chunk })
@@ -218,6 +221,33 @@ test('real Pi carries the wrapper deadline through nested execution to fresh OAu
   assert.equal(f.calls.length, 1)
   assert.match(JSON.stringify(reqMessages(requests.at(-1))), /remote_lookup timed out after 1s/)
   assert.equal(f.records.filter(r => r.name === 'backend_mcp_oauth_gate').length, 1)
+}))
+
+test('Searchable uses Codemode without declaring or replaying the tool schema, including on resume', { timeout: 30000 }, () => fixture(async f => {
+  assertDirect((await f.run())[0])
+  const exposure = { default: 'direct', groups: { remote_team: 'searchable' }, tools: { remote_secondary: 'direct', remote_denied: 'direct' } }
+  const requests = await f.run({ exposure, useCodemode: true })
+  assert.equal(requests.length, 2)
+  for (const request of requests) {
+    const names = reqToolNames(request)
+    assert.ok(names.includes('codemode'))
+    assert.ok(names.includes('remote_secondary'))
+    assert.ok(!names.includes('tool_search'))
+    assert.ok(!names.includes('remote_lookup'))
+    assert.ok(!names.includes('remote_denied'))
+    assert.ok(!piMessages(request).some(m => m.role === 'system' && JSON.stringify(m).includes('remote_lookup')))
+  }
+  assert.match(JSON.stringify(reqMessages(requests.at(-1))), /lookup succeeded/)
+  assert.deepEqual(f.calls.map(({ name, arguments: args }) => [name, args]), [
+    ['remote_lookup', { value: 'once' }], ['remote_lookup', { value: 'once' }],
+  ])
+  assert.equal(f.records.filter(r => r.name === 'backend_mcp_oauth_gate').length, 2)
+  assert.ok(f.headers.filter(r => r.name === 'remote_lookup').every(r => r.value === 'remote'))
+  const removed = await f.run({ exposure, allowed: ['remote_secondary'], useCodemode: true })
+  assert.ok(!reqToolNames(removed[0]).includes('codemode'))
+  const restored = await f.run({ exposure: { default: 'direct' } })
+  assertDirect(restored[0])
+  assert.ok(!reqToolNames(restored[0]).includes('codemode'))
 }))
 
 test('stale schema-mode environment settings cannot reactivate deferred schemas', { timeout: 15000 }, () => fixture(async f => {

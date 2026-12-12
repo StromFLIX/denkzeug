@@ -457,6 +457,7 @@ _MIGRATIONS = (
     "ALTER TABLE chats ADD COLUMN packages TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE chats ADD COLUMN package_commands TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE chats ADD COLUMN tools TEXT",
+    "ALTER TABLE chats ADD COLUMN tool_exposure TEXT",
     "ALTER TABLE chats ADD COLUMN project_ids TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE chats ADD COLUMN last_read_message_id TEXT",
     "ALTER TABLE chats ADD COLUMN marked_unread INTEGER NOT NULL DEFAULT 0",
@@ -485,6 +486,7 @@ _EDITABLE_CHAT_COLUMNS = (
     "model",
     "reasoning_effort",
     "tools",
+    "tool_exposure",
     "project_ids",
     "agent_id",
     "agent_name",
@@ -799,6 +801,7 @@ class Database:
         system_prompt: str = "",
         agent_customized: bool = False,
         owner_user_id: str | None = None,
+        tool_exposure: Mapping[str, object] | None = None,
     ) -> dict[str, Any]:
         now = time.time()
         chat_id = chat_id or new_id("ch")
@@ -806,8 +809,8 @@ class Database:
             "INSERT INTO chats (id, title, agent_set, model, tools, reasoning_effort,"
             " created_at, updated_at, title_state, project_ids, agent_id, agent_name, packages,"
             " last_message_at, last_user_message_at, last_activity_at, timeout_exempt,"
-            " system_prompt, agent_customized, owner_user_id)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " system_prompt, agent_customized, owner_user_id, tool_exposure)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 chat_id,
                 title,
@@ -829,6 +832,7 @@ class Database:
                 system_prompt,
                 agent_customized,
                 owner_user_id,
+                json.dumps(tool_exposure) if tool_exposure is not None else None,
             ),
         )
         chat = self.get_chat(chat_id)
@@ -840,6 +844,8 @@ class Database:
         allowed = {k: v for k, v in fields.items() if k in _EDITABLE_CHAT_COLUMNS}
         if "tools" in allowed:
             allowed["tools"] = _dump_tools(allowed["tools"])
+        if "tool_exposure" in allowed and allowed["tool_exposure"] is not None:
+            allowed["tool_exposure"] = json.dumps(allowed["tool_exposure"])
         for key in ("project_ids", "packages"):
             if key in allowed:
                 allowed[key] = json.dumps(allowed[key])
@@ -867,6 +873,7 @@ class Database:
             row["timeout_exempt"] = bool(row["timeout_exempt"])
             row["unread"] = bool(row["unread"])
             row["tools"] = json.loads(row["tools"]) if row.get("tools") else None
+            row["tool_exposure"] = json.loads(row["tool_exposure"]) if row.get("tool_exposure") else None
             row["project_ids"] = json.loads(row["project_ids"])
             row["packages"] = json.loads(row["packages"])
             row["package_commands"] = json.loads(row["package_commands"])
@@ -970,6 +977,7 @@ class Database:
             row["answering"] = row["id"] in answering
             row["queued_count"] = queued.get(row["id"], 0)
             row["tools"] = json.loads(row["tools"]) if row.get("tools") else None
+            row["tool_exposure"] = json.loads(row["tool_exposure"]) if row.get("tool_exposure") else None
             row["project_ids"] = (
                 json.loads(row["project_ids"])
                 if isinstance(row.get("project_ids"), str)

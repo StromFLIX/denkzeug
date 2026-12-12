@@ -20,7 +20,7 @@
       </div>
       <div class="welcome__composer">
         <Composer v-if="!account.ready || !isMember || !store.catalogLoaded || availableAgents.length" ref="composer" v-model="text" v-model:attachments="attachments" :agent-id="config.agent_id" :agent-name="config.agent_name || ''" :agent-customized="Boolean(config.agent_customized)" :system-prompt="config.system_prompt || ''"
-          :agent-set="config.agent_set" :model="config.model" :reasoning-effort="config.reasoning_effort" :tools="config.tools" :project-ids="config.project_ids" :packages="config.packages || []"
+          :agent-set="config.agent_set" :model="config.model" :reasoning-effort="config.reasoning_effort" :tools="config.tools" :tool-exposure="config.tool_exposure" :project-ids="config.project_ids" :packages="config.packages || []"
           variant="welcome" :busy="busy" :configuration-ready="Boolean(account.user) && store.catalogLoaded" placeholder="Ask, build, or automate…"
           @update:agent-id="chooseAgent" @update:agent-set="override('agent_set', $event)" @select-model="selectModel"
           @update:reasoning-effort="override('reasoning_effort', $event)" @update:tools="override('tools', $event)" @update:project-ids="override('project_ids', $event)"

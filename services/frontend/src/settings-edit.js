@@ -20,7 +20,7 @@ export const AGENT_EDITOR_SECTIONS = [
 
 export function agentEditorSection (id) {
   if (/^agent-config-(model|reasoning)/.test(id)) return 'model'
-  if (/^agent-config-(tools|projects)/.test(id)) return 'access'
+  if (/^agent-config-(tools|projects|tool-exposure)/.test(id)) return 'access'
   if (/^agent-config-agent|^agent-extensions/.test(id)) return 'advanced'
   if (/^profile-subagents|^agent-dream/.test(id)) return 'delegation'
   return 'identity'
@@ -31,7 +31,7 @@ export function agentDraftChanges (before, after) {
   for (const [key, label] of [['name', 'Name'], ['description', 'Description'], ['image', 'Image']]) {
     if ((before[key] || '') !== (after[key] || '')) changes.push({ key, label, before: before[key], after: after[key] })
   }
-  for (const [key, label] of [['system_prompt', 'Instructions'], ['model', 'Model'], ['reasoning_effort', 'Reasoning'], ['tools', 'Tools'], ['project_ids', 'Projects'], ['agent_set', 'Environment'], ['packages', 'Extensions']]) {
+  for (const [key, label] of [['system_prompt', 'Instructions'], ['model', 'Model'], ['reasoning_effort', 'Reasoning'], ['tools', 'Tools'], ['tool_exposure', 'Tool exposure'], ['project_ids', 'Projects'], ['agent_set', 'Environment'], ['packages', 'Extensions']]) {
     const a = before.config || {}, b = after.config || {}
     if (Object.hasOwn(a, key) !== Object.hasOwn(b, key) || settingsSnapshot(a[key]) !== settingsSnapshot(b[key])) changes.push({ key, label, before: a[key], after: b[key], inheritedBefore: !Object.hasOwn(a, key), inheritedAfter: !Object.hasOwn(b, key) })
   }

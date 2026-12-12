@@ -13,16 +13,29 @@ import time
 from typing import Any
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from . import pi_packages, projects
 from .db import db
 from .runtime import runtime
+from .schemas import ToolExposurePolicy
 from .system_agent_definitions import SYSTEM_AGENTS, SYSTEM_WORKFLOW_HEALER_ID, WORKFLOW_TOOL_NAMES
 
 __all__ = ["SYSTEM_WORKFLOW_HEALER_ID", "WORKFLOW_TOOL_NAMES"]
 
-CONFIG_KEYS = ("agent_set", "model", "reasoning_effort", "tools", "project_ids", "packages", "system_prompt")
-SETTING_KEYS = {key: f"default_{key}" for key in CONFIG_KEYS if key not in {"packages", "system_prompt"}}
+CONFIG_KEYS = (
+    "agent_set",
+    "model",
+    "reasoning_effort",
+    "tools",
+    "tool_exposure",
+    "project_ids",
+    "packages",
+    "system_prompt",
+)
+SETTING_KEYS = {
+    key: f"default_{key}" for key in CONFIG_KEYS if key not in {"packages", "system_prompt", "tool_exposure"}
+}
 
 
 def show_system_enabled() -> bool:
@@ -69,6 +82,7 @@ def global_config() -> dict[str, Any]:
         **{key: runtime(setting) for key, setting in SETTING_KEYS.items()},
         "packages": [],
         "system_prompt": "",
+        "tool_exposure": None,
     }
 
 
@@ -88,7 +102,7 @@ def normalize(config: Any) -> dict[str, Any]:
         raise HTTPException(
             422,
             "config must contain only agent_set, model, reasoning_effort, tools, "
-            "project_ids, packages, system_prompt",
+            "tool_exposure, project_ids, packages, system_prompt",
         )
     result = dict(config)
     if "agent_set" in result:
@@ -111,6 +125,14 @@ def normalize(config: Any) -> dict[str, Any]:
                 raise HTTPException(422, "tools must be null (all tools) or a list of tool names")
             # Keep unavailable names pinned. A catalog outage must never expand access.
             result["tools"] = sorted(set(value))
+    if "tool_exposure" in result and result["tool_exposure"] is not None:
+        try:
+            policy = ToolExposurePolicy.model_validate(result["tool_exposure"])
+        except ValidationError as exc:
+            raise HTTPException(422, "tool_exposure must specify direct or searchable modes") from exc
+        result["tool_exposure"] = (
+            policy.model_dump() if policy.default != "direct" or policy.groups or policy.tools else None
+        )
     if "project_ids" in result:
         result["project_ids"] = projects.selection(result["project_ids"])
     if "packages" in result:

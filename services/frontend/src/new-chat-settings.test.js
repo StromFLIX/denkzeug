@@ -89,6 +89,16 @@ test('persona prompts and custom membership survive remembering and old snapshot
   assert.equal(chatSettingsSnapshot({ ...old, agent_customized: 'yes' }), null)
 })
 
+test('remembered exposure preserves nested overrides without sharing the original maps', () => {
+  const { history, options } = fixture()
+  const tool_exposure = { default: 'searchable', groups: { github: 'direct' }, tools: { github_get_me: 'searchable' } }
+  history.remember({ ...config(), tool_exposure })
+  const saved = createChatSettings(options).load()
+  assert.deepEqual(saved.tool_exposure, tool_exposure)
+  saved.tool_exposure.groups.github = 'searchable'
+  assert.equal(history.load().tool_exposure.groups.github, 'direct')
+})
+
 test('another tab can update history without changing an already loaded draft', () => {
   const { history, options } = fixture()
   history.remember(config())

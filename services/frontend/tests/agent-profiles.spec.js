@@ -110,6 +110,7 @@ for (const width of [1440, 320]) {
     await openAgentSection(page, 'model')
     await expect(page.getByLabel('Reasoning', { exact: true })).toContainText('High')
     await selectNoTools(page)
+    await page.getByRole('tab', { name: 'Projects', exact: true }).click()
     await page.getByLabel('Projects', { exact: true }).click()
     await page.getByRole('button', { name: 'Clear project selection' }).click()
     await dismiss(page)

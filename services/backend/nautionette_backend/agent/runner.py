@@ -300,7 +300,9 @@ async def stream_agent(job: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         "mcp_targets": await mcp_selection.for_run(selected_tools),
     }
     if member:
+        # Shared member conversations keep their reviewed direct-only runtime.
         outgoing.update(packages=[], project_credentials=[], package_runtime=[])
+        outgoing.pop("tool_exposure", None)
     elif job.get("packages"):
         outgoing["package_runtime"] = pi_packages.for_run(job["packages"])
     timeout = None if chat_timeout_exempt(job) else job.get("timeout_seconds", 900) + 30
