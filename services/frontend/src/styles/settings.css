@@ -31,7 +31,7 @@
 }
 .settings__tree { min-height: 0; padding: 0 var(--space-3) var(--space-4); scrollbar-gutter: stable; scroll-padding: 8px; }
 .settings__group + .settings__group { margin-top: var(--space-4); }
-.settings__group > h2 { padding: .3rem .4rem; color: var(--text); font-size: .6875rem; font-weight: 650; }
+.settings__group > h2 { padding: .3rem .4rem; color: var(--text); font: var(--type-meta); font-weight: 650; }
 .settings__nav-list { list-style: none; margin: 0; padding: 0; }
 .settings__category, .settings__child {
   display: flex;
@@ -41,8 +41,7 @@
   padding: .22rem .4rem;
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: .75rem;
-  line-height: 1.35;
+  font: var(--type-nav);
   text-decoration: none;
   overflow-wrap: anywhere;
 }
@@ -50,7 +49,7 @@
 .settings__category--branch { font-weight: 650; }
 .settings__category--branch > .material-icons { color: var(--accent); }
 .settings__branch { margin-inline-start: .82rem; padding-inline-start: .52rem; border-inline-start: 1px solid var(--border-strong); }
-.settings__child { position: relative; padding-inline-start: 1rem; color: var(--text-muted); font-size: .7rem; }
+.settings__child { position: relative; padding-inline-start: 1rem; color: var(--text-muted); }
 .settings__child[aria-current='page']::before {
   position: absolute;
   inset-inline-start: .37rem;
@@ -120,9 +119,9 @@
 .settings__destination-list .settings-link-row { padding-block: var(--space-3); }
 .settings-link-row__tile { display: grid; place-items: center; flex: none; width: 1.55rem; height: 1.55rem; border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--text-muted); font-size: .95rem; }
 .settings__destination-list .settings-link-row__tile { width: 1.85rem; height: 1.85rem; color: var(--accent); }
-.settings-link-row__copy { display: grid; flex: 1; min-width: 0; gap: .1rem; font-size: .8125rem; }
+.settings-link-row__copy { display: grid; flex: 1; min-width: 0; gap: .1rem; font: var(--type-nav); }
 .settings-link-row__copy strong { font-weight: 600; }
-.settings-link-row__copy small { color: var(--text-muted); font-size: .7rem; }
+.settings-link-row__copy small { color: var(--text-muted); font: var(--type-meta); }
 .settings-link-row__arrow { flex: none; color: var(--text-muted); font-size: 1rem; }
 .settings-link-row__attention { color: var(--warning); font-size: .625rem; }
 

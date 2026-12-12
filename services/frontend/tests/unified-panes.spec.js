@@ -55,6 +55,8 @@ for (const { width, scale, theme } of [
     const workflowInset = await inset(heading('Morning digest'))
     const workflowTitle = await heading('Morning digest').boundingBox()
     const sidebarBackground = width > 900 ? await sidebar.evaluate(el => getComputedStyle(el).backgroundColor) : ''
+    const navigationSize = `${14 * scale / 100}px`
+    if (width > 900) await expect(sidebar.locator('.row-item__title').first()).toHaveCSS('font-size', navigationSize)
 
     await page.goto('/workflows/digest/runs/sample-run')
     await expect(page.getByText('Completed', { exact: true })).toBeVisible()
@@ -68,6 +70,7 @@ for (const { width, scale, theme } of [
     await check('Design review', 'chat')
     const chatRailTitle = width > 900 ? await page.locator('.side__title').boundingBox() : null
     if (width > 900) {
+      await expect(sidebar.locator('.row-item__title').first()).toHaveCSS('font-size', navigationSize)
       const chatTitle = await heading('Design review').boundingBox()
       expect(chatTitle.x).toBeCloseTo(workflowTitle.x, 0)
       expect(chatTitle.y).toBeCloseTo(workflowTitle.y, 0)
@@ -108,7 +111,21 @@ for (const { width, scale, theme } of [
     await expect(page.locator('.preference-jumps')).not.toHaveAttribute('open', '')
     await page.goto('/settings')
     await expect(page.getByRole('button', { name: 'Search settings', exact: true })).toHaveCount(1)
-    if (!compactSettings) await expect(page.getByRole('complementary', { name: 'Settings sidebar' }).getByRole('button', { name: 'Search settings', exact: true })).toBeVisible()
+    if (compactSettings) {
+      const links = page.locator('.settings__index .settings-link-row__copy')
+      await expect(links.first()).toHaveCSS('font-size', navigationSize)
+    } else {
+      const settingsRail = page.getByRole('complementary', { name: 'Settings sidebar' })
+      await expect(settingsRail.getByRole('button', { name: 'Search settings', exact: true })).toBeVisible()
+      await expect(settingsRail.getByRole('link', { name: 'Agents & models', exact: true })).toHaveCSS('font-size', navigationSize)
+    }
     await check('Settings', 'settings-index')
+    if (!compactSettings) {
+      await page.goto('/settings/agents/providers')
+      const settingsRail = page.getByRole('complementary', { name: 'Settings sidebar' })
+      await expect(settingsRail.getByRole('link', { name: 'Model providers', exact: true })).toHaveCSS('font-size', navigationSize)
+      await expect(settingsRail.getByRole('heading', { name: 'Build & connect' })).toHaveCSS('font-size', `${12 * scale / 100}px`)
+      await page.screenshot({ path: info.outputPath('settings-branch.png') })
+    }
   })
 }
