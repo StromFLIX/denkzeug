@@ -64,6 +64,47 @@ test('an unacknowledged event batch is immutable even as more deltas arrive', as
   assert.equal(events.pending, false)
 })
 
+test('/agent permits only its prepared native session and rebinds the provider and tools', async () => {
+  const connection = { origin, key }
+  const request = async path => {
+    assert.equal(path, '/agents')
+    return { agents: [{ id: 'one', name: 'Research' }, { id: 'two', name: 'Research' }] }
+  }
+  const initial = { connection, request, id: 'first', sessionPath: '/first', browser: true,
+    bootstrap: { agent_id: 'one', models: [{ id: 'm1' }], tools: [], output_actions: [] } }
+  const second = { ...initial, id: 'second', sessionPath: '/second',
+    bootstrap: { agent_id: 'two', models: [{ id: 'm2' }], tools: [{ name: 'brave_web_search', inputSchema: { type: 'object' } }], output_actions: [] } }
+  const calls = []
+  const factory = adapter(initial, async options => {
+    calls.push(options)
+    return { path: '/prepared.jsonl', session: second }
+  })
+  function bind () {
+    const handlers = new Map(), commands = new Map(), tools = []
+    let provider
+    factory({ on: (event, fn) => handlers.set(event, fn), registerCommand: (name, value) => commands.set(name, value.handler),
+      registerTool: tool => tools.push(tool.name), registerProvider: (_name, config) => { provider = config } })
+    return { handlers, commands, tools, provider }
+  }
+  const first = bind()
+  let replacement
+  const ctx = { cwd: '/checkout', isIdle: () => true,
+    ui: { notify: () => {}, select: async (_title, choices) => choices[1] },
+    switchSession: async path => {
+      assert.equal(path, '/prepared.jsonl')
+      assert.equal(first.handlers.get('session_before_switch')({ targetSessionFile: path }, ctx), undefined)
+      assert.deepEqual(first.handlers.get('session_before_switch')({ targetSessionFile: '/another.jsonl' }, ctx), { cancel: true })
+      replacement = bind()
+    }
+  }
+  await first.commands.get('agent')('', ctx)
+  assert.deepEqual(calls, [{ connection, cwd: '/checkout', agentId: 'two', browser: true }])
+  assert.deepEqual(replacement.tools, ['brave_web_search'])
+  assert.equal(first.provider.models[0].id, 'm1')
+  assert.equal(replacement.provider.models[0].id, 'm2')
+  assert.equal(replacement.provider.baseUrl, `${origin}/api/cli/v1/second/v1`)
+})
+
 test('adapter forwards remote tools and publishes a local file, without putting the secret in Pi config', async () => {
   const handlers = new Map(), tools = new Map(), requests = []
   const cwd = await mkdtemp(join(tmpdir(), 'denkzeug-cli-test-'))

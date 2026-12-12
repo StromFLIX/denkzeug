@@ -185,6 +185,48 @@ def test_tool_and_output_allowlists(client, available, gateway, monkeypatch):
     assert snapshot["active_turn"]["steps"][0]["name"] == "remote_echo"
 
 
+def test_only_gateway_reviewed_stdio_tools_are_bridged(client, available, gateway, monkeypatch):
+    gateway.file_targets = [
+        {
+            "name": "brave-search",
+            "host": "",
+            "transport": "stdio",
+            "cli_stdio_tools": ["brave_web_search"],
+        },
+        {"name": "impostor", "host": "", "transport": "stdio"},
+    ]
+    schema = {"type": "object", "properties": {"query": {"type": "string"}}}
+    brave = "brave-search_brave_web_search"
+    blocked = ("brave-search_exec", "impostor_brave_web_search")
+    gateway.tools[""] = [
+        {"name": name, "server": name.split("_", 1)[0], "inputSchema": schema} for name in (brave, *blocked)
+    ]
+    calls = []
+
+    async def remote(tool, target, args):
+        calls.append((tool, target, args))
+        return {"content": [{"type": "text", "text": "Search result"}]}
+
+    monkeypatch.setattr(cli.gateway, "cli_tool", remote)
+    no_tools = external(create(client, ("cli:connect",))["secret"])
+    assert connect(no_tools)[2]["tools"] == []
+    http = external(create(client, ("cli:connect", "cli:tools"))["secret"])
+    chat_id, runner, boot = connect(http)
+    assert [tool["name"] for tool in boot["tools"]] == [brave]
+    path = f"{BASE}/sessions/{chat_id}"
+    headers = {"X-Denkzeug-Runner": runner}
+    turn_id = http.post(f"{path}/turns", headers=headers, json={"id": str(uuid4()), "text": "Search"}).json()[
+        "turn_id"
+    ]
+    path += f"/turns/{turn_id}/tools"
+    for name in blocked:
+        assert http.post(path, headers=headers, json={"tool": name, "call_id": "blocked"}).status_code == 403
+    args = {"query": "Denkzeug releases"}
+    result = http.post(path, headers=headers, json={"tool": brave, "call_id": "brave", "arguments": args})
+    assert result.json() == {"content": [{"type": "text", "text": "Search result"}], "isError": False}
+    assert calls == [(brave, "brave-search", args)]
+
+
 def test_model_proxy_keeps_gateway_identity_private(client, available, monkeypatch):
     seen = []
 

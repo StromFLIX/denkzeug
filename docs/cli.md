@@ -39,7 +39,7 @@ denkzeug --allow-browser
 denkzeug --resume <session-id> --allow-browser
 ```
 
-Start a session in the directory you want Pi to work in. Use Pi’s model picker to switch among the permitted models. On Windows the model’s shell tool is PowerShell; Pi's manual `!` shortcut still requires Bash. Install `rg` and `fd` if you want Pi’s native search utilities in offline startup mode.
+Start a session in the directory you want Pi to work in. In Pi, use `/agent` to select a saved agent for a new chat without leaving the terminal. The previous chat is unchanged. Use `/model` to change only the model and `/denkzeug-tools` to see which remote tools the current agent can use. On Windows the model’s shell tool is PowerShell; Pi's manual `!` shortcut still requires Bash. Install `rg` and `fd` if you want Pi’s native search utilities in offline startup mode.
 
 ## Continue from the browser
 
@@ -51,7 +51,7 @@ Keep Pi open to continue in that process. If it disconnects, reopen the local se
 
 - Denkzeug records prompts, streamed answer text, tool names and outcomes, bounded remote tool results, and model usage. Local tool arguments and raw results aren't separately copied to the browser transcript. Pi may still send local file contents, tool results, or pasted images as model context through Denkzeug to the selected provider. Files are not mounted or mirrored on the server.
 - `publish_output`, `update_output`, and `read_output` use the same chat Workspace as the web app. Publications accept up to eight files, 20 MiB per file and 40 MiB total, subject to your instance's quotas.
-- Server-side `read`/`bash`/other container-local tools, native creative apps, hosted extensions, and stdio MCP servers are not exposed. Reviewed Denkzeug operations and authorized HTTP MCP integrations are bridged; hosted subagents can use a restricted set of first-party tools and cannot see this machine's files. Remote MCP calls currently return text; interactive MCP Apps are not rendered in the terminal.
+- Server-side `read`/`bash`/other container-local tools, native creative apps, hosted extensions, and arbitrary stdio programs are not exposed. Reviewed Denkzeug operations, authorized HTTP MCP integrations, and the reviewed Brave Search adapter are bridged; hosted subagents can use a restricted set of first-party tools and cannot see this machine's files. Remote MCP calls currently return text; interactive MCP Apps are not rendered in the terminal.
 - No VPN, inbound connection, or public gateway port is needed: the client talks outbound HTTPS to the instance. Use a trusted machine and project directory. A CLI key is not a sandbox against software already running as your local OS user.
 
 ## Runtime compatibility

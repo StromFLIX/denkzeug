@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { authenticateCliBridge, cliMcpAllowsTool, cliMcpTarget } from "./cli-mcp.js";
 import { handleConfigApi } from "./config-api.js";
 import { SqliteCredentialStore } from "./credentials.js";
 import { handleChatCompletions, handleListModels, handlePiMessages, handleResponses } from "./llm.js";
@@ -75,12 +76,19 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
       return;
     }
 
+    const cliBridge = url.pathname === "/internal/cli/mcp";
+    if (cliBridge && !authenticateCliBridge(req.headers.authorization, process.env.CLI_OAUTH_TOKEN)) {
+      res.writeHead(401);
+      res.end();
+      return;
+    }
+
     let rawBody: Buffer;
     try {
       rawBody =
         req.method === "GET" || req.method === "HEAD" || req.method === "DELETE"
           ? Buffer.alloc(0)
-          : await readBody(req, MAX_BODY_BYTES);
+          : await readBody(req, cliBridge ? 2 * 1024 * 1024 : MAX_BODY_BYTES);
     } catch (error) {
       const status = (error as { status?: number }).status ?? 400;
       if (!res.headersSent) {
@@ -134,14 +142,17 @@ export async function startGateway(options: GatewayServerOptions): Promise<Runni
         return;
       }
 
-      // Private CLI bridge: never fall back to another target or launch a
-      // server-side command. The backend authorizes the target and tool name.
-      if (url.pathname === "/internal/cli/mcp") {
+      // Backend-only. Never forward the service credential or run a command
+      // selected by the device; reviewed adapters supply fixed executables.
+      if (cliBridge) {
         const name = req.headers["x-denkzeug-cli-target"];
+        const configured = store.allMcpTargets().find((target) => target.name === name);
+        const target = configured && cliMcpTarget(configured);
         await cliMcp.handleHttp(req, res, rawBody, {
-          targets: store.allMcpTargets().filter((target) => target.name === name && target.mcp && !target.stdio),
+          targets: target ? [target] : [],
           prefixTools: true,
           failOpen: true,
+          allowTool: cliMcpAllowsTool,
         });
         return;
       }

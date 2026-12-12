@@ -40,6 +40,7 @@ class PublicMcpTarget(TypedDict):
     args: NotRequired[list[str]]
     env: NotRequired[dict[str, None]]
     selection_scoped: NotRequired[bool]
+    cli_stdio_tools: NotRequired[list[str]]
 
 
 class GatewayMcpHealth(TypedDict):
@@ -94,6 +95,9 @@ def public_target(entry: dict[str, Any]) -> PublicMcpTarget:
             "name": entry.get("name") or "mcp",
             "host": _strip_userinfo(entry.get("mcp", {}).get("host", "")),
         }
+    reviewed = entry.get("cliStdioTools")
+    if isinstance(reviewed, list) and all(isinstance(item, str) for item in reviewed):
+        out["cli_stdio_tools"] = reviewed
     out["selection_scoped"] = True
     return out
 
@@ -477,11 +481,19 @@ class GatewayClient:
 
     async def cli_tool(self, name: str, target: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Use a fresh private session; never forward client credentials or session IDs."""
+        if not settings.internal_token:
+            raise ValueError("CLI gateway bridge requires configured authentication")
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+            return await self._cli_tool(client, name, target, arguments)
+
+    async def _cli_tool(
+        self, client: httpx.AsyncClient, name: str, target: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
         headers = {
             "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {settings.internal_token}",
             "X-Denkzeug-Cli-Target": target,
         }
-        client = shared()
         url = f"{self.base_url}/internal/cli/mcp"
         initial = await client.post(
             url,

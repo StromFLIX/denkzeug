@@ -1,0 +1,33 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { home, makeClient, savePrivate } from './client.mjs'
+
+export const sessionDirectory = id => join(home(), 'sessions', id)
+
+export async function connectSession ({ connection, id = randomUUID(), cwd, agentId, resume = false, browser = false }) {
+  const runner = randomUUID()
+  const directory = sessionDirectory(id)
+  const agentDir = join(home(), 'pi')
+  const request = makeClient(connection, runner)
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  await mkdir(agentDir, { recursive: true, mode: 0o700 })
+  const bootstrap = await request('/sessions', {
+    method: 'POST', timeout: 90_000,
+    body: { session_id: id, runner_id: runner, agent_id: agentId ?? null, resume, browser }
+  })
+  const sessionPath = `/sessions/${encodeURIComponent(bootstrap.chat_id)}`
+  const session = { id, directory, agentDir, connection, runner, request, bootstrap, sessionPath, cwd, resume, browser }
+  try {
+    await savePrivate(join(directory, 'connection.json'), { origin: connection.origin, cwd, agent_id: bootstrap.agent_id })
+    return session
+  } catch (error) {
+    await disconnectSession(session)
+    throw error
+  }
+}
+
+export async function disconnectSession ({ request, sessionPath }) {
+  // Best effort: abrupt exits are handled by the server's lease timeout.
+  await request(sessionPath, { method: 'DELETE', timeout: 2000 }).catch(() => {})
+}

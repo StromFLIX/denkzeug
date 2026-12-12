@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
-import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { credentials, credentialsPath, home, installedOrigin, makeClient, saveCredentials, savePrivate, serverOrigin, validKey } from '../src/client.mjs'
+import { credentials, credentialsPath, installedOrigin, makeClient, saveCredentials, serverOrigin, validKey } from '../src/client.mjs'
 import { pairDevice } from '../src/pairing.mjs'
+import { connectSession, disconnectSession, sessionDirectory } from '../src/sessions.mjs'
 
 const help = `Denkzeug CLI — native Pi with your Denkzeug account
 
@@ -16,7 +16,8 @@ const help = `Denkzeug CLI — native Pi with your Denkzeug account
   denkzeug agents                 List saved agents you can use
   denkzeug [--agent <id|name>]    Start a new chat in this directory
   denkzeug --resume <session-id>  Reopen a local session in its original directory
-  Add --allow-browser to either command to accept prompts from the browser.
+  In Pi: /agent opens the agent picker; /denkzeug-tools lists available tools.
+  Add --allow-browser to accept prompts from the browser.
 
 A connected browser chat can send prompts to this Pi process, including prompts
 that use local tools. Run it only on a trusted machine and in a trusted directory.
@@ -91,12 +92,9 @@ async function main (args) {
     throw new Error('Use the session ID shown when the original CLI session started.')
   }
   const connection = await connectTo(pinned, { resume: Boolean(values.resume), interactive: true })
-  const runner = randomUUID()
-  const id = values.resume || randomUUID()
-  const directory = join(home(), 'sessions', id)
-  const metadataPath = join(directory, 'connection.json')
   let original
   if (values.resume) {
+    const metadataPath = join(sessionDirectory(values.resume), 'connection.json')
     try { original = JSON.parse(await readFile(metadataPath, 'utf8')) } catch (error) {
       if (error.code === 'ENOENT') throw new Error('This machine does not have that session.')
       throw error
@@ -104,30 +102,21 @@ async function main (args) {
     if (original.origin !== connection.origin) throw new Error('Sign in to the original instance before resuming.')
     process.chdir(original.cwd)
   }
-  const request = makeClient(connection, runner)
-  let agent = original?.agent_id
+  let agentId = original?.agent_id
   if (values.agent) {
-    const { agents } = await request('/agents')
+    const { agents } = await makeClient(connection)('/agents')
     const matches = agents.filter(item => item.id === values.agent || item.name.toLowerCase() === values.agent.toLowerCase())
     if (matches.length !== 1) throw new Error('Use an unambiguous agent ID from denkzeug agents.')
-    agent = matches[0].id
+    agentId = matches[0].id
   }
-  // Pin the key's identity and origin before a resume can create another remote chat.
-  const bootstrap = await request('/sessions', {
-    method: 'POST', body: { session_id: id, runner_id: runner, agent_id: agent ?? null, resume: Boolean(original), browser: Boolean(values['allow-browser']) }
-  })
-  const sessionPath = `/sessions/${encodeURIComponent(bootstrap.chat_id)}`
+  const session = await connectSession({ connection, id: values.resume, cwd: process.cwd(), agentId,
+    resume: Boolean(original), browser: Boolean(values['allow-browser']) })
   try {
-    await mkdir(directory, { recursive: true, mode: 0o700 })
-    const agentDir = join(home(), 'pi')
-    await mkdir(agentDir, { recursive: true, mode: 0o700 })
-    await savePrivate(metadataPath, { origin: connection.origin, cwd: process.cwd(), agent_id: bootstrap.agent_id })
-    console.log(`Session: ${id}\nBrowser: ${connection.origin}/chats/${encodeURIComponent(bootstrap.chat_id)}\nResume: denkzeug --resume ${id}`)
+    console.log(`Session: ${session.id}\nBrowser: ${connection.origin}/chats/${encodeURIComponent(session.bootstrap.chat_id)}\nResume: denkzeug --resume ${session.id}`)
     const { startPi } = await import('../src/pi.mjs')
-    await startPi({ id, directory, agentDir, connection, runner, request, bootstrap, sessionPath })
+    await startPi(session)
   } finally {
-    // Best effort: abrupt exits are handled by the server's lease timeout.
-    await request(sessionPath, { method: 'DELETE', timeout: 2000 }).catch(() => {})
+    await disconnectSession(session)
   }
 }
 

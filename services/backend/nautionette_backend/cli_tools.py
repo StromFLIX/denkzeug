@@ -95,10 +95,10 @@ async def inventory(who: Principal, config: dict[str, Any]) -> list[dict[str, An
     if not any(g["scope"] == "cli:tools" for g in _tool_grants(who)):
         return []
     data = await catalog.build()
-    # Gateway-managed HTTP integrations only. A stdio integration is a hosted
-    # executable, regardless of how its tool names are spelled.
+    # HTTP plus explicit, gateway-reviewed adapters; never infer that stdio
+    # tools are safe from a target name or from its advertised schemas.
     routing = await gateway.config()
-    remote = {t["name"] for t in routing["targets"] if t.get("host") and t.get("transport") != "stdio"}
+    targets = {target["name"]: target for target in routing["targets"]}
     tools = []
     names = set()
     for tool in data.get("tools", []):
@@ -129,8 +129,15 @@ async def inventory(who: Principal, config: dict[str, Any]) -> list[dict[str, An
         else:
             if name in chat_outputs.RESERVED_TOOL_NAMES or not name.startswith(server + "_"):
                 continue
-            if server != "backend" and server not in remote:
-                continue
+            if server != "backend":
+                target = targets.get(server)
+                if target is None:
+                    continue
+                if target.get("transport") == "stdio":
+                    if name.removeprefix(server + "_") not in target.get("cli_stdio_tools", []):
+                        continue
+                elif not target.get("host"):
+                    continue
             if server == "backend":
                 operation = backend_mcp.operations.get(name.removeprefix("backend_"))
                 if not operation or not backend_allowed(name, operation["method"], operation["path"]):

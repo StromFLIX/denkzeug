@@ -2,6 +2,10 @@ import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import type { McpTargetValue } from "./types.js";
 
+// Set only on a server-created, reviewed adapter; never read from JSON config.
+export const reviewedStdioCwd = Symbol("reviewedStdioCwd");
+type LaunchTarget = McpTargetValue & { [reviewedStdioCwd]?: string };
+
 const DEFAULT_STARTUP_TIMEOUT_MS = Number(process.env.GATEWAY_STDIO_STARTUP_TIMEOUT_MS || "20000");
 
 const SAFE_INHERITED_ENV_KEYS = [
@@ -50,7 +54,7 @@ export class StdioMcpClient {
   private closed = false;
   private firstReplyReceived = false;
 
-  constructor(target: McpTargetValue) {
+  constructor(target: LaunchTarget) {
     const stdio = target.stdio;
     if (!stdio?.cmd) {
       throw new Error(`Target '${target.name}' is missing stdio.cmd`);
@@ -59,6 +63,7 @@ export class StdioMcpClient {
     this.child = spawn(cmd, args, {
       stdio: ["pipe", "pipe", "ignore"],
       env: buildStdioEnv(stdio.env),
+      cwd: target[reviewedStdioCwd],
       detached: true,
     });
 

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { CLI_BRAVE_TOOLS, cliMcpTarget } from "./cli-mcp.js";
 import type { GatewayStore } from "./store.js";
 import { EnvVarMissingError, resolveEnvRef, type LlmModelValue, type McpTargetValue, type ResourceKind } from "./types.js";
 
@@ -51,6 +52,7 @@ function redactEffectiveMcpTarget(target: McpTargetValue): Record<string, unknow
   const clone: Record<string, unknown> = { name: target.name };
   if (target.mcp) clone.mcp = { host: target.mcp.host };
   if (target.stdio) {
+    if (cliMcpTarget(target)) clone.cliStdioTools = [...CLI_BRAVE_TOOLS];
     clone.stdio = {
       cmd: target.stdio.cmd,
       args: target.stdio.args ?? [],

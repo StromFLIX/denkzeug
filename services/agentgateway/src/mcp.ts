@@ -33,6 +33,7 @@ interface GatewayMcpSession {
   prefixTools: boolean;
   failOpen: boolean;
   targets: McpTargetValue[];
+  allowTool?: (target: McpTargetValue, name: string) => boolean;
   upstreams: Map<string, UpstreamSession>;
   lastAccess: number;
 }
@@ -306,6 +307,7 @@ export class McpFederation {
       targets: McpTargetValue[];
       prefixTools: boolean;
       failOpen: boolean;
+      allowTool?: (target: McpTargetValue, name: string) => boolean;
     },
   ): Promise<void> {
     const sessionHeader = req.headers["mcp-session-id"];
@@ -362,6 +364,7 @@ export class McpFederation {
         prefixTools: options.prefixTools,
         failOpen: options.failOpen,
         targets: scopedTargets,
+        allowTool: options.allowTool,
         upstreams: new Map(),
         lastAccess: Date.now(),
       };
@@ -497,6 +500,7 @@ export class McpFederation {
       const pageTools = Array.isArray(result.tools) ? (result.tools as Array<Record<string, unknown>>) : [];
       for (const tool of pageTools) {
         if (!tool || typeof tool !== "object" || typeof tool.name !== "string") continue;
+        if (session.allowTool && !session.allowTool(target, tool.name)) continue;
         tools.push({
           ...tool,
           name: session.prefixTools ? `${target.name}_${tool.name}` : tool.name,
@@ -603,7 +607,7 @@ export class McpFederation {
       return;
     }
     const resolved = this.resolveToolTarget(session, toolName);
-    if (!resolved) {
+    if (!resolved || (session.allowTool && !session.allowTool(resolved.target, resolved.remoteName))) {
       writeJson(
         res,
         200,

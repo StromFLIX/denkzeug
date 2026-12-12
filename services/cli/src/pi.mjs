@@ -2,13 +2,14 @@
 // independent so another Pi distribution can implement the same contract.
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, stat } from 'node:fs/promises'
+import { open, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, resolve } from 'node:path'
-import { main } from '@earendil-works/pi-coding-agent'
+import { main, SessionManager } from '@earendil-works/pi-coding-agent'
 import { piMessagesApi } from '@earendil-works/pi-ai/compat'
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp'
 import { RequestError } from './client.mjs'
 import { TurnEvents } from './replication.mjs'
+import { connectSession, disconnectSession } from './sessions.mjs'
 
 const PROVIDER = 'denkzeug'
 const LOCAL = new Set(['read', 'write', 'edit', 'bash', 'powershell', 'grep', 'find', 'ls'])
@@ -90,9 +91,19 @@ async function outputFiles (files, cwd) {
   return result
 }
 
-export function adapter ({ connection, runner, request, bootstrap, sessionPath, id }) {
+export function adapter (initial, prepare = prepareAgentSession) {
+  // Pi invokes the inline factory again when a native session is replaced.
+  // Only /agent may prepare a replacement; never reuse an old chat's runner.
+  let session = initial
+  let next
   return pi => {
-    let turn, admission, timer, closed = false, polling = false, runContext
+    if (next) {
+      session = next.session
+      next = undefined
+    }
+    const { connection, runner, request, bootstrap, sessionPath, id, browser, resume } = session
+    let turn, admission, timer, closed = false, polling = false, runContext, switching = false
+    let permittedSwitch
     const baseUrl = `${connection.origin}/api/cli/v1${sessionPath}/v1`
     const allowed = new Set(bootstrap.models.map(item => item.id))
     const streams = piMessagesApi()
@@ -194,7 +205,7 @@ export function adapter ({ connection, runner, request, bootstrap, sessionPath, 
       polling = true
       try {
         const current = turn
-        const idle = !current && !admission && ctx.isIdle() && properModel(ctx)
+        const idle = !current && !admission && !switching && ctx.isIdle() && properModel(ctx)
         const result = await request(`${sessionPath}/poll?idle=${idle}`, { method: 'POST', timeout: 5000 })
         if (closed) return
         if (current && turn === current) {
@@ -211,7 +222,7 @@ export function adapter ({ connection, runner, request, bootstrap, sessionPath, 
         }
         // A terminal prompt can arrive while a poll is in flight. Its server
         // admission races atomically with the browser's, not with Pi's queue.
-        if (!turn && !admission && ctx.isIdle() && properModel(ctx)) {
+        if (!turn && !admission && !switching && ctx.isIdle() && properModel(ctx)) {
           if (result.unstarted) {
             turn = begin(result.unstarted)
             turn.settled = true
@@ -222,7 +233,7 @@ export function adapter ({ connection, runner, request, bootstrap, sessionPath, 
             pi.sendUserMessage(result.prompt.text, { expandPromptTemplates: false })
           }
         }
-        ctx.ui.setStatus('denkzeug', 'Denkzeug connected')
+        ctx.ui.setStatus('denkzeug', `Denkzeug connected · ${terminalText(bootstrap.agent_name || 'Default agent')}`)
       } catch (error) {
         if (closed) return
         if ([401, 403, 404, 409].includes(error.status)) {
@@ -243,10 +254,16 @@ export function adapter ({ connection, runner, request, bootstrap, sessionPath, 
         ctx.shutdown()
         return
       }
-      if (!properModel(ctx)) {
+      if (!properModel(ctx) || (!resume && ctx.model?.id !== bootstrap.model)) {
         const model = ctx.modelRegistry.find(PROVIDER, bootstrap.model)
-        if (!model || !await pi.setModel(model)) throw new Error('Could not select the Denkzeug model.')
+        if (!model || !await pi.setModel(model)) {
+          notify(ctx, 'Could not select the Denkzeug model.', 'error')
+          ctx.shutdown()
+          return
+        }
       }
+      const effort = bootstrap.reasoning_effort === 'none' ? 'off' : bootstrap.reasoning_effort
+      if (!resume && ['off', ...LEVELS].includes(effort)) pi.setThinkingLevel(effort)
       const direct = bootstrap.tools.filter(tool => !tool.searchable).map(tool => tool.name)
       const discovery = bootstrap.tools.some(tool => tool.searchable) ? ['tool_search'] : []
       pi.setActiveTools([...new Set([...pi.getActiveTools(), ...direct, ...bootstrap.output_actions, ...discovery])])
@@ -258,8 +275,9 @@ export function adapter ({ connection, runner, request, bootstrap, sessionPath, 
     })
 
     for (const event of ['session_before_switch', 'session_before_fork', 'session_before_tree']) {
-      pi.on(event, (_event, ctx) => {
-        notify(ctx, 'This session is linked to a Denkzeug chat. Start a new denkzeug process or branch in the browser.')
+      pi.on(event, (operation, ctx) => {
+        if (event === 'session_before_switch' && permittedSwitch && operation.targetSessionFile === permittedSwitch) return
+        notify(ctx, 'This session is linked to a Denkzeug chat. Use /agent for a new chat or branch in the browser.')
         return { cancel: true }
       })
     }
@@ -269,11 +287,58 @@ export function adapter ({ connection, runner, request, bootstrap, sessionPath, 
       handler: async (_args, ctx) => notify(ctx, `${connection.origin}/chats/${bootstrap.chat_id} · denkzeug --resume ${id}`, 'info')
     })
 
+    pi.registerCommand('agent', {
+      description: 'Choose a saved Denkzeug agent for a new chat',
+      handler: async (_args, ctx) => {
+        if (closed || turn || admission || switching || !ctx.isIdle()) {
+          notify(ctx, 'Wait for the current response to sync before switching agents.')
+          return
+        }
+        switching = true
+        let replacement
+        try {
+          const { agents } = await request('/agents')
+          if (!agents.length) return notify(ctx, 'No saved agents are available to this account.')
+          const labels = agents.map(agent => `${terminalText(agent.name)} · ${terminalText(agent.id)}${agent.id === bootstrap.agent_id ? ' (current)' : ''}`)
+          const choice = await ctx.ui.select('Agent for a new Denkzeug chat', labels)
+          const selected = agents[labels.indexOf(choice)]
+          if (!selected) return
+          if (selected.id === bootstrap.agent_id) return notify(ctx, 'That agent is already active.', 'info')
+          // Prepare and validate everything before tearing down the current chat.
+          replacement = await prepare({ connection, cwd: ctx.cwd, agentId: selected.id, browser })
+          next = replacement
+          if (closed) return
+          permittedSwitch = replacement.path
+          await ctx.switchSession(replacement.path)
+        } catch (error) {
+          notify(ctx, `Could not switch agent: ${error.message}`, 'error')
+        } finally {
+          permittedSwitch = undefined
+          switching = false
+          // A successful switch already consumed next in the fresh factory.
+          if (replacement && next === replacement) {
+            next = undefined
+            await disconnectSession(replacement.session)
+            await rm(replacement.session.directory, { recursive: true, force: true }).catch(() => {})
+          }
+        }
+      }
+    })
+
+    pi.registerCommand('denkzeug-tools', {
+      description: 'List the remote tools enabled for this agent and device',
+      handler: async (_args, ctx) => {
+        const names = [...bootstrap.tools.map(tool => `${tool.name}${tool.searchable ? ' (searchable)' : ''}`), ...bootstrap.output_actions]
+        if (!names.length) return notify(ctx, 'No Denkzeug tools. Check the device’s cli:tools permission and the agent’s Tool access.')
+        await ctx.ui.select('Denkzeug tools · Esc to close', names.map(terminalText).sort())
+      }
+    })
+
     pi.on('input', async (event, ctx) => {
       if (event.source === 'extension' && turn?.browser && !turn.started && !turn.stopped && !turn.settled && !closed) {
         return { action: 'continue' }
       }
-      if (event.source === 'extension' || closed || turn || admission || event.streamingBehavior || !properModel(ctx)) {
+      if (event.source === 'extension' || closed || turn || admission || switching || event.streamingBehavior || !properModel(ctx)) {
         notify(ctx, closed ? 'Reconnect to Denkzeug before sending.' : turn || admission || event.streamingBehavior ? 'Wait for the current response to sync.' : 'Select a Denkzeug model before sending.')
         return { action: 'handled' }
       }
@@ -358,14 +423,26 @@ export function adapter ({ connection, runner, request, bootstrap, sessionPath, 
   }
 }
 
+async function prepareAgentSession (options) {
+  const session = await connectSession(options)
+  try {
+    // Pi normally delays writing the header until the first message. For an
+    // explicit switch, persist just that SDK-generated header to pin its UUID.
+    const native = SessionManager.create(session.cwd, session.directory, { id: session.id })
+    const path = native.getSessionFile()
+    await writeFile(path, JSON.stringify(native.getHeader()) + '\n', { flag: 'wx', mode: 0o600 })
+    return { session, path }
+  } catch (error) {
+    await disconnectSession(session)
+    throw error
+  }
+}
+
 export function startPi (options) {
-  const { id, directory, agentDir, bootstrap } = options
+  const { id, directory, agentDir } = options
   const args = ['--agent-dir', agentDir, '--session-dir', directory, '--session-id', id,
     '--no-approve', '--no-extensions', '--no-skills', '--no-prompt-templates', '--offline',
-    '--provider', PROVIDER, '--model', bootstrap.model]
-  if (bootstrap.tools.some(tool => tool.searchable)) args.push('--extension', 'builtin:tool-search')
+    '--extension', 'builtin:tool-search']
   if (process.platform === 'win32') args.push('--tools', '-bash,+powershell')
-  const effort = bootstrap.reasoning_effort === 'none' ? 'off' : bootstrap.reasoning_effort
-  if (['off', ...LEVELS].includes(effort)) args.push('--thinking', effort)
   return main(args, { extensionFactories: [{ name: 'denkzeug', factory: adapter(options) }] })
 }
