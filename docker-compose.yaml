@@ -147,7 +147,8 @@ services:
   # The promotional site. Static, separate from the app, its own domain.
   website:
     build:
-      context: ./services/website
+      context: .
+      dockerfile: services/website/Dockerfile
     image: ${STACK_NAMESPACE:-nautionette}/website:dev
     restart: unless-stopped
     ports:

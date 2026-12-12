@@ -38,6 +38,8 @@ jobs:
           cache-dependency-path: services/cli/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+        env:
+          DENKZEUG_TEST_NODE_BOOTSTRAP: ${{ runner.os == 'Linux' && '1' || '0' }}
       - name: Set package version for releases
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash

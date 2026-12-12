@@ -144,5 +144,6 @@ test('website keeps working deployment and release contracts with reusable vecto
   assert.ok(!/<image|base64/.test(svg), 'the icon is a real vector, not an embedded bitmap')
   const dockerfile = readFileSync(new URL('./Dockerfile', import.meta.url), 'utf8')
   for (const module of ['activity.mjs', 'activity-simulation.mjs', 'definitions.mjs', 'urls.mjs']) assert.ok(dockerfile.includes(module))
-  assert.ok(dockerfile.includes('COPY assets/'))
+  assert.match(dockerfile, /^COPY services\/website\/assets\//m)
+  assert.match(dockerfile, /^COPY --from=cli-installer \/installers\//m)
 })

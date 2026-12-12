@@ -1,0 +1,65 @@
+# Denkzeug CLI installer for Windows PowerShell. No administrator rights needed.
+param([switch]$NoPath)
+& {
+  $ErrorActionPreference = 'Stop'
+  if ($env:OS -ne 'Windows_NT') { throw 'Use install.sh on macOS and Linux.' }
+  $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+  $root = Join-Path $userHome '.denkzeug-cli\install'
+  $work = Join-Path $root ('.setup.' + [Guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $work -Force | Out-Null
+  try {
+    $runtime = ''
+    $existing = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $node = if ($existing) { $existing.Source }
+    $npmCli = if ($node) { Join-Path (Split-Path -Parent $node) 'node_modules\npm\bin\npm-cli.js' }
+    $usable = $false
+    if ($node -and (Test-Path -LiteralPath $npmCli -PathType Leaf)) {
+      $detected = & $node --version
+      $usable = $LASTEXITCODE -eq 0 -and $detected -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge [version]'22.19.0'
+    }
+    if (-not $usable) {
+      $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+      switch ($arch) {
+        ARM64 { $platform = 'win-arm64'; $sha = '@@win-arm64@@' }
+        AMD64 { $platform = 'win-x64'; $sha = '@@win-x64@@' }
+        default { throw 'Install Node.js 22.19 or newer with npm for this architecture, then retry.' }
+      }
+      $runtime = "node-@@NODE_VERSION@@-$platform"
+      $node = Join-Path $root "$runtime\node.exe"
+      if (-not (Test-Path -LiteralPath $node -PathType Leaf)) {
+        Write-Host "Downloading official Node.js @@NODE_VERSION@@ for $platform..."
+        $archive = Join-Path $work 'node.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/@@NODE_VERSION@@/$runtime.zip" -OutFile $archive -TimeoutSec 300
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha) {
+          throw 'Node.js download checksum mismatch.'
+        }
+        Expand-Archive -LiteralPath $archive -DestinationPath $work
+        try {
+          [System.IO.Directory]::Move((Join-Path $work $runtime), (Join-Path $root $runtime))
+        } catch {
+          if (-not (Test-Path -LiteralPath $node -PathType Leaf)) { throw }
+        }
+      }
+    }
+    $program = @'
+@@PROGRAM@@
+'@
+    $programPath = Join-Path $work 'bootstrap.mjs'
+    [System.IO.File]::WriteAllText($programPath, $program, [System.Text.UTF8Encoding]::new($false))
+    & $node $programPath $work $runtime
+    if ($LASTEXITCODE -ne 0) { throw 'Denkzeug CLI installation failed.' }
+
+    $bin = Join-Path $userHome '.denkzeug-cli\bin'
+    if ($NoPath) { return }
+    try {
+      $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+      if (($userPath -split ';') -notcontains $bin) {
+        $updated = if ($userPath) { "$userPath;$bin" } else { $bin }
+        [Environment]::SetEnvironmentVariable('Path', $updated, 'User')
+      }
+      if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$env:Path;$bin" }
+    } catch { Write-Warning "Add $bin to your user Path to run denkzeug from any directory." }
+  } finally {
+    Remove-Item -LiteralPath $work -Force -Recurse -ErrorAction SilentlyContinue
+  }
+}

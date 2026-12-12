@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const build = fileURLToPath(new URL('../installer/build.mjs', import.meta.url))
+const windows = process.platform === 'win32'
+
+function run (command, args, options) {
+  const r = spawnSync(command, args, { ...options, encoding: 'utf8', timeout: 180_000 })
+  if (r.error) throw r.error
+  return r
+}
+
+function succeeded (r) {
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+  return r.stdout
+}
+
+test('installer streams from stdin, works in a home with spaces, and updates only its managed launcher', { timeout: 240_000 }, async () => {
+  // The shell installer intentionally refuses root. CI runner users are not root.
+  if (!windows && process.getuid() === 0) return
+  const sandbox = await mkdtemp(join(tmpdir(), 'denkzeug installer '))
+  try {
+    const home = join(sandbox, "test user's home")
+    const target = join(sandbox, 'launchers')
+    const bin = windows ? join(home, '.denkzeug-cli', 'bin') : join(home, '.local', 'bin')
+    const launcher = join(bin, windows ? 'denkzeug.cmd' : 'denkzeug')
+    const settings = join(home, '.denkzeug-cli', 'connection.json')
+    await mkdir(dirname(settings), { recursive: true })
+    await writeFile(settings, 'keep this account configuration')
+    succeeded(run(process.execPath, [build, target]))
+    const script = await readFile(join(target, windows ? 'install.ps1' : 'install.sh'), 'utf8')
+    assert.doesNotMatch(script, /@@[\w-]+@@/)
+    const env = { ...process.env, HOME: home, USERPROFILE: home }
+    const path = Object.keys(env).find(key => key.toLowerCase() === 'path') ?? 'PATH'
+    env[path] = `${dirname(process.execPath)}${delimiter}${env[path]}`
+    const install = () => windows
+      ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '& ([scriptblock]::Create([Console]::In.ReadToEnd())) -NoPath'], { env, input: script })
+      : run('sh', [], { env, input: script })
+    assert.match(succeeded(install()), /Installed Denkzeug CLI/)
+    const help = windows
+      ? run('cmd.exe', ['/d', '/c', 'call', launcher, '--help'], { env })
+      : run(launcher, ['--help'], { env })
+    assert.match(succeeded(help), /denkzeug login/)
+    const original = await readFile(launcher, 'utf8')
+    assert.match(succeeded(install()), /Installed Denkzeug CLI/)
+    assert.equal(await readFile(launcher, 'utf8'), original)
+    assert.equal(await readFile(settings, 'utf8'), 'keep this account configuration')
+    const installs = await readdir(join(home, '.denkzeug-cli', 'install'))
+    assert.equal(installs.filter(name => name.startsWith('cli-')).length, 1)
+    assert.ok(!installs.some(name => name.startsWith('.setup.')))
+    await writeFile(launcher, 'existing unmanaged command')
+    const refused = install()
+    assert.notEqual(refused.status, 0)
+    assert.match(refused.stderr + refused.stdout, /Not replacing an unmanaged command/)
+    assert.equal(await readFile(launcher, 'utf8'), 'existing unmanaged command')
+  } finally { await rm(sandbox, { force: true, recursive: true }) }
+})
+
+// Exercise the real pinned download by removing Node and npm from PATH. This
+// only requires outbound access to nodejs.org and npm, never an instance/key.
+test('installer bootstraps official Node on a shell without Node or npm', {
+  skip: process.platform !== 'linux' || process.env.DENKZEUG_TEST_NODE_BOOTSTRAP !== '1' || process.getuid?.() === 0,
+  timeout: 240_000
+}, async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), 'denkzeug-bootstrap-'))
+  const bin = join(sandbox, 'path')
+  try {
+    await mkdir(bin)
+    const { realpath, symlink } = await import('node:fs/promises')
+    for (const command of ['uname', 'id', 'mkdir', 'mktemp', 'rm', 'curl', 'sha256sum', 'tar', 'gzip', 'mv']) {
+      const source = succeeded(run('sh', ['-c', `command -v ${command}`])).trim()
+      await symlink(await realpath(source), join(bin, command))
+    }
+    succeeded(run(process.execPath, [build, sandbox]))
+    const script = await readFile(join(sandbox, 'install.sh'), 'utf8')
+    const env = { ...process.env, HOME: sandbox, PATH: bin }
+    assert.match(succeeded(run('/bin/sh', [], { env, input: script })), /Downloading official Node\.js/)
+    assert.match(succeeded(run(join(sandbox, '.local', 'bin', 'denkzeug'), ['--help'], { env })), /denkzeug login/)
+    assert.match(succeeded(run('/bin/sh', [], { env, input: script })), /Installed Denkzeug CLI/)
+  } finally { await rm(sandbox, { force: true, recursive: true }) }
+})

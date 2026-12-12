@@ -35,7 +35,7 @@ jobs:
           - { name: docker-broker-rust-staging, context: ., file: services/docker-broker-rust/Dockerfile.staging }
           - { name: docker-broker-rust-scratch, context: ., file: services/docker-broker-rust/Dockerfile.spike }
           - { name: frontend, context: services/frontend, file: services/frontend/Dockerfile }
-          - { name: website, context: services/website, file: services/website/Dockerfile }
+          - { name: website, context: ., file: services/website/Dockerfile }
           - { name: agentgateway, context: services/agentgateway, file: services/agentgateway/Dockerfile }
           - { name: stt, context: services/stt, file: services/stt/Dockerfile }
           - { name: temporal, context: infra/temporal, file: infra/temporal/Dockerfile }

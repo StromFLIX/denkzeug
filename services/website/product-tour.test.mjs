@@ -35,8 +35,10 @@ test('every switch is backed by a local browser PNG and WebP, not generated HTML
   }
   assert.ok(bytes < 900000, `${bytes} bytes exceeds the captured screenshot budget`)
   const dockerfile = readFileSync(new URL('./Dockerfile', import.meta.url), 'utf8')
-  assert.match(dockerfile, /product-tour\.mjs product-tour-data\.mjs/)
-  assert.match(dockerfile, /COPY assets\//)
+  for (const module of ['product-tour.mjs', 'product-tour-data.mjs']) {
+    assert.ok(dockerfile.includes(`services/website/${module}`))
+  }
+  assert.match(dockerfile, /^COPY services\/website\/assets\//m)
 })
 
 test('unknown destinations, foreign images and guessed out-of-bounds rectangles are rejected', () => {

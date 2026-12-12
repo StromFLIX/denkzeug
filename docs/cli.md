@@ -2,12 +2,31 @@
 
 Run Pi in your terminal on Linux, macOS, or Windows. Models and permitted tools come from your Denkzeug instance. Your working directory and native Pi session stay on your machine, while the conversation is visible in Denkzeug.
 
-## Install and connect
+## Install
 
-1. Install Node.js 24 LTS (minimum supported: 22.19). Download `stromflix-denkzeug-cli-*.tgz` from a [Denkzeug release](https://github.com/StromFLIX/denkzeug/releases) that includes CLI support, or use the `denkzeug-cli` artifact from the [CLI build](https://github.com/StromFLIX/denkzeug/actions/workflows/cli.yml) for your server revision. This package is not published to the public npm registry. To build it from source, run `npm ci --ignore-scripts` and `npm pack --ignore-scripts` in `services/cli`.
-2. Install the downloaded package: `npm install --global --ignore-scripts ./stromflix-denkzeug-cli-<version>.tgz` (use the actual filename).
-3. In **Settings → API keys → Connect Denkzeug CLI**, create a dedicated key with `cli:connect`. Add `cli:tools` for the MCP tools, subagent tools, or Workspace actions the device needs. The instance, selected agent, and account must also allow them.
-4. Run `denkzeug login https://your-instance.example` and paste the key at the hidden prompt. Do not put keys in command arguments or shell history. The client stores the key under `~/.denkzeug-cli/connection.json` in your user directory. Use **Revoke** in Settings to disconnect the device; `denkzeug logout` only removes the saved local copy.
+**Linux and macOS:**
+
+```sh
+curl -fsSL https://denkzeug.ai/install.sh | sh
+```
+
+If `denkzeug` isn't on your `PATH` yet, run `export PATH="$HOME/.local/bin:$PATH"` and add it to your shell profile for future terminals.
+
+**Windows (PowerShell):**
+
+```powershell
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://denkzeug.ai/install.ps1).Content))
+```
+
+If you prefer, download and inspect either script before running it. The installer uses your existing Node.js (22.19 or newer) and npm, or downloads a checksum-verified official Node.js build for x64 or ARM64. It installs in your home directory without `sudo` or administrator rights. Rerun the same command to update; your CLI key and sessions are kept. For staging builds, replace `denkzeug.ai` with `stage.denkzeug.ai`.
+
+For a manual install, download the `stromflix-denkzeug-cli-*.tgz` from a [Denkzeug release](https://github.com/StromFLIX/denkzeug/releases) or the [CLI build](https://github.com/StromFLIX/denkzeug/actions/workflows/cli.yml) that matches your instance, then run `npm install --global --ignore-scripts ./stromflix-denkzeug-cli-<version>.tgz` (with the actual filename). The package is not published to the public npm registry.
+
+## Connect
+
+In **Settings → API keys → Connect Denkzeug CLI**, create a dedicated key with `cli:connect`. Add `cli:tools` for the MCP tools, subagent tools, or Workspace actions the device needs. The instance, selected agent, and account must also allow them.
+
+Run `denkzeug login https://your-instance.example` and paste the key at the hidden prompt. Do not put keys in command arguments or shell history. The client stores the key under `~/.denkzeug-cli/connection.json`. Use **Revoke** in Settings to disconnect the device; `denkzeug logout` only removes the saved local copy.
 
 ```sh
 denkzeug agents
