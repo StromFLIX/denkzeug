@@ -783,7 +783,6 @@ onUnmounted(() => {
   flex-direction: column;
   justify-content: flex-start;
   min-height: 100%;
-  max-width: var(--content-width);
 }
 
 .thread__hint {
@@ -822,25 +821,20 @@ onUnmounted(() => {
   background: var(--surface-app);
 }
 
-.thread__foot > :deep(.composer) {
-  width: 100%;
-  max-width: var(--content-width);
-}
+.thread__foot > :deep(.composer) { width: 100%; }
 
-.thread__notices { flex: 0 1 auto; min-height: 0; width: 100%; max-width: var(--content-width); }
+.thread__notices { flex: 0 1 auto; min-height: 0; width: 100%; }
 .thread__notices:empty { display: none; }
 .thread__foot:has(.composer--configuration) .thread__notices { max-height: 48px; }
 .thread__notices > p:last-child { margin-bottom: 10px; }
 
 .thread__creation {
-  max-width: var(--content-width);
-  margin: 0 auto 10px;
+  margin: 0 0 var(--space-2);
 }
 
 .pane-head__preferences {
   display: block;
   max-width: 100%;
-  min-height: 44px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
@@ -854,6 +848,7 @@ onUnmounted(() => {
 }
 .pane-head__preferences:not(:disabled):hover { color: var(--accent); }
 .pane-head__preferences:disabled { cursor: default; }
+@media (pointer: coarse) { .pane-head__preferences { min-height: 44px; } }
 .thread .pane-head__actions { min-width: 0; }
 .thread .pane-head__back { padding-inline: 0 var(--space-2); }
 

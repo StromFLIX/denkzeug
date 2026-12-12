@@ -3,6 +3,8 @@ import { mockDesign } from './design-fixture.js'
 import { PREFERENCES_KEY } from '../src/preferences-schema.js'
 
 for (const { width, scale, theme } of [
+  { width: 3440, scale: 125, theme: 'denkzeug' },
+  { width: 3440, scale: 150, theme: 'denkzeug-night' },
   { width: 1280, scale: 125, theme: 'denkzeug' },
   { width: 768, scale: 150, theme: 'denkzeug-night' },
   { width: 390, scale: 125, theme: 'denkzeug' },
@@ -10,10 +12,12 @@ for (const { width, scale, theme } of [
 ]) {
   test(`shared pane hierarchy at ${width}px / ${scale}% in ${theme}`, async ({ context, page }, info) => {
     await context.addInitScript(({ key, scale, theme }) => {
-      if (window === window.top) localStorage.setItem(key, JSON.stringify({ interfaceSize: scale, theme }))
+      if (window === window.top) localStorage.setItem(key, JSON.stringify({ interfaceSize: scale, theme, sideWidth: 560 }))
     }, { key: PREFERENCES_KEY, scale, theme })
     await page.setViewportSize({ width, height: 844 })
-    await mockDesign(context)
+    const fixture = await mockDesign(context)
+    fixture.data.messages[0].content = 'What did we decide in the review?'
+    fixture.data.messages[1].content = '## Review notes\n\nWe agreed that the sidebar should stay in the same place when switching views. Long replies should stay easy to read, even when the chat has enough room for wide tables, code, and previews.'
     const run = { workflow: 'digest', workflow_id: 'sample-run', status: 'completed', trigger: 'manual', created_at: 1700000000, result: 'Digest sent.' }
     await page.route('**/api/runs/sample-run', route => route.fulfill({ json: { run, chat_id: 'alpha', temporal: {
       status: 'COMPLETED', start_time: '2023-11-14T22:13:20Z', close_time: '2023-11-14T22:13:28Z'
@@ -33,6 +37,10 @@ for (const { width, scale, theme } of [
     const inset = async locator => locator.evaluate(el => Math.round(el.getBoundingClientRect().left))
     expect(await inset(heading('Morning digest'))).toBe(await inset(page.getByRole('heading', { name: 'Schedule', exact: true })))
     await check('Morning digest', 'workflow')
+    const sidebar = page.locator('.shell__side')
+    const workflowInset = await inset(heading('Morning digest'))
+    const workflowTitle = await heading('Morning digest').boundingBox()
+    const sidebarBackground = width > 900 ? await sidebar.evaluate(el => getComputedStyle(el).backgroundColor) : ''
 
     await page.goto('/workflows/digest/runs/sample-run')
     await expect(page.getByText('Completed', { exact: true })).toBeVisible()
@@ -43,14 +51,46 @@ for (const { width, scale, theme } of [
     await check('Morning digest run', 'run')
     await page.getByRole('link', { name: 'Open workflow chat' }).click()
     await check('Design review', 'chat')
+    const chatRailTitle = width > 900 ? await page.locator('.side__title').boundingBox() : null
+    if (width > 900) {
+      const chatTitle = await heading('Design review').boundingBox()
+      expect(chatTitle.x).toBeCloseTo(workflowTitle.x, 0)
+      expect(chatTitle.y).toBeCloseTo(workflowTitle.y, 0)
+    }
+    const chatPane = page.locator('.thread')
+    const [tabs, transcript, composer, outgoing, prose] = await chatPane.evaluate(el => [
+      '.thread__tabs', '.thread__inner', '.thread__foot .composer', '.msg--user .bubble', '.msg--assistant .bubble__body p'
+    ].map(selector => {
+      const { left, right, width } = el.querySelector(selector).getBoundingClientRect()
+      return { left, right, width }
+    }))
+    expect(transcript.left).toBeCloseTo(tabs.left, 0)
+    expect(composer.left).toBeCloseTo(tabs.left, 0)
+    expect(composer.right).toBeCloseTo(tabs.right, 0)
+    // Native scrollbars may reserve a few pixels in the transcript only.
+    expect(Math.abs(outgoing.right - composer.right)).toBeLessThanOrEqual(10)
+    if (width > 1280) expect(prose.width).toBeLessThan(transcript.width / 2)
     await page.getByRole('tab', { name: 'Workspace', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'No outputs yet' })).toBeVisible()
 
     await page.goto('/settings/workspace')
     await check('Device preferences', 'settings')
+    if (width > 900) {
+      const settingsRail = page.getByRole('complementary', { name: 'Settings sidebar' })
+      await expect(settingsRail).toHaveCSS('background-color', sidebarBackground)
+      await expect(settingsRail).toHaveCSS('width', '560px')
+      expect(await inset(heading('Device preferences'))).toBe(workflowInset)
+      const railTitle = await settingsRail.getByRole('link', { name: 'Settings index' }).boundingBox()
+      expect(railTitle.x).toBeCloseTo(chatRailTitle.x, 0)
+      expect(railTitle.y).toBeCloseTo(chatRailTitle.y, 0)
+    }
     await page.getByText('On this page', { exact: true }).click()
     await page.getByRole('link', { name: 'Animations', exact: true }).click()
     await expect(page).toHaveURL(/#workspace-animations$/)
     await expect(page.locator('.preference-jumps')).not.toHaveAttribute('open', '')
+    await page.goto('/settings')
+    await expect(page.getByRole('button', { name: 'Search settings', exact: true })).toHaveCount(1)
+    if (width > 900) await expect(page.getByRole('complementary', { name: 'Settings sidebar' }).getByRole('button', { name: 'Search settings', exact: true })).toBeVisible()
+    await check('Settings', 'settings-index')
   })
 }

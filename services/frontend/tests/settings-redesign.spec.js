@@ -63,7 +63,7 @@ for (const mode of ['light', 'dark']) {
     await expect(page.locator('html')).toHaveCSS('color-scheme', mode)
     const colors = await page.locator('.settings__rail').evaluate(el => {
       const probe = document.createElement('span')
-      probe.style.color = 'var(--surface-rail)'
+      probe.style.color = 'var(--surface-panel)'
       el.appendChild(probe)
       const colors = [getComputedStyle(el).backgroundColor, getComputedStyle(probe).color]
       probe.remove()

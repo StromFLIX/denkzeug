@@ -82,7 +82,7 @@
   --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, monospace;
   --chat-font-size: 0.9375rem;
   --code-font-size: 0.78125rem;
-  --content-width: 55rem;
+  --sidebar-gutter: var(--space-4);
   --rail-width: 4.5rem;
   --side-width: 320px;
   --header-height: 4rem;

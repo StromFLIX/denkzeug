@@ -3,11 +3,11 @@
 
 .settings {
   --settings-gutter: var(--pane-gutter);
-  --settings-width: var(--measure-form);
-  --settings-wide-width: 52rem;
+  --settings-width: clamp(var(--measure-form), 45cqi, 54rem);
+  --settings-wide-width: clamp(52rem, 55cqi, 68rem);
   --settings-scroll-end: var(--space-6);
   display: grid;
-  grid-template-columns: minmax(12rem, var(--side-width)) minmax(0, 1fr);
+  grid-template-columns: var(--side-width) minmax(0, 1fr);
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -15,27 +15,21 @@
 }
 .settings__compact-head { display: none; }
 .settings__desktop-intro { margin: 0 0 var(--space-4); max-width: 62ch; font-size: .8125rem; }
-.settings :is(.settings__index, .settings__index-search) { display: none; }
+.settings__index { display: none; }
 .settings__rail {
   display: flex;
   flex-direction: column;
   min-height: 0;
   padding-top: var(--space-4);
-  background: var(--surface-rail);
-  border-inline-end: 1px solid var(--border);
 }
-.settings__rail-title {
+.pane-sidebar__title.settings__rail-title {
   align-self: flex-start;
-  margin: 0 var(--space-4) var(--space-3);
-  color: var(--text);
-  font: var(--type-section);
+  margin: 0 var(--sidebar-gutter) var(--space-3);
   text-decoration: none;
 }
 .settings .workspace-search.settings__rail-search {
   width: auto;
-  margin: 0 var(--space-4) var(--space-3);
-  background: var(--surface-input);
-  font-size: .75rem;
+  margin: 0 var(--sidebar-gutter) var(--space-3);
 }
 .settings__tree { min-height: 0; padding: 0 var(--space-3) var(--space-4); scrollbar-gutter: stable; scroll-padding: 8px; }
 .settings__group + .settings__group { margin-top: var(--space-4); }
@@ -76,6 +70,7 @@
   .settings :is(.settings__category, .settings__child)[aria-current='page']:hover { background: var(--accent-soft); }
 }
 .settings__body {
+  container-type: inline-size;
   min-width: 0;
   padding: var(--space-5) max(var(--settings-gutter), env(safe-area-inset-right)) var(--settings-scroll-end) max(var(--settings-gutter), env(safe-area-inset-left));
   scroll-padding: var(--space-3) var(--space-2) var(--space-6);
@@ -113,7 +108,7 @@
 .settings__index-group { margin-top: var(--space-4); }
 .settings__index-group + .settings__index-group { margin-top: var(--space-5); }
 .settings__index-group h2 { margin: 0 0 var(--space-2); }
-.settings .workspace-search.settings__index-search { background: var(--surface-input); }
+.settings .workspace-search.settings__index-search { display: none; }
 .settings__health { display: flex; align-items: center; gap: var(--space-2); text-decoration: none; }
 .settings__health span:nth-child(2) { flex: 1; }
 .settings-link-row {

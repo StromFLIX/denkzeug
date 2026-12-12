@@ -5,7 +5,7 @@
         <RouterLink v-if="archived" :to="chatLocation('', null)" class="btn btn--icon side__archive-back" aria-label="Back to chats">
           <span class="material-icons" aria-hidden="true">arrow_back</span>
         </RouterLink>
-        <h1 ref="listHeading" class="side__title grow truncate" :title="heading" tabindex="-1">{{ heading }}</h1>
+        <h1 ref="listHeading" class="side__title pane-sidebar__title grow truncate" :title="heading" tabindex="-1">{{ heading }}</h1>
         <button v-if="section !== 'chats'" class="btn btn--icon" title="Refresh" @click="refresh">
           <span class="material-icons">refresh</span>
         </button>
@@ -278,20 +278,12 @@ function refresh () {
 }
 
 .side__head {
-  padding: 22px 18px 16px;
+  padding: var(--space-4) var(--sidebar-gutter) var(--space-3);
   border-bottom: 1px solid var(--border);
 }
 
 .side__heading {
   gap: var(--space-1);
-}
-
-.side__title {
-  margin: 0;
-  font-size: 1.125rem;
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.045em;
 }
 
 .side__archive {

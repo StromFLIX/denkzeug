@@ -4,10 +4,10 @@
     <EnvironmentBanner />
     <AccountGate v-if="showAccountGate" :fragment="authFragment" @done="authFragment = null" />
     <ReauthDialog />
-  <div v-if="showShell" :key="shellKey" class="shell" data-skin-part="shell" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--settings-page': settingsPage, 'shell--collapsed': sideCollapsed }">
+  <div v-if="showShell" :key="shellKey" class="shell" data-skin-part="shell" :style="{ '--side-width': `${sideWidth}px` }" :class="{ 'shell--detail': hasSelection, 'shell--full': fullPage, 'shell--settings-page': settingsPage, 'shell--collapsed': sideCollapsed }">
     <NavRail class="shell__rail" :mobile="mobile" :sidebar-collapsed="sideCollapsed" @open-sidebar="openSidebar" />
     <template v-if="!fullPage">
-      <aside v-show="!sideCollapsed" data-skin-part="sidebar" id="shell-sidebar" class="shell__side" :style="{ width: `${sideWidth}px` }">
+      <aside v-show="!sideCollapsed" data-skin-part="sidebar" id="shell-sidebar" class="shell__side pane-sidebar">
         <SidePanel :mobile="mobile" :is-chat-active="isChatActive">
           <template v-if="showAgentRail" #agents><AgentRail /></template>
         </SidePanel>
@@ -226,8 +226,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--surface-panel);
-  border-right: 1px solid var(--border);
+  inline-size: var(--side-width);
 }
 
 .shell__grip {
@@ -277,8 +276,8 @@ onUnmounted(() => {
 
   .shell__side {
     grid-row: 1;
-    width: 100% !important;
-    border-right: none;
+    inline-size: 100%;
+    border-inline-end: none;
   }
 
   .shell__grip {

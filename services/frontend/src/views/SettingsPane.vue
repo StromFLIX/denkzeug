@@ -8,8 +8,8 @@
       <WorkspaceSearchButton v-if="section" class="settings__compact-search" label="Search settings" aria-label="Search settings" scope="settings" />
     </header>
 
-    <aside class="settings__rail" aria-label="Settings sidebar">
-      <RouterLink class="settings__rail-title" to="/settings" aria-label="Settings index">Settings</RouterLink>
+    <aside class="settings__rail pane-sidebar" aria-label="Settings sidebar">
+      <RouterLink class="settings__rail-title pane-sidebar__title" to="/settings" aria-label="Settings index">Settings</RouterLink>
       <WorkspaceSearchButton class="settings__rail-search" label="Search settings" scope="settings" shortcut="/" />
       <nav ref="tree" class="settings__tree scroll-y" aria-label="Settings categories">
         <section v-for="group in groups" :key="group" class="settings__group">
@@ -42,7 +42,7 @@
         <template v-if="!section">
           <SettingsPageHeader title="Settings" :scope="false" />
           <p class="settings__desktop-intro muted">Choose a category in the sidebar, or search for a setting.</p>
-          <WorkspaceSearchButton class="settings__index-search" label="Find a setting" aria-label="Search settings" scope="settings" />
+          <WorkspaceSearchButton class="settings__index-search" label="Search settings" scope="settings" />
           <RouterLink v-if="health === 'degraded' && isAdmin" class="settings-state settings-state--warning settings__health" to="/settings/system">
             <span class="material-icons" aria-hidden="true">warning_amber</span><span>System needs attention</span><span class="material-icons" aria-hidden="true">chevron_right</span>
           </RouterLink>

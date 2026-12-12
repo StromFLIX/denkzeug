@@ -200,6 +200,7 @@ const time = computed(() => shortTime(props.createdAt))
 }
 
 .msg--user .bubble {
+  max-width: min(86%, var(--measure-reading));
   background: var(--bubble-out);
   border-bottom-right-radius: var(--radius-xs);
   color: var(--bubble-text);
