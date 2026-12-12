@@ -179,7 +179,6 @@ def expected_files(root: Path = ROOT) -> dict[Path, bytes]:
         "docs/README.md",
         "docs/self-hosting.md",
         "docs/github-pipelines.md",
-        "docs/staging.md",
     ):
         path = root / name
         if path.exists():

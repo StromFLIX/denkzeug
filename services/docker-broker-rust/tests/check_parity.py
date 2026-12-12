@@ -190,7 +190,7 @@ def main():
         "errors": errors,
         "limitations": (
             "Scenario accounting is not a claim of literal SDK, error-message, telemetry-schema "
-            "or unsupported-platform identity; see PARITY.md."
+            "or unsupported-platform identity."
         ),
     }
     if args.report:

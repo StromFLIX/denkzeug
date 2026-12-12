@@ -1,6 +1,6 @@
 """GitHub Actions -> Coolify, pinning the tested commit. No chat notifications.
 
-Requires repository/environment configuration documented in docs/staging.md.
+Requires the deployment configuration in docs/github-pipelines.md.
 Automatic non-release events, prereleases and successful duplicate deliveries are silent.
 Manual production retries require a published stable release and the same staging gate.
 Never retry a deployment POST blindly: its response may have been lost.

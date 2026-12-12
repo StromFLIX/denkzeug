@@ -27,11 +27,7 @@ def test_a_good_file_passes_every_step():
     assert report["manifest"]["timeout_minutes"] == 30
 
 
-def test_the_documentation_example_validates_without_bundled_workflows(repo_root):
-    docs = (repo_root / "docs/reference.md").read_text(encoding="utf-8")
-    example = docs.split("## Workflows are Python files", 1)[1].split("```python\n", 1)[1].split("```", 1)[0]
-    report = run_checks("example_hello", example)
-    assert report["valid"], report["errors"]
+def test_workflows_are_not_bundled_with_the_application(repo_root):
     assert not list((repo_root / "workflows").glob("*.py"))
     assert "COPY workflows/" not in (repo_root / "services/backend/Dockerfile").read_text(encoding="utf-8")
 

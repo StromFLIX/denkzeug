@@ -38,7 +38,7 @@ COPY artcraft/ /usr/local/lib/nautionette/artcraft/
 RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.9.0 \
   && npm cache clean --force
 # Verify Pi's public SDK and host dependencies without installing duplicate peers.
-# Third-party packages must support Pi 1.0's exports (see docs/pi-packages.md).
+# Third-party packages must use public exports supported by the pinned Pi version.
 COPY verify-pi-runtime.mjs /usr/local/lib/nautionette/verify-pi-runtime.mjs
 RUN node /usr/local/lib/nautionette/verify-pi-runtime.mjs
 

@@ -60,18 +60,18 @@ def test_repository_cutover_syncs_links_and_release_reads_but_not_runtime_identi
 
     monkeypatch.setattr(Path, "read_text", renamed_source)
     files = expected_files()
-    for name in ("README.md", "docs/self-hosting.md"):
-        text = files[ROOT / name].decode()
-        assert "git clone https://github.com/StromFLIX/denkzeug.git" in text
-        assert "cd denkzeug\n" in text
-        assert "StromFLIX/nautionette" not in text
+    setup = files[ROOT / "docs/self-hosting.md"].decode()
+    assert "git clone https://github.com/StromFLIX/denkzeug.git" in setup
+    assert "cd denkzeug\n" in setup
     for name in (
-        "docs/staging.md",
+        "README.md",
         "docs/github-pipelines.md",
         "services/website/brand.mjs",
         "services/website/index.html",
     ):
-        assert "StromFLIX/denkzeug" in files[ROOT / name].decode()
+        text = files[ROOT / name].decode()
+        assert "StromFLIX/denkzeug" in text
+        assert "StromFLIX/nautionette" not in text
     html = files[ROOT / "services/website/index.html"].decode()
     assert "StromFLIX/nautionette" not in html
     assert 'data-copy="git clone https://github.com/StromFLIX/denkzeug"' in html
@@ -82,7 +82,7 @@ def test_repository_cutover_syncs_links_and_release_reads_but_not_runtime_identi
     assert package["build"]["appId"] == "dev.nautionette.app"
     assert package["build"]["protocols"][0]["schemes"] == ["denkzeug", "nautionette"]
     assert "ghcr.io/stromflix/nautionette/pi-" in files[ROOT / "docs/github-pipelines.md"].decode()
-    assert "app.stage.denkzeug.ai" in files[ROOT / "docs/staging.md"].decode()
+    assert "app.stage.denkzeug.ai" in files[ROOT / "docs/github-pipelines.md"].decode()
     assert ROOT / "docker-compose.yaml" not in files
 
 
