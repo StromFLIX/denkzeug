@@ -130,7 +130,7 @@ def _stamp(path: Path) -> tuple[int, ...]:
     return item.st_dev, item.st_ino, item.st_mode, item.st_size, item.st_mtime_ns, item.st_ctime_ns
 
 
-def _tree(topology: Topology) -> dict[str, str]:
+def _dataset_signatures(topology: Topology) -> dict[str, tuple[str, dict[str, tuple[int, ...]]]]:
     """Watch for source changes even if a short-lived writer leaves no container behind.
 
     ctime detects writes restored to the old size/mtime. Backend root directory
@@ -142,6 +142,7 @@ def _tree(topology: Topology) -> dict[str, str]:
         base = dataset["mountpoint"]
         pending = [base]
         signature = hashlib.sha256()
+        sqlite_meta: dict[str, tuple[int, ...]] = {}
         while pending:
             path = pending.pop()
             if name == "backend-data" and path == base / "nautionette.db-shm":
@@ -149,10 +150,18 @@ def _tree(topology: Topology) -> dict[str, str]:
             stamp = _stamp(path)
             if name == "backend-data" and path == base:
                 stamp = stamp[:3]
-            signature.update(repr((str(path.relative_to(base)), stamp)).encode("utf-8", "surrogateescape"))
+            relative = str(path.relative_to(base))
+            if name == "backend-data" and relative in {
+                ".",
+                "nautionette.db",
+                "nautionette.db-wal",
+                "nautionette.db-journal",
+            }:
+                sqlite_meta[relative] = stamp
+            signature.update(repr((relative, stamp)).encode("utf-8", "surrogateescape"))
             if stat.S_ISDIR(stamp[2]):
                 pending.extend(sorted(path.iterdir(), reverse=True))
-        result[name] = signature.hexdigest()
+        result[name] = (signature.hexdigest(), sqlite_meta)
     return result
 
 
@@ -579,16 +588,24 @@ class HostCapture:
                 since = time.time_ns()
                 frozen = self._check(tx, frozen=True)
                 self._admission(frozen, job_id, leases=True)
-                signature = _tree(frozen)
+                signature = _dataset_signatures(frozen)
 
                 def verify_fence() -> None:
                     observed = self._check(tx, frozen=True)
                     self._admission(observed, job_id, leases=True)
-                    changed = _tree(observed)
+                    changed = _dataset_signatures(observed)
                     if changed != signature:
                         logical = sorted(
                             name for name in restore.CORE if changed.get(name) != signature.get(name)
                         )
+                        if "backend-data" in logical:
+                            before, after = signature["backend-data"][1], changed["backend-data"][1]
+                            files = sorted(
+                                name
+                                for name in before.keys() | after.keys()
+                                if before.get(name) != after.get(name)
+                            )
+                            logical.append("SQLite metadata " + (", ".join(files) if files else "unchanged"))
                         if any(changed.get(name) != signature.get(name) for name in observed.dynamic):
                             logical.append("broker-managed data")
                         raise restore.Rejected(
