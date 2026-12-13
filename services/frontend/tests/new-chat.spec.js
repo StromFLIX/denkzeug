@@ -88,7 +88,8 @@ for (const width of [1440, 390, 320]) {
     expect(names).toEqual(['Cleo', 'Elin', 'Ada', 'Finn', 'Bram'])
     await expect(buttons.nth(0)).toHaveAttribute('aria-pressed', 'true')
     await expect(buttons.nth(1)).toHaveAttribute('aria-pressed', 'false')
-    await expect(page.getByRole('button', { name: 'Select agent', exact: true })).toContainText('Cleo')
+    const agentPicker = page.getByRole('button', { name: 'Select agent', exact: true })
+    await expect(agentPicker).toHaveAccessibleDescription('Current agent: Cleo')
 
     // Positioned below the heading and above the composer.
     const [headingBox, groupBox, composerBox] = await Promise.all([
@@ -120,7 +121,7 @@ for (const width of [1440, 390, 320]) {
     await buttons.nth(2).click()
     await expect(buttons.nth(2)).toHaveAttribute('aria-pressed', 'true')
     await expect(buttons.nth(0)).toHaveAttribute('aria-pressed', 'false')
-    await expect(page.getByRole('button', { name: 'Select agent', exact: true })).toContainText('Ada')
+    await expect(agentPicker).toHaveAccessibleDescription('Current agent: Ada')
     await expect(message(page)).toBeFocused()
 
     await message(page).fill('Quick-switched to Ada')

@@ -1,9 +1,9 @@
 <template>
   <button class="pick target-trigger" type="button" :title="label" :aria-label="`Run on: ${label}`" :aria-expanded="open" aria-haspopup="dialog" :disabled="disabled">
     <span class="material-icons" aria-hidden="true">{{ selected ? 'terminal' : 'cloud_queue' }}</span>
-    <span class="truncate">{{ label }}</span>
+    <span class="target-label truncate">{{ label }}</span>
     <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
-    <q-menu v-model="open" anchor="top left" self="bottom left" :offset="[0, 8]" class="target-menu" @before-show="$emit('refresh')">
+    <q-menu v-model="open" :anchor="compact ? 'top middle' : 'top left'" :self="compact ? 'bottom middle' : 'bottom left'" :offset="[0, 8]" class="target-menu" @before-show="$emit('refresh')">
       <div class="target-list" role="dialog" aria-label="Where this chat runs">
         <h2>Run on</h2>
         <button type="button" class="target-row" :aria-pressed="!selected" @click="select(null)">
@@ -33,7 +33,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 
-const props = defineProps({ selected: Object, host: String, devices: Array, error: Boolean, disabled: Boolean })
+const props = defineProps({ selected: Object, host: String, devices: Array, error: Boolean, disabled: Boolean, compact: Boolean })
 const emit = defineEmits(['select', 'refresh'])
 const open = ref(false)
 const label = computed(() => props.selected ? `CLI · ${props.selected.name}` : `Denkzeug - ${props.host}`)
@@ -58,8 +58,10 @@ function select (device) {
 .target-trigger > .material-icons { flex: none; font-size: 18px; }
 .target-trigger > .pick__caret { opacity: .65; font-size: 16px; }
 .target-list { width: 100%; min-width: 0; padding: 8px; color: var(--text); }
-@media (max-width: 560px) {
-  .target-trigger { min-height: 44px; }
+@media (max-width: 900px) {
+  .target-trigger { flex: 0 0 44px; min-width: 44px; min-height: 44px; justify-content: center; padding: 0; }
+  .target-trigger > .material-icons { font-size: 21px; }
+  .target-trigger > :is(.target-label, .pick__caret) { display: none; }
 }
 .target-list h2, .target-group { margin: 0; padding: 6px 8px; color: var(--text-muted); font-size: .75rem; font-weight: 600; line-height: 1.2; }
 .target-group { border-top: 1px solid var(--border); margin-top: 5px; padding-top: 10px; }

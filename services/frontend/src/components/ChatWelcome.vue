@@ -26,9 +26,9 @@
           @update:reasoning-effort="override('reasoning_effort', $event)" @update:tools="override('tools', $event)" @update:project-ids="override('project_ids', $event)"
           @update:packages="override('packages', $event)"
           @send="$emit('start', { text, configuration: config, attachments, target: selectedTarget })">
-          <template v-if="account.user" #target="{ disabled }">
+          <template v-if="account.user" #target="{ disabled, compact }">
             <ChatTargetPicker :host="host" :selected="selectedTarget" :devices="devices" :error="targetError"
-              :disabled="busy || disabled" @refresh="refreshTargets" @select="selectTarget" />
+              :disabled="busy || disabled" :compact="compact" @refresh="refreshTargets" @select="selectTarget" />
           </template>
         </Composer>
         <div v-else-if="store.catalog.agents?.length" class="notice" role="status">You’ve hidden all your agents. <RouterLink class="btn" to="/settings/agents/saved-agents">Show an agent</RouterLink></div>

@@ -52,15 +52,15 @@
         <span v-if="customConfiguration && !configurationOpen" class="composer__configured" aria-label="Custom configuration" />
         <q-tooltip>Chat settings · model, reasoning, tools, projects & extensions{{ customConfiguration ? ' · customized' : '' }}</q-tooltip>
       </button>
-      <button v-if="!externalRunner && !configurationOpen && (account.user?.role === 'admin' || variant === 'welcome')" class="pick composer__quick-agent" type="button" aria-label="Select agent"
+      <button v-if="!externalRunner && !configurationOpen && (account.user?.role === 'admin' || variant === 'welcome')" class="pick composer__quick-agent" type="button" aria-label="Select agent" :aria-description="`Current agent: ${profileLabel}`"
         :disabled="configurationBusy || configurationSaving || voiceActive || !configurationReady" aria-haspopup="menu">
         <AgentAvatar :agent="selectedAgent" class="composer__agent-avatar" />
-        <span class="truncate">{{ profileLabel }}</span>
+        <span class="composer__quick-agent-label truncate">{{ profileLabel }}</span>
         <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
         <AgentPicker :model-value="agentId" :customized="customConfiguration" @update:model-value="$emit('update:agentId', $event)" />
         <q-tooltip>{{ profileLabel }} · change agent or reset defaults</q-tooltip>
       </button>
-      <div v-if="$slots.target" class="composer__target"><slot name="target" :disabled="voiceActive || configurationOpen" /></div>
+      <div v-if="$slots.target" class="composer__target"><slot name="target" :disabled="voiceActive || configurationOpen" :compact="narrow" /></div>
       <span class="grow" />
       <div class="composer__actions" :class="{ 'composer__actions--recording': voiceActive }">
       <VoiceControl v-if="!readOnly" v-model="voiceDraft" :disabled="configurationBusy || !configurationReady" :language="preferences.dictationLanguage"
@@ -394,11 +394,17 @@ defineExpose({
 .composer__quick-agent { flex: 0 1 200px; }
 .composer__quick-agent .composer__agent-avatar { flex: none; }
 .composer__target { display: flex; min-width: 0; }
-.composer__bar:has(.composer__target) .composer__quick-agent { flex: 0 1 auto; min-width: 0; }
-@media (max-width: 560px) {
-  .composer__bar:has(.composer__target) { flex-wrap: wrap; }
-  .composer__target { flex: 1 0 100%; order: 1; }
-  .composer__bar:has(.composer__target) .composer__quick-agent { flex: 0 1 max-content; max-width: min(42%, 180px); }
+.composer__bar:where(:has(.composer__target)) .composer__quick-agent { flex: 0 1 auto; min-width: 0; }
+@media (max-width: 900px) {
+  .composer--welcome .composer__quick-agent {
+    flex: 0 0 44px;
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+  .composer--welcome .composer__quick-agent .composer__agent-avatar { display: inline-flex; --agent-avatar-size: 26px; }
+  .composer--welcome .composer__quick-agent > :is(.composer__quick-agent-label, .pick__caret) { display: none; }
 }
 .pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 250px; min-height: 2rem; padding: 0.25rem 0.5rem; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: inherit; font-size: 0.75rem; font-weight: 500; cursor: pointer; transition: background var(--transition), color var(--transition); }
 .pick:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -457,8 +463,8 @@ defineExpose({
 @media (max-width: 640px) {
   .composer__bar { padding: 6px 8px 10px; gap: 3px; }
   .composer--docked:has(.composer__attachments) .composer__bar { padding-block: var(--attachment-bar-padding, 2px 4px); }
-  .composer__bar:has(.composer__actions--recording) > .pick { display: none; }
-  .composer__quick-agent .composer__agent-avatar { display: none; }
+  .composer__bar:has(.composer__actions--recording) > :is(.pick, .composer__target) { display: none; }
+  .composer:not(.composer--welcome) .composer__quick-agent .composer__agent-avatar { display: none; }
   .composer__input, .composer--welcome .composer__input { padding: 10px 14px 6px; }
   .composer--docked .composer__input { min-height: 44px; }
   .composer__configuration-head { padding: 14px; }
@@ -469,6 +475,9 @@ defineExpose({
 @media (max-height: 480px) {
   .composer__configuration-head { align-items: center; padding: 8px 12px; }
   .composer__configuration-head p { display: none; }
+}
+@media (max-width: 360px) {
+  .composer--welcome .composer__bar { gap: 0; padding-inline: 4px; }
 }
 @media (max-width: 380px) {
   .composer__send, .composer__stop, .pick--icon { width: 32px; }
