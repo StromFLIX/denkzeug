@@ -21,6 +21,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal, TypedDict
 
 from scripts import staging_refresh_host as storage
 from scripts import temporal_deploy_host as maintenance
@@ -34,6 +35,24 @@ RSYNC = Path("/usr/bin/rsync")
 
 class BackupRejected(RuntimeError):
     """An explicit, credential-free error safe to display to the administrator."""
+
+
+class DatasetSize(TypedDict):
+    name: str
+    bytes: int
+
+
+class Capacity(TypedDict):
+    datasets: list[DatasetSize]
+    estimated_bytes: int
+    required_bytes: int
+    available_bytes: int
+
+
+class Estimate(TypedDict):
+    status: Literal["idle", "running", "ready", "failed"]
+    capacity: Capacity | None
+    message: str
 
 
 def write(path, name, value):
@@ -216,6 +235,7 @@ class Controller:
         self.required_mount = required_mount
         self.mutex = threading.Lock()
         self.wakeup = threading.Event()
+        self.estimate: Estimate = {"status": "idle", "capacity": None, "message": ""}
         self.status = (
             read(state, "status.json")
             if (state / "status.json").exists()
@@ -241,6 +261,73 @@ class Controller:
         private_directory(self.destination)
         if self.required_mount is not None and not self.required_mount.is_mount():
             raise BackupRejected("The configured backup filesystem is not mounted.")
+
+    def capacity(self, core: dict[str, str], volumes: dict[str, dict[str, str]]) -> Capacity:
+        self.check_destination()
+        by_volume = {volume: dataset for dataset, volume in core.items()}
+        sizes: dict[str, int] = {}
+        for name, volume in volumes.items():
+            mount = Path(volume["Mountpoint"])
+            if self.destination.is_relative_to(mount):
+                raise BackupRejected("The backup repository cannot be inside an application volume.")
+            # Apparent size counts sparse regions conservatively. Allocated size also
+            # accounts for files that take up more disk than their apparent length.
+            size = max(
+                int(storage.command("/usr/bin/du", "-s", flag, "--", str(mount), timeout=600).split()[0])
+                for flag in ("--bytes", "--block-size=1")
+            )
+            label = by_volume.get(name, "extension-and-creative-apps")
+            sizes[label] = sizes.get(label, 0) + size
+        self.check_destination()
+        total = sum(sizes.values())
+        return {
+            "datasets": [{"name": name, "bytes": size} for name, size in sorted(sizes.items())],
+            "estimated_bytes": total,
+            "required_bytes": total + WATERMARK,
+            "available_bytes": shutil.disk_usage(self.destination).free,
+        }
+
+    def require_capacity(self, core: dict[str, str], volumes: dict[str, dict[str, str]]) -> int:
+        capacity = self.capacity(core, volumes)
+        if capacity["available_bytes"] < capacity["required_bytes"]:
+            raise BackupRejected("The backup destination does not have room for another full backup.")
+        return capacity["required_bytes"]
+
+    def require_restore_capacity(self, volumes: dict[str, dict[str, str]], size: int, required: int) -> None:
+        destination_device = self.destination.stat().st_dev
+        for volume in volumes.values():
+            mount = Path(volume["Mountpoint"])
+            reserve = required if mount.stat().st_dev == destination_device else WATERMARK
+            if shutil.disk_usage(mount).free < size + reserve:
+                raise BackupRejected(
+                    "The app filesystem does not have room for the restore and its safety backup."
+                )
+
+    def measure_capacity(self) -> None:
+        try:
+            with maintenance_lock(blocking=False):
+                idle_maintenance(self.app)
+                stack, volumes, *_ = self.inventory()
+                capacity = self.capacity(stack["volumes"], volumes)
+            estimate: Estimate = {"status": "ready", "capacity": capacity, "message": ""}
+        except BackupRejected as exc:
+            estimate = {"status": "failed", "capacity": None, "message": str(exc)}
+        except BlockingIOError:
+            estimate = {
+                "status": "failed",
+                "capacity": None,
+                "message": "Host maintenance is busy. Try again shortly.",
+            }
+        except Exception:
+            traceback.print_exc()
+            estimate = {
+                "status": "failed",
+                "capacity": None,
+                "message": "Could not estimate backup size. Ask the host operator to check the service.",
+            }
+        with self.mutex:
+            self.estimate = estimate
+            self.wakeup.set()
 
     def point(self, backup_id):
         if not isinstance(backup_id, str) or not ID.fullmatch(backup_id):
@@ -312,9 +399,22 @@ class Controller:
             if operation == "overview":
                 return {
                     "available": True,
+                    "supports_estimates": True,
                     "destination": str(self.destination),
                     **{key: self.status[key] for key in ("policy", "backups", "job", "last_verified_at")},
                 }
+            if operation == "estimate":
+                return self.estimate
+            if operation == "measure":
+                job = self.status["job"]
+                if (self.state / "offline.json").exists() or (
+                    job and job["status"] in {"queued", "running", "awaiting_resume"}
+                ):
+                    raise ValueError("A backup job is already in progress")
+                if self.estimate["status"] != "running":
+                    self.estimate = {"status": "running", "capacity": None, "message": ""}
+                    threading.Thread(target=self.measure_capacity, daemon=True).start()
+                return self.estimate
             if operation == "policy":
                 interval, keep = payload["interval_hours"], payload["keep"]
                 if (
@@ -471,9 +571,6 @@ class Controller:
         idle_maintenance(self.app)
         stack, volumes, dynamic, runtime, release = self.inventory()
         storage.health(stack, self.environment, attempts=1)
-        for volume in volumes.values():
-            if self.destination.is_relative_to(Path(volume["Mountpoint"])):
-                raise RuntimeError("The backup repository cannot be inside an application volume")
         source = None
         if action == "restore":
             source, manifest = self.verify(backup_id)
@@ -488,24 +585,9 @@ class Controller:
                 raise BackupRejected(
                     "Required extension or creative app volumes are missing or have changed."
                 )
-        required = (
-            sum(
-                int(storage.command("/usr/bin/du", "-sb", "--", v["Mountpoint"], timeout=600).split()[0])
-                for v in volumes.values()
-            )
-            + WATERMARK
-        )
-        if shutil.disk_usage(self.destination).free < required:
-            raise BackupRejected("The backup destination does not have room for another full backup.")
-        if source is not None and any(
-            shutil.disk_usage(mount).free
-            < manifest["bytes"]
-            + (required if mount.stat().st_dev == self.destination.stat().st_dev else WATERMARK)
-            for mount in (Path(v["Mountpoint"]) for v in volumes.values())
-        ):
-            raise BackupRejected(
-                "The app filesystem does not have room for the restore and its safety backup."
-            )
+        required = self.require_capacity(stack["volumes"], volumes)
+        if source is not None:
+            self.require_restore_capacity(volumes, manifest["bytes"], required)
         snapshot = uuid.uuid4().hex
         recovery = {
             "phase": "capture",
@@ -519,6 +601,9 @@ class Controller:
             assert_no_foreign_users(stack, set(volumes), stopped=True)
             if set(dynamic_volumes(stack["volumes"]["workflows"])) != set(dynamic):
                 raise RuntimeError("Artifact set changed during shutdown")
+            required = self.require_capacity(stack["volumes"], volumes)
+            if source is not None:
+                self.require_restore_capacity(volumes, manifest["bytes"], required)
             assert_no_foreign_users(stack, set(volumes), stopped=True)
             self.capture(snapshot, stack, volumes, dynamic, runtime, release, safety=source is not None)
             if source is not None:
@@ -613,7 +698,7 @@ class Controller:
                     and (not job or job["status"] not in {"queued", "running", "awaiting_resume"})
                 ):
                     job = self.enqueue({"action": "create"})
-                if offline or not job or job["status"] != "queued":
+                if offline or self.estimate["status"] == "running" or not job or job["status"] != "queued":
                     continue
                 self._save(
                     job={**job, "status": "running", "message": "Host operation in progress."},
@@ -638,10 +723,10 @@ class Controller:
 
 
 @contextmanager
-def maintenance_lock():
+def maintenance_lock(*, blocking: bool = True):
     storage.ROOT.mkdir(mode=0o700, exist_ok=True)
     with (storage.ROOT / "refresh.lock").open("a") as file:
-        fcntl.flock(file, fcntl.LOCK_EX)
+        fcntl.flock(file, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
 
 

@@ -1,7 +1,7 @@
 <template>
   <SettingsPageHeader title="Backups" description="Create, verify and restore backups of this instance.">
     <template v-if="status?.available" #actions>
-      <button type="button" class="btn btn--primary" :disabled="!canChange" @click="startJob('create')">
+      <button type="button" class="btn btn--primary" :disabled="!canChange" @click="openCreate">
         {{ pending === 'create' ? 'Starting backup…' : 'Create backup' }}
       </button>
     </template>
@@ -92,8 +92,34 @@
     </form>
   </template>
 
+  <q-dialog v-model="createOpen" aria-labelledby="backup-create-title" @hide="stopEstimate">
+    <q-card class="backup-dialog">
+      <h2 id="backup-create-title" class="setting__group-title">Create backup</h2>
+      <p>This backup is saved to <code>{{ status?.destination }}</code>. Denkzeug goes offline briefly during capture.</p>
+      <p v-if="estimating" class="caption muted" role="status">Estimating backup size and checking available space…</p>
+      <p v-if="estimateError" class="settings-state settings-state--error" role="alert">{{ estimateError }}</p>
+      <template v-if="capacity">
+        <dl class="backup-capacity" aria-label="Estimated size by dataset">
+          <template v-for="dataset in capacity.datasets" :key="dataset.name">
+            <dt>{{ datasetNames[dataset.name] || dataset.name }}</dt><dd>{{ size(dataset.bytes) }}</dd>
+          </template>
+          <dt class="backup-capacity__total">Estimated backup size</dt><dd class="backup-capacity__total">{{ size(capacity.estimated_bytes) }}</dd>
+          <dt>Space needed with reserve</dt><dd>{{ size(capacity.required_bytes) }}</dd>
+          <dt>Free space at destination</dt><dd>{{ size(capacity.available_bytes) }}</dd>
+        </dl>
+        <p v-if="!fits" class="settings-state settings-state--warning" role="alert">Not enough space. Free up space on the backup destination and check again.</p>
+        <p class="caption muted">The server rechecks space before capture. Host configuration and external secrets are not included.</p>
+      </template>
+      <div class="backup-dialog__actions">
+        <button type="button" class="btn btn--outline" autofocus @click="createOpen = false">Cancel</button>
+        <button v-if="!estimating" type="button" class="btn btn--outline" :disabled="!canChange" @click="measure">Check again</button>
+        <button type="button" class="btn btn--primary" :disabled="!canChange || !fits" @click="confirmCreate">Create backup</button>
+      </div>
+    </q-card>
+  </q-dialog>
+
   <q-dialog v-model="restoreOpen" :persistent="pending === 'restore'" aria-labelledby="backup-restore-title">
-    <q-card v-if="restoreTarget" class="backup-restore">
+    <q-card v-if="restoreTarget" class="backup-dialog">
       <h2 id="backup-restore-title" class="setting__group-title">Restore this backup?</h2>
       <p><time :datetime="restoreTarget.created_at">{{ date(restoreTarget.created_at) }}</time> · Release {{ restoreTarget.release }}</p>
       <p class="caption muted backup-id">{{ restoreTarget.id }}</p>
@@ -104,7 +130,7 @@
         <label for="backup-restore-confirmation">Type <strong>RESTORE</strong> to confirm</label>
         <input id="backup-restore-confirmation" v-model="confirmation" class="field" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus :disabled="pending === 'restore'" />
         <p v-if="restoreError" class="caption field-hint--bad" role="alert">{{ restoreError }}</p>
-        <div class="backup-restore__actions">
+        <div class="backup-dialog__actions">
           <button type="button" class="btn btn--outline" :disabled="pending === 'restore'" @click="restoreOpen = false">Cancel</button>
           <button type="submit" class="btn btn--danger" :disabled="!canChange || confirmation !== 'RESTORE'">
             {{ pending === 'restore' ? 'Starting restore…' : 'Restore backup' }}
@@ -123,6 +149,17 @@ import SettingsActionsMenu from './SettingsActionsMenu.vue'
 import SettingsPageHeader from './SettingsPageHeader.vue'
 import SettingsSaveBar from './SettingsSaveBar.vue'
 
+const datasetNames = {
+  'agentgateway-data': 'Model gateway and credentials',
+  'backend-data': 'Settings and application database',
+  'postgres-data': 'Workflow engine and run history',
+  workflows: 'Workflow definitions',
+  artifacts: 'Workflow artifacts',
+  projects: 'Projects and worktrees',
+  'chat-sessions': 'Chat sessions',
+  'maxio-data': 'Workspace files and attachments',
+  'extension-and-creative-apps': 'Extensions and creative apps'
+}
 const jobActions = { create: 'Backup creation', verify: 'Checksum verification', restore: 'Restore' }
 const jobStatuses = { queued: 'Queued', running: 'Running', succeeded: 'Succeeded', failed: 'Failed', awaiting_resume: 'Awaiting host resume' }
 const timestamp = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
@@ -135,6 +172,8 @@ function size (bytes) {
 
 const status = ref(null), loading = ref(false), pending = ref('')
 const loadError = ref(''), jobError = ref(''), policyError = ref(''), policyNotice = ref('')
+const createOpen = ref(false), estimating = ref(false), capacity = ref(null), estimateError = ref('')
+const fits = computed(() => !!capacity.value && capacity.value.available_bytes >= capacity.value.required_bytes)
 const draft = ref({}), restoreOpen = ref(false), restoreTarget = ref(null), confirmation = ref(''), restoreError = ref('')
 const backups = computed(() => [...(status.value?.backups || [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)))
 const jobActive = computed(() => ['queued', 'running'].includes(status.value?.job?.status))
@@ -147,7 +186,7 @@ const validPolicy = computed(() => {
 useSettingsLeaveGuard(dirty, 'Discard unsaved backup policy changes and leave this page?', pending)
 watch(dirty, value => { if (value) policyNotice.value = '' })
 
-let timer
+let timer, estimateTimer, estimateRequest
 const lifetime = new AbortController()
 function poll () {
   clearTimeout(timer)
@@ -193,6 +232,50 @@ async function savePolicy () {
     await load()
   }
 }
+function stopEstimate () {
+  clearTimeout(estimateTimer)
+  estimateRequest?.abort()
+  estimateRequest = null
+  estimating.value = false
+}
+function openCreate () {
+  if (!canChange.value) return
+  if (!status.value.supports_estimates) {
+    startJob('create')
+    return
+  }
+  createOpen.value = true
+  measure()
+}
+function measure () {
+  stopEstimate()
+  estimating.value = true
+  capacity.value = null
+  estimateError.value = ''
+  estimateRequest = new AbortController()
+  readEstimate(estimateRequest.signal, true)
+}
+async function readEstimate (signal, start = false) {
+  try {
+    const fetchEstimate = start ? api.measureBackup : api.backupEstimate
+    const estimate = await fetchEstimate(AbortSignal.any([signal, AbortSignal.timeout(10000)]))
+    if (signal.aborted || !createOpen.value) return
+    if (estimate.status === 'running') {
+      estimateTimer = setTimeout(() => readEstimate(signal), 1500)
+      return
+    }
+    if (estimate.status === 'ready' && estimate.capacity) capacity.value = estimate.capacity
+    else estimateError.value = estimate.message || 'The estimate is no longer available. Check again.'
+  } catch (error) {
+    if (!signal.aborted) estimateError.value = `Couldn’t check backup size. ${error.message}`
+  }
+  if (!signal.aborted) estimating.value = false
+}
+function confirmCreate () {
+  if (!createOpen.value || !fits.value || !canChange.value) return
+  createOpen.value = false
+  startJob('create')
+}
 function openRestore (backup) {
   if (!canChange.value) return
   restoreTarget.value = backup
@@ -230,7 +313,7 @@ async function startJob (action, backupId) {
 }
 
 onMounted(load)
-onBeforeUnmount(() => { clearTimeout(timer); lifetime.abort() })
+onBeforeUnmount(() => { clearTimeout(timer); stopEstimate(); lifetime.abort() })
 </script>
 
 <style scoped>
@@ -244,7 +327,10 @@ onBeforeUnmount(() => { clearTimeout(timer); lifetime.abort() })
 .backup-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
 .backup-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-2) 0; border-block-start: 1px solid var(--border); }
 .backup-row:last-child { border-block-end: 1px solid var(--border); }
-.backup-restore { width: min(30rem, 94vw); padding: var(--space-4); color: var(--text); background: var(--surface-panel); }
-.backup-restore .field { display: block; width: 100%; margin-block: var(--space-2); }
-.backup-restore__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
+.backup-dialog { width: min(30rem, 94vw); padding: var(--space-4); color: var(--text); background: var(--surface-panel); overflow-wrap: anywhere; }
+.backup-dialog .field { display: block; width: 100%; margin-block: var(--space-2); }
+.backup-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
+.backup-capacity { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); }
+.backup-capacity dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.backup-capacity__total { border-block-start: 1px solid var(--border); padding-top: var(--space-2); font-weight: 600; }
 </style>

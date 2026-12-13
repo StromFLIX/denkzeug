@@ -128,6 +128,8 @@ export const api = {
   settings: () => request('/api/settings', { signal: AbortSignal.timeout(20000) }),
   saveSettings: (payload) => request('/api/settings', { method: 'PUT', ...json(payload) }),
   backups: signal => request('/api/settings/backups', { signal }),
+  backupEstimate: signal => request('/api/settings/backups/estimate', { signal }),
+  measureBackup: signal => request('/api/settings/backups/estimate', { method: 'POST', signal }),
   saveBackupPolicy: policy => request('/api/settings/backups/policy', { method: 'PUT', ...json(policy) }),
   startBackupJob: payload => request('/api/settings/backups/jobs', { method: 'POST', ...json(payload) }),
   usage: (params = {}, signal) => request(`/api/settings/usage?${new URLSearchParams(params)}`, { signal }),

@@ -48,8 +48,27 @@ class Backup(BaseModel):
     release: str
 
 
+class DatasetSize(BaseModel):
+    name: str
+    bytes: int
+
+
+class Capacity(BaseModel):
+    datasets: list[DatasetSize]
+    estimated_bytes: int
+    required_bytes: int
+    available_bytes: int
+
+
+class Estimate(BaseModel):
+    status: Literal["idle", "running", "ready", "failed"]
+    capacity: Capacity | None = None
+    message: str = ""
+
+
 class Overview(BaseModel):
     available: bool = False
+    supports_estimates: bool = False
     destination: str | None = None
     policy: Policy = Field(default_factory=Policy)
     backups: list[Backup] = Field(default_factory=list)
@@ -84,6 +103,23 @@ def overview() -> Overview:
         return Overview.model_validate(exchange("overview"))
     except (OSError, ValueError, KeyError, TypeError):
         return Overview()
+
+
+@router.get("/estimate")
+def get_estimate() -> Estimate:
+    return read_estimate("estimate")
+
+
+@router.post("/estimate", status_code=202)
+def start_estimate() -> Estimate:
+    return read_estimate("measure")
+
+
+def read_estimate(operation: Literal["estimate", "measure"]) -> Estimate:
+    try:
+        return Estimate.model_validate(exchange(operation))
+    except (OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(503, "The host backup controller is unavailable.") from None
 
 
 @router.put("/policy", dependencies=[Depends(require_recent)])

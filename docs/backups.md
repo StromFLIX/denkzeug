@@ -32,6 +32,8 @@ Use a Linux host with systemd, Python 3.11+, rsync at `/usr/bin/rsync`, and a ro
 
 5. In **Settings → Backups**, create a backup and wait for success. Automatic backups start disabled. An interval is measured in hours from when the policy is saved or the last capture starts, not at a fixed wall-clock time. Retention runs after a new capture succeeds; pre-restore safety backups are exempt and should be reviewed and removed by the host operator when no longer required. Do not delete a safety backup for an active restore.
 
+The **Create backup** dialog on an updated controller estimates the size of each dataset, compares the total plus a reserve with the free space at the destination, and warns before starting if it won’t fit. The estimate is approximate: live data can change, and filesystem overhead and allocation vary. The controller checks space again before taking the app offline and after the writers stop, including for scheduled backups.
+
 For each capture the controller briefly takes Denkzeug offline while it shuts down writers, copies the volumes, and checks copied bytes and metadata against the stopped sources. Downtime depends on data size and active work. Pick an interval that fits your maintenance window; backups fail safely if another container still owns a data volume. The controller shares the maintenance lock with the current Temporal and staging-refresh scripts. Do not manually redeploy, start containers, prune volumes, or rotate storage settings while a backup or restore is active.
 
 ## Restore in place

@@ -16,10 +16,13 @@ def test_only_human_admin_can_access_backups(anonymous, client, db, monkeypatch)
 
     monkeypatch.setattr(backups, "exchange", unavailable)
     assert anonymous.get(PATH).status_code == 401
+    assert anonymous.post(PATH + "/estimate").status_code == 401
     assert client.get(PATH).json()["available"] is False
     assert client.post(PATH + "/jobs", json={"action": "create"}).status_code == 503
     db.execute("UPDATE auth_users SET role='member' WHERE id='test-admin'")
     assert client.get(PATH).status_code == 403
+    assert client.get(PATH + "/estimate").status_code == 403
+    assert client.post(PATH + "/estimate").status_code == 403
     assert client.put(PATH + "/policy", json={"interval_hours": 24, "keep": 3}).status_code == 403
 
 
@@ -69,7 +72,10 @@ def test_api_round_trip_with_real_host_socket(client, tmp_path, monkeypatch):
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            assert client.get(PATH).json()["available"] is True
+            overview = client.get(PATH).json()
+            assert overview["available"] is True
+            assert overview["supports_estimates"] is True
+            assert client.get(PATH + "/estimate").json()["status"] == "idle"
             assert client.post(PATH + "/jobs", json={"action": "create"}).status_code == 202
             assert client.get(PATH).json()["job"]["status"] == "queued"
             assert client.post(PATH + "/jobs", json={"action": "create"}).status_code == 409

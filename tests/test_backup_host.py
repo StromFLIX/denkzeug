@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -152,6 +153,44 @@ def test_requests_are_bounded_and_retention_runs_only_after_success(instance):
         ).status["job"]
         == job
     )
+
+
+def test_estimate_groups_dynamic_volumes_without_stopping_services(instance, tmp_path, monkeypatch):
+    controller, volumes, _, events = instance
+    monkeypatch.setattr(host.storage, "ROOT", tmp_path / "lock")
+    for name in ("package", "creative"):
+        directory = tmp_path / name
+        directory.mkdir()
+        volumes[name] = {"Mountpoint": str(directory)}
+    monkeypatch.setattr(host.storage, "command", lambda *args, **kwargs: "40\t/volume")
+    monkeypatch.setattr(host, "WATERMARK", 10)
+    assert controller.dispatch({"operation": "measure", "payload": {}})["status"] == "running"
+    deadline = time.monotonic() + 5
+    while not controller.wakeup.wait(0.01) and time.monotonic() < deadline:
+        pass
+    estimate = controller.dispatch({"operation": "estimate", "payload": {}})
+    assert estimate["status"] == "ready"
+    capacity = estimate["capacity"]
+    assert capacity["estimated_bytes"] == 40 * len(volumes)
+    assert capacity["required_bytes"] == capacity["estimated_bytes"] + 10
+    assert {row["name"]: row["bytes"] for row in capacity["datasets"]}["extension-and-creative-apps"] == 80
+    assert events == []
+
+
+@pytest.mark.parametrize("loses_space_during_drain", [False, True])
+def test_capture_rejects_insufficient_space_and_recovers_if_already_stopped(
+    instance, monkeypatch, loses_space_during_drain
+):
+    controller, _, _, events = instance
+    monkeypatch.setattr(host.storage, "command", lambda *args, **kwargs: "40\t/volume")
+    usage = shutil.disk_usage(controller.destination)
+    free = iter([usage.free, 0] if loses_space_during_drain else [0])
+    monkeypatch.setattr(host.shutil, "disk_usage", lambda *_: usage._replace(free=next(free)))
+    with pytest.raises(host.BackupRejected, match="does not have room"):
+        create(controller)
+    assert events == (["stop", "start"] if loses_space_during_drain else [])
+    assert list(controller.destination.iterdir()) == []
+    assert not (controller.state / "offline.json").exists()
 
 
 def test_fingerprint_covers_hardlink_topology_and_does_not_follow_symlinks(tmp_path):

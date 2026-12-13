@@ -98,6 +98,40 @@ test('valid policy limits and recent authentication are enforced by the existing
   expect(mock.policies).toEqual(Array(2).fill({ interval_hours: 0, keep: 90 }))
 })
 
+test('a size check shows what is included and blocks capture when the backup will not fit', async ({ page }, testInfo) => {
+  const mock = await mockBackups(page, { supports_estimates: true })
+  const capacity = {
+    datasets: [{ name: 'projects', bytes: 2097152 }],
+    estimated_bytes: 2097152,
+    required_bytes: 4194304,
+    available_bytes: 1048576
+  }
+  let checks = 0
+  await page.route('**/api/settings/backups/estimate', route => {
+    if (route.request().method() === 'POST') {
+      checks++
+      return route.fulfill({ status: 202, json: { status: 'running' } })
+    }
+    return route.fulfill({ json: { status: 'ready', capacity: { ...capacity, available_bytes: checks === 1 ? 1048576 : 8388608 } } })
+  })
+  await page.setViewportSize({ width: 390, height: 780 })
+  await page.goto('/settings/backups')
+  await page.getByRole('button', { name: 'Create backup', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create backup' })
+  const confirm = dialog.getByRole('button', { name: 'Create backup', exact: true })
+  await expect(dialog).toContainText('Projects and worktrees')
+  await expect(dialog).toContainText('Not enough space.')
+  await expect(confirm).toBeDisabled()
+  expect(mock.actions).toEqual([])
+  await dialog.getByRole('button', { name: 'Check again' }).click()
+  await expect(confirm).toBeEnabled()
+  await expect(dialog).toContainText('8 MiB')
+  await page.screenshot({ path: testInfo.outputPath('backup-estimate-mobile.png'), animations: 'disabled' })
+  await confirm.click()
+  await expect(dialog).toBeHidden()
+  expect(mock.actions).toEqual([{ action: 'create' }])
+})
+
 test('create and verify jobs update status and re-enable actions without losing a policy draft', async ({ page }, testInfo) => {
   let jobReads = 0
   const mock = await mockBackups(page, { backups: [] }, {

@@ -520,6 +520,11 @@
     "authentication": "session",
     "resource": null
   },
+  "GET /api/settings/backups/estimate": {
+    "scope": "system:read",
+    "authentication": "session",
+    "resource": null
+  },
   "GET /api/settings/storage": {
     "scope": "settings:read",
     "authentication": "account",
@@ -1014,6 +1019,11 @@
     "scope": "runs:terminate",
     "authentication": "account",
     "resource": "run:workflow_id"
+  },
+  "POST /api/settings/backups/estimate": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
   },
   "POST /api/settings/backups/jobs": {
     "scope": "system:control",
