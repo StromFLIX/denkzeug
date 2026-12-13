@@ -17,6 +17,7 @@ for (const width of [1280, 390, 320]) {
       ] } }))
       let polls = 0
       let launchBody
+      const { promise: ready, resolve: finishLaunch } = Promise.withResolvers()
       await context.route('**/api/cli/v1/launches/home', route => {
         launchBody = route.request().postDataJSON()
         return route.fulfill({ status: 202, json: { id: 'launch-1', state: 'queued' } })
@@ -24,6 +25,7 @@ for (const width of [1280, 390, 320]) {
       await context.route('**/api/cli/v1/launches/launch-1', async route => {
         expect(state.sent).toHaveLength(0)
         if (++polls === 1) return route.fulfill({ json: { id: 'launch-1', state: 'claimed' } })
+        await ready
         state.chats['cli-chat'] = { ...state.data, messages: [], active_turn: null, outputs: [], chat: {
           ...state.data.chat, id: 'cli-chat', title: 'New chat', agent_id: agent.id, agent_name: agent.name,
           cli: { connected: true, browser_enabled: true, device_name: 'home-server-1' }
@@ -75,9 +77,26 @@ for (const width of [1280, 390, 320]) {
       await expect(cliTrigger.locator('.material-icons').first()).toHaveText('terminal')
       await expect(page.getByRole('button', { name: 'Select agent', exact: true })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Attach files' })).toHaveCount(0)
-      await page.getByPlaceholder('Ask, build, or automate…').fill('Where are you running?')
-      await page.getByRole('button', { name: 'Send message', exact: true }).click()
-      await expect(page.getByRole('status').getByText('Starting a chat on home-server-1…')).toBeVisible()
+      const draft = page.getByPlaceholder('Ask, build, or automate…')
+      await draft.fill('Where are you running?')
+      const composer = page.locator('.composer--welcome')
+      try {
+        const before = await composer.boundingBox()
+        await send.click()
+        const progress = composer.getByRole('status').filter({ hasText: 'Starting on home-server-1…' })
+        await expect(progress).toBeVisible()
+        await expect(draft).toHaveValue('Where are you running?')
+        await expect(send).toBeHidden()
+        await expect(cliTrigger).toBeDisabled()
+        const [after, statusBox, targetBox] = await Promise.all([composer.boundingBox(), progress.boundingBox(), cliTrigger.boundingBox()])
+        expect(after.y).toBeCloseTo(before.y, 0)
+        expect(after.height).toBeCloseTo(before.height, 0)
+        expect(statusBox.x).toBeGreaterThanOrEqual(targetBox.x + targetBox.width)
+        expect(statusBox.x + statusBox.width).toBeLessThan(after.x + after.width)
+        if (process.env.TARGET_PREVIEWS) await page.screenshot({ path: `/workspace/target-starting-${width}.png`, animations: 'disabled' })
+      } finally {
+        finishLaunch()
+      }
       await expect(page).toHaveURL('/chats/cli-chat')
       await expect(page.locator('.pane-head__meta')).toContainText('CLI · home-server-1 · Connected')
       await expect.poll(() => state.sent.map(message => message.text)).toEqual(['Where are you running?'])
@@ -166,6 +185,7 @@ test('a failed launch keeps the draft and does not silently start a hosted chat'
   await page.getByPlaceholder('Ask, build, or automate…').fill('Keep this draft')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByText('This CLI cannot start a new chat right now')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled()
   await expect(page.getByPlaceholder('Ask, build, or automate…')).toHaveValue('Keep this draft')
   expect(state.created).toHaveLength(0)
 })

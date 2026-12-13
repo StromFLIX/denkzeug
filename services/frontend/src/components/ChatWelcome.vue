@@ -21,7 +21,8 @@
       <div class="welcome__composer">
         <Composer v-if="!account.ready || !isMember || !store.catalogLoaded || availableAgents.length" ref="composer" v-model="text" v-model:attachments="attachments" :agent-id="config.agent_id" :agent-name="config.agent_name || ''" :agent-customized="Boolean(config.agent_customized)" :system-prompt="config.system_prompt || ''"
           :agent-set="config.agent_set" :model="config.model" :reasoning-effort="config.reasoning_effort" :tools="config.tools" :tool-exposure="config.tool_exposure" :project-ids="config.project_ids" :packages="config.packages || []"
-          variant="welcome" :text-only="Boolean(selectedTarget)" :busy="busy" :configuration-ready="Boolean(account.user) && store.catalogLoaded" :send-disabled="Boolean(selectedTarget && !selectedTarget.can_start)" placeholder="Ask, build, or automate…"
+          variant="welcome" :text-only="Boolean(selectedTarget)" :busy="busy" :busy-message="busy ? (selectedTarget ? `Starting on ${selectedTarget.name}…` : 'Starting chat…') : ''"
+          :configuration-ready="Boolean(account.user) && store.catalogLoaded" :send-disabled="Boolean(selectedTarget && !selectedTarget.can_start)" placeholder="Ask, build, or automate…"
           @update:agent-id="chooseAgent" @update:agent-set="override('agent_set', $event)" @select-model="selectModel"
           @update:reasoning-effort="override('reasoning_effort', $event)" @update:tools="override('tools', $event)" @update:project-ids="override('project_ids', $event)"
           @update:packages="override('packages', $event)"
@@ -33,9 +34,8 @@
         </Composer>
         <div v-else-if="store.catalog.agents?.length" class="notice" role="status">You’ve hidden all your agents. <RouterLink class="btn" to="/settings/agents/saved-agents">Show an agent</RouterLink></div>
         <div v-else class="notice" role="status">Your account is ready. Ask an administrator to share an agent with you to start chatting. Your conversations will stay private. <button class="btn" @click="actions.loadCatalog(true)">Refresh access</button></div>
-        <p v-if="busy && selectedTarget" class="caption" role="status">Starting a chat on {{ selectedTarget.name }}…</p>
-        <p v-else-if="selectedTarget && attachments.length" class="caption" role="status">Remove attachments or choose Denkzeug. CLI chats accept text only.</p>
-        <p v-else-if="selectedTarget && !selectedTarget.can_start" class="caption" role="status">{{ selectedTarget.name }} can’t start a chat right now. Reconnect it or choose Denkzeug.</p>
+        <p v-if="!busy && selectedTarget && attachments.length" class="caption" role="status">Remove attachments or choose Denkzeug. CLI chats accept text only.</p>
+        <p v-else-if="!busy && selectedTarget && !selectedTarget.can_start" class="caption" role="status">{{ selectedTarget.name }} can’t start a chat right now. Reconnect it or choose Denkzeug.</p>
         <p v-if="draftError" class="caption" role="alert">{{ draftError }}</p>
         <p v-if="account.user && !store.catalogLoaded && store.catalogError" class="caption" role="alert">{{ store.catalogError }} <button class="btn btn--sm" @click="actions.loadCatalog(true)">Retry defaults</button></p>
 

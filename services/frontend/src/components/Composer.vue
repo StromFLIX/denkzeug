@@ -62,7 +62,11 @@
       </button>
       <div v-if="$slots.target" class="composer__target"><slot name="target" :disabled="voiceActive || configurationOpen" :compact="narrow" /></div>
       <span class="grow" />
-      <div class="composer__actions" :class="{ 'composer__actions--recording': voiceActive }">
+      <div role="status" :class="busyMessage ? 'composer__actions composer__progress' : 'sr-only'">
+        <span v-if="busyMessage" class="composer__progress-indicator" aria-hidden="true" />
+        <span class="composer__progress-label truncate" :title="busyMessage || undefined">{{ busyMessage }}</span>
+      </div>
+      <div v-show="!busyMessage" class="composer__actions" :class="{ 'composer__actions--recording': voiceActive }">
       <VoiceControl v-if="!readOnly" v-model="voiceDraft" :disabled="configurationBusy || !configurationReady" :language="preferences.dictationLanguage"
         @active="voiceActive = $event" @notice="voiceNotice = $event" />
       <span class="composer__divider" aria-hidden="true" />
@@ -197,7 +201,7 @@ const props = defineProps({
   reasoningEffort: { type: String, default: null }, tools: { type: Array, default: null },
   toolExposure: { type: Object, default: null },
   packages: { type: Array, default: () => [] }, commands: { type: Array, default: () => [] },
-  projectIds: { type: Array, default: () => [] }, busy: { type: Boolean, default: false }, preparing: Boolean,
+  projectIds: { type: Array, default: () => [] }, busy: { type: Boolean, default: false }, busyMessage: { type: String, default: '' }, preparing: Boolean,
   running: { type: Boolean, default: false }, stopping: { type: Boolean, default: false },
   context: { type: Object, default: null }, variant: { type: String, default: 'docked' },
   placeholder: { type: String, default: 'Message…' }, configurationReady: { type: Boolean, default: true }, configurationSaving: Boolean, canSendWithoutModel: Boolean
@@ -405,6 +409,7 @@ defineExpose({
   }
   .composer--welcome .composer__quick-agent .composer__agent-avatar { display: inline-flex; --agent-avatar-size: 26px; }
   .composer--welcome .composer__quick-agent > :is(.composer__quick-agent-label, .pick__caret) { display: none; }
+  .composer--welcome .composer__target { flex: none; }
 }
 .pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 250px; min-height: 2rem; padding: 0.25rem 0.5rem; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: inherit; font-size: 0.75rem; font-weight: 500; cursor: pointer; transition: background var(--transition), color var(--transition); }
 .pick:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -419,6 +424,29 @@ defineExpose({
 .composer__configured { position: absolute; top: 1px; right: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 .composer__actions { display: flex; align-items: center; flex: none; min-height: 40px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-hover); transition: border-color var(--transition); }
 .composer__actions--recording { border-color: var(--accent); }
+.composer__progress {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  gap: 8px;
+  padding: 0 12px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.composer__progress-indicator {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: composer-progress-spin 900ms linear infinite;
+}
+@keyframes composer-progress-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .composer__progress-indicator { animation: none; }
+}
 .composer__divider { height: 20px; width: 1px; margin: 0 3px; background: var(--border-strong); }
 .composer__send, .composer__stop { position: relative; display: grid; place-items: center; flex: none; border: none; border-radius: var(--radius-sm); background: transparent; color: var(--action-text); cursor: pointer; }
 .composer__actions .composer__send, .composer__actions .composer__stop { width: 42px; height: 38px; }
@@ -462,6 +490,8 @@ defineExpose({
 }
 @media (max-width: 640px) {
   .composer__bar { padding: 6px 8px 10px; gap: 3px; }
+  .composer__progress { gap: 6px; padding-inline: 10px; font-size: 0.6875rem; line-height: 1.35; }
+  .composer__progress-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
   .composer--docked:has(.composer__attachments) .composer__bar { padding-block: var(--attachment-bar-padding, 2px 4px); }
   .composer__bar:has(.composer__actions--recording) > :is(.pick, .composer__target) { display: none; }
   .composer:not(.composer--welcome) .composer__quick-agent .composer__agent-avatar { display: none; }
@@ -486,6 +516,7 @@ defineExpose({
   .composer__input { font-size: max(16px, var(--chat-font-size)); }
   .pick, .composer__send, .composer__stop { min-height: 44px; }
   .pick--icon, .composer__send, .composer__stop { min-width: 44px; }
+  .composer__progress { min-height: 50px; }
 }
 </style>
 
