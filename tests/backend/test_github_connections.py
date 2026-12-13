@@ -46,6 +46,7 @@ def start(**kwargs):
 def test_legacy_installation_and_every_project_migrate_once_without_touching_work(db, tmp_path):
     path = str(tmp_path / "legacy.db")
     database = Database(path)
+    database.execute("DROP TABLE schema_migrations")
     database.execute("ALTER TABLE projects DROP COLUMN connection_id")
     database.execute("DROP TABLE github_project_connections")
     config = {

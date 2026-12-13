@@ -165,6 +165,7 @@ def test_legacy_workflow_titles_are_repaired_without_renaming_manual_chats(tmp_p
                     (chat_id, chat_id, "agent", "hash"),
                 )
         database.update_chat("manual", {"title": placeholder})  # user explicitly kept the same text
+        database.execute("DROP TABLE schema_migrations")
     finally:
         database._conn.close()
 
