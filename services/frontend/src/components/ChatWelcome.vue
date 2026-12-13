@@ -27,7 +27,7 @@
           @update:packages="override('packages', $event)"
           @send="$emit('start', { text, configuration: config, attachments, target: selectedTarget })">
           <template v-if="account.user" #target="{ disabled, compact }">
-            <ChatTargetPicker :host="host" :selected="selectedTarget" :devices="devices" :error="targetError"
+            <ChatTargetPicker :host="host" :selected="selectedTarget" :devices="devices" :error="targetError" :loading="targetLoading"
               :disabled="busy || disabled" :compact="compact" @refresh="refreshTargets" @select="selectTarget" />
           </template>
         </Composer>
@@ -73,8 +73,9 @@ defineEmits(['start'])
 const host = ref('')
 const devices = ref([])
 const targetError = ref(false)
+const targetLoading = ref(false)
 const chosen = ref(null)
-const selectedTarget = computed(() => chosen.value && (devices.value.find(device => device.id === chosen.value.id) || { ...chosen.value, can_start: false }))
+const selectedTarget = computed(() => chosen.value && (devices.value.find(device => device.id === chosen.value.id) || { ...chosen.value, connected: false, can_start: false }))
 let targetRequest
 let targetTimer
 function selectTarget (device) { chosen.value = device }
@@ -82,6 +83,7 @@ async function refreshTargets () {
   if (!account.user || targetRequest) return
   const controller = new AbortController()
   targetRequest = controller
+  targetLoading.value = true
   try {
     const result = await api.chatTargets(AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]))
     if (controller.signal.aborted) return
@@ -94,12 +96,16 @@ async function refreshTargets () {
     devices.value = []
     targetError.value = true
   } finally {
-    if (targetRequest === controller) targetRequest = null
+    if (targetRequest === controller) {
+      targetRequest = null
+      targetLoading.value = false
+    }
   }
 }
 watch(() => account.epoch, () => {
   targetRequest?.abort()
   targetRequest = null
+  targetLoading.value = false
   chosen.value = null
   devices.value = []
   targetError.value = false

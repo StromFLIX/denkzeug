@@ -62,7 +62,8 @@ for (const width of [1280, 390, 320]) {
       const menu = page.getByRole('dialog', { name: 'Where this chat runs' })
       await expect(menu.getByRole('button', { name: /home-server-1/ })).toBeEnabled()
       await expect(menu.getByRole('button', { name: /dev-workstation.*Existing chats only/ })).toBeDisabled()
-      await expect(menu.getByRole('button', { name: /studio-laptop.*Offline.*3 days ago/ })).toBeDisabled()
+      await expect(menu.getByRole('button', { name: /studio-laptop/ })).toHaveCount(0)
+      await expect(menu.getByRole('button', { name: 'Browse CLI devices…' })).toBeVisible()
       const bounds = await menu.boundingBox()
       expect(bounds.x).toBeGreaterThanOrEqual(0)
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(width)
@@ -83,6 +84,73 @@ for (const width of [1280, 390, 320]) {
       expect(launchBody).toEqual({ agent_id: agent.id })
       expect(state.created).toEqual([])
     })
+  })
+}
+
+for (const width of [1280, 390]) {
+  test(`browse CLI devices beyond the three shortcuts at ${width}px`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await mockAgents(context)
+    const now = Date.now() / 1000
+    const devices = [
+      ...Array.from({ length: 28 }, (_, index) => ({ id: `ready-${index}`, name: `ready-machine-${index}`, connected: true, can_start: true, last_seen_at: now - index })),
+      { id: 'dev', name: 'dev-workstation', connected: true, can_start: false, last_seen_at: now },
+      { id: 'lap', name: 'studio-laptop', connected: false, can_start: false, last_seen_at: now - 3 * 86400 }
+    ]
+    await context.route('**/api/cli/v1/targets', route => route.fulfill({ json: { origin: '', devices } }))
+    const launchRequests = []
+    page.on('request', request => { if (request.url().includes('/api/cli/v1/launches/')) launchRequests.push(request.url()) })
+    if (process.env.TARGET_PREVIEWS) await page.addInitScript(() => {
+      localStorage.setItem('nautionette.preferences.v1', JSON.stringify({ theme: 'nebula' }))
+    })
+    await page.goto('/')
+    const trigger = page.getByRole('button', { name: /^Run on: Denkzeug/ })
+    const menu = page.getByRole('dialog', { name: 'Where this chat runs' })
+    const browse = menu.getByRole('button', { name: 'Browse CLI devices…' })
+    const dialog = page.getByRole('dialog', { name: 'CLI devices', exact: true })
+    const search = dialog.getByRole('searchbox', { name: 'Search CLI devices' })
+    const filter = name => dialog.getByRole('button', { name, exact: true })
+    await page.getByPlaceholder('Ask, build, or automate…').fill('Keep this draft')
+    await trigger.click()
+    await expect(menu.locator('.target-row')).toHaveCount(4) // Hosted plus three ready CLI shortcuts.
+    await expect(menu.getByRole('button', { name: /ready-machine-2 / })).toBeVisible()
+    await expect(menu.getByRole('button', { name: /ready-machine-3 / })).toHaveCount(0)
+    await browse.click()
+    await expect(menu).toBeHidden()
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('status')).toHaveText('30 devices')
+    if (width === 390) {
+      const sheet = dialog.locator('.target-browser')
+      await expect.poll(async () => Math.round((await sheet.boundingBox()).width)).toBe(width)
+      await expect.poll(async () => (await sheet.boundingBox()).height).toBeGreaterThanOrEqual(840)
+      await expect(dialog.getByRole('button', { name: 'Close CLI devices' })).toBeFocused()
+    } else await expect(search).toBeFocused()
+    if (process.env.TARGET_PREVIEWS) await page.screenshot({ path: `/workspace/cli-browser-${width}.png`, animations: 'disabled' })
+    await filter('Connected').click()
+    await expect(dialog.getByRole('status')).toHaveText('29 devices')
+    await filter('Ready to start').click()
+    await expect(dialog.getByRole('status')).toHaveText('28 devices')
+    await filter('Offline').click()
+    await expect(dialog.getByRole('button', { name: /studio-laptop.*Offline.*3 days ago/ })).toBeDisabled()
+    await search.fill('ready-machine-27')
+    await expect(dialog.getByRole('status')).toHaveText('No devices match your search and filters.')
+    await filter('All').click()
+    await search.fill(' READY-MACHINE-27 ')
+    await expect(dialog.getByRole('status')).toHaveText('1 device')
+    await dialog.getByRole('button', { name: /ready-machine-27/ }).click()
+    await expect(dialog).toBeHidden()
+    const selected = page.getByRole('button', { name: 'Run on: CLI · ready-machine-27' })
+    await expect(selected).toBeFocused()
+    await expect(page.getByPlaceholder('Ask, build, or automate…')).toHaveValue('Keep this draft')
+    expect(launchRequests).toEqual([])
+
+    // The chosen device stays visible even after it disconnects.
+    devices[27].connected = false
+    devices[27].can_start = false
+    await selected.click()
+    await expect(menu.locator('.target-row')).toHaveCount(4)
+    await expect(menu.getByRole('button', { name: /ready-machine-27.*Offline/ })).toBeDisabled()
+    await expect(menu.getByRole('button', { name: /ready-machine-27/ })).toHaveAttribute('aria-pressed', 'true')
   })
 }
 
