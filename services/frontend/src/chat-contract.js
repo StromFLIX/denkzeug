@@ -37,7 +37,7 @@ const chat = z.looseObject({ id, title: z.string(), agent_set: z.string(), creat
   reasoning_effort: z.string().nullable(), system_prompt: z.string(),
   tools: strings.nullable(), packages: strings, package_commands: z.array(object),
   parent_chat_id: id.nullable(), parent_chat_title: z.string().nullable(), promoted_to: z.string().nullable(),
-  cli: z.object({ connected: z.boolean(), browser_enabled: z.boolean() }).nullish(),
+  cli: z.object({ connected: z.boolean(), browser_enabled: z.boolean(), device_name: z.string().nullish() }).nullish(),
   workflow_run: z.object({ workflow: id, workflow_id: id, status: id, attempt: z.int() }).nullish(),
   tool_exposure: z.object({ default: z.enum(['direct', 'searchable']).optional(),
     groups: z.record(z.string(), z.enum(['direct', 'searchable'])).optional(),

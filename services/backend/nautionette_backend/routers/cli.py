@@ -16,7 +16,7 @@ from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import account_streams, catalog, chat_outputs, cli_sessions, cli_tools, model_tiers
+from .. import account_streams, catalog, chat_outputs, cli_listeners, cli_sessions, cli_tools, model_tiers
 from ..auth_store import throttle
 from ..clients.agentgateway import gateway
 from ..clients.http import shared
@@ -112,6 +112,39 @@ async def agents(who: User) -> dict[str, Any]:
             {key: value[key] for key in ("id", "name", "description")} for value in cli_sessions.profiles(who)
         ]
     }
+
+
+@router.get("/targets")
+async def targets(who: User) -> cli_listeners.Targets:
+    return cli_listeners.targets(who, settings.public_url)
+
+
+@router.post("/launches/{device_id}", status_code=202)
+async def launch(device_id: str, body: cli_listeners.LaunchRequest, who: User) -> cli_listeners.LaunchStatus:
+    throttle(f"cli-launch:{who.user_id}", 30, window=60)
+    return cli_listeners.request_launch(who, device_id, body)
+
+
+@router.get("/launches/{launch_id}")
+async def launch_status(launch_id: UUID, who: User) -> cli_listeners.LaunchStatus:
+    return cli_listeners.launch_status(who, launch_id.hex)
+
+
+@router.post("/listener/poll")
+async def listener_poll(body: cli_listeners.Heartbeat, runner: Runner, who: User) -> cli_listeners.PollResult:
+    return cli_listeners.PollResult(work=cli_listeners.poll(who, runner, body))
+
+
+@router.delete("/listener", status_code=204)
+async def listener_disconnect(runner: Runner, who: User) -> None:
+    cli_listeners.disconnect(who, runner)
+
+
+@router.post("/listener/launches/{launch_id}", status_code=204)
+async def listener_complete(
+    launch_id: UUID, body: cli_listeners.Completion, runner: Runner, who: User
+) -> None:
+    cli_listeners.complete(who, runner, launch_id, body)
 
 
 @router.post("/sessions")

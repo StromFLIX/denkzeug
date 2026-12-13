@@ -29,7 +29,10 @@ class Revision:
 
 
 # Append a new entry for each revision; never replace a shipped checksum.
-_PINNED_CHECKSUMS = ("66301d4bf125dc7c25be0a2b923b7ff4d65859a3702b50457385e4351af6b9e5",)
+_PINNED_CHECKSUMS = (
+    "66301d4bf125dc7c25be0a2b923b7ff4d65859a3702b50457385e4351af6b9e5",
+    "3f153ec26745c23bdcfe3637af1411f0092258993af60a63e9a3b3f9f04d27e3",
+)
 
 
 def schema_target() -> int:
@@ -53,16 +56,19 @@ def open_database(path: str | Path) -> sqlite3.Connection:
 
 
 def revisions() -> tuple[Revision, ...]:
-    from . import sqlite_revision_0001
+    from . import sqlite_revision_0001, sqlite_revision_0002
 
-    checksum = hashlib.sha256(
-        Path(sqlite_revision_0001.__file__).read_bytes().replace(b"\r\n", b"\n")
-    ).hexdigest()
-    if checksum != _PINNED_CHECKSUMS[0]:
-        raise RuntimeError("Backend SQLite revision 1 does not match its pinned checksum")
-    return (
-        Revision(1, "reconcile pre-versioning backend schema", checksum, sqlite_revision_0001.upgrade, True),
+    definitions = (
+        (sqlite_revision_0001, "reconcile pre-versioning backend schema", True),
+        (sqlite_revision_0002, "CLI runner presence and session requests", False),
     )
+    chain: list[Revision] = []
+    for index, (module, name, rebuild) in enumerate(definitions):
+        checksum = hashlib.sha256(Path(module.__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        if checksum != _PINNED_CHECKSUMS[index]:
+            raise RuntimeError(f"Backend SQLite revision {index + 1} does not match its pinned checksum")
+        chain.append(Revision(index + 1, name, checksum, module.upgrade, rebuild))
+    return tuple(chain)
 
 
 def execute_script(conn: sqlite3.Connection, script: str) -> None:

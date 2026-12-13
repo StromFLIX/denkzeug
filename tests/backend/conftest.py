@@ -34,6 +34,8 @@ _TABLES = (
     "local_app_revisions",
     "local_apps",
     "cli_pairings",
+    "cli_launches",
+    "cli_listeners",
     "api_key_requests",
     "api_key_daily",
     "api_keys",

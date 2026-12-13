@@ -635,6 +635,8 @@ def recover_interrupted() -> None:
     )
     # Mark offline without losing the grace period for runners reconnecting after restart.
     db.execute("UPDATE cli_chats SET connected_until=MIN(connected_until,?)", (time.time(),))
+    db.execute("UPDATE cli_listeners SET connected_until=MIN(connected_until,?)", (time.time(),))
+    db.execute("UPDATE cli_listeners SET connected_until=MIN(connected_until,?)", (time.time(),))
     db.execute(
         "UPDATE projects SET status = 'failed', error = 'Download interrupted; retry' "
         "WHERE status = 'cloning'"

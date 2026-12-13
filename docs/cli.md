@@ -56,5 +56,26 @@ Keep Pi open to continue in that process. If it disconnects, reopen the local se
 - Server-side `read`/`bash`/other container-local tools, native creative apps, hosted extensions, and arbitrary stdio programs are not exposed. Reviewed Denkzeug operations, authorized HTTP MCP integrations, and the reviewed Brave Search adapter are bridged; hosted subagents can use a restricted set of first-party tools and cannot see this machine's files. Remote MCP calls currently return text; interactive MCP Apps are not rendered in the terminal.
 - No VPN, inbound connection, or public gateway port is needed: the client talks outbound HTTPS to the instance. Use a trusted machine and project directory. A CLI key is not a sandbox against software already running as your local OS user.
 
+## Start a CLI chat from the browser
+
+On the machine that should run the chat, open a trusted working directory and run
+`denkzeug listen --name home-server-1`. The name defaults to the machine’s hostname.
+In the Denkzeug welcome composer, open **Run on** and choose your CLI. Select an agent and send
+a text message. Denkzeug starts a fresh Pi session on that machine; it does not take over
+an open terminal chat. The computer does not need to accept inbound connections.
+
+Keep the listener running while using its browser chats. It supports up to four browser-created
+sessions at once. Deleting a browser-created chat frees its slot. Stop the listener with Ctrl+C
+to take it and its browser sessions offline.
+To continue a saved session at the terminal after stopping the listener, use
+`denkzeug --resume <session-id>` with the original device key. The listener prints each
+ready session’s ID. A normal interactive CLI appears as connected but does not accept
+new browser sessions by itself. Offline devices stay visible for up to 30 days.
+
+Only start the listener on a trusted machine: your signed-in account can start agents with local
+tools using the listener’s working directory and OS permissions. The picker shows the current
+Denkzeug instance, not a federation of separate instances.
+
 ## Runtime compatibility
+
 This version uses upstream Pi. The `/api/cli/v1` service owns authorization, leases, chat events and tool/Workspace calls; `services/cli/src/pi.mjs` adapts those operations to Pi. The model endpoint currently speaks Pi’s native streaming protocol. A future [Pi-Bolt](https://pi-bolt.opensec.in/) adapter should be verified against the same tests for model streaming, extension hooks, sessions, tool execution, and browser delivery before changing the bundled runtime. Native session compatibility is not assumed.

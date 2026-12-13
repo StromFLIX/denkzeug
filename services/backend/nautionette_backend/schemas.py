@@ -542,6 +542,7 @@ class ChatWorkflowRun(BaseModel):
 class ChatCliConnection(BaseModel):
     connected: bool
     browser_enabled: bool
+    device_name: str | None = None
 
 
 class ChatRecord(BaseModel):

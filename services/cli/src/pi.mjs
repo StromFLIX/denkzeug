@@ -92,7 +92,7 @@ async function outputFiles (files, cwd) {
   return result
 }
 
-export function adapter (initial, prepare = prepareAgentSession) {
+export function adapter (initial, prepare = prepareAgentSession, { onReady = () => {}, headless = false } = {}) {
   // Pi invokes the inline factory again when a native session is replaced.
   // Only /agent may prepare a replacement; never reuse an old chat's runner.
   let session = initial
@@ -104,7 +104,7 @@ export function adapter (initial, prepare = prepareAgentSession) {
     }
     const { connection, runner, request, bootstrap, sessionPath, id, browser, resume } = session
     let turn, admission, timer, closed = false, polling = false, runContext, switching = false
-    let permittedSwitch
+    let permittedSwitch, ready = false
     const baseUrl = `${connection.origin}/api/cli/v1${sessionPath}/v1`
     const allowed = new Set(bootstrap.models.map(item => item.id))
     const streams = piMessagesApi()
@@ -234,6 +234,7 @@ export function adapter (initial, prepare = prepareAgentSession) {
             pi.sendUserMessage(result.prompt.text, { expandPromptTemplates: false })
           }
         }
+        if (!ready && properModel(ctx)) { ready = true; onReady() }
         ctx.ui.setStatus('denkzeug', `Denkzeug connected · ${terminalText(bootstrap.agent_name || 'Default agent')}`)
       } catch (error) {
         if (closed) return
@@ -243,6 +244,7 @@ export function adapter (initial, prepare = prepareAgentSession) {
           if (turn && !turn.settled) ctx.abort()
           notify(ctx, `${error.message} Close Pi and reconnect before continuing.`, 'error')
           ctx.ui.setStatus('denkzeug', 'Denkzeug disconnected')
+          if (headless) ctx.shutdown()
         } else {
           ctx.ui.setStatus('denkzeug', 'Denkzeug reconnecting…')
         }
@@ -440,11 +442,12 @@ async function prepareAgentSession (options) {
   }
 }
 
-export function startPi (options) {
+export function startPi (options, { headless = false, onReady } = {}) {
   const { id, directory, agentDir } = options
   const args = ['--agent-dir', agentDir, '--session-dir', directory, '--session-id', id,
     '--no-approve', '--no-extensions', '--no-skills', '--no-prompt-templates', '--offline',
     '--extension', 'builtin:tool-search']
+  if (headless) args.push('--mode', 'rpc')
   if (process.platform === 'win32') args.push('--tools', '-bash,+powershell')
-  return main(args, { extensionFactories: [{ name: 'denkzeug', factory: adapter(options) }] })
+  return main(args, { extensionFactories: [{ name: 'denkzeug', factory: adapter(options, undefined, { onReady, headless }) }] })
 }

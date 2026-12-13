@@ -54,6 +54,7 @@ def test_scoped_device_and_safe_browser_handoff(client, anonymous, available):
     assert client.get(f"/api/chats/{chat_id}").json()["chat"]["cli"] == {
         "connected": True,
         "browser_enabled": True,
+        "device_name": key["token"]["name"],
     }
     submitted = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Browser prompt"})
     assert submitted.status_code == 202, submitted.text

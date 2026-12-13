@@ -41,11 +41,11 @@
     </div>
     <input ref="fileInput" type="file" :disabled="busy" multiple hidden @change="chooseFiles" />
     <div class="composer__bar" :inert="readOnly && !showStop" :class="{ 'composer__bar--paused': readOnly && !showStop }">
-      <button v-if="!externalRunner" class="pick pick--icon" type="button" :disabled="busy" :title="attachmentNotice" aria-label="Attach files" @click="fileInput?.click()">
+      <button v-if="!externalRunner && !textOnly" class="pick pick--icon" type="button" :disabled="busy" :title="attachmentNotice" aria-label="Attach files" @click="fileInput?.click()">
         <span class="material-icons" aria-hidden="true">add</span>
         <q-tooltip>{{ attachmentNotice }}</q-tooltip>
       </button>
-      <button v-if="!externalRunner && account.user?.role === 'admin'" ref="configurationToggle" class="pick pick--icon composer__config-toggle" type="button"
+      <button v-if="!externalRunner && !textOnly && account.user?.role === 'admin'" ref="configurationToggle" class="pick pick--icon composer__config-toggle" type="button"
         aria-label="Chat configuration" :aria-expanded="configurationOpen" :aria-controls="configurationId"
         :disabled="voiceActive" @click="openConfiguration">
         <span class="material-icons" aria-hidden="true">tune</span>
@@ -60,6 +60,7 @@
         <AgentPicker :model-value="agentId" :customized="customConfiguration" @update:model-value="$emit('update:agentId', $event)" />
         <q-tooltip>{{ profileLabel }} · change agent or reset defaults</q-tooltip>
       </button>
+      <div v-if="$slots.target" class="composer__target"><slot name="target" :disabled="voiceActive || configurationOpen" /></div>
       <span class="grow" />
       <div class="composer__actions" :class="{ 'composer__actions--recording': voiceActive }">
       <VoiceControl v-if="!readOnly" v-model="voiceDraft" :disabled="configurationBusy || !configurationReady" :language="preferences.dictationLanguage"
@@ -191,7 +192,7 @@ import { contextMeter, modelContextWindow } from '../context'
 const props = defineProps({
   modelValue: { type: String, default: '' }, attachments: { type: Array, default: () => [] },
   agentId: { type: String, default: null }, agentName: { type: String, default: '' },
-  readOnly: Boolean, externalRunner: Boolean, agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
+  readOnly: Boolean, externalRunner: Boolean, textOnly: Boolean, sendDisabled: Boolean, agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
   agentSet: { type: String, default: '' }, model: { type: String, default: '' },
   reasoningEffort: { type: String, default: null }, tools: { type: Array, default: null },
   toolExposure: { type: Object, default: null },
@@ -252,7 +253,7 @@ const showStop = computed(() => props.running && (props.externalRunner || !hasDr
 // Preparing a new chat gates server-dependent actions, never typing or attachments.
 const configurationBusy = computed(() => props.busy || props.preparing)
 const effectiveModelId = computed(() => props.model || store.catalog.default_model)
-const canSubmit = computed(() => !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && (props.externalRunner ? !props.running && Boolean(props.modelValue.trim()) && !props.attachments.length : (Boolean(effectiveModelId.value) || props.canSendWithoutModel) && hasDraft.value && !(hasImages.value && imageSupport.value === false)))
+const canSubmit = computed(() => !props.sendDisabled && !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && ((props.externalRunner || props.textOnly) ? !props.running && Boolean(props.modelValue.trim()) && !props.attachments.length : (Boolean(effectiveModelId.value) || props.canSendWithoutModel) && hasDraft.value && !(hasImages.value && imageSupport.value === false)))
 const imageNotice = computed(() => {
   if (imageSupport.value === true) return selectedModel.value?.image_support_reason || 'Image input supported.'
   if (imageSupport.value === false) return `${selectedModel.value?.image_support_reason || 'Image input is unavailable for this model/API route.'} Choose another model${hasImages.value ? ' or remove the images' : ''}.`
@@ -260,7 +261,7 @@ const imageNotice = computed(() => {
 })
 const attachmentNotice = computed(() => `Paste, drop or attach files · up to 4, 5 MiB each.${imageSupport.value === true ? '' : ` ${imageNotice.value} Other files remain available.`}`)
 function attach (files) {
-  if (props.busy || props.externalRunner || !files?.length) return
+  if (props.busy || props.externalRunner || props.textOnly || !files?.length) return
   if (imageSupport.value === false && Array.from(files).some(isImage)) { imageError.value = imageNotice.value; return }
   try { emit('update:attachments', addAttachments(props.attachments, files)); imageError.value = '' }
   catch (error) { imageError.value = error.message }
@@ -290,7 +291,7 @@ const commandId = useId()
 const commandList = ref(null)
 const activeCommand = ref(0)
 const commandsDismissed = ref(false)
-const commandPickerOpen = computed(() => !props.readOnly && !props.externalRunner && !props.busy && !voiceActive.value && !commandsDismissed.value && /^\/[^\s]*$/.test(props.modelValue))
+const commandPickerOpen = computed(() => !props.readOnly && !props.externalRunner && !props.textOnly && !props.busy && !voiceActive.value && !commandsDismissed.value && /^\/[^\s]*$/.test(props.modelValue))
 const chatCommands = computed(() => [
   { name: 'compact', description: 'Summarize older context without deleting history. Optionally add what to keep.' },
   ...props.commands.filter(command => !['compact', 'llama'].includes(command.name)).map(command => command.name === 'mcp'
@@ -392,6 +393,13 @@ defineExpose({
 .composer__bar { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; padding: 8px 12px 12px; }
 .composer__quick-agent { flex: 0 1 200px; }
 .composer__quick-agent .composer__agent-avatar { flex: none; }
+.composer__target { display: flex; min-width: 0; }
+.composer__bar:has(.composer__target) .composer__quick-agent { flex: 0 1 auto; min-width: 0; }
+@media (max-width: 560px) {
+  .composer__bar:has(.composer__target) { flex-wrap: wrap; }
+  .composer__target { flex: 1 0 100%; order: 1; }
+  .composer__bar:has(.composer__target) .composer__quick-agent { flex: 0 1 max-content; max-width: min(42%, 180px); }
+}
 .pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 250px; min-height: 2rem; padding: 0.25rem 0.5rem; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: inherit; font-size: 0.75rem; font-weight: 500; cursor: pointer; transition: background var(--transition), color var(--transition); }
 .pick:disabled { opacity: 0.5; cursor: not-allowed; }
 .pick:hover:not(:disabled) { background: var(--surface-active); color: var(--text); }

@@ -17,7 +17,8 @@
         <h1 class="pane-head__title">{{ chat?.title || 'Chat' }}</h1>
         <p class="pane-head__meta">
           {{ chat?.workflow_run ? `Workflow · ${workflowStatus}` : `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}${chat?.agent_name ? ` · ${chat.agent_name}` : ''}` }}
-          <span v-if="chat?.cli"> · {{ chat.cli.connected ? 'CLI connected' : 'CLI offline' }}</span>
+          <span v-if="chat?.cli"> · CLI{{ chat.cli.device_name ? ` · ${chat.cli.device_name}` : '' }} · {{ chat.cli.connected ? 'Connected' : 'Offline' }}</span>
+          <span v-else-if="chat && !chat.workflow_run"> · Denkzeug</span>
           <span v-if="chat?.timeout_exempt" title="Agent timeout disabled for newly sent messages in this chat"> · No agent timeout</span>
         </p>
       </div>
@@ -58,6 +59,7 @@
       <div class="thread__inner">
         <p v-if="!isNewChat && !conversation.messages.length && !conversation.activeTurn" class="caption dim" role="status">
           {{ connectionError ? 'Live updates unavailable.' : reconnecting ? 'Waiting for connection. No saved messages on this device.' : 'No messages yet.' }}
+          <RouterLink v-if="chat && !chat.cli && !chat.workflow_run" :to="newChatTargetLocation()">Start a chat on a CLI instead</RouterLink>
         </p>
         <template v-for="entry in threadEntries" :key="entry.key">
           <MessageBubble
@@ -190,7 +192,7 @@ import ChatAttachment from '../components/ChatAttachment.vue'
 import ChatOutputs from '../components/ChatOutputs.vue'
 import { uploadAttachments } from '../attachments'
 import { chatDrafts, useChatDraft } from '../chat-drafts'
-import { backTo, chatLocation } from '../router'
+import { backTo, chatLocation, newChatTargetLocation } from '../router'
 import { actions, chatSettings, draftCount, onLiveEvent, store } from '../store'
 import { api, chatStream } from '../api'
 import { account, clearAccount } from '../auth-session.js'
@@ -415,6 +417,7 @@ function scrollDown (behavior = 'smooth') {
 
 function currentCreation (request) {
   return creation === request && route.name === 'chats' && request.scope === chatCacheScope() &&
+    (request.welcome === undefined || request.welcome === (route.query.welcome ?? null)) &&
     request.agentView === (route.query.agent ?? null)
 }
 
@@ -457,9 +460,9 @@ async function createNewChat () {
   }
 }
 
-async function start ({ text, configuration, attachments: images = [] }) {
-  if (starting.value || (!text.trim() && !images.length)) return
-  const request = { scope: chatCacheScope(), agentView: route.query.agent ?? null }
+async function start ({ text, configuration, attachments: images = [], target = null }) {
+  if (starting.value || (!text.trim() && !images.length) || (target && images.length)) return
+  const request = { scope: chatCacheScope(), agentView: route.query.agent ?? null, welcome: route.query.welcome ?? null }
   creation = request
   starting.value = true
   try {
@@ -468,10 +471,28 @@ async function start ({ text, configuration, attachments: images = [] }) {
     const payload = account.user?.role === 'member' || (request.agentView && configuration.agent_id === request.agentView && !configuration.agent_customized)
       ? { agent_id: configuration.agent_id }
       : { agent_id: configuration.agent_id, agent_customized: Boolean(configuration.agent_customized), ...Object.fromEntries(CONFIG_KEYS.map(key => [key, configuration[key]])) }
-    const created = await api.createChat(payload)
+    let created
+    if (target) {
+      if (!target.can_start) throw new Error(`${target.name} can’t start a chat right now. Reconnect it or choose Denkzeug.`)
+      const launch = await api.requestCliChat(target.id, configuration.agent_id)
+      const deadline = Date.now() + 106_000
+      while (currentCreation(request) && Date.now() < deadline) {
+        const status = await api.cliChatStatus(launch.id)
+        if (status.state === 'failed') break
+        if (status.state === 'ready' && status.chat_id) {
+          created = (await api.chat(status.chat_id)).chat
+          break
+        }
+        await new Promise(resolve => setTimeout(resolve, 800))
+      }
+      if (!currentCreation(request)) return
+      if (!created?.cli?.connected) throw new Error(`Couldn’t start a chat on ${target.name}. Check its CLI listener or choose Denkzeug.`)
+    } else {
+      created = await api.createChat(payload)
+    }
     actions.addChat(created, request.scope)
     if (!currentCreation(request)) return
-    chatSettings.remember(created, request.scope)
+    if (!target) chatSettings.remember(created, request.scope)
     await router.push(chatLocation(created.id, belongsToAgent(created, route.query.agent) ? route.query.agent : null))
     if (chatId.value !== created.id || request.scope !== chatCacheScope()) return
     draft.value = text

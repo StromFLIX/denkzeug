@@ -29,7 +29,8 @@ function showHelp () {
   group('Start a session', [
     ['denkzeug', 'Pair if needed, then open Pi'],
     ['denkzeug --agent <id|name>', 'Start with a saved agent'],
-    ['denkzeug --resume <session-id>', 'Reopen a local session']
+    ['denkzeug --resume <session-id>', 'Reopen a local session'],
+    ['denkzeug listen', 'Accept new chats from your signed-in account']
   ])
   group('Account', [
     ['denkzeug login <instance-url>', 'Sign in with an API key (optional)'],
@@ -118,6 +119,13 @@ async function main (args) {
     for (const { id, name } of agents) console.log(`${id}\t${terminalText(name)}`)
     if (!agents.length) console.log('No saved agents are available.')
     return
+  }
+  if (args[0] === 'listen') {
+    const { values } = parseArgs({ args: args.slice(1), options: { name: { type: 'string' } } })
+    const connection = await connectTo(pinned, { interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) })
+    out.write('Your signed-in account can start chats that use local tools from this directory.')
+    const { listen } = await import('../src/listener.mjs')
+    return listen({ connection, name: values.name, onStatus: message => out.write(terminalText(message)) })
   }
   const { values } = parseArgs({ args, options: {
     agent: { type: 'string' }, resume: { type: 'string' },

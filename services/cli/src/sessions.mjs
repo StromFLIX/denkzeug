@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { home, makeClient, savePrivate } from './client.mjs'
@@ -14,7 +15,7 @@ export function browserPrompts (options) {
 
 export const resumeCommand = ({ id, browser }) => `denkzeug --resume ${id}${browser ? '' : ' --no-browser'}`
 
-export async function connectSession ({ connection, id = randomUUID(), cwd, agentId, resume = false, browser = false }) {
+export async function connectSession ({ connection, id = randomUUID(), cwd, agentId, resume = false, browser = false, deviceName = hostname() }) {
   const runner = randomUUID()
   const directory = sessionDirectory(id)
   const agentDir = join(home(), 'pi')
@@ -23,7 +24,7 @@ export async function connectSession ({ connection, id = randomUUID(), cwd, agen
   await mkdir(agentDir, { recursive: true, mode: 0o700 })
   const bootstrap = await request('/sessions', {
     method: 'POST', timeout: 90_000,
-    body: { session_id: id, runner_id: runner, agent_id: agentId ?? null, resume, browser }
+    body: { session_id: id, runner_id: runner, agent_id: agentId ?? null, resume, browser, device_name: deviceName.slice(0, 100) || 'Denkzeug CLI' }
   })
   const sessionPath = `/sessions/${encodeURIComponent(bootstrap.chat_id)}`
   const session = { id, directory, agentDir, connection, runner, request, bootstrap, sessionPath, cwd, resume, browser }

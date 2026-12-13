@@ -210,7 +210,7 @@ class Database:
         agent_customized: bool = False,
         owner_user_id: str | None = None,
         tool_exposure: Mapping[str, object] | None = None,
-        cli: tuple[str, str, str, float, bool] | None = None,
+        cli: tuple[str, str, str, float, bool, str | None] | None = None,
     ) -> dict[str, Any]:
         now = time.time()
         chat_id = chat_id or new_id("ch")
@@ -248,8 +248,8 @@ class Database:
             if cli is not None:
                 conn.execute(
                     "INSERT INTO cli_chats (chat_id,device_id,session_id,runner_id,"
-                    "connected_until,browser_enabled) VALUES (?,?,?,?,?,?)",
-                    (chat_id, *cli),
+                    "connected_until,browser_enabled,device_name,last_seen_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (chat_id, *cli, now),
                 )
         chat = self.get_chat(chat_id)
         if chat is None:
@@ -295,7 +295,8 @@ class Database:
             row["package_commands"] = json.loads(row["package_commands"])
             now = time.time()
             if runner := self.one(
-                "SELECT r.browser_enabled, r.connected_until, k.revoked_at, k.expires_at, k.id "
+                "SELECT r.browser_enabled, r.connected_until, k.revoked_at, k.expires_at, k.id, "
+                "COALESCE(r.device_name,k.name) AS name "
                 "FROM cli_chats r LEFT JOIN api_keys k ON k.id=r.device_id WHERE r.chat_id=?",
                 (chat_id,),
             ):
@@ -305,6 +306,7 @@ class Database:
                     and runner["revoked_at"] is None
                     and (runner["expires_at"] is None or runner["expires_at"] > now),
                     "browser_enabled": bool(runner["browser_enabled"]),
+                    "device_name": runner["name"],
                 }
             workflow = self.workflow_chat_state(chat_id)
             if workflow:

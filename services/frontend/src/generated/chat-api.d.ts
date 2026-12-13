@@ -165,6 +165,8 @@ export interface components {
             browser_enabled: boolean;
             /** Connected */
             connected: boolean;
+            /** Device Name */
+            device_name?: string | null;
         };
         /** ChatMessageAcceptedResponse */
         ChatMessageAcceptedResponse: {

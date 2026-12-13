@@ -74,6 +74,10 @@ export function chatLocation (id = '', agent = undefined) {
   return { path: id ? `/chats/${id}` : '/chats', query: typeof selected === 'string' && selected ? { agent: selected } : {} }
 }
 
+export function newChatTargetLocation () {
+  return { path: '/chats', query: { ...chatLocation('', router.currentRoute.value.query.agent ?? null).query, welcome: '1' } }
+}
+
 /** Back out of a detail view without stacking history when that is where we came from. */
 export function backTo (path) {
   const target = router.resolve(path).fullPath

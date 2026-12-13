@@ -37,6 +37,7 @@ class Connect(Form):
     agent_id: str | None = Field(default=None, max_length=128)
     resume: bool = False
     browser: bool = False
+    device_name: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 class Prompt(Form):
@@ -97,13 +98,16 @@ def connect(who: Principal, body: Connect) -> tuple[str, dict[str, Any]]:
         config = profile(who, chat.get("agent_id"))
         with db.transaction() as conn:
             changed = conn.execute(
-                "UPDATE cli_chats SET runner_id=?,connected_until=?,browser_enabled=? WHERE chat_id=? AND "
+                "UPDATE cli_chats SET runner_id=?,connected_until=?,browser_enabled=?, "
+                "device_name=COALESCE(?,device_name),last_seen_at=? WHERE chat_id=? AND "
                 "(runner_id=? OR (connected_until<=? AND NOT EXISTS "
                 "(SELECT 1 FROM chat_turns WHERE chat_id=? AND state='running')))",
                 (
                     runner_id,
                     time.time() + LEASE_SECONDS,
                     body.browser,
+                    body.device_name,
+                    time.time(),
                     chat_id,
                     runner_id,
                     time.time(),
@@ -115,8 +119,22 @@ def connect(who: Principal, body: Connect) -> tuple[str, dict[str, Any]]:
     else:
         if body.resume:
             raise HTTPException(404, "No chat for this session and device key; use the original key")
+        launch = db.one(
+            "SELECT q.agent_id,q.state,q.expires_at,r.connected_until FROM cli_launches q "
+            "LEFT JOIN cli_listeners r ON r.device_id=q.device_id AND r.runner_id=q.listener_id "
+            "WHERE q.id=? AND q.device_id=?",
+            (body.session_id.hex, who.token_id),
+        )
+        if launch is not None and (
+            not body.browser
+            or launch["state"] != "claimed"
+            or launch["agent_id"] != body.agent_id
+            or launch["expires_at"] <= time.time()
+            or (launch["connected_until"] or 0) <= time.time()
+        ):
+            raise HTTPException(409, "The browser request for this CLI session is no longer active")
         agent_id = body.agent_id
-        if agent_id is None:
+        if agent_id is None and launch is None:
             candidates = profiles(who)
             default = runtime("default_agent_id")
             agent_id = next((a["id"] for a in candidates if a["id"] == default), None)
@@ -136,7 +154,14 @@ def connect(who: Principal, body: Connect) -> tuple[str, dict[str, Any]]:
             agent_name=config["agent_name"],
             system_prompt=config.get("system_prompt") or "",
             tools=access.member_tools(selected, who.user_id) if who.role != "admin" else selected,
-            cli=(who.token_id, session_id, runner_id, time.time() + LEASE_SECONDS, body.browser),
+            cli=(
+                who.token_id,
+                session_id,
+                runner_id,
+                time.time() + LEASE_SECONDS,
+                body.browser,
+                body.device_name,
+            ),
         )
         bus.publish("chat.created", {"chat_id": chat_id, "title": "New chat"})
     return chat_id, config
@@ -157,8 +182,8 @@ def device(who: Principal, chat_id: str, runner_id: str, *, renew: bool = False)
     config = profile(who, row["agent_id"])
     if renew:
         renewed = db.execute(
-            "UPDATE cli_chats SET connected_until=? WHERE chat_id=? AND runner_id=?",
-            (time.time() + LEASE_SECONDS, chat_id, runner_id),
+            "UPDATE cli_chats SET connected_until=?,last_seen_at=? WHERE chat_id=? AND runner_id=?",
+            (time.time() + LEASE_SECONDS, time.time(), chat_id, runner_id),
         ).rowcount
         if not renewed:
             raise HTTPException(409, "This process no longer owns the CLI chat")
@@ -378,7 +403,10 @@ def stopped(chat_id: str, turn_id: str) -> None:
 
 
 def disconnect(chat_id: str, runner_id: str) -> None:
-    db.execute("UPDATE cli_chats SET connected_until=0 WHERE chat_id=? AND runner_id=?", (chat_id, runner_id))
+    db.execute(
+        "UPDATE cli_chats SET connected_until=0,last_seen_at=? WHERE chat_id=? AND runner_id=?",
+        (time.time(), chat_id, runner_id),
+    )
     interrupted = db.one("SELECT id FROM chat_turns WHERE chat_id=? AND state='running'", (chat_id,))
     if interrupted:
         finish(interrupted["id"], interrupted=True, disconnected=True)
