@@ -6,6 +6,8 @@ from fastapi import HTTPException
 from nautionette_backend import projects
 from nautionette_backend.db import Database
 
+from .legacy_schema import strip_schema_history
+
 
 @pytest.fixture(autouse=True)
 def project_storage(db, tmp_path, monkeypatch):
@@ -311,7 +313,6 @@ async def test_installation_tokens_are_repository_scoped_and_refreshed(db, monke
 def test_old_exclusive_reservations_migrate_without_losing_data(tmp_path):
     path = str(tmp_path / "migration.db")
     database = Database(path)
-    database.execute("DROP TABLE schema_migrations")
     database.execute("DROP TABLE project_leases")
     database.execute(
         "CREATE TABLE project_leases (project_id TEXT PRIMARY KEY REFERENCES projects(id), "
@@ -326,6 +327,7 @@ def test_old_exclusive_reservations_migrate_without_losing_data(tmp_path):
     first = database.create_chat("First", "default")
     second = database.create_chat("Second", "default")
     database.accept_chat_message(first["id"], "edit", "turn", [project_id])
+    strip_schema_history(database)
     database._conn.close()
     migrated = Database(path)
     try:

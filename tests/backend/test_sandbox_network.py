@@ -5,6 +5,8 @@ import json
 import pytest
 from nautionette_backend.db import Database
 
+from .legacy_schema import strip_schema_history
+
 
 def test_chats_and_jobs_have_no_network_permission(client, broker):
     chat = client.post("/api/chats", json={"internet_status": "denied"}).json()
@@ -27,7 +29,6 @@ def test_chats_and_jobs_have_no_network_permission(client, broker):
 def test_upgrade_removes_state_and_queued_instructions_without_losing_work(tmp_path, status):
     path = str(tmp_path / "legacy.sqlite3")
     old = Database(path)
-    old.execute("DROP TABLE schema_migrations")
     for column in ("internet_status", "internet_reason", "internet_turn_id"):
         old.execute(f"ALTER TABLE chats ADD COLUMN {column} TEXT")
     chat = old.create_chat("Keep this chat", "default", project_ids=["project"])
@@ -63,6 +64,7 @@ def test_upgrade_removes_state_and_queued_instructions_without_losing_work(tmp_p
     old.accept_chat_message(other["id"], "Another job", "other-turn")
     other_job = {"prompt": "Another job", "tools": [], "system_prompt": "Keep unrelated instructions."}
     old.execute("UPDATE chat_turns SET job = ? WHERE id = 'other-turn'", (json.dumps(other_job),))
+    strip_schema_history(old)
     old._conn.close()
 
     for _ in range(2):  # The migration is safe on repeated startup.

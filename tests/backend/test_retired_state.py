@@ -7,6 +7,8 @@ import pytest
 from nautionette_backend.db import Database
 from nautionette_backend.sqlite_revision_0001 import remove_miniapps
 
+from .legacy_schema import strip_schema_history
+
 
 @pytest.mark.parametrize("partial", [False, True])
 def test_upgrade_removes_executable_ui_tables_and_access_records(tmp_path, partial):
@@ -16,7 +18,7 @@ def test_upgrade_removes_executable_ui_tables_and_access_records(tmp_path, parti
     database.set_setting("unrelated", {"keep": True})
     database._conn.close()
     with sqlite3.connect(path) as old:
-        old.execute("DROP TABLE schema_migrations")
+        strip_schema_history(old)
         old.executescript("""
             PRAGMA foreign_keys=ON;
             CREATE TABLE mini_apps (id TEXT PRIMARY KEY, title TEXT);

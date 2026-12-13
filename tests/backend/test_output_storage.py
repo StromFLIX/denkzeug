@@ -17,6 +17,7 @@ from nautionette_backend.db import Database
 from nautionette_backend.output_ids import publication_request_id
 from nautionette_backend.search_index import load_extension
 
+from .legacy_schema import strip_schema_history
 from .test_chat_outputs import payload, raster
 
 
@@ -495,7 +496,7 @@ def test_nullable_blob_schema_upgrade_retains_legacy_bytes_and_foreign_key_clean
     raw = sqlite3.connect(path)
     # This fixture downgrades a current DB; ALTER validates its vec0 triggers.
     load_extension(raw)
-    raw.execute("DROP TABLE schema_migrations")
+    strip_schema_history(raw)
     raw.execute("DROP TRIGGER output_file_deleted")
     raw.execute("ALTER TABLE chat_output_files RENAME TO temporary_files")
     raw.execute(

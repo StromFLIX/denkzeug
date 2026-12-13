@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from nautionette_backend import github_setup, projects
 from nautionette_backend.db import Database
 
+from .legacy_schema import strip_schema_history
 from .test_github_setup import send_webhook
 from .test_projects import ready_project
 
@@ -46,7 +47,6 @@ def start(**kwargs):
 def test_legacy_installation_and_every_project_migrate_once_without_touching_work(db, tmp_path):
     path = str(tmp_path / "legacy.db")
     database = Database(path)
-    database.execute("DROP TABLE schema_migrations")
     database.execute("ALTER TABLE projects DROP COLUMN connection_id")
     database.execute("DROP TABLE github_project_connections")
     config = {
@@ -73,6 +73,7 @@ def test_legacy_installation_and_every_project_migrate_once_without_touching_wor
     database.accept_chat_message(chat["id"], "keep working", "turn", [f"{1:032x}"])
     before = database.query("SELECT * FROM projects")
     leases = database.query("SELECT * FROM project_leases")
+    strip_schema_history(database)
     database._conn.close()
 
     migrated = Database(path)

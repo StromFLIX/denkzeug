@@ -7,6 +7,8 @@ from nautionette_backend import conversations
 from nautionette_backend.db import Database
 from nautionette_backend.events import EventBus
 
+from .legacy_schema import strip_schema_history
+
 
 def clock(monkeypatch, value):
     monkeypatch.setattr("nautionette_backend.db.time.time", lambda: value)
@@ -157,7 +159,7 @@ def test_legacy_clocks_are_backfilled_and_live_clocks_survive_restart(tmp_path, 
     db.accept_chat_message(chat_id, "Request", "turn")
     clock(monkeypatch, 30)
     db.add_message(chat_id, "assistant", "Answer")
-    db.execute("DROP TABLE schema_migrations")
+    strip_schema_history(db)
     db.execute("ALTER TABLE chats DROP COLUMN last_message_at")
     db.execute("ALTER TABLE chats DROP COLUMN last_user_message_at")
     # Simulate the old schema, including a live clock later than any saved message.

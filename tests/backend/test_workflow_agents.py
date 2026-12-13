@@ -11,6 +11,8 @@ from nautionette_backend import provenance, workflow_agents, workflow_chats
 from nautionette_backend.background import wait_for_chat_turns
 from nautionette_backend.db import Database
 
+from .legacy_schema import strip_schema_history
+
 SOURCE = {
     "workflow": "maintenance",
     "workflow_id": "maintenance-run",
@@ -165,7 +167,7 @@ def test_legacy_workflow_titles_are_repaired_without_renaming_manual_chats(tmp_p
                     (chat_id, chat_id, "agent", "hash"),
                 )
         database.update_chat("manual", {"title": placeholder})  # user explicitly kept the same text
-        database.execute("DROP TABLE schema_migrations")
+        strip_schema_history(database)
     finally:
         database._conn.close()
 

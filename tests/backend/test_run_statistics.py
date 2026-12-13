@@ -6,6 +6,8 @@ import pytest
 from nautionette_backend import run_statistics as accounting
 from nautionette_backend.db import Database
 
+from .legacy_schema import strip_schema_history
+
 
 def usage(input=10, output=3, cacheRead=2, cacheWrite=1):
     return dict(input=input, output=output, cacheRead=cacheRead, cacheWrite=cacheWrite)
@@ -256,7 +258,7 @@ def test_migration_preserves_old_runs_without_claiming_recorded_statistics(tmp_p
     path = str(tmp_path / "old.sqlite")
     old = Database(path)
     old.record_run("digest", "legacy", "r1", "manual", {"url": "https://example.com"})
-    old.execute("DROP TABLE schema_migrations")
+    strip_schema_history(old)
     old.execute("ALTER TABLE runs DROP COLUMN statistics_version")
     old._conn.close()
     upgraded = Database(path)
