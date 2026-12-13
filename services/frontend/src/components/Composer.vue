@@ -62,7 +62,7 @@
       </button>
       <div v-if="$slots.target" class="composer__target"><slot name="target" :disabled="voiceActive || configurationOpen" :compact="narrow" /></div>
       <span class="grow" />
-      <div role="status" :class="busyMessage ? 'composer__actions composer__progress' : 'sr-only'">
+      <div v-if="busyMessage !== null" role="status" :class="busyMessage ? 'composer__actions composer__progress' : 'sr-only'">
         <span v-if="busyMessage" class="composer__progress-indicator" aria-hidden="true" />
         <span class="composer__progress-label truncate" :title="busyMessage || undefined">{{ busyMessage }}</span>
       </div>
@@ -201,7 +201,7 @@ const props = defineProps({
   reasoningEffort: { type: String, default: null }, tools: { type: Array, default: null },
   toolExposure: { type: Object, default: null },
   packages: { type: Array, default: () => [] }, commands: { type: Array, default: () => [] },
-  projectIds: { type: Array, default: () => [] }, busy: { type: Boolean, default: false }, busyMessage: { type: String, default: '' },
+  projectIds: { type: Array, default: () => [] }, busy: { type: Boolean, default: false }, busyMessage: { type: String, default: null },
   running: { type: Boolean, default: false }, stopping: { type: Boolean, default: false },
   context: { type: Object, default: null }, variant: { type: String, default: 'docked' },
   placeholder: { type: String, default: 'Message…' }, configurationReady: { type: Boolean, default: true }, configurationSaving: Boolean, canSendWithoutModel: Boolean
