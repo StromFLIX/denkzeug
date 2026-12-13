@@ -61,6 +61,7 @@
     "audit:ci": "node scripts/audit-dependencies.mjs",
     "dev": "vite",
     "test": "node --test src/*.test.js scripts/*.test.js",
+    "check:chat-types": "tsc -p tsconfig.chat.json",
     "test:e2e": "playwright test",
     "build": "vite build",
     "preview": "vite preview",
@@ -109,7 +110,9 @@
     "electron": "^45.6.1",
     "electron-builder": "27.0.0-alpha.17",
     "fake-indexeddb": "^6.2.9",
+    "openapi-typescript": "7.13.0",
     "sass-embedded": "^1.108.2",
+    "typescript": "5.9.3",
     "vite": "^8.4.2"
   },
   "overrides": {

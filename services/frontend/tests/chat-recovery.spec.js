@@ -1,4 +1,5 @@
 import { test, expect } from './account-fixture.js'
+import { createSSEFixture, snapshotFrame } from './sse-fixture.js'
 
 const notice = { kind: 'recovery', attempt: 1, max_attempts: 2,
   message: 'Automatic recovery 1/2: interrupted model connection',
@@ -10,6 +11,7 @@ const initialSteps = () => [
 ]
 
 async function mockRecovery (context) {
+  const sse = await createSSEFixture(context)
   const chat = { id: 'recover', title: 'Recovering work', model: 'test/model', read_revision: 0 }
   const data = { messages: [{ id: 'turn', role: 'user', content: 'Do the work', meta: {} }],
     active_turn: { id: 'turn', steps: initialSteps(), status: 'Recovering automatically in 2s (1/2); keeping completed work' } }
@@ -25,7 +27,7 @@ async function mockRecovery (context) {
     if (route.request().method() === 'POST') posts.push({ path, body: route.request().postDataJSON() })
     chat.answering = Boolean(data.active_turn)
     if (path === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' })
-    if (path === '/api/chats/recover/stream') return route.fulfill({ contentType: 'text/event-stream', body: `retry: 100\ndata: ${JSON.stringify({ type: 'snapshot', chat, ...data })}\n\n` })
+    if (path === '/api/chats/recover/stream') return sse(route, () => snapshotFrame({ chat, ...data }))
     if (path === '/api/chats/recover/stop') {
       finish('Stopped by you.')
       chat.answering = false

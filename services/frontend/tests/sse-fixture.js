@@ -36,4 +36,23 @@ export async function createSSEFixture (context) {
   }
 }
 
-export const snapshotFrame = data => `data: ${JSON.stringify({ type: 'snapshot', ...data })}\n\n`
+// Keep browser fixtures focused on the fields under test, but emit complete
+// wire frames so the real client validator is exercised.
+export function snapshotEvent ({ chat, messages = [], active_turn: turn = null, outputs = [] }) {
+  return {
+    type: 'snapshot',
+    chat: chat && {
+      agent_set: 'default', created_at: 0, updated_at: 0, queue_paused: 0, read_revision: 0,
+      reasoning_effort: null, system_prompt: '', tools: null, packages: [], package_commands: [],
+      parent_chat_id: null, parent_chat_title: null, promoted_to: null, ...chat
+    },
+    messages: messages.map(message => ({ chat_id: chat?.id, created_at: 0, meta: {}, ...message })),
+    active_turn: turn && {
+      chat_id: chat?.id, user_id: 'prompt', state: 'running', stop_requested: 0, status: '',
+      chat_activity: false, context: null, timing: null, origin: null, sender_agent: null, model_tier: null,
+      ...turn
+    },
+    outputs
+  }
+}
+export const snapshotFrame = data => `data: ${JSON.stringify(snapshotEvent(data))}\n\n`

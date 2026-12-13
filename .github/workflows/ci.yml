@@ -97,7 +97,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: services/agentgateway/package-lock.json
+          cache-dependency-path: |
+            services/agentgateway/package-lock.json
+            services/frontend/package-lock.json
+
+      - name: Chat API declarations match backend OpenAPI
+        run: |
+          npm --prefix services/frontend ci --ignore-scripts --no-audit --no-fund
+          uv run --locked python scripts/generate_chat_api.py --check
+          npm --prefix services/frontend run check:chat-types
 
       - name: Build and unit-test Denkzeug TypeScript gateway
         run: |

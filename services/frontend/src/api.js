@@ -2,6 +2,11 @@ import { liveConnection } from './live-connection.js'
 import { connectSpeechStream } from './speech-stream.js'
 import { account, auth, clearAccount, isNative } from './auth-session.js'
 import { BearerEventSource } from './bearer-events.js'
+import { parseChatMessageAccepted, parseChatSnapshotEvent, parseLiveEvent } from './chat-contract.js'
+
+/** @typedef {import('./chat-contract.js').ChatSnapshot} ChatSnapshot */
+/** @typedef {import('./chat-contract.js').ChatMessageAccepted} ChatMessageAccepted */
+/** @typedef {import('./chat-contract.js').ChatSnapshotEvent} ChatSnapshotEvent */
 export { auth, isNative } from './auth-session.js'
 
 let reauthenticate = null
@@ -224,7 +229,8 @@ export const api = {
   createChat: (payload = {}) => request('/api/chats', { method: 'POST', ...json(account.user?.role === 'member' ? { ...(payload.title ? { title: payload.title } : {}), ...(payload.agent_id ? { agent_id: payload.agent_id } : {}) } : payload) }),
   chatDraft: id => request(`/api/chats/${id}/draft`, { signal: AbortSignal.timeout(15000) }),
   saveChatDraft: (id, payload) => request(`/api/chats/${id}/draft`, { method: 'PUT', ...json(payload), signal: AbortSignal.timeout(15000) }),
-  chat: (id, signal = AbortSignal.timeout(15000)) => request(`/api/chats/${id}`, { signal }),
+  /** @param {string} id @param {AbortSignal} [signal] @returns {Promise<ChatSnapshot>} */
+  chat: (id, signal = AbortSignal.timeout(15000)) => request(`/api/chats/${encodeURIComponent(id)}`, { signal }),
   projectChanges: (id, signal) => request(`/api/chats/${encodeURIComponent(id)}/project-changes`, { signal }),
   outputRevisions: (chatId, outputId, signal) => request(`/api/chats/${encodeURIComponent(chatId)}/outputs/${encodeURIComponent(outputId)}/revisions`, { signal }),
   outputFile: (chatId, outputId, revision, fileId, { preview = false, signal } = {}) => request(
@@ -236,14 +242,30 @@ export const api = {
   }),
   attachment: (chatId, id, signal) => request(`/api/chats/${chatId}/attachments/${id}`, { responseType: 'blob', signal }),
   discardAttachment: (chatId, id) => request(`/api/chats/${chatId}/attachments/${id}`, { method: 'DELETE' }),
-  sendMessage: (id, text, messageId, projectIds, attachments = []) => request(`/api/chats/${id}/messages`, {
-    method: 'POST', headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(20000), ...json({ text, message_id: messageId, project_ids: projectIds,
-      attachment_ids: attachments.map((image) => image.id), queue: true })
-  }),
-  stopChat: (id, turnId) => request(`/api/chats/${id}/stop`, { method: 'POST', ...json({ turn_id: turnId }) }),
-  resumeChatQueue: (id) => request(`/api/chats/${id}/queue/resume`, { method: 'POST' }),
-  discardQueuedMessage: (id, messageId) => request(`/api/chats/${id}/queue/${encodeURIComponent(messageId)}`, { method: 'DELETE' }),
+  /**
+   * @param {string} id @param {string} text @param {string | undefined} messageId
+   * @param {string[] | undefined} projectIds @param {{ id: string }[]} [attachments]
+   * @returns {Promise<ChatMessageAccepted>}
+   */
+  sendMessage: async (id, text, messageId, projectIds, attachments = []) => {
+    /** @type {import('./chat-contract.js').ChatMessageRequest} */
+    const payload = { text, message_id: messageId, project_ids: projectIds,
+      attachment_ids: attachments.map(image => image.id), queue: true }
+    const data = await request(`/api/chats/${encodeURIComponent(id)}/messages`, {
+      method: 'POST', headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(20000), ...json(payload)
+    })
+    const accepted = parseChatMessageAccepted(data, id, messageId)
+    // Keep the outgoing message until the server confirms the matching ID.
+    if (!accepted) throw new ApiError('Invalid message acknowledgement. Retrying…', 502)
+    return accepted
+  },
+  /** @param {string} id @param {string} turnId @returns {Promise<ChatSnapshot>} */
+  stopChat: (id, turnId) => request(`/api/chats/${encodeURIComponent(id)}/stop`, { method: 'POST', ...json({ turn_id: turnId }) }),
+  /** @param {string} id @returns {Promise<ChatSnapshot>} */
+  resumeChatQueue: (id) => request(`/api/chats/${encodeURIComponent(id)}/queue/resume`, { method: 'POST' }),
+  /** @param {string} id @param {string} messageId @returns {Promise<ChatSnapshot>} */
+  discardQueuedMessage: (id, messageId) => request(`/api/chats/${encodeURIComponent(id)}/queue/${encodeURIComponent(messageId)}`, { method: 'DELETE' }),
   updateChat: (id, payload) => request(`/api/chats/${id}`, { method: 'PATCH', ...json(payload) }),
   regenerateChatTitle: (id) => request(`/api/chats/${id}/title/regenerate`, { method: 'POST' }),
   updateChatReadState: (id, payload) => request(`/api/chats/${id}/read-state`, { method: 'PATCH', ...json(payload) }),
@@ -292,21 +314,33 @@ function stream (path, onEvent, onError, onOpen) {
     },
     onMessage: message => {
       let data
-      try { data = JSON.parse(message.data) } catch { return }
-      onEvent(data)
+      try { data = JSON.parse(message.data) } catch { return false }
+      return onEvent(data)
     },
     onError,
     onOpen
   }, isNative ? { EventSource: BearerEventSource } : {})
 }
 
+/**
+ * @param {string} chatId @param {(event: ChatSnapshotEvent) => void} onSnapshot
+ * @param {(error: import('./live-connection.js').LiveConnectionError) => void} onError
+ */
 export function chatStream (chatId, onSnapshot, onError) {
   return stream(`/api/chats/${encodeURIComponent(chatId)}/stream`, data => {
-    if (data.type === 'snapshot') onSnapshot(data)
+    const snapshot = parseChatSnapshotEvent(data, chatId)
+    if (!snapshot) return false
+    onSnapshot(snapshot)
+    return true
   }, onError)
 }
 
 /** Live system events, supervised across outages, sleep and credential failures. */
 export function liveEvents (onEvent, onError, onOpen) {
-  return stream('/api/events', onEvent, onError, onOpen)
+  return stream('/api/events', data => {
+    const event = parseLiveEvent(data)
+    if (!event) return false
+    onEvent(event)
+    return true
+  }, onError, onOpen)
 }

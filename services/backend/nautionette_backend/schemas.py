@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NotRequired
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, StrictInt
+from typing_extensions import TypedDict
 
 
 class OkResponse(BaseModel):
@@ -574,12 +575,109 @@ class ChatsListResponse(BaseModel):
     archived_count: int | None = None
 
 
-class ChatSnapshotResponse(BaseModel):
+class ChatSnapshotRecord(ChatRecord):
+    queue_paused: Literal[0, 1]
+    read_revision: int
+    reasoning_effort: str | None
+    system_prompt: str
+    tools: list[str] | None
+    packages: list[str]
+    package_commands: list[dict[str, JsonValue]]
+    parent_chat_id: str | None
+    parent_chat_title: str | None
+    promoted_to: str | None
+
+
+class ChatMessageMetadata(TypedDict, extra_items=JsonValue):
+    # Preserve renderer and workflow metadata without adding keys to saved messages.
+    queued: NotRequired[bool]
+    project_ids: NotRequired[list[str]]
+
+
+class ChatMessageResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    chat: ChatRecord
-    messages: list[dict[str, Any]]
-    active_turn: dict[str, Any] | None = None
+    id: str
+    chat_id: str
+    role: str
+    content: str
+    meta: ChatMessageMetadata
+    created_at: float
+
+
+class ChatActiveTurnResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    chat_id: str
+    user_id: str
+    state: Literal["running"]
+    steps: list[dict[str, JsonValue]]
+    status: str
+    # The database stores this flag as an integer; preserve the existing wire shape.
+    stop_requested: Literal[0, 1]
+    chat_activity: bool
+    context: dict[str, JsonValue] | None
+    timing: dict[str, JsonValue] | None
+    sender_agent: dict[str, JsonValue] | None
+    origin: dict[str, JsonValue] | None
+    model_tier: dict[str, JsonValue] | None
+
+
+class ChatOutputFile(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str
+    mime_type: str
+    role: Literal["file", "source", "preview"]
+    size: int
+    previewable: bool
+
+
+class ChatOutputManifest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    revision: int
+    title: str
+    summary: str
+    source_app: str
+    turn_id: str
+    created_at: float
+    files: list[ChatOutputFile]
+
+
+class ChatSnapshotData(BaseModel):
+    messages: list[ChatMessageResponse]
+    active_turn: ChatActiveTurnResponse | None
+    outputs: list[ChatOutputManifest]
+
+
+class ChatSnapshotResponse(ChatSnapshotData):
+    chat: ChatSnapshotRecord
+
+
+class ChatSnapshotEvent(ChatSnapshotData):
+    type: Literal["snapshot"]
+    # The last frame after deletion has no chat. The REST endpoint returns 404.
+    chat: ChatSnapshotRecord | None
+
+
+class ChatMessageRequest(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    text: str = ""
+    message_id: str | None = None
+    project_ids: list[str] = Field(default_factory=list)
+    attachment_ids: list[str] = Field(default_factory=list)
+    queue: bool = False
+
+
+class ChatMessageAcceptedResponse(BaseModel):
+    message: ChatMessageResponse
+    turn_id: str
+    created: bool | None = Field(default=None, description="Present for CLI browser prompts.")
 
 
 class ChatDraftResponse(BaseModel):

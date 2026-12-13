@@ -34,6 +34,7 @@ from .db import db
 from .events import SSE_HEARTBEAT, bus, sse
 from .project_credentials import TurnCredentials
 from .runtime import remember_agent_result, runtime
+from .schemas import ChatSnapshotEvent
 
 CHAT_PROGRESS_NOTICE_INTERVAL = 1.0
 
@@ -672,14 +673,16 @@ async def turn_events(turn_id: str) -> AsyncIterator[str]:
 
 
 async def chat_snapshots(chat_id: str) -> AsyncIterator[str]:
-    previous = ""
+    previous = None
     ticks = 0
     while True:
         snapshot = db.chat_snapshot(chat_id)
-        frame = sse({"type": "snapshot", **snapshot})
-        if frame != previous:
-            yield frame
-            previous = frame
+        # Compare database projections before validating/encoding the transcript.
+        # Unchanged polls only keep the connection alive.
+        if snapshot != previous:
+            event = ChatSnapshotEvent.model_validate({"type": "snapshot", **snapshot})
+            yield f"data: {event.model_dump_json(exclude_unset=True)}\n\n"
+            previous = snapshot
         elif ticks % 80 == 0:
             yield SSE_HEARTBEAT
         if snapshot["chat"] is None:

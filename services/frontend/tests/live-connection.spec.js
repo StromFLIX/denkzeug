@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { test, expect } from './account-fixture.js'
 import { mockDesign } from './design-fixture.js'
+import { snapshotEvent } from './sse-fixture.js'
 
 // Real, persistent HTTP/SSE responses: route.fulfill closes the response and
 // would test repeated fixture EOFs instead of a healthy connection and an outage.
@@ -20,7 +21,7 @@ async function liveBackend (context) {
     if (status !== 200) { response.writeHead(status); response.end(); return }
     if (request.method === 'HEAD') { response.writeHead(204); response.end(); return }
     response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
-    response.write(frame(path === '/api/events' ? { kind: 'connected' } : { type: 'snapshot', ...state.data }))
+    response.write(frame(path === '/api/events' ? { kind: 'connected' } : snapshotEvent(state.data)))
     const client = { path, response }
     clients.add(client)
     response.on('close', () => clients.delete(client))
@@ -59,7 +60,7 @@ test('temporary HTTP 503 at connection time recovers chat and global updates wit
     backend.emit('/api/events', { kind: 'chat.updated' })
     await expect(page.locator('.row-item__title').filter({ hasText: 'Recovered global updates' })).toBeVisible()
     backend.state.data.messages.push({ id: 'recovered', role: 'assistant', content: 'Recovered chat stream', meta: {} })
-    backend.emit('/api/chats/alpha/stream', { type: 'snapshot', ...backend.state.data })
+    backend.emit('/api/chats/alpha/stream', snapshotEvent(backend.state.data))
     await expect(page.locator('.thread__body')).toContainText('Recovered chat stream')
   } finally { await context.close(); await backend.close() }
 })

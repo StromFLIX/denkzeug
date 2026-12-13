@@ -139,6 +139,41 @@ def test_retrying_a_message_does_not_run_the_agent_twice(client, broker):
     assert len(client.get(f"/api/chats/{chat['id']}").json()["messages"]) == 2
 
 
+def test_openapi_distinguishes_snapshot_frames_and_submission_responses():
+    api = main.app.openapi()
+    paths = api["paths"]
+    base = "/api/chats/{chat_id}"
+    snapshot = paths[base]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+    stream = paths[f"{base}/stream"]["get"]["responses"]["200"]["content"]
+    send = paths[f"{base}/messages"]["post"]
+    assert snapshot["$ref"].endswith("/ChatSnapshotResponse")
+    assert list(stream) == ["text/event-stream"]
+    assert stream["text/event-stream"]["schema"]["$ref"].endswith("/ChatSnapshotEvent")
+    assert list(send["responses"]["200"]["content"]) == ["text/event-stream"]
+    assert send["responses"]["202"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/ChatMessageAcceptedResponse"
+    )
+    body = send["requestBody"]["content"]["application/json"]["schema"]
+    assert body["$ref"].endswith("/ChatMessageRequest")
+
+
+async def test_deleted_chat_stream_ends_with_empty_snapshot(client):
+    chat_id = client.post("/api/chats", json={}).json()["id"]
+    subscriber = conversations.chat_snapshots(chat_id)
+    assert json.loads((await anext(subscriber))[6:])["chat"]["id"] == chat_id
+    assert client.delete(f"/api/chats/{chat_id}").status_code == 200
+    assert client.get(f"/api/chats/{chat_id}").status_code == 404
+    assert json.loads((await anext(subscriber))[6:]) == {
+        "type": "snapshot",
+        "chat": None,
+        "messages": [],
+        "active_turn": None,
+        "outputs": [],
+    }
+    with pytest.raises(StopAsyncIteration):
+        await anext(subscriber)
+
+
 def test_a_reused_message_id_cannot_change_its_text_or_chat(client):
     first = client.post("/api/chats", json={}).json()["id"]
     second = client.post("/api/chats", json={}).json()["id"]
@@ -169,6 +204,11 @@ async def test_disconnected_senders_and_subscribers_do_not_own_generation(backen
                 f"/api/chats/{chat_id}/messages", json={"text": "hello", "message_id": "web-1"}
             )
             assert response.status_code == 202
+            accepted = response.json()
+            assert accepted["turn_id"] == accepted["message"]["id"] == "web-1"
+            assert accepted["message"]["chat_id"] == chat_id
+            assert accepted["message"]["content"] == "hello"
+            assert "created" not in accepted
         await asyncio.wait_for(started.wait(), 2)
         async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as android:
             snapshot = (await android.get(f"/api/chats/{chat_id}")).json()
@@ -177,12 +217,16 @@ async def test_disconnected_senders_and_subscribers_do_not_own_generation(backen
             assert (await android.get("/api/chats")).json()["chats"][0]["answering"] is True
             subscriber = conversations.chat_snapshots(chat_id)
             frame = json.loads((await anext(subscriber))[6:])
-            assert frame["active_turn"] == snapshot["active_turn"]
+            assert frame["type"] == "snapshot"
+            assert frame["chat"]["id"] == chat_id
+            assert frame["chat"]["read_revision"] == snapshot["chat"]["read_revision"]
+            assert all(frame[key] == snapshot[key] for key in ("active_turn", "messages", "outputs"))
             await subscriber.aclose()
             retry = await android.post(
                 f"/api/chats/{chat_id}/messages", json={"text": "hello", "message_id": "web-1"}
             )
-            assert retry.json()["message"]["id"] == "web-1"
+            assert retry.status_code == 202
+            assert retry.json() == accepted
             busy = await android.post(
                 f"/api/chats/{chat_id}/messages", json={"text": "another", "message_id": "android-1"}
             )

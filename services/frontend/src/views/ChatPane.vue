@@ -197,6 +197,7 @@ import { account, clearAccount } from '../auth-session.js'
 import { delivery, onDelivery, pendingMessages } from '../delivery'
 import { latestContext } from '../context'
 import { cacheError, chatCache, chatCacheScope } from '../chat-cache'
+import { useChatSession } from '../chat-session.js'
 import { preferences, reducedMotion } from '../preferences'
 import { CONFIG_KEYS, agentConfig, belongsToAgent, defaultChatConfig } from '../agent-config'
 import { reusableChatSettings } from '../new-chat-settings'
@@ -207,7 +208,17 @@ const $q = useQuasar()
 const route = useRoute()
 const router = useRouter()
 
-const chat = ref(null)
+const { chat, savedMessages, outputs, activeTurn, reconnecting, connectionError,
+  reset: resetChat, connect: connectChat, close: closeChat, controlSnapshot, acceptDelivery } = useChatSession({
+  identity: () => ({ id: chatId.value, scope: chatCacheScope(), epoch: account.epoch }),
+  cache: chatCache,
+  fetchSnapshot: api.chat,
+  subscribe: chatStream,
+  reconcileDelivery: delivery.reconcile,
+  beforeSnapshot,
+  onMissing: () => router.replace(chatLocation()),
+  onUnauthorized: clearAccount
+})
 const workflowStatus = computed(() => {
   const run = chat.value?.workflow_run
   if (run?.status === 'running' && run.attempt > 1) return 'Retrying'
@@ -216,8 +227,6 @@ const workflowStatus = computed(() => {
 const workflowRunning = computed(() => ['running', 'healing', 'finishing'].includes(chat.value?.workflow_run?.status))
 const cliReadOnly = computed(() => Boolean(chat.value?.cli && (!chat.value.cli.connected || !chat.value.cli.browser_enabled)))
 const { branch, branchBusy } = useChatBranch(() => chat.value)
-const savedMessages = ref([])
-const outputs = ref([])
 const activeTab = ref('chat')
 const selectedOutputId = ref('')
 const selectedOutputRevision = ref(null)
@@ -243,9 +252,6 @@ watch(activeTab, (tab) => {
 const draftKey = ref('local:initial')
 const { text: draft, attachments, error: draftError } = useChatDraft(draftKey)
 const sendingDraft = ref(false)
-const activeTurn = ref(null)
-const reconnecting = ref(false)
-const connectionError = ref('')
 const streaming = computed(() => Boolean(activeTurn.value))
 const controlBusy = ref(false)
 const controlError = ref('')
@@ -290,7 +296,6 @@ const context = computed(() => latestContext(
   savedMessages.value, activeTurn.value, chat.value?.model || store.catalog.default_model, store.catalog
 ))
 
-let stream = null
 let creation = null
 let generation = 0
 let settingsSave = Promise.resolve(true)
@@ -340,32 +345,26 @@ async function markUnread () {
   }
 }
 
-function applySnapshot (data, cached = false) {
+function beforeSnapshot (data, { addedMessages, source }) {
   const el = scroller.value
   const atBottom = activeTab.value === 'chat' && isFollowingConversation(el)
   const restorePosition = atBottom ? () => {} : captureReadingPosition(el)
-  const savedIds = new Set(savedMessages.value.map(message => message.id))
-  const addedMessages = data.messages.some(message => !savedIds.has(message.id))
-  if (!atBottom && !cached && addedMessages) newMessages.value = true
-  chat.value = data.chat
-  if (!cached && route.query.agent && !belongsToAgent(data.chat, route.query.agent)) {
-    router.replace(chatLocation(chatId.value, null))
-  }
-  savedMessages.value = data.messages
-  outputs.value = data.outputs || []
-  activeTurn.value = data.active_turn || null
-  if (!cached) {
-    chatCache.put(data)
-    delivery.reconcile(data.messages)
-    reconnecting.value = false
-  }
-  nextTick(() => {
-    if (!revealSearchMessage() && !selectionPaused.value) {
-      if (atBottom) scrollDown('instant')
-      else restorePosition()
+  const authoritative = source !== 'cache'
+  const version = generation
+  if (!atBottom && authoritative && addedMessages) newMessages.value = true
+  return () => {
+    if (authoritative && route.query.agent && !belongsToAgent(data.chat, route.query.agent)) {
+      router.replace(chatLocation(chatId.value, null))
     }
-    if (!cached) acknowledgeRead()
-  })
+    nextTick(() => {
+      if (version !== generation) return
+      if (!revealSearchMessage() && !selectionPaused.value) {
+        if (atBottom) scrollDown('instant')
+        else restorePosition()
+      }
+      if (authoritative) acknowledgeRead()
+    })
+  }
 }
 
 function retryConnection () {
@@ -381,57 +380,6 @@ function showNewMessages () {
   newMessages.value = false
   scrollDown('instant')
   nextTick(acknowledgeRead)
-}
-
-function connectChat () {
-  stream?.close()
-  stream = null
-  const version = ++generation
-  connectionError.value = ''
-  const id = chatId.value
-  if (!id) { reconnecting.value = false; return }
-  reconnecting.value = true
-  let received = false
-  let streamReceived = false
-  const scope = chatCacheScope()
-  chatCache.get(id, scope).then((data) => {
-    if (data && !chat.value && version === generation && !received && scope === chatCacheScope()) applySnapshot(data, true)
-  })
-  api.chat(id).then((data) => {
-    if (version === generation && !received) {
-      received = true
-      applySnapshot(data)
-      reconnecting.value = !streamReceived
-    }
-  }).catch((error) => {
-    if (version !== generation) return
-    if (error.status === 404) {
-      chatCache.remove(id, scope)
-      router.replace(chatLocation())
-    }
-  })
-  stream = chatStream(id, (data) => {
-    if (version !== generation) return
-    received = true
-    streamReceived = true
-    if (!data.chat) {
-      stream?.close()
-      chatCache.remove(id, scope)
-      router.replace(chatLocation())
-      return
-    }
-    applySnapshot(data)
-  }, error => {
-    if (version !== generation) return
-    streamReceived = false
-    reconnecting.value = true
-    connectionError.value = error.permanent ? error.message : ''
-    if (error.status === 401) clearAccount()
-    if (error.status === 404 || error.status === 410) {
-      chatCache.remove(id, scope)
-      router.replace(chatLocation())
-    }
-  })
 }
 
 let revealedMessage = ''
@@ -574,6 +522,7 @@ function patch (fields) {
   const version = generation
   settingsPending.value++
   settingsSave = settingsSave.then(async () => {
+    if (version !== generation || id !== chatId.value) return false
     try {
       const updated = await api.updateChat(id, fields)
       if (id === chatId.value && version === generation) {
@@ -600,9 +549,10 @@ async function chatControl (operation) {
   if (controlBusy.value) return
   controlBusy.value = true
   controlError.value = ''
+  const apply = controlSnapshot()
   try {
     const data = await operation(id)
-    if (version === generation) applySnapshot(data)
+    if (version === generation) apply(data)
   } catch (error) {
     if (version === generation) controlError.value = error.message
   } finally {
@@ -673,8 +623,9 @@ watch(() => route.query.agent, () => {
   }
 })
 
-watch(() => route.params.id, (id, previous) => {
-  const created = previous === 'new' && creation?.created && creation.created.id === id ? creation.created : null
+watch([() => route.params.id, () => account.epoch], ([id, epoch], [previous, previousEpoch] = []) => {
+  generation++
+  const created = epoch === previousEpoch && previous === 'new' && creation?.created?.id === id ? creation.created : null
   creation = null // Late responses must not navigate back or overwrite another draft.
   starting.value = false
   creationError.value = ''
@@ -686,15 +637,12 @@ watch(() => route.params.id, (id, previous) => {
   controlBusy.value = false
   controlError.value = ''
   titleBusy.value = false
-  chat.value = created
+  resetChat(created)
   settingsSave = Promise.resolve(true)
   settingsPending.value = 0
-  savedMessages.value = []
-  outputs.value = []
   activeTab.value = 'chat'
   selectedOutputId.value = ''
   selectedOutputRevision.value = null
-  activeTurn.value = null
   if (created) {
     chatDrafts.save(id, draft.value, attachments.value.map(item => ({ ...toRaw(item) })))
     chatDrafts.save('local:new', '', [])
@@ -702,7 +650,7 @@ watch(() => route.params.id, (id, previous) => {
   draftKey.value = id === 'new' ? 'local:new' : id || 'local:welcome'
   sendingDraft.value = false
   connectChat()
-  if (isNewChat.value) createNewChat()
+  if (isNewChat.value && account.user) createNewChat()
 }, { immediate: true })
 
 const stopNavigation = router.afterEach((to, from, failure) => {
@@ -727,18 +675,16 @@ onMounted(() => {
   })
   document.addEventListener('visibilitychange', resumeRead)
   offDelivery = onDelivery((message) => {
-    if (message.chat_id === chatId.value && !savedMessages.value.some((saved) => saved.id === message.id)) {
-      const atBottom = isFollowingConversation(scroller.value)
-      savedMessages.value.push(message)
-      if (atBottom) scrollDown('instant')
-      else newMessages.value = true
-    }
+    const atBottom = isFollowingConversation(scroller.value)
+    if (!acceptDelivery(message)) return
+    if (atBottom) scrollDown('instant')
+    else newMessages.value = true
   })
 })
 onUnmounted(() => {
   generation++
   creation = null
-  stream?.close()
+  closeChat()
   off()
   offDelivery()
   document.removeEventListener('visibilitychange', resumeRead)

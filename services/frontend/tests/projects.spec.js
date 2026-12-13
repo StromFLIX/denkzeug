@@ -86,7 +86,7 @@ async function mockProjects (context) {
       const payload = data()
       state.sent.push(payload)
       if (payload.project_ids !== undefined) state.chat.project_ids = payload.project_ids
-      const message = { id: payload.message_id, chat_id: 'alpha', role: 'user', content: payload.text, meta: { project_ids: [...state.chat.project_ids] } }
+      const message = { id: payload.message_id, chat_id: 'alpha', role: 'user', content: payload.text, created_at: 0, meta: { project_ids: [...state.chat.project_ids] } }
       state.messages.push(message)
       return reply({ message, turn_id: message.id }, 202)
     }

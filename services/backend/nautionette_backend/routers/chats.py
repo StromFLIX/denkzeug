@@ -56,11 +56,14 @@ from ..schemas import (
     ChatActivityResponse,
     ChatAttachmentResponse,
     ChatDraftResponse,
+    ChatMessageAcceptedResponse,
+    ChatMessageRequest,
     ChatNativeSessionEntriesResponse,
     ChatProjectChangesResponse,
     ChatPromoteResponse,
     ChatRecord,
     ChatsListResponse,
+    ChatSnapshotEvent,
     ChatSnapshotResponse,
     ChatStopRequest,
     OkResponse,
@@ -360,16 +363,20 @@ async def probe_chat_stream(chat_id: str) -> Response:
     return Response(status_code=204, headers=SSE_HEADERS)
 
 
-@router.get("/api/chats/{chat_id}/stream")
+class ChatSnapshotStream(StreamingResponse):
+    media_type = "text/event-stream"
+
+
+@router.get(
+    "/api/chats/{chat_id}/stream",
+    response_class=ChatSnapshotStream,
+    responses={200: {"model": ChatSnapshotEvent, "description": "Server-sent chat snapshot frames."}},
+)
 async def subscribe_chat(chat_id: str) -> StreamingResponse:
     _chat_or_404(chat_id)
     from ..account_streams import guarded
 
-    return StreamingResponse(
-        guarded(chat_snapshots(chat_id), access.principal()),
-        media_type="text/event-stream",
-        headers=SSE_HEADERS,
-    )
+    return ChatSnapshotStream(guarded(chat_snapshots(chat_id), access.principal()), headers=SSE_HEADERS)
 
 
 @router.delete("/api/chats/{chat_id}")
@@ -460,21 +467,32 @@ def discard_attachment(chat_id: str, image_id: str) -> OkResponse:
     return OkResponse()
 
 
-@router.post("/api/chats/{chat_id}/messages", response_model=None)
-async def send_message(
-    chat_id: str, request: Request, payload: dict[str, Any] = Body(...)
-) -> Response | dict[str, Any]:
+@router.post(
+    "/api/chats/{chat_id}/messages",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
+        202: {"model": ChatMessageAcceptedResponse, "description": "Message accepted or already submitted."},
+    },
+)
+async def send_message(chat_id: str, request: Request, body: ChatMessageRequest) -> Response:
+    payload = body.model_dump(exclude_unset=True)
     # A delegated agent can also reach this route. Only a signed-in human may
     # opt a turn into its owner's private dream; never take identity from payload.
     session = getattr(request.state, "auth_session", None)
     if _chat_or_404(chat_id).get("cli"):
-        return JSONResponse(cli_sessions.browser_prompt(chat_id, payload), status_code=202)
+        return _message_accepted(cli_sessions.browser_prompt(chat_id, payload))
     return await submit_message(
         chat_id,
         payload,
         stream="application/json" not in request.headers.get("accept", ""),
         dream_owner_id=session["user_id"] if session else None,
     )
+
+
+def _message_accepted(result: dict[str, object]) -> JSONResponse:
+    accepted = ChatMessageAcceptedResponse.model_validate(result)
+    return JSONResponse(accepted.model_dump(mode="json", exclude_unset=True), status_code=202)
 
 
 def _require_chat_admission() -> None:
@@ -500,7 +518,7 @@ async def submit_message(
     select_tools: Callable[[list[str] | None], list[str] | None] | None = None,
     before_accept: Callable[[dict[str, Any]], None] | None = None,
     cli_restricted: bool = False,
-) -> Response | dict[str, Any]:
+) -> Response:
     """Submit through the normal chat pipeline, including its durable follow-up queue."""
     access.require_owner_execution("chats", chat_id)
     _require_chat_admission()
@@ -754,7 +772,7 @@ async def submit_message(
             launch_next(chat_id)
         bus.publish("chat.message", {"chat_id": chat_id})
     if payload.get("queue") is True or not stream:
-        return JSONResponse({"message": user_message, "turn_id": message_id}, status_code=202)
+        return _message_accepted({"message": user_message, "turn_id": message_id})
     from ..account_streams import guarded
 
     return StreamingResponse(

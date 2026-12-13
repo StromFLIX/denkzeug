@@ -82,8 +82,7 @@ export function liveConnection (url, { probe, onMessage, onError = () => {}, onO
       }
       current.onmessage = event => {
         if (source !== current) return
-        touch()
-        onMessage(event)
+        if (onMessage(event) !== false && source === current) touch()
       }
       current.addEventListener('heartbeat', () => { if (source === current) touch() })
       current.onerror = () => {

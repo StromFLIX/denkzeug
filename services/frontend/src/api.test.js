@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { api, ApiError, auth, chatStream, liveEvents, server } from './api.js'
+import { snapshotEvent } from '../tests/sse-fixture.js'
 
 globalThis.localStorage = { getItem: () => null }
 
@@ -58,6 +59,24 @@ test('never-expiring API keys and workflow tokens send explicit null, not zero o
   assert.ok(calls.every(call => call.method === 'POST'))
 })
 
+test('chat submission sends the queue request and rejects mismatched acknowledgements', async t => {
+  const calls = []
+  const message = { id: 'draft', chat_id: 'a/b', role: 'user', content: 'hello', created_at: 1, meta: {} }
+  const ack = { message, turn_id: message.id }
+  let response = { ...ack, turn_id: 'another' }
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    calls.push({ path, ...options })
+    return Response.json(response, { status: 202 })
+  })
+  const send = () => api.sendMessage('a/b', 'hello', 'draft', undefined, [{ id: 'image' }])
+  await assert.rejects(send, { status: 502 })
+  response = ack
+  assert.deepEqual(await send(), ack)
+  assert.equal(calls[0].path, '/api/chats/a%2Fb/messages')
+  assert.equal(calls[0].headers.Accept, 'application/json')
+  assert.deepEqual(JSON.parse(calls[0].body), { text: 'hello', message_id: 'draft', attachment_ids: ['image'], queue: true })
+})
+
 test('web streams stay same-origin without URL secrets and ignore malformed frames', async t => {
   const storage = new Map(), sources = [], probes = [], snapshots = [], events = [], errors = []
   const previous = { localStorage: globalThis.localStorage, EventSource: globalThis.EventSource }
@@ -80,11 +99,28 @@ test('web streams stay same-origin without URL secrets and ignore malformed fram
   t.after(() => { chat.close(); global.close() })
   assert.equal(sources[0].url, '/api/chats/a%2Fb/stream')
   assert.equal(server.url, '')
+  const message = { id: 'answer', role: 'assistant', content: 'answer', meta: { future: { value: 1 } } }
+  const valid = snapshotEvent({ chat: { id: 'a/b', title: 'Chat' }, messages: [message] })
+  const emit = (index, payload) => sources[index].onmessage({ data: JSON.stringify(payload) })
   sources[0].onmessage({ data: '{' })
-  sources[0].onmessage({ data: '{"type":"snapshot","chat":{"id":"a/b"}}' })
-  sources[1].onmessage({ data: '{"kind":"connected"}' })
-  assert.equal(snapshots.length, 1)
-  assert.deepEqual(events, [{ kind: 'connected' }])
+  emit(0, null)
+  emit(0, { ...valid, chat: { ...valid.chat, id: 'wrong-chat' } })
+  emit(0, { ...valid, chat: null }) // Not a terminal frame: still has messages.
+  emit(0, { ...valid, messages: [null] })
+  emit(0, { ...valid, messages: [{ ...valid.messages[0], meta: { outputs: [null] } }] })
+  emit(0, snapshotEvent({ chat: valid.chat, active_turn: { id: 'answer', steps: [{ kind: 'text' }] } }))
+  emit(1, { kind: [] })
+  emit(1, { kind: 'connected', account_id: 42 })
+  assert.deepEqual(snapshots, [])
+  assert.deepEqual(events, [])
+  const deleted = snapshotEvent({ chat: null })
+  emit(0, valid)
+  emit(0, deleted)
+  const future = { kind: 'future.event', at: 10, extension: { value: 2 } }
+  emit(1, { kind: 'connected' })
+  emit(1, future)
+  assert.deepEqual(snapshots, [valid, deleted])
+  assert.deepEqual(events, [{ kind: 'connected' }, future])
   sources[0].onerror()
   server.url = 'https://new.example'
   auth.token = 'new-token'
