@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -108,6 +109,10 @@ def classify(paths: list[str] | None, *, force_full: bool = False) -> dict[str, 
             "docker-compose",
             ".github/workflows/",
             "images/source-fingerprints.json",
+            "README.md",
+            "docs/",
+            "branding/",
+            ".python-version",
         ),
     )
     rust_broker = ci_touched or _matches_any(
@@ -167,28 +172,27 @@ def classify(paths: list[str] | None, *, force_full: bool = False) -> dict[str, 
 
 
 def changed_paths_from_git(base: str, head: str) -> list[str] | None:
-    if not base or base == ZERO_SHA or not head:
+    if base == ZERO_SHA or not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)):
         return None
     result = subprocess.run(  # noqa: S603 - fixed git diff command with validated SHAs
-        ["/usr/bin/git", "diff", "--name-only", f"{base}..{head}"],
+        ["/usr/bin/git", "diff", "--no-renames", "--name-only", "-z", f"{base}..{head}", "--"],
         capture_output=True,
         text=True,
+        errors="surrogateescape",
         check=False,
     )
     if result.returncode != 0:
         return None
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    return [path for path in result.stdout.split("\0") if path]
 
 
 def main() -> None:
-    event = os.environ.get("GITHUB_EVENT_NAME", "")
-    full_input = os.environ.get("CI_FULL_RUN", "").lower() == "true"
-    force_full = event == "schedule" or full_input
+    force_full = os.environ.get("CI_FULL_RUN", "").lower() == "true"
 
     paths: list[str] | None = None
     if not force_full:
         base = os.environ.get("CI_DIFF_BASE", "").strip()
-        head = os.environ.get("GITHUB_SHA", "HEAD").strip()
+        head = os.environ.get("GITHUB_SHA", "").strip()
         paths = changed_paths_from_git(base, head)
 
     result = classify(paths, force_full=force_full)

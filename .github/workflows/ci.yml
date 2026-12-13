@@ -1,15 +1,13 @@
 name: CI
 
-# Every push to main and every pull request: path-filtered fast checks, plus a
-# nightly full run. Container SBOM/Grype reports run asynchronously in
+# Every push to main and every pull request: path-filtered checks.
+# Container SBOM/Grype reports run asynchronously in
 # security-audit.yml so they never block Deploy. Anything needing a model key
 # lives in smoke.yml, because it costs money and cannot run on a fork.
 on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       full:
@@ -19,9 +17,8 @@ on:
         type: boolean
 
 concurrency:
-  # Nightly CI cannot trigger staging, so it must not cancel a deploy-eligible
-  # push or manual run for the same commit.
-  group: ci-${{ github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || 'changes' }}
+  # A full manual run must not cancel the fast, deploy-eligible push run.
+  group: ci-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'changes' }}
   cancel-in-progress: true
 
 permissions:
@@ -82,15 +79,10 @@ jobs:
       - name: Canonical image fingerprints match repository source
         run: python3 scripts/image_context.py --check-lock
 
-      - name: Both deployment stacks select the same Rust broker image
+      - name: Check Rust broker image identity and shared display branding
         run: |
           python3 scripts/sync_rust_broker_staging.py --check
-          uv run pytest tests/test_rust_broker_staging.py
-
-      - name: Shared display branding matches every build context
-        run: |
           python3 scripts/sync_brand.py --check
-          uv run pytest -n auto tests/test_branding.py tests/test_readme.py tests/test_import_aliases.py tests/backend/test_display_brand.py tests/backend/test_build_metadata.py
 
       - name: Lint
         run: uv run ruff check --output-format github .
@@ -113,29 +105,22 @@ jobs:
           npm --prefix services/agentgateway run build
           npm --prefix services/agentgateway test
 
-      - name: Deployment, snapshot, gateway buffers and agent image safety tests
-        run: uv run pytest -n auto tests/test_account_session.py tests/test_auth_deployment.py tests/test_smoke_auth.py tests/test_chat_ttft.py tests/test_dependencies.py tests/test_playwright_ci.py tests/test_ci_changes.py tests/test_coolify_release.py tests/test_ship_and_watch.py tests/test_usage_deployment.py tests/test_cli_oauth_deployment.py tests/test_dictation_deployment.py tests/test_publish_agent_images.py tests/test_workflow_lifecycle_smoke.py tests/test_smoke_api.py tests/test_chat_diagnostics_deployment.py tests/test_staging_refresh.py tests/test_issue_audit_deployment.py tests/agentgateway tests/runtime_helpers tests/test_image_context.py tests/test_broker_retirement.py
+      - name: Restore Python test impact baseline
+        id: testmon
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ runner.temp }}/python-impact.db
+            ${{ runner.temp }}/python-impact.sha
+          key: python-impact-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', '.python-version') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: python-impact-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', '.python-version') }}-
 
-      - name: Backend, worker, library and workflow-mcp suites (parallel)
-        run: >-
-          uv run pytest -n auto
-          tests/backend/test_accounts.py tests/backend/test_account_devices.py tests/backend/test_email_optional_accounts.py tests/backend/test_account_identities.py
-          tests/backend/test_account_privacy_integration.py tests/backend/test_scoped_authoring.py tests/backend/test_private_access.py
-          tests/backend/test_api_keys.py tests/backend/test_permanent_tokens.py tests/backend/test_cli.py tests/backend/test_cli_pairing.py
-          tests/backend/test_operational.py tests/backend/test_system.py tests/backend/test_account_session.py tests/backend/test_smoke_auth.py
-          tests/worker/test_activity_authority.py tests/worker/test_github_digest.py
-          tests/lib/test_artcraft.py tests/backend/test_artcraft.py tests/test_artcraft_deployment.py
-          tests/lib/test_telemetry.py tests/lib/test_telemetry_http.py
-          tests/backend/test_catalog.py tests/backend/test_model_tiers.py tests/backend/test_model_levels.py tests/backend/test_model_limits.py tests/backend/test_model_capabilities.py tests/backend/test_chat_images.py tests/backend/test_chat_drafts.py tests/backend/test_chat_outputs.py tests/backend/test_output_storage.py
-          tests/backend/test_local_apps.py tests/backend/test_mcp_app_results.py tests/lib/test_mcp_apps.py tests/test_mcp_apps_deployment.py
-          tests/backend/test_copilot_login.py tests/backend/test_mcp_oauth.py tests/backend/test_mcp_auth_wait.py tests/backend/test_mcp_bridge_discovery.py tests/backend/test_mcp_selection.py tests/backend/test_mcp_oauth_setup.py tests/backend/test_mcp_http_oauth.py tests/backend/test_mcp_oauth_providers.py tests/backend/test_mcp_stdio.py tests/backend/test_mcp_servers.py tests/backend/test_integrations.py tests/backend/test_events_and_clients.py tests/backend/test_live_connections.py tests/backend/test_speech.py
-          tests/backend/test_auth.py tests/backend/test_install_defaults.py tests/backend/test_agent_profiles.py tests/backend/test_dreams.py tests/backend/test_agent_grouping.py tests/backend/test_subagents.py tests/backend/test_delegated_chat_tree.py tests/backend/test_reasoning.py tests/backend/test_settings.py tests/backend/test_chats.py tests/backend/test_backend_mcp.py tests/backend/test_chat_inspection.py tests/backend/test_activity_timing.py tests/backend/test_usage.py
-          tests/backend/test_db.py tests/backend/test_retired_features.py tests/backend/test_retired_state.py tests/workflow_mcp/test_tools.py tests/backend/test_gateway_mcp.py tests/backend/test_temporal_schedules.py
-          tests/backend/test_run_retention.py tests/backend/test_runs.py tests/backend/test_workflow_inputs.py tests/backend/test_workflow_graph.py tests/backend/test_execution_graph.py tests/backend/test_internal.py tests/backend/test_workflow_agents.py tests/backend/test_provenance.py tests/backend/test_schedule_recovery.py tests/backend/test_silent_runs.py tests/backend/test_workflow_lifecycle.py tests/backend/test_run_statistics.py tests/worker/test_activities.py
-          tests/backend/test_chat_search.py
-          tests/backend/test_chat_draining.py tests/backend/test_chat_restart_process.py tests/backend/test_chat_recovery.py tests/backend/test_chat_finalization.py tests/backend/test_chat_queue.py tests/backend/test_chat_activity.py tests/backend/test_chat_sessions.py tests/backend/test_chat_branches.py tests/backend/test_chat_branch_projects.py
-          tests/backend/test_github_connections.py tests/backend/test_github_setup.py tests/backend/test_github_origin_migration.py tests/backend/test_projects.py tests/backend/test_worktree_retention.py tests/backend/test_project_changes.py tests/backend/test_project_credentials.py
-          tests/workflow_mcp/test_validate.py tests/workflow_mcp/test_api.py
+      - name: Discovered Python tests (coverage-based selection)
+        id: python-tests
+        env:
+          TESTMON_DATAFILE: ${{ runner.temp }}/python-impact.db
+          CI_FULL_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.full || false }}
+        run: uv run --locked python -m scripts.ci_python_tests
 
       - name: Real MaxIO binary uploads, large-file restore, integrity and migration
         env:
@@ -149,9 +134,6 @@ jobs:
         run: >-
           uv run pytest -n auto
           tests/backend/test_mcp_oauth_e2e.py tests/backend/test_mcp_http_oauth_e2e.py
-          tests/agentgateway/test_stdio_runtime.py tests/agentgateway/test_failure_isolation.py
-          tests/agentgateway/test_workflow_mcp_lifecycle.py tests/agentgateway/test_actor_passthrough.py
-          tests/agentgateway/test_timeouts.py
 
       - name: Cache pinned local semantic search model
         uses: actions/cache@v6
@@ -166,6 +148,15 @@ jobs:
         run: |
           uv run python -c "import os; from nautionette_backend.search_model import load_encoder; load_encoder(os.environ['SEARCH_TEST_MODEL_CACHE'])"
           uv run pytest tests/backend/test_chat_search_model.py
+
+      - name: Save Python test impact baseline from main
+        if: github.ref == 'refs/heads/main' && steps.python-tests.outputs.baseline_ready == 'true' && steps.testmon.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ runner.temp }}/python-impact.db
+            ${{ runner.temp }}/python-impact.sha
+          key: ${{ steps.testmon.outputs.cache-primary-key }}
 
   rust-broker:
     name: Rust broker

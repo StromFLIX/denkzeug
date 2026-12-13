@@ -6,6 +6,19 @@ run **Deploy → staging** from `main` after CI passes. A stable GitHub release
 (or **Deploy → production** with its `release_tag`) promotes only the commit
 already verified and live in staging.
 
+## Python test selection
+
+CI discovers Python tests. After a successful run on `main`, it saves a
+`pytest-testmon` coverage baseline for later pushes and pull requests. CI runs
+impacted tests, new and edited tests, and a small always-run set. A missing
+baseline or changes to shared inputs (such as fixtures, dependencies, migrations,
+or CI scripts) trigger full Python discovery. Service-dependent checks still
+run separately. The Python job summary reports the mode and elapsed time.
+
+There is no scheduled full CI run. Use **CI → Run workflow → full** to force a
+fresh baseline and run all CI jobs. The separate Smoke and Security Audit
+schedules are unchanged.
+
 ## Configure deployment
 
 In [StromFLIX/denkzeug](https://github.com/StromFLIX/denkzeug), restrict the

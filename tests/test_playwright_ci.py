@@ -22,10 +22,8 @@ def test_frontend_uses_the_locked_playwright_browser_image_without_live_apt_setu
     assert "npm ci" in commands
     assert "npx playwright test" in commands
     assert "--browser=webkit" in commands
-    assert "tests/test_playwright_ci.py" in next(
-        step["run"]
-        for step in ci["jobs"]["python"]["steps"]
-        if step.get("name", "").startswith("Deployment, snapshot")
+    assert any(
+        "python -m scripts.ci_python_tests" in step.get("run", "") for step in ci["jobs"]["python"]["steps"]
     )
 
 

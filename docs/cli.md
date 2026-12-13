@@ -57,5 +57,4 @@ Keep Pi open to continue in that process. If it disconnects, reopen the local se
 - No VPN, inbound connection, or public gateway port is needed: the client talks outbound HTTPS to the instance. Use a trusted machine and project directory. A CLI key is not a sandbox against software already running as your local OS user.
 
 ## Runtime compatibility
-
 This version uses upstream Pi. The `/api/cli/v1` service owns authorization, leases, chat events and tool/Workspace calls; `services/cli/src/pi.mjs` adapts those operations to Pi. The model endpoint currently speaks Pi’s native streaming protocol. A future [Pi-Bolt](https://pi-bolt.opensec.in/) adapter should be verified against the same tests for model streaming, extension hooks, sessions, tool execution, and browser delivery before changing the bundled runtime. Native session compatibility is not assumed.
