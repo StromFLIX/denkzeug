@@ -174,6 +174,14 @@ const sections = [
     ]
   },
   {
+    key: 'backups', label: 'Backups', icon: 'backup', group: 'Run & manage', scope: 'Instance',
+    load: () => import('./components/settings/BackupsPane.vue'),
+    entries: [
+      entry('backups-saved', 'Saved backups', 'Create, verify or restore an instance backup.', 'recovery snapshot checksum archive'),
+      entry('backups-policy', 'Backup schedule and retention', 'Set how often backups run and how many to keep.', 'automatic policy interval hours')
+    ]
+  },
+  {
     key: 'system', label: 'System', icon: 'monitor_heart', group: 'Run & manage', scope: 'Instance',
     load: () => import('./components/settings/SystemPane.vue'),
     entries: [
