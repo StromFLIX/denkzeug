@@ -150,7 +150,7 @@ test('restore on mobile requires literal confirmation, shows retryable rejection
   await page.goto('/settings/backups')
   await settingsAction(page, savedRow(page), 'Restore')
   const dialog = page.getByRole('dialog', { name: 'Restore this backup?' })
-  await expect(dialog).toContainText('This replaces the whole instance')
+  await expect(dialog).toContainText('requires the same release and storage configuration')
   const input = dialog.getByRole('textbox', { name: 'Type RESTORE to confirm' })
   const restore = dialog.getByRole('button', { name: 'Restore backup', exact: true })
   await input.fill('restore')

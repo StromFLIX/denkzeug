@@ -509,6 +509,11 @@
     "authentication": "account",
     "resource": null
   },
+  "GET /api/settings/backups": {
+    "scope": "system:read",
+    "authentication": "session",
+    "resource": null
+  },
   "GET /api/settings/storage": {
     "scope": "settings:read",
     "authentication": "account",
@@ -1004,6 +1009,11 @@
     "authentication": "account",
     "resource": "run:workflow_id"
   },
+  "POST /api/settings/backups/jobs": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
   "POST /api/settings/storage/cleanup": {
     "scope": "outputs:write",
     "authentication": "account",
@@ -1222,6 +1232,11 @@
   "PUT /api/settings": {
     "scope": "settings:write",
     "authentication": "account",
+    "resource": null
+  },
+  "PUT /api/settings/backups/policy": {
+    "scope": "system:control",
+    "authentication": "session",
     "resource": null
   },
   "PUT /api/settings/storage": {

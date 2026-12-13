@@ -32,7 +32,9 @@ Restrict administrator and tool access. Back up `.env`, keys, and all persistent
 volumes together: `backend-data`, `maxio-data`, `agentgateway-data`, `postgres-data`,
 `workflows`, `projects`, `chat-sessions`, `artifacts`, and any maintenance state.
 Stop writers or use consistent snapshots, protect backups as secrets, and test a
-restore. An SQLite backup alone does not include published files.
+restore. An SQLite backup alone does not include published files. To enable
+administrator-managed filesystem backups and in-place restore, see
+[Filesystem backups and restore](backups.md).
 
 Before upgrading, read the release notes and keep the existing deployment's
 namespaces, buckets, credentials and volumes. [Rehearse backend SQLite upgrades](sqlite-upgrades.md)

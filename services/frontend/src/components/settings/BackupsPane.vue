@@ -17,9 +17,10 @@
   <template v-if="status">
     <div v-if="!status.available" class="settings-state settings-state--warning">
       <strong>Backups are unavailable.</strong> A host operator must configure backup support and a private backup destination on the server.
+      <a href="https://github.com/StromFLIX/denkzeug/blob/main/docs/backups.md" target="_blank" rel="noopener noreferrer">Setup instructions</a>
     </div>
     <div v-else class="backup-destination caption muted">
-      <p>Backups are stored privately on the server’s filesystem.</p>
+      <p>Backups are stored privately on the server’s filesystem. Keep a separate copy to recover if this server is lost.</p>
       <p v-if="status.destination">Destination: <code>{{ status.destination }}</code></p>
     </div>
 
@@ -77,7 +78,7 @@
         <div class="settings-field-row">
           <div>
             <label for="backup-keep">Number of backups to keep</label>
-            <p id="backup-keep-hint" class="caption muted">Keep 1–90 backups.</p>
+            <p id="backup-keep-hint" class="caption muted">Keep 1–90 backups. Safety backups made before a restore are kept separately.</p>
           </div>
           <input id="backup-keep" v-model.number="draft.keep" class="field" type="number" min="1" max="90" step="1" required aria-describedby="backup-keep-hint" :disabled="!!pending" />
         </div>
@@ -97,7 +98,7 @@
       <p><time :datetime="restoreTarget.created_at">{{ date(restoreTarget.created_at) }}</time> · Release {{ restoreTarget.release }}</p>
       <p class="caption muted backup-id">{{ restoreTarget.id }}</p>
       <p class="settings-state settings-state--warning">
-        This replaces the whole instance with this backup. Changes made since the backup will be lost. The instance stays offline until a host operator reconciles external activity and explicitly resumes it on the host.
+        This replaces the instance’s data and requires the same release and storage configuration. Changes made since the backup will be lost. The instance stays offline until a host operator reconciles external activity and explicitly resumes it on the host.
       </p>
       <form @submit.prevent="confirmRestore">
         <label for="backup-restore-confirmation">Type <strong>RESTORE</strong> to confirm</label>

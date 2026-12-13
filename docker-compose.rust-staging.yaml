@@ -89,6 +89,9 @@ services:
       - backend-data:/data
       - projects:/projects
       - chat-sessions:/chat-sessions
+      # Optional host controller. The backend only receives the control socket,
+      # never the Docker socket, backup repository, or restore filesystem.
+      - ${DENKZEUG_BACKUP_CONTROL:-backup-control}:/run/denkzeug-backups:ro
       # Measure the actual MaxIO backing filesystem without write access to it.
       - maxio-data:/output-storage:ro
     networks: [edge, internal, control, outputs]
@@ -629,6 +632,7 @@ volumes:
   chat-sessions:
   artifacts:
   backend-data:
+  backup-control:
   maxio-data:
   stt-models:
   agentgateway-data:

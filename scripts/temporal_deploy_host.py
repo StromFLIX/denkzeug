@@ -747,6 +747,7 @@ def finish(path: Path):
 def launch(path: Path, app: str, environment: str, commit: str):
     if environment not in {"staging", "production"} or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid deployment identity")
+    storage.require_backup_online(app)
     target = plan(path)["target"]
     try:
         metadata = preflight(path, app, environment)

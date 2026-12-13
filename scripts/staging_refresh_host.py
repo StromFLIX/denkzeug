@@ -566,10 +566,16 @@ async def quarantine() -> None:
             raise RuntimeError("Copied automation did not quiesce")
 
 
+def require_backup_online(app: str) -> None:
+    if (ROOT / "backups" / checked_id(app) / "offline.json").exists():
+        raise RuntimeError("A filesystem backup or restore has fenced this stack; check the host controller")
+
+
 def launch(path: Path, prod: str, stage: str, apply: bool) -> None:
     if prod == stage:
         raise ValueError("Source and destination must differ")
     for app in (prod, stage):
+        require_backup_online(app)
         marker = Path("/var/lib/nautionette-temporal") / ("active-" + checked_id(app))
         if marker.exists():
             operation = load(marker.parent / "runs" / checked_id(marker.read_text().strip()))
