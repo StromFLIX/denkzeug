@@ -102,7 +102,7 @@ test('selection survives streaming, auto-scroll and live-to-saved replacement', 
   await page.waitForTimeout(50)
   const scrollTop = await page.locator('#chat-conversation-panel').evaluate(el => el.scrollTop)
   data.active_turn.steps[0].text += '\n\n' + 'New streamed paragraph.\n\n'.repeat(40)
-  data.active_turn.stop_requested = true
+  data.active_turn.stop_requested = 1
   // Operational state still updates even though the visible answer is held.
   await expect(page.getByRole('button', { name: 'Stop response', exact: true })).toBeDisabled()
   await expect(body).not.toContainText('New streamed paragraph')

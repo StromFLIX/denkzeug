@@ -90,7 +90,7 @@ async def test_stop_recovers_ownerless_turn_without_replaying_it(backend):
     snapshot = await stop_chat(chat, ChatStopRequest(turn_id="old"))
     assert snapshot.active_turn is None
     assert snapshot.chat.model_dump()["queue_paused"] == 1
-    assert snapshot.messages[-1]["meta"]["interrupted"] is True
+    assert snapshot.messages[-1].meta["interrupted"] is True
     assert backend.broker.cleanups == [(chat, "old")]
 
 

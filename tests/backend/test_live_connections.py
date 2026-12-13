@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from nautionette_backend import conversations
 from nautionette_backend.events import SSE_HEARTBEAT, EventBus
@@ -42,16 +44,18 @@ async def test_global_idle_heartbeat_is_observable_and_not_a_stored_event(monkey
     assert not bus._subscribers
 
 
-async def test_unchanged_chat_sends_a_named_heartbeat_every_twenty_seconds(monkeypatch):
+async def test_unchanged_chat_sends_a_named_heartbeat_every_twenty_seconds(client, monkeypatch):
+    chat_id = client.post("/api/chats", json={"title": "Live"}).json()["id"]
     ticks = []
 
     async def tick(seconds):
         ticks.append(seconds)
 
     monkeypatch.setattr(conversations.asyncio, "sleep", tick)
-    monkeypatch.setattr(conversations.db, "chat_snapshot", lambda _: {"chat": {"id": "chat"}})
-    stream = conversations.chat_snapshots("chat")
-    assert '"type": "snapshot"' in await anext(stream)
+    stream = conversations.chat_snapshots(chat_id)
+    first = json.loads((await anext(stream))[6:])
+    assert first["type"] == "snapshot"
+    assert first["chat"]["id"] == chat_id
     assert await anext(stream) == SSE_HEARTBEAT
     assert ticks == [0.25] * 80
     await stream.aclose()
