@@ -7,7 +7,6 @@ must verify that property independently before returning a sealed snapshot.
 import fcntl
 import logging
 import os
-import shutil
 import stat
 import time
 from collections.abc import Callable, Generator
@@ -20,7 +19,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from .backup_admission import BackupAdmission, BackupDrainTimeout, BackupPhase, BackupRecoveryRequired
-from .backup_archive import package_snapshot, validate_recipient
+from .backup_archive import validate_recipient
 from .backup_storage import (
     BackupEstimate,
     BackupStorageError,
@@ -66,17 +65,25 @@ class BackupOverview(BaseModel):
     job: BackupJob | None = None
 
 
-class CaptureAdapter(Protocol):
-    def datasets(self) -> list[DatasetSize]: ...
+class DatasetInventory(Protocol):
+    def capacity(self) -> tuple[list[DatasetSize], int, int]: ...
 
+
+class CaptureAdapter(DatasetInventory, Protocol):
     def fence_starts(self, deadline: float) -> None:
         """Fence independent start controllers before waiting for local work."""
 
     def quiesce(self, deadline: float) -> None:
         """Drain independent workers before local mutation admission closes."""
 
-    def capture(self, snapshot: Path) -> None:
-        """Seal a verified snapshot at this exclusively owned location."""
+    def capture(self) -> None:
+        """Seal a verified snapshot in the capture service's private storage."""
+
+    def package(self, destination: Path, *, recipient: str) -> None:
+        """Publish only a complete encrypted archive."""
+
+    def discard(self) -> None:
+        """Release the private staged snapshot."""
 
     def release(self) -> None:
         """Reconcile external participants. Raise on uncertainty, never start new work here."""
@@ -186,9 +193,9 @@ class BackupJobs:
     def _path(self, job_id: str) -> Path:
         return self.scratch / f"denkzeug-{job_id}.tar.gz.age"
 
-    def estimate(self, adapter: CaptureAdapter, destination: Destination) -> BackupEstimate:
+    def estimate(self, adapter: DatasetInventory, destination: Destination) -> BackupEstimate:
         with self._target(destination) as target:
-            return estimate_storage(adapter.datasets(), self.scratch, target)
+            return estimate_storage(*adapter.capacity(), target)
 
     def reserve(self, request: BackupJobRequest) -> BackupJob:
         with self._lock():
@@ -213,7 +220,7 @@ class BackupJobs:
 
     def run(self, job: BackupJob, recipient: str, adapter_factory: Callable[[str], CaptureAdapter]) -> None:
         with self._lock():
-            snapshot = self.scratch / f"snapshot-{job.id}"
+            adapter: CaptureAdapter | None = None
             try:
                 persisted = self._job()
                 if persisted is None or persisted.id != job.id or persisted.status != "queued":
@@ -221,10 +228,9 @@ class BackupJobs:
                 validate_recipient(recipient)
                 adapter = adapter_factory(job.id)
                 with self._target(job.destination) as target:
-                    capacity = estimate_storage(adapter.datasets(), self.scratch, target)
+                    capacity = estimate_storage(*adapter.capacity(), target)
                     if not capacity.fits:
                         raise BackupStorageError("There is not enough space for this backup")
-                    snapshot.mkdir(mode=0o700)
                     self._update(job, "draining")
                     try:
                         with self.admission.snapshot(
@@ -234,18 +240,16 @@ class BackupJobs:
                             before_reopen=adapter.release,
                         ):
                             self._update(job, "capturing")
-                            if not estimate_storage(adapter.datasets(), self.scratch, target).fits:
+                            if not estimate_storage(*adapter.capacity(), target).fits:
                                 raise BackupStorageError("Free space changed during the drain")
-                            adapter.capture(snapshot)
-                            if not (snapshot / "manifest.json").is_file():
-                                raise BackupStorageError("Snapshot was not sealed")
+                            adapter.capture()
                     finally:
                         if self.admission.phase() is BackupPhase.OPEN:
                             adapter.reopened()
                     self._update(job, "packaging")
                     require_target_space(target, capacity.target.required_bytes)
                     archive = target / self._path(job.id).name
-                    package_snapshot(snapshot, archive, recipient=recipient)
+                    adapter.package(archive, recipient=recipient)
                     job.bytes = archive.stat().st_size
                     if job.destination == "download":
                         job.expires_at = time.time() + _DOWNLOAD_SECONDS
@@ -268,8 +272,13 @@ class BackupJobs:
                     reopened = self.admission.phase() is BackupPhase.OPEN
                 except (BackupRecoveryRequired, OSError):
                     reopened = False
-                if reopened:
-                    shutil.rmtree(snapshot, ignore_errors=True)
+                if reopened and adapter is not None:
+                    try:
+                        adapter.discard()
+                    except BackupStorageError:
+                        logger.warning(
+                            "Could not discard private backup staging", extra={"backup_id": job.id}
+                        )
 
     def reconcile_job(self) -> None:
         """A backend restart cannot continue an in-flight coordinator or its secrets."""
@@ -278,9 +287,12 @@ class BackupJobs:
                 job = self._job()
                 if job is None:
                     return
-                if job.status in _RUNNING and self.admission.phase() is BackupPhase.OPEN:
-                    shutil.rmtree(self.scratch / f"snapshot-{job.id}", ignore_errors=True)
-                    self._update(job, "failed", message="Backup was interrupted before publication.")
+                if job.status in _RUNNING:
+                    if self.admission.phase() is BackupPhase.OPEN:
+                        message = "Backup was interrupted before publication."
+                    else:
+                        message = "Backup was interrupted; the maintenance hold must be reconciled."
+                    self._update(job, "failed", message=message)
                 if job.destination == "download" and (
                     job.status == "failed" or (job.expires_at is not None and job.expires_at <= time.time())
                 ):

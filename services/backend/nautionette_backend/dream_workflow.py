@@ -28,6 +28,7 @@ from temporalio.service import RPCError, RPCStatusCode
 from temporalio.worker import Worker
 
 from . import backup_runtime, dreams
+from .backup_write_fence import UNAVAILABLE, write
 from .clients import temporal
 from .config import settings
 from .db import db
@@ -74,15 +75,18 @@ def _track_activity_run(agent_id: str, manual: bool) -> str | None:
 async def reflect_agent(
     agent_id: str, schedule_revision: int, scheduled_at: str, manual: bool = False
 ) -> str:
-    wf_id = _track_activity_run(agent_id, manual)
     try:
-        return await dreams.reflect(
-            agent_id,
-            schedule_revision,
-            datetime.fromisoformat(scheduled_at),
-            manual=manual,
-            run_id=wf_id,
-        )
+        with write():
+            wf_id = _track_activity_run(agent_id, manual)
+            return await dreams.reflect(
+                agent_id,
+                schedule_revision,
+                datetime.fromisoformat(scheduled_at),
+                manual=manual,
+                run_id=wf_id,
+            )
+    except UNAVAILABLE:
+        raise ApplicationError("Writes are paused for backup", type="backup_write_unavailable") from None
     except dreams.DreamError as exc:
         # DreamError carries only a privacy-safe diagnostic summary (never prompts,
         # transcripts, provider payloads, or database parameters).
@@ -195,7 +199,10 @@ async def _reconcile_loop(client: Client) -> None:
     while True:
         try:
             if not backup_runtime.blocked():
-                await reconcile(client)
+                with write():
+                    await reconcile(client)
+        except UNAVAILABLE:
+            pass
         except Exception:
             log.warning("Dream schedule reconciliation failed; will retry")
         await asyncio.sleep(30)

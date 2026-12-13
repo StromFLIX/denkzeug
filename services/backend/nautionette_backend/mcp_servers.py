@@ -464,6 +464,7 @@ async def reconcile_selection() -> None:
 
 async def bootstrap_backend() -> None:
     from . import mcp_oauth
+    from .backup_write_fence import wait_to_write
 
     # The backend MCP must never receive a universal human/application token.
     credential = settings.internal_token
@@ -475,7 +476,7 @@ async def bootstrap_backend() -> None:
     phase, last_status = "backend registration", None
     for retry in range(8):
         try:
-            async with mcp_oauth._lock:
+            async with wait_to_write(), mcp_oauth._lock:
                 mode, targets = await fetch_resources()
                 require_writable(mode)
                 previous = resource_map(targets).get("backend", {}).get("value", {})

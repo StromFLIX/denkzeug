@@ -20,6 +20,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
 
 from .auth_store import email, fail, identifier, store
+from .background import run_blocking
+from .backup_write_fence import wait_to_write
 from .config import settings
 
 log = logging.getLogger(__name__)
@@ -157,7 +159,7 @@ async def deliver_once() -> None:
         if claimed.rowcount != 1:
             continue
         try:
-            await asyncio.to_thread(send, row["encrypted_message"])
+            await run_blocking(send, row["encrypted_message"])
         except (OSError, smtplib.SMTPException, InvalidToken, ValueError):
             attempts = row["attempts"] + 1
             # Do not log SMTP exception text: providers can echo credentials/addresses/body.
@@ -181,12 +183,14 @@ async def deliver_once() -> None:
 
 
 async def maintenance() -> None:
-    store().execute("UPDATE auth_mail_outbox SET state='queued' WHERE state='sending'")
+    async with wait_to_write():
+        store().execute("UPDATE auth_mail_outbox SET state='queued' WHERE state='sending'")
     while True:
-        await deliver_once()
-        cutoff = time.time() - 90 * 86400
-        store().execute("DELETE FROM auth_audit_events WHERE created_at<?", (cutoff,))
-        store().execute("DELETE FROM auth_rate_limits WHERE started_at<?", (time.time() - 86400,))
-        store().execute("DELETE FROM auth_consumed_refresh WHERE expires_at<?", (time.time(),))
-        store().execute("DELETE FROM auth_mail_outbox WHERE expires_at<?", (time.time() - 86400,))
+        async with wait_to_write():
+            await deliver_once()
+            cutoff = time.time() - 90 * 86400
+            store().execute("DELETE FROM auth_audit_events WHERE created_at<?", (cutoff,))
+            store().execute("DELETE FROM auth_rate_limits WHERE started_at<?", (time.time() - 86400,))
+            store().execute("DELETE FROM auth_consumed_refresh WHERE expires_at<?", (time.time(),))
+            store().execute("DELETE FROM auth_mail_outbox WHERE expires_at<?", (time.time() - 86400,))
         await asyncio.sleep(15)

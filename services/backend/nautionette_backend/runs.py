@@ -25,6 +25,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from . import backup_runtime, provenance, run_delivery, self_healing, system_workflows, workflow_chats
 from .background import run_blocking, spawn
+from .backup_write_fence import UNAVAILABLE, wait_to_write, write
 from .clients import authoring, broker, temporal
 from .clients.temporal_server import ScheduledExecutionInfo, TemporalExecutionDescription
 from .db import db
@@ -105,7 +106,12 @@ async def poll_scheduled_runs() -> None:
     while True:
         try:
             if not backup_runtime.blocked(continuation=True):
-                await discover_scheduled_runs(started_since=time.time() - SCHEDULE_DISCOVERY_LOOKBACK_SECONDS)
+                with write():
+                    await discover_scheduled_runs(
+                        started_since=time.time() - SCHEDULE_DISCOVERY_LOOKBACK_SECONDS
+                    )
+        except UNAVAILABLE:
+            pass
         except Exception:  # noqa: BLE001 - the next poll or full recovery will retry
             log.exception("Recent scheduled-run discovery failed")
         await asyncio.sleep(SCHEDULE_DISCOVERY_SECONDS)
@@ -173,7 +179,10 @@ async def reconcile_schedules() -> None:
             try:
                 if backup_runtime.blocked():
                     break
-                await operation()
+                with write():
+                    await operation()
+            except UNAVAILABLE:
+                break
             except Exception:  # noqa: BLE001 - startup/outages must not kill the recovery loop
                 log.exception("Schedule reconciliation failed: %s", operation.__name__)
         await asyncio.sleep(RECONCILE_SECONDS)
@@ -344,7 +353,10 @@ async def reconcile_deliveries() -> None:
     while True:
         try:
             if not backup_runtime.blocked(continuation=True):
-                await retry_deliveries()
+                with write():
+                    await retry_deliveries()
+        except UNAVAILABLE:
+            pass
         except Exception:  # noqa: BLE001 - a DB outage must not kill recovery permanently
             log.warning("Workflow result outbox recovery will retry")
         await asyncio.sleep(5)
@@ -427,9 +439,13 @@ async def _watch_run(name: str, workflow_id: str) -> None:
                 log.warning("Could not retrieve output for closed run %s", workflow_id)
                 continue  # Do not seal a missing result as a successful silent run.
         status = info["status"].lower()
-        await backup_runtime.wait_open(continuation=True)
-        await complete_run(name, workflow_id, status, result)
-        return
+        while True:
+            await backup_runtime.wait_open(continuation=True)
+            async with wait_to_write():
+                if backup_runtime.blocked(continuation=True):
+                    continue
+                await complete_run(name, workflow_id, status, result)
+                return
 
 
 def resume_unfinished() -> None:

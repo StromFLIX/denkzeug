@@ -13,9 +13,10 @@ from typing import Any
 
 from fastapi import HTTPException
 from nautionette.ids import new_id
-from starlette.concurrency import run_in_threadpool
 
 from . import output_storage as storage
+from .background import run_blocking
+from .backup_write_fence import background_writer
 from .config import settings
 from .db import db
 from .events import bus
@@ -374,28 +375,33 @@ def maintain() -> dict[str, Any]:
         return {**result, **state}
 
 
+@background_writer
+async def _run_once() -> None:
+    try:
+        result = await run_blocking(maintain)
+        for chat_id in result["chat_ids"]:
+            bus.publish("chat.output.deleted", {"chat_id": chat_id})
+        if result["errors"]:
+            log.warning("Output storage maintenance needs attention; see Settings → Storage")
+    except Exception:
+        # Never emit S3 exception repr/URLs/credentials to events or logs.
+        db.set_setting(
+            "output_storage_maintenance",
+            {
+                "last_run_at": time.time(),
+                "errors": [
+                    {
+                        "code": "output_maintenance_failed",
+                        "message": "Output storage maintenance failed. Check the storage service "
+                        "and retry in Settings → Storage.",
+                    }
+                ],
+            },
+        )
+        log.error("Output storage maintenance failed; see Settings → Storage")
+
+
 async def run() -> None:
     while True:
-        try:
-            result = await run_in_threadpool(maintain)
-            for chat_id in result["chat_ids"]:
-                bus.publish("chat.output.deleted", {"chat_id": chat_id})
-            if result["errors"]:
-                log.warning("Output storage maintenance needs attention; see Settings → Storage")
-        except Exception:
-            # Never emit S3 exception repr/URLs/credentials to events or logs.
-            db.set_setting(
-                "output_storage_maintenance",
-                {
-                    "last_run_at": time.time(),
-                    "errors": [
-                        {
-                            "code": "output_maintenance_failed",
-                            "message": "Output storage maintenance failed. Check the storage service "
-                            "and retry in Settings → Storage.",
-                        }
-                    ],
-                },
-            )
-            log.error("Output storage maintenance failed; see Settings → Storage")
+        await _run_once()
         await asyncio.sleep(60)

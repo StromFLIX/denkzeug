@@ -60,7 +60,11 @@ class BackupAdmission:
     """
 
     def __init__(self, directory: Path) -> None:
-        self._directory = directory
+        self._directory = directory.absolute()
+
+    @property
+    def directory(self) -> Path:
+        return self._directory
 
     @contextmanager
     def _fd(self, name: str) -> Generator[int]:

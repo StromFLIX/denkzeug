@@ -696,7 +696,7 @@ def file(chat_id: str, output_id: str, revision: int, file_id: str) -> dict[str,
 
 def read(payload: dict[str, Any]) -> dict[str, Any]:
     scope = grant_scope(payload["grant"])
-    with db.transaction() as conn:
+    with db.read_snapshot() as conn:
         _active(conn, scope)
     chat_id, _ = scope
     if "output_id" not in payload:

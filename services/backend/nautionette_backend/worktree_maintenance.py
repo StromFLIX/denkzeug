@@ -17,6 +17,7 @@ from nautionette.ids import is_chat_id, is_project_id
 
 from . import project_changes, projects, worktree_policy
 from .background import run_blocking
+from .backup_write_fence import background_writer
 from .clients import broker
 from .db import db
 from .runtime import runtime
@@ -207,7 +208,7 @@ async def sweep(*, dry_run: bool = True) -> dict[str, Any]:
         # containers that survived a broker restart and no longer hold a flock.
         await broker.chat_agents()
         if not dry_run:
-            report["errors"] += await asyncio.to_thread(_collect_retired)
+            report["errors"] += await run_blocking(_collect_retired)
         rows = candidates()
         previous = db.get_setting(STATUS_KEY, {}) or {}
         cursor = tuple(previous.get("cursor", []))
@@ -233,7 +234,7 @@ async def sweep(*, dry_run: bool = True) -> dict[str, Any]:
                     report["deleted"] += int(result["reason"] == "deleted")
                 report["items"].append(item | result)
                 if retired is not None:
-                    await asyncio.to_thread(shutil.rmtree, retired)
+                    await run_blocking(shutil.rmtree, retired)
             except RuntimeError:
                 report["active"] += 1
             except (OSError, ValueError, TimeoutError, subprocess.SubprocessError):
@@ -245,19 +246,22 @@ async def sweep(*, dry_run: bool = True) -> dict[str, Any]:
         return report
 
 
+@background_writer
+async def _run_once() -> None:
+    try:
+        settings = policy()
+        last = db.get_setting(STATUS_KEY, {}) or {}
+        if settings["worktree_cleanup_enabled"] and time.time() - last.get("at", 0) >= (
+            settings["worktree_cleanup_interval_hours"] * 3600
+        ):
+            await sweep(dry_run=False)
+    except Exception:
+        log.exception("Worktree retention failed; no idle state was assumed")
+        db.save_settings({STATUS_KEY: {"at": time.time(), "errors": 1, "error": "Cleanup failed; retrying"}})
+
+
 async def run() -> None:
     while True:
         # Poll settings so disabling/changing the interval takes effect without a restart.
         await asyncio.sleep(60)
-        try:
-            settings = policy()
-            last = db.get_setting(STATUS_KEY, {}) or {}
-            if settings["worktree_cleanup_enabled"] and time.time() - last.get("at", 0) >= (
-                settings["worktree_cleanup_interval_hours"] * 3600
-            ):
-                await sweep(dry_run=False)
-        except Exception:
-            log.exception("Worktree retention failed; no idle state was assumed")
-            db.save_settings(
-                {STATUS_KEY: {"at": time.time(), "errors": 1, "error": "Cleanup failed; retrying"}}
-            )
+        await _run_once()

@@ -9,6 +9,8 @@ from typing import Any
 import httpx
 from fastapi import HTTPException
 
+from ..backup_write_fence import UNAVAILABLE, wait_to_write
+from ..backup_write_fence import write as write_lease
 from ..clients import gateway, upstream_problem
 from ..clients.agentgateway import ModelTestResult
 from ..config import settings
@@ -71,6 +73,16 @@ async def ensure_defaults() -> None:
     """Create the integrations that ship switched on, once, on a writable gateway."""
     if db.get_setting(INITIALIZED_SETTING, False):
         return
+    # Also called from GET catalog/listing. Do not trigger lazy gateway writes
+    # while read-only, and do not make reads wait for the backup to reopen.
+    try:
+        with write_lease():
+            await _initialize_defaults()
+    except UNAVAILABLE:
+        return
+
+
+async def _initialize_defaults() -> None:
     async with _lock:
         if db.get_setting(INITIALIZED_SETTING, False):
             return
@@ -104,9 +116,10 @@ async def bootstrap() -> None:
     """Retry the first-start setup until agentgateway is up, then stop."""
     for attempt in range(8):
         try:
-            await ensure_defaults()
-            if db.get_setting(INITIALIZED_SETTING, False):
-                return
+            async with wait_to_write():
+                await ensure_defaults()
+                if db.get_setting(INITIALIZED_SETTING, False):
+                    return
         except (HTTPException, httpx.HTTPError):
             pass
         await asyncio.sleep(min(0.25 * 2**attempt, 5.0))

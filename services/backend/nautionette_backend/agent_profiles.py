@@ -52,6 +52,14 @@ def ensure_system_agents() -> None:
     missing = SYSTEM_AGENTS.keys() - {row["id"] for row in existing}
     if not missing:
         return
+    # Reads can discover a missing built-in row, but seeding is deferred
+    # while read-only (normal startup seeds these before serving requests).
+    with db.optional_write() as admitted:
+        if admitted:
+            _seed_system_agents(missing)
+
+
+def _seed_system_agents(missing: set[str]) -> None:
     with db.transaction() as conn:
         for agent_id in sorted(missing):
             if conn.execute("SELECT 1 FROM agent_profiles WHERE id = ?", (agent_id,)).fetchone():

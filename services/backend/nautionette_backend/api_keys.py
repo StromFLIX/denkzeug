@@ -18,6 +18,7 @@ from fastapi import HTTPException, Request
 
 from .api_policy import CLI_TOOL_GRANT_LIMIT, SCOPES, Policy
 from .auth_store import audit, digest, identifier, secret, store, throttle
+from .backup_write_fence import background_writer
 
 if TYPE_CHECKING:
     from .security import Principal
@@ -51,6 +52,11 @@ MEMBER_SCOPES = frozenset(
 # Only carried within an external MCP request and its in-process HTTP dispatch.
 transport_secret: ContextVar[str | None] = ContextVar("api_key_transport", default=None)
 transport_tool: ContextVar[str | None] = ContextVar("api_key_tool", default=None)
+
+
+def existing_workflow_identity(name: str) -> str | None:
+    row = store().one("SELECT id FROM api_resource_ids WHERE kind='workflow' AND name=?", (name,))
+    return str(row["id"]) if row else None
 
 
 def workflow_identity(name: str) -> str:
@@ -237,9 +243,15 @@ def observe(raw: str, request: Request) -> dict[str, Any] | None:
 def identify(raw: str, request: Request) -> dict[str, Any]:
     row = observe(raw, request)
     if row is None:
-        throttle("api-key-failure:" + (request.client.host if request.client else "local"), 60, window=60)
-        with store().transaction() as conn:
-            audit(conn, "api_key.authentication_failed")
+        database = store()
+        with database.optional_write() as admitted:
+            # Skipping unavailable bookkeeping can never turn this into a valid key.
+            if admitted:
+                throttle(
+                    "api-key-failure:" + (request.client.host if request.client else "local"), 60, window=60
+                )
+                with database.transaction() as conn:
+                    audit(conn, "api_key.authentication_failed")
     if (
         not row
         or row["revoked_at"] is not None
@@ -287,6 +299,14 @@ def begin_request(request: Request) -> int | None:
     row = getattr(request.state, "api_key", None)
     if not row:
         return None
+    database = store()
+    with database.optional_write() as admitted:
+        if not admitted:
+            return None
+        return _begin_request(request, row)
+
+
+def _begin_request(request: Request, row: dict[str, Any]) -> int | None:
     policy = getattr(request.state, "api_policy", None)
     now = time.time()
     with store().transaction() as conn:
@@ -318,6 +338,13 @@ def begin_request(request: Request) -> int | None:
 def finish_request(request_id: int | None, status: int, elapsed: float, request: Request) -> None:
     if request_id is None:
         return
+    database = store()
+    with database.optional_write() as admitted:
+        if admitted:
+            _finish_request(request_id, status, elapsed, request)
+
+
+def _finish_request(request_id: int, status: int, elapsed: float, request: Request) -> None:
     outcome = getattr(request.state, "api_rpc_outcome", None) or (
         "denied" if status in {401, 403} else "failed" if status >= 400 else "succeeded"
     )
@@ -349,13 +376,16 @@ def finish_request(request_id: int | None, status: int, elapsed: float, request:
             )
 
 
+@background_writer
+async def _prune() -> None:
+    store().execute("DELETE FROM cli_pairings WHERE expires_at<=?", (time.time(),))
+    store().execute("DELETE FROM api_key_requests WHERE created_at<?", (time.time() - DETAIL_DAYS * 86400,))
+    store().execute("DELETE FROM api_key_daily WHERE day<?", (time.time() - AGGREGATE_DAYS * 86400,))
+
+
 async def maintenance() -> None:
     while True:
-        store().execute("DELETE FROM cli_pairings WHERE expires_at<=?", (time.time(),))
-        store().execute(
-            "DELETE FROM api_key_requests WHERE created_at<?", (time.time() - DETAIL_DAYS * 86400,)
-        )
-        store().execute("DELETE FROM api_key_daily WHERE day<?", (time.time() - AGGREGATE_DAYS * 86400,))
+        await _prune()
         await asyncio.sleep(3600)
 
 

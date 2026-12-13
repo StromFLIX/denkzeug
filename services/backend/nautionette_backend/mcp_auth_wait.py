@@ -21,6 +21,12 @@ WAIT_SECONDS = 180
 
 
 def remember_tools(tools: list[dict[str, Any]]) -> None:
+    with db.optional_write() as admitted:
+        if admitted:
+            _remember_tools(tools)
+
+
+def _remember_tools(tools: list[dict[str, Any]]) -> None:
     servers = mcp_http_oauth.public_connections()
     for tool in tools:
         if tool.get("server") in servers:

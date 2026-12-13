@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from . import system_generation
+from .backup_write_fence import background_writer
 from .clients import gateway
 from .db import db
 from .events import bus
@@ -52,6 +53,7 @@ def title_context(messages: list[dict[str, Any]]) -> str:
     return json.dumps(context, ensure_ascii=False)
 
 
+@background_writer
 async def rewrite_chat_title(
     chat_id: str, text: str, model: str, expected_title: str, *, refine: bool = False, explicit: bool = False
 ) -> bool:
@@ -119,6 +121,7 @@ async def rewrite_chat_title(
             )
 
 
+@background_writer
 async def refine_chat_title(chat_id: str, model: str) -> None:
     """Refine once after three successful replies, without delaying the answer."""
     chat = db.get_chat(chat_id)

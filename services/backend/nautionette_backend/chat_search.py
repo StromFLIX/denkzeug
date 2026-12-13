@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 import sqlite_vec
 
 from . import access
+from .background import run_blocking
+from .backup_write_fence import wait_to_write
 from .config import settings
 from .db import db
 from .search_index import DIMENSIONS, chunks
@@ -97,9 +99,10 @@ class ChatSearch:
             return
         while True:
             try:
-                if self.encoder is None:
-                    await asyncio.to_thread(self.load)
-                worked = await asyncio.to_thread(self.index_one)
+                async with wait_to_write():
+                    if self.encoder is None:
+                        await run_blocking(self.load)
+                    worked = await run_blocking(self.index_one)
                 await asyncio.sleep(0.05 if worked else 2)
             except Exception:
                 self.state = "unavailable"

@@ -1,0 +1,24 @@
+# Opt-in overlay. Never points an existing deployment at an unverified controller.
+services:
+  backend:
+    environment:
+      BACKUP_CAPTURE_SOCKET: /run/denkzeug-live-rpc/capture.sock
+      BACKUP_CONTROL_DIR: /run/denkzeug-live-control
+      BACKUP_SCRATCH_DIR: /var/lib/denkzeug-backup/scratch
+    volumes:
+      - type: bind
+        source: ${DENKZEUG_LIVE_BACKUP_ROOT:?Set the provisioned live backup root}/rpc
+        target: /run/denkzeug-live-rpc
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DENKZEUG_LIVE_BACKUP_ROOT:?Set the provisioned live backup root}/control
+        target: /run/denkzeug-live-control
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DENKZEUG_LIVE_BACKUP_ROOT:?Set the provisioned live backup root}/download
+        target: /var/lib/denkzeug-backup/scratch
+        bind:
+          create_host_path: false

@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Test manifest verification and destructive-operation guards
-        run: uv run --locked --only-dev python -m pytest --noconftest tests/test_backup_restore.py tests/test_backup_seal.py
+        run: uv run --locked --only-dev python -m pytest --noconftest tests/test_backup_restore.py tests/test_backup_seal.py tests/test_backup_live_host.py
       - name: Check local Docker and install archive tools
         run: |
           sudo apt-get update

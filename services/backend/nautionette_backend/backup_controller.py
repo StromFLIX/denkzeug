@@ -6,13 +6,14 @@ import os
 import re
 import stat
 import time
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, Protocol
 
 from . import backup_runtime, backup_temporal
 from .background import run_blocking
 from .backup_admission import BackupDrainTimeout, BackupRecoveryRequired
+from .backup_capture_client import CaptureClient
 from .backup_jobs import BackupJobs, CaptureAdapter, PhaseStatus
 from .backup_storage import BackupStorageError, DatasetSize
 
@@ -22,10 +23,11 @@ log = logging.getLogger(__name__)
 def _configured_jobs() -> BackupJobs | None:
     control = os.environ.get("BACKUP_CONTROL_DIR", "")
     scratch = os.environ.get("BACKUP_SCRATCH_DIR", "")
-    if not control and not scratch:
+    socket = os.environ.get("BACKUP_CAPTURE_SOCKET", "")
+    if not control and not scratch and not socket:
         return None
-    if not control or not scratch:
-        raise ValueError("Backup control and scratch must be configured together")
+    if not control or not scratch or not socket:
+        raise ValueError("Backup control, scratch and capture socket must be configured together")
     mount = os.environ.get("BACKUP_DESTINATION_DIR", "")
     identity = os.environ.get("BACKUP_DESTINATION_ID", "")
     if bool(mount) != bool(identity) or (
@@ -52,10 +54,14 @@ jobs = _configured_jobs()
 
 
 class SnapshotService(Protocol):
-    def datasets(self) -> list[DatasetSize]: ...
+    def capacity(self) -> tuple[list[DatasetSize], int, int]: ...
 
-    def capture(self, snapshot: Path) -> None:
+    def capture(self) -> None:
         """Acquire and verify service/volume fences, then seal the recovery point."""
+
+    def package(self, destination: Path, *, recipient: str) -> None: ...
+
+    def discard(self) -> None: ...
 
     def release(self) -> None:
         """Idempotently reconcile external capture fences before Temporal release."""
@@ -77,8 +83,8 @@ class ExecutionAdapter:
         self._schedule_pause_attempted = False
         self._capture_attempted = False
 
-    def datasets(self) -> list[DatasetSize]:
-        return self.service.datasets()
+    def capacity(self) -> tuple[list[DatasetSize], int, int]:
+        return self.service.capacity()
 
     def _await(self, operation: Coroutine[Any, Any, None]) -> None:
         try:
@@ -117,9 +123,16 @@ class ExecutionAdapter:
         except TimeoutError as exc:
             raise BackupDrainTimeout from exc
 
-    def capture(self, snapshot: Path) -> None:
+    def capture(self) -> None:
         self._capture_attempted = True
-        self.service.capture(snapshot)
+        self.service.capture()
+
+    def package(self, destination: Path, *, recipient: str) -> None:
+        self.service.package(destination, recipient=recipient)
+
+    def discard(self) -> None:
+        if self._capture_attempted:
+            self.service.discard()
 
     async def _release_schedules(self) -> None:
         async with asyncio.timeout(120):
@@ -145,10 +158,16 @@ class ExecutionAdapter:
             self._await(self._reopen())
 
 
-def adapter(job_id: str | None = None) -> CaptureAdapter:
-    # Do not admit jobs until a deployable implementation of SnapshotService
-    # covers all known writers, clean PostgreSQL and broker volume ownership.
-    raise BackupStorageError("The capture service is unavailable.")
+def capture_client(job_id: str | None = None) -> CaptureClient:
+    path = os.environ.get("BACKUP_CAPTURE_SOCKET")
+    if not path:
+        raise BackupStorageError("The capture service is unavailable.")
+    return CaptureClient(Path(path), job_id)
+
+
+def adapter_factory() -> Callable[[str], CaptureAdapter]:
+    loop = asyncio.get_running_loop()
+    return lambda job_id: ExecutionAdapter(job_id, loop, capture_client(job_id))
 
 
 def phase() -> PhaseStatus:

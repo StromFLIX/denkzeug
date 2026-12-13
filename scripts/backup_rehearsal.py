@@ -137,11 +137,14 @@ class Drill:
         self.bootstrap = secrets.token_urlsafe(36)
         for name, value in (("account-password", self.password), ("bootstrap-password", self.bootstrap)):
             (scratch / name).write_text(value + "\n")
+        self.live_root = scratch / "live-capture"
+        self.live_root.mkdir(mode=0o700)
         self.env_file = scratch / "compose.env"
         # Only generated test secrets reach containers. No host config, provider keys,
         # existing Compose namespaces, or production integrations are needed.
         self.values = {
             "STACK_NAMESPACE": self.project,
+            "DENKZEUG_LIVE_BACKUP_ROOT": str(self.live_root),
             "APP_VERSION": self.release,
             "APP_RELEASE_TAG": self.release,
             "APP_ENVIRONMENT": self.environment,
@@ -167,6 +170,8 @@ class Drill:
             "compose",
             "--file",
             str(COMPOSE_FILE),
+            "--file",
+            str(COMPOSE_FILE.parent / "infra/backups/compose.live.yaml"),
             "--env-file",
             str(self.env_file),
             "--project-name",
@@ -340,13 +345,37 @@ class Drill:
                 return {}
             return attempt if attempt.get("id") == submitted["id"] else {}
 
+        saw_hold = False
+        rejected_write = False
+
+        def observe():
+            nonlocal saw_hold, rejected_write
+            phase = self.api("/api/system/backup-phase")["phase"]
+            if phase in {"draining", "read-only"}:
+                saw_hold = True
+                check(self.healthy(), "Backend stopped serving during the backup hold")
+            if phase == "read-only" and not rejected_write:
+                try:
+                    self.api("/api/chats", "POST", {"title": "Backup hold admission probe"})
+                except RuntimeError as exc:
+                    check("HTTP 503" in str(exc), "Read-only phase rejected a write for an unexpected reason")
+                else:
+                    raise RuntimeError("Backend accepted a write during read-only capture")
+                rejected_write = True
+            return job()
+
         completed = until(
             "in-app backup capture",
-            job,
+            observe,
             lambda item: item.get("status") in {"ready", "failed"},
-            timeout=600,
+            timeout=900,
         )
-        check(completed["status"] == "ready", "In-app backup did not publish an encrypted download")
+        check(saw_hold, "The backup never exposed a maintenance phase")
+        reason = completed.get("message") or "No job diagnostic"
+        check(
+            completed["status"] == "ready", f"In-app backup did not publish an encrypted download: {reason}"
+        )
+        check(rejected_write, "The rehearsal did not observe write rejection during read-only capture")
         point_id = completed["id"]
         check(backup_restore.matches(backup_restore.ID, point_id), "Capture returned an invalid snapshot ID")
         ciphertext = self.scratch / "point.tar.gz.age"
@@ -465,9 +494,16 @@ class Drill:
         deploy = self.api("/api/workflows/backup_rehearsal/deploy", "POST", {"code": WORKFLOW})
         check(deploy.get("ready"), "Rehearsal workflow could not deploy")
         run = self.run_workflow()
+        self.api(
+            "/api/workflows/backup_rehearsal/schedule",
+            "POST",
+            {"frequency": "hourly", "minute": (time.gmtime().tm_min + 30) % 60, "timezone": "UTC"},
+        )
         commit = self.seed_project()
         dynamic = self.create_dynamic()
         snapshot = self.capture()
+        workflow = self.api("/api/workflows/backup_rehearsal")
+        check(not workflow["schedule"]["paused"], "Capture did not resume the source schedule")
         manifest = backup_restore.verify(snapshot)
         check(set(manifest["dynamic"]) == set(dynamic), "Broker volumes not captured")
         image = f"{self.project}/postgres:dev"
@@ -512,6 +548,8 @@ class Drill:
         path = f"/api/chats/{chat}/outputs/{output['output']}/revisions/1/files/{output['file']}"
         check(self.api(path, binary=True) == OUTPUT, "Historic MaxIO revision is missing or damaged")
         self.run_history(run)
+        workflow = self.api("/api/workflows/backup_rehearsal")
+        check(workflow["schedule"]["paused"], "Restored schedule was not held for operator review")
         self.run_workflow()
         check(self.git("rev-parse", "HEAD") == commit, "Project history did not survive")
         worktree = self.compose(
@@ -562,10 +600,36 @@ def main() -> int:
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="denkzeug-backup-drill-", dir="/var/lib") as tmp:
         drill = Drill(Path(tmp), args.port)
-        try:
-            drill.rehearse()
-        finally:
-            drill.cleanup_volumes()
+        # Use the same checkout and system Python as the host, without Docker
+        # access to the browser-facing backend or plaintext bind mounts.
+        source = COMPOSE_FILE.parent / "services/backend"
+        with subprocess.Popen(  # noqa: S603 -- fixed executable and generated local arguments
+            [
+                sys.executable,
+                "-m",
+                "scripts.backup_capture_server",
+                "--project",
+                drill.project,
+                "--environment",
+                drill.environment,
+                "--directory",
+                str(drill.live_root),
+            ],
+            env={**os.environ, "PYTHONPATH": str(source)},
+        ) as server:
+            try:
+                until(
+                    "host capture socket",
+                    lambda: server.poll() is None and (drill.live_root / "rpc/capture.sock").is_socket(),
+                    bool,
+                    timeout=15,
+                )
+                drill.rehearse()
+            finally:
+                try:
+                    drill.cleanup_volumes()
+                finally:
+                    server.terminate()
     return 0
 
 

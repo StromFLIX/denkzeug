@@ -14,11 +14,17 @@ class SnapshotService:
         self.events = events
         self.fail_release = fail_release
 
-    def datasets(self) -> list[DatasetSize]:
-        return []
+    def capacity(self) -> tuple[list[DatasetSize], int, int]:
+        return [], 10**12, 0
 
-    def capture(self, snapshot: Path) -> None:
+    def capture(self) -> None:
         self.events.append("capture")
+
+    def package(self, destination: Path, *, recipient: str) -> None:
+        raise AssertionError("Unexpected packaging")
+
+    def discard(self) -> None:
+        raise AssertionError("Unexpected discard")
 
     def release(self) -> None:
         self.events.append("storage resumed")
@@ -68,7 +74,7 @@ async def test_execution_adapter_orders_storage_temporal_and_local_release(
         deadline = time.monotonic() + 5
         adapter.fence_starts(deadline)
         adapter.quiesce(deadline)
-        adapter.capture(tmp_path)
+        adapter.capture()
         adapter.release()
         adapter.reopened()
 

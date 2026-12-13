@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from nautionette.ids import new_id
 from nautionette.pi_packages import configuration, filters, revision_id
 
+from .backup_write_fence import background_writer
 from .clients import broker
 from .db import db
 from .events import bus
@@ -63,6 +64,7 @@ def configure_library(installation_id: str, payload: dict[str, Any]) -> dict[str
     return updated
 
 
+@background_writer
 async def finish_install(installation_id: str) -> None:
     row = installation(installation_id)
     try:

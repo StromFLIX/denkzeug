@@ -22,6 +22,7 @@ from fastapi import HTTPException
 from nautionette.brand import NAME
 
 from . import mcp_http_oauth, mcp_oauth_setup, mcp_servers
+from .backup_write_fence import UNAVAILABLE, wait_to_write, write
 from .clients import gateway
 from .config import settings
 from .db import db
@@ -376,7 +377,7 @@ async def maintenance() -> None:
     try:
         while True:
             try:
-                async with _lock:
+                async with wait_to_write(), _lock:
                     await expire()
                     await mcp_http_oauth.refresh_once()
             except (HTTPException, httpx.HTTPError, sqlite3.Error, OSError):
@@ -385,11 +386,13 @@ async def maintenance() -> None:
                 )
             await asyncio.sleep(30)
     finally:
-        for identifier in list(mcp_http_oauth._sessions):
-            with contextlib.suppress(HTTPException):
-                await mcp_http_oauth.cancel(identifier)
-        for login in list(_sessions.values()):
-            if not login.complete:
+        # On shutdown do not wait for a read-only hold to reopen.
+        with contextlib.suppress(*UNAVAILABLE), write():
+            for identifier in list(mcp_http_oauth._sessions):
                 with contextlib.suppress(HTTPException):
-                    await control("DELETE", f"/sessions/{login.gateway_id}")
+                    await mcp_http_oauth.cancel(identifier)
+            for login in list(_sessions.values()):
+                if not login.complete:
+                    with contextlib.suppress(HTTPException):
+                        await control("DELETE", f"/sessions/{login.gateway_id}")
         _sessions.clear()

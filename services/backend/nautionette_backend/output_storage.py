@@ -386,7 +386,7 @@ def safe_endpoint() -> str:
 
 
 def status() -> dict[str, Any]:
-    with db.transaction() as conn:
+    with db.read_snapshot() as conn:
         current = usage(conn)
         counts = {
             "output_count": conn.execute("SELECT COUNT(*) FROM chat_outputs").fetchone()[0],

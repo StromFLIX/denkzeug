@@ -79,11 +79,14 @@ async def reconcile_chat_agents(chat_id: str = "") -> None:
 
 
 async def recover_chat_agents() -> None:
+    from .backup_write_fence import wait_to_write
+
     # The broker may still be starting. Keep recovering in the background;
     # run_turn independently gates each chat before preparing its worktrees.
     while True:
         try:
-            await reconcile_chat_agents()
+            async with wait_to_write():
+                await reconcile_chat_agents()
             return
         except Exception:
             logging.getLogger("nautionette").exception("Chat agent recovery will retry")

@@ -22,6 +22,7 @@ from nautionette.telemetry import scoped_context
 
 from . import agent_profiles, backup_runtime, catalog, provenance, system_workflows
 from .background import spawn
+from .backup_write_fence import wait_to_write
 from .db import db
 from .events import bus
 from .reasoning import validate_effort
@@ -289,6 +290,17 @@ def _spawn_attempt(attempt_id: str, *, resume: bool = False) -> None:
 
 
 async def _finish_and_retry(attempt: SelfHealAttemptRow, ok: bool, error: str | None) -> None:
+    while True:
+        await backup_runtime.wait_open()
+        async with wait_to_write():
+            if backup_runtime.blocked():
+                continue
+            with backup_runtime.lease():
+                await _finish_admitted_attempt(attempt, ok, error)
+            return
+
+
+async def _finish_admitted_attempt(attempt: SelfHealAttemptRow, ok: bool, error: str | None) -> None:
     attempt_id = attempt["id"]
     workflow_name = attempt["workflow"]
     failed_workflow_id = attempt["failed_workflow_id"]
@@ -320,7 +332,6 @@ async def _finish_and_retry(attempt: SelfHealAttemptRow, ok: bool, error: str | 
     run_input = failed_run["input"] if failed_run and isinstance(failed_run.get("input"), dict) else {}
     original_owner = failed_run.get("owner_user_id") if failed_run else None
 
-    await backup_runtime.wait_open()
     try:
         started = await runs.start(
             workflow_name,
@@ -362,9 +373,14 @@ async def _finish_and_retry(attempt: SelfHealAttemptRow, ok: bool, error: str | 
 
 
 async def _run_attempt(attempt_id: str) -> None:
-    await backup_runtime.wait_open()
-    with backup_runtime.lease():
-        chat = await _start_attempt(attempt_id)
+    while True:
+        await backup_runtime.wait_open()
+        async with wait_to_write():
+            if backup_runtime.blocked():
+                continue
+            with backup_runtime.lease():
+                chat = await _start_attempt(attempt_id)
+            break
     if chat is not None:
         chat_id, turn_id = chat
         ok, error = await _await_turn(chat_id, turn_id)

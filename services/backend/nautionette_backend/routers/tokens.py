@@ -77,9 +77,13 @@ async def catalog(request: Request) -> dict[str, Any]:
                         if error.response.status_code != 404:
                             raise
                         continue
-                    resources.append(
-                        {"kind": "workflow", "id": api_keys.workflow_identity(name), "name": name}
-                    )
+                    identity = api_keys.existing_workflow_identity(name)
+                    if identity is None:
+                        with store().optional_write() as admitted:
+                            if admitted:
+                                identity = api_keys.workflow_identity(name)
+                    if identity is not None:
+                        resources.append({"kind": "workflow", "id": identity, "name": name})
     except (TimeoutError, HTTPException, httpx.HTTPError):
         warnings.append("Workflow resource lookup is unavailable. Existing keys can still be managed.")
     for row in store().query("SELECT * FROM access_resources WHERE kind IN ('agent','project')"):

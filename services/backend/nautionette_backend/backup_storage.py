@@ -106,15 +106,18 @@ def require_target_space(target: Path, required: int) -> None:
         raise BackupStorageError("There is not enough space to publish the encrypted backup")
 
 
-def estimate_storage(datasets: list[DatasetSize], scratch: Path, target: Path) -> BackupEstimate:
+def estimate_storage(
+    datasets: list[DatasetSize], scratch_free: int, scratch_device: int, target: Path
+) -> BackupEstimate:
     # Allow for filesystem blocks, metadata, tar/PAX framing, plus gzip and age
     # expansion. Estimates are advisory; all copy/packaging errors are fatal.
     size = sum(row.bytes for row in datasets)
     entries = sum(row.entries for row in datasets)
     scratch_required = size + entries * 8192 + _RESERVE
     target_required = size + size // 20 + entries * 8192 + _RESERVE
-    same = scratch.stat().st_dev == target.stat().st_dev
-    scratch_free, target_free = _available(scratch), _available(target)
+    scratch_required += target_required  # private host seals then encrypts before sending ciphertext
+    same = scratch_device == target.stat().st_dev
+    target_free = _available(target)
     fits = (
         min(scratch_free, target_free) >= scratch_required + target_required
         if same

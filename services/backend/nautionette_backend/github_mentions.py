@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from nautionette.brand import NAME
 
 from . import backup_runtime, github_setup, projects
+from .backup_write_fence import UNAVAILABLE, write
 from .db import db
 from .events import bus
 
@@ -240,5 +241,9 @@ async def consume_once() -> None:
 async def consume() -> None:
     while True:
         if not backup_runtime.blocked():
-            await consume_once()
+            try:
+                with write():
+                    await consume_once()
+            except UNAVAILABLE:
+                pass
         await asyncio.sleep(2)

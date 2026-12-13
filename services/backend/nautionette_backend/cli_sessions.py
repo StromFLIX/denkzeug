@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import access, account_streams, agent_profiles, backup_runtime
 from .agent import Timeline
 from .background import is_draining
+from .backup_write_fence import background_writer
 from .db import db
 from .events import bus
 from .runtime import runtime
@@ -416,15 +417,20 @@ def disconnect(chat_id: str, runner_id: str) -> None:
         bus.publish("chat.answered", {"chat_id": chat_id, "ok": False})
 
 
+@background_writer
+async def _reap_once() -> None:
+    now = time.time()
+    for row in db.query(
+        "SELECT t.id,t.chat_id FROM chat_turns t JOIN cli_chats c ON c.chat_id=t.chat_id "
+        "LEFT JOIN api_keys k ON k.id=c.device_id WHERE t.state='running' AND "
+        "(c.connected_until<=? OR k.id IS NULL OR k.revoked_at IS NOT NULL OR k.expires_at<=?)",
+        (now - RECOVERY_SECONDS, now),
+    ):
+        finish(row["id"], interrupted=True, disconnected=True)
+        bus.publish("chat.answered", {"chat_id": row["chat_id"], "ok": False})
+
+
 async def reap() -> None:
     while True:
         await asyncio.sleep(5)
-        now = time.time()
-        for row in db.query(
-            "SELECT t.id,t.chat_id FROM chat_turns t JOIN cli_chats c ON c.chat_id=t.chat_id "
-            "LEFT JOIN api_keys k ON k.id=c.device_id WHERE t.state='running' AND "
-            "(c.connected_until<=? OR k.id IS NULL OR k.revoked_at IS NOT NULL OR k.expires_at<=?)",
-            (now - RECOVERY_SECONDS, now),
-        ):
-            finish(row["id"], interrupted=True, disconnected=True)
-            bus.publish("chat.answered", {"chat_id": row["chat_id"], "ok": False})
+        await _reap_once()

@@ -10,14 +10,16 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Generator, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
 
 from nautionette.ids import new_id
 
 from .backup_admission import BackupAdmission
+from .backup_write_fence import configured_admission, mutation, optional_write
 from .config import settings
 from .db_telemetry import observed_lock
 from .output_ids import publication_request_id
@@ -122,6 +124,27 @@ class EventRecord(TypedDict):
     created_at: float
 
 
+@dataclass(frozen=True, slots=True)
+class WriteResult:
+    # Never let a cursor/connection escape its lease (e.g. through cursor.execute()).
+    rowcount: int
+    lastrowid: int | None
+
+
+_READ_PRAGMAS = {"database_list", "data_version", "freelist_count", "foreign_key_check", "page_size"}
+
+
+def _authorize_read(action: int, name: str | None, value: str | None, *_: str | None) -> int:
+    # SQLite's query_only still permits ATTACH (which can create a file), and
+    # guarded reads must not be able to disable query_only or checkpoint WAL.
+    if action in {sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH}:
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_PRAGMA and name != "table_info":
+        if value is not None or name not in _READ_PRAGMAS:
+            return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
 class Database:
     def __init__(self, path: str, *, backup_admission: BackupAdmission | None = None) -> None:
         self.path = path
@@ -137,36 +160,46 @@ class Database:
                         settings.agent_model or "openai/gpt-4o-mini", settings.default_agent_set
                     ),
                 )
+                self._conn.execute("PRAGMA query_only = ON")
             except BaseException:
                 self._conn.close()
                 raise
 
-    def _mutation_lease(self) -> AbstractContextManager[None]:
-        if self._backup_admission is None:
-            return nullcontext()
-        return self._backup_admission.mutation()
+    def _mutation_lease(self) -> AbstractContextManager[Callable[[], None]]:
+        return mutation(self._backup_admission)
+
+    def optional_write(self) -> AbstractContextManager[bool]:
+        """Admission for best-effort session touches and request metrics only."""
+        return optional_write(self._backup_admission)
 
     @contextmanager
     def _write(self, operation: str) -> Generator[None]:
-        with observed_lock(self._lock, operation), self._mutation_lease(), self._conn:
-            yield
+        with observed_lock(self._lock, operation), self._mutation_lease():
+            self._conn.execute("PRAGMA query_only = OFF")
+            try:
+                with self._conn:
+                    yield
+            finally:
+                self._conn.execute("PRAGMA query_only = ON")
 
     @contextmanager
     def _read(self, operation: str) -> Generator[None]:
         with observed_lock(self._lock, operation):
-            if self._backup_admission is not None:
-                self._conn.execute("PRAGMA query_only = ON")
+            self._conn.set_authorizer(_authorize_read)
             try:
                 yield
             finally:
-                if self._backup_admission is not None:
-                    self._conn.execute("PRAGMA query_only = OFF")
+                self._conn.set_authorizer(None)
 
     # ------------------------------------------------------------------ basics
 
-    def execute(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
+    def execute(self, sql: str, params: Iterable[Any] = ()) -> WriteResult:
         with self._write("execute"):
-            return self._conn.execute(sql, tuple(params))
+            cursor = self._conn.execute(sql, tuple(params))
+            try:
+                return WriteResult(cursor.rowcount, cursor.lastrowid)
+            finally:
+                cursor.close()
 
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
         with self._read("query"):
@@ -199,7 +232,7 @@ class Database:
 
     def compact(self) -> None:
         """Explicitly reclaim pages freed by legacy output migration/cleanup."""
-        with observed_lock(self._lock, "compact"), self._mutation_lease():
+        with self._write("compact"):
             self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             self._conn.execute("VACUUM")
             self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -1290,4 +1323,4 @@ class Database:
             )
 
 
-db = Database(os.path.join(settings.data_dir, "nautionette.db"))
+db = Database(os.path.join(settings.data_dir, "nautionette.db"), backup_admission=configured_admission())

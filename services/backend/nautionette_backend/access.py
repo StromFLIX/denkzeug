@@ -386,6 +386,7 @@ async def suspend_owned_work(user_id: str) -> bool:
 
 
 async def account_maintenance() -> None:
+    from .backup_write_fence import wait_to_write
     from .db import db
 
     while True:
@@ -394,7 +395,8 @@ async def account_maintenance() -> None:
             "SELECT user_id AS id FROM access_revocations"
         ):
             try:
-                await suspend_owned_work(row["id"])
+                async with wait_to_write():
+                    await suspend_owned_work(row["id"])
             except Exception:  # noqa: BLE001 - retry durable account suspension after infrastructure failures.
                 import logging
 

@@ -27,6 +27,7 @@ from . import (
     auth,
     auth_mail,
     backup_controller,
+    backup_write_fence,
     cli_sessions,
     dream_workflow,
     github_mentions,
@@ -67,18 +68,21 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     if not settings.internal_token:
         raise ValueError("INTERNAL_TOKEN is required for authenticated internal services")
     validate_routes(app)
-    auth.initialize()
-    agent_profiles.ensure_system_agents()
+    with backup_write_fence.write():
+        auth.initialize()
+        agent_profiles.ensure_system_agents()
+        Path(settings.artifacts_dir).mkdir(parents=True, exist_ok=True)
+        initialize_workflow_storage()
+        recover_interrupted()
+        pi_packages.recover_installations()
+        artcraft.recover_installations()
+        runs.resume_unfinished()
+        self_healing.resume_pending()
     spawn(backup_controller.maintain(), name="backup-storage-maintenance")
     spawn(api_keys.maintenance(), name="api-key-audit-retention")
     spawn(auth_mail.maintenance(), name="account-mail-maintenance")
     spawn(access.account_maintenance(), name="account-access-maintenance")
-    Path(settings.artifacts_dir).mkdir(parents=True, exist_ok=True)
-    initialize_workflow_storage()
-    recover_interrupted()
     spawn(cli_sessions.reap(), name="cli-lease-recovery")
-    pi_packages.recover_installations()
-    artcraft.recover_installations()
     spawn(artcraft.maintenance(), name="creative-app-maintenance")
     spawn(recover_chat_agents(), name="chat-agent-recovery")
     spawn(github_mentions.consume(), name="github-mention-inbox")
@@ -91,8 +95,6 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     # rather than holding the port closed.
     spawn(bootstrap(), name="integration-bootstrap")
     spawn(model_tiers.maintenance(), name="model-tiers-maintenance")
-    runs.resume_unfinished()
-    self_healing.resume_pending()
     spawn(runs.poll_scheduled_runs(), name="schedule-discovery")
     spawn(runs.reconcile_schedules(), name="schedule-reconciliation")
     spawn(dream_workflow.serve(), name="dream-system-worker")
@@ -129,6 +131,7 @@ app.add_middleware(
     expose_headers=["X-Denkzeug-Account"],
 )
 
+app.add_middleware(backup_write_fence.BackupWriteFenceMiddleware)
 app.add_middleware(AccountBoundaryMiddleware)
 app.add_middleware(ResponseStartTiming)
 

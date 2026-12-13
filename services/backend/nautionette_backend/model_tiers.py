@@ -27,6 +27,7 @@ from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 
 from . import model_levels, tier_benchmarks
+from .backup_write_fence import wait_to_write
 from .clients import model_catalog
 from .db import db
 from .events import bus
@@ -1997,7 +1998,8 @@ async def maintenance() -> None:
             if (snap and snapshot_is_stale(snap)) or (benchmark and _benchmark_due(benchmark)):
                 # Recheck under the refresh lock: a concurrent disconnect must
                 # not restart networking or recreate a deleted snapshot.
-                await refresh(force=False, enabled_only=True)
+                async with wait_to_write():
+                    await refresh(force=False, enabled_only=True)
         except asyncio.CancelledError:
             raise
         except Exception:

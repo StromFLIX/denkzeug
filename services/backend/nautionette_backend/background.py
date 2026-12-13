@@ -9,9 +9,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Coroutine
+from contextvars import copy_context
 from typing import Any
 
 from . import backup_runtime
+from .backup_write_fence import detach_mutation, finish_on_cancel
 
 log = logging.getLogger("nautionette")
 
@@ -30,7 +32,9 @@ def _finished(task: asyncio.Task[Any]) -> None:
 def spawn(
     coro: Coroutine[Any, Any, Any], name: str, *, chat_turn: bool = False, backup_work: bool = False
 ) -> asyncio.Task[Any]:
-    task = asyncio.create_task(coro, name=name)
+    context = copy_context()
+    context.run(detach_mutation)
+    task = asyncio.create_task(coro, name=name, context=context)
     _running.add(task)
     if chat_turn:
         _chat_turns.add(task)
@@ -42,17 +46,7 @@ def spawn(
 
 async def run_blocking[T](function: Callable[..., T], *args: Any) -> T:
     """Finish filesystem work before cancellation can release its reservations."""
-    task = asyncio.create_task(asyncio.to_thread(function, *args))
-    cancelled = False
-    while True:
-        try:
-            result = await asyncio.shield(task)
-            break
-        except asyncio.CancelledError:
-            cancelled = True
-    if cancelled:
-        raise asyncio.CancelledError
-    return result
+    return await finish_on_cancel(asyncio.create_task(asyncio.to_thread(function, *args)))
 
 
 def begin_draining() -> None:

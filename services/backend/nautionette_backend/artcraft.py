@@ -22,6 +22,7 @@ from nautionette.artcraft import (
 )
 from nautionette.ids import new_id
 
+from .backup_write_fence import background_writer
 from .clients import broker
 from .clients.http import shared
 from .db import db
@@ -429,6 +430,7 @@ def begin_check() -> bool:
     return True
 
 
+@background_writer
 async def check_updates(*, enabled_only: bool = False) -> None:
     """Called after begin_check. Persist partial results; outages are not 'up to date'."""
     slots = asyncio.Semaphore(3)
@@ -522,6 +524,7 @@ def enqueue_updates(*, automatic_only: bool = False) -> list[str]:
     return queued
 
 
+@background_writer
 async def process_queue() -> None:
     """Database claims bound all request/maintenance dispatchers to two installers."""
     while True:
@@ -544,19 +547,24 @@ async def process_queue() -> None:
             return  # maintenance retries delayed jobs, without a busy request loop
 
 
+@background_writer
+async def _maintain_once() -> None:
+    try:
+        state = updates()
+        if (
+            not state["checking"]
+            and (_legacy_defaults() or any(app["enabled"] for app in apps()))
+            and (not state["checked_at"] or time.time() - state["checked_at"] >= CHECK_INTERVAL)
+            and begin_check()
+        ):
+            await check_updates(enabled_only=True)
+        await process_queue()
+    except Exception:
+        log.exception("Creative-app maintenance failed; will retry")
+
+
 async def maintenance() -> None:
     """Discovery works even with Settings closed; opt-in updates run hourly."""
     while True:
-        try:
-            state = updates()
-            if (
-                not state["checking"]
-                and (_legacy_defaults() or any(app["enabled"] for app in apps()))
-                and (not state["checked_at"] or time.time() - state["checked_at"] >= CHECK_INTERVAL)
-                and begin_check()
-            ):
-                await check_updates(enabled_only=True)
-            await process_queue()
-        except Exception:
-            log.exception("Creative-app maintenance failed; will retry")
+        await _maintain_once()
         await asyncio.sleep(30)

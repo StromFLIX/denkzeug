@@ -17,6 +17,7 @@ from nautionette.chat_sessions import worktree_lock
 from nautionette.ids import is_chat_id, is_project_id, new_id
 
 from .background import spawn
+from .backup_write_fence import background_writer, finish_on_cancel
 from .clients.http import shared
 from .db import db
 
@@ -328,6 +329,10 @@ async def add_repository(full_name: str, connection_id: str = "") -> dict[str, A
 
 
 async def git(*args: str, env: dict[str, str] | None = None) -> None:
+    await finish_on_cancel(asyncio.create_task(_git(*args, env=env)))
+
+
+async def _git(*args: str, env: dict[str, str] | None = None) -> None:
     process = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -346,6 +351,7 @@ async def git(*args: str, env: dict[str, str] | None = None) -> None:
             await process.wait()
 
 
+@background_writer
 async def clone(project: dict[str, Any]) -> None:
     destination = checkout(project["id"])
     staging = PROJECTS_DIR / (project["id"] + ".clone")

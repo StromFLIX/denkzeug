@@ -42,7 +42,7 @@ async def estimate(response: Response, destination: Destination = "download") ->
     if jobs is None:
         raise HTTPException(503, "In-app backups are unavailable.")
     try:
-        return await run_blocking(jobs.estimate, backup_controller.adapter(), destination)
+        return await run_blocking(jobs.estimate, backup_controller.capture_client(), destination)
     except BackupStorageError as exc:
         raise HTTPException(409, str(exc)) from None
     except OSError:
@@ -66,7 +66,8 @@ async def queue_job(request: BackupJobRequest, response: Response) -> BackupJob:
         # cancellation cannot strand a reserved job between these operations.
         job = jobs.reserve(request)
         spawn(
-            run_blocking(jobs.run, job, request.recipient, backup_controller.adapter), name=f"backup-{job.id}"
+            run_blocking(jobs.run, job, request.recipient, backup_controller.adapter_factory()),
+            name=f"backup-{job.id}",
         )
     except (BackupJobBusy, BackupStorageError) as exc:
         raise HTTPException(409, str(exc)) from None

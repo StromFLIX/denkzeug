@@ -11,7 +11,7 @@ from .db import db
 
 
 def read(chat_id: str) -> dict[str, Any]:
-    with db.transaction() as conn:
+    with db.read_snapshot() as conn:
         return _read(conn, chat_id)
 
 

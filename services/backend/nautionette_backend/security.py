@@ -15,6 +15,7 @@ from nautionette.telemetry import bind_context, reset_context
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .auth_store import digest, fail, store
+from .backup_write_fence import DETAIL, RETRY_HEADERS, UNAVAILABLE
 from .config import settings
 
 SESSION_COOKIE = "dz_session"
@@ -74,9 +75,15 @@ def session_for_token(token: str, *, native: bool | None = None) -> dict[str, An
     ):
         fail(401, "unauthorized", "Your session has expired. Please sign in.")
     if row["last_seen_at"] < now - 60:
-        store().execute(
-            "UPDATE auth_sessions SET last_seen_at=? WHERE id=? AND revoked_at IS NULL", (now, row["id"])
-        )
+        # Authenticate using the same expiry/revocation checks even if the
+        # opportunistic heartbeat cannot be persisted during a backup.
+        database = store()
+        with database.optional_write() as admitted:
+            if admitted:
+                database.execute(
+                    "UPDATE auth_sessions SET last_seen_at=? WHERE id=? AND revoked_at IS NULL",
+                    (now, row["id"]),
+                )
     return row
 
 
@@ -187,8 +194,8 @@ class AccountBoundaryMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
+    @staticmethod
     async def reject(
-        self,
         request: Request,
         status: int,
         detail: Any,
@@ -298,8 +305,8 @@ class AccountBoundaryMiddleware:
         audit_id = None
         started = time.monotonic()
         response_started = False
+        request = Request(scope)
         try:
-            request = Request(scope)
             authorization = request.headers.get("authorization", "")
             raw = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
             if not raw and request.url.path.startswith("/api/triggers/"):
@@ -467,6 +474,13 @@ class AccountBoundaryMiddleware:
                 await send(message)
 
             await self.app(scope, receive, safe_send)
+        except UNAVAILABLE:
+            # A mandatory write in an authorization dependency (e.g. webhook
+            # throttling) can be refused before the inner write fence is reached.
+            if response_started:
+                raise
+            api_keys.finish_request(audit_id, 503, time.monotonic() - started, request)
+            return await self.reject(request, 503, DETAIL, receive, send, RETRY_HEADERS)
         finally:
             if audit_id is not None and not response_started:
                 # Denials were finalized above; crashes before response are distinct.

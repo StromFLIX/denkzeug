@@ -24,6 +24,7 @@ from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from .api_policy import POLICIES
+from .backup_write_fence import is_mutation
 from .config import settings
 from .events import bus
 from .security import token_matches
@@ -183,7 +184,7 @@ class BackendMCP:
                             f"\n{method} {route.path}"
                         ),
                         input_schema=schema,
-                        annotations=types.ToolAnnotations(read_only_hint=method == "GET"),
+                        annotations=types.ToolAnnotations(read_only_hint=not is_mutation(method, route.path)),
                     )
                 )
         self.server = Server(
