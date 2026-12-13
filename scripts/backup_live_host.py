@@ -135,7 +135,9 @@ def _dataset_signatures(topology: Topology) -> dict[str, tuple[str, dict[str, tu
 
     ctime detects writes restored to the old size/mtime. Backend root directory
     metadata and SQLite SHM are excluded: read-only SQLite connections can create
-    SHM or update its locking state. All other entries, including WAL, are watched.
+    SHM or update its locking state. SQLite's root-owned backup reader may
+    call fchown on an existing WAL, advancing ctime without writing to it.
+    Compare the WAL's exact bytes and ownership instead.
     """
     result = {}
     for name, dataset in sorted((topology.core | topology.dynamic).items()):
@@ -151,6 +153,18 @@ def _dataset_signatures(topology: Topology) -> dict[str, tuple[str, dict[str, tu
             if name == "backend-data" and path == base:
                 stamp = stamp[:3]
             relative = str(path.relative_to(base))
+            if name == "backend-data" and relative == "nautionette.db-wal":
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+                with os.fdopen(fd, "rb") as stream:
+                    info = os.fstat(stream.fileno())
+                    restore.require(
+                        stat.S_ISREG(info.st_mode)
+                        and info.st_nlink == 1
+                        and (info.st_dev, info.st_ino) == stamp[:2],
+                        "Backend SQLite WAL identity is invalid",
+                    )
+                    stamp = (*stamp[:-1], info.st_uid, info.st_gid)
+                    signature.update(hashlib.file_digest(stream, "sha256").digest())
             if name == "backend-data" and relative in {
                 ".",
                 "nautionette.db",

@@ -422,6 +422,27 @@ def test_expected_postgres_helper_and_sqlite_shm_do_not_break_fence(host, monkey
     assert host.root.exists()
 
 
+@pytest.mark.parametrize("modify_bytes", [False, True])
+def test_wal_fence_tolerates_noop_chown_but_not_changed_bytes(host, monkeypatch, modify_bytes):
+    wal = host.paths[f"{PROJECT}_backend-data"] / "nautionette.db-wal"
+    wal.write_bytes(b"original")
+
+    def seal(root, *, verify_fence, **kwargs):
+        before = wal.stat()
+        if modify_bytes:
+            wal.write_bytes(b"modified")
+        os.utime(wal, ns=(before.st_atime_ns, before.st_mtime_ns))
+        seal_fixture(root, verify_fence=verify_fence)
+
+    monkeypatch.setattr(live, "seal", seal)
+    if modify_bytes:
+        with pytest.raises(live.restore.Rejected, match="backend-data"):
+            host.capture()
+    else:
+        host.capture()
+        assert host.root.exists()
+
+
 def container_event(action, cid, image, **attrs):
     return {
         "Type": "container",
