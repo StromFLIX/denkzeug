@@ -584,7 +584,16 @@ class HostCapture:
                 def verify_fence() -> None:
                     observed = self._check(tx, frozen=True)
                     self._admission(observed, job_id, leases=True)
-                    restore.require(_tree(observed) == signature, "A source dataset changed during capture")
+                    changed = _tree(observed)
+                    if changed != signature:
+                        logical = sorted(
+                            name for name in restore.CORE if changed.get(name) != signature.get(name)
+                        )
+                        if any(changed.get(name) != signature.get(name) for name in observed.dynamic):
+                            logical.append("broker-managed data")
+                        raise restore.Rejected(
+                            "A source dataset changed during capture: " + ", ".join(logical)
+                        )
                     _events(observed, since, postgres_image)
 
                 postgres_image = next(i["image"] for i in services if i["service"] == "postgres")
