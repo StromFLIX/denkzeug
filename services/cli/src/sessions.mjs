@@ -5,6 +5,15 @@ import { home, makeClient, savePrivate } from './client.mjs'
 
 export const sessionDirectory = id => join(home(), 'sessions', id)
 
+export function browserPrompts (options) {
+  if (options['allow-browser'] && options['no-browser']) {
+    throw new Error('Use either --allow-browser or --no-browser, not both.')
+  }
+  return !options['no-browser']
+}
+
+export const resumeCommand = ({ id, browser }) => `denkzeug --resume ${id}${browser ? '' : ' --no-browser'}`
+
 export async function connectSession ({ connection, id = randomUUID(), cwd, agentId, resume = false, browser = false }) {
   const runner = randomUUID()
   const directory = sessionDirectory(id)

@@ -9,7 +9,8 @@ import { piMessagesApi } from '@earendil-works/pi-ai/compat'
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp'
 import { RequestError } from './client.mjs'
 import { TurnEvents } from './replication.mjs'
-import { connectSession, disconnectSession } from './sessions.mjs'
+import { connectSession, disconnectSession, resumeCommand } from './sessions.mjs'
+import { replacePiResumeHint } from './terminal.mjs'
 
 const PROVIDER = 'denkzeug'
 const LOCAL = new Set(['read', 'write', 'edit', 'bash', 'powershell', 'grep', 'find', 'ls'])
@@ -284,7 +285,7 @@ export function adapter (initial, prepare = prepareAgentSession) {
 
     pi.registerCommand('denkzeug', {
       description: 'Show the linked browser chat and resume command',
-      handler: async (_args, ctx) => notify(ctx, `${connection.origin}/chats/${bootstrap.chat_id} · denkzeug --resume ${id}`, 'info')
+      handler: async (_args, ctx) => notify(ctx, `${connection.origin}/chats/${bootstrap.chat_id} · ${resumeCommand(session)}`, 'info')
     })
 
     pi.registerCommand('agent', {
@@ -418,6 +419,7 @@ export function adapter (initial, prepare = prepareAgentSession) {
       }
       await current?.events.flush({ timeout: 2000, all: true }).catch(() => {})
       await request(sessionPath, { method: 'DELETE', timeout: 2000 }).catch(() => {})
+      if (reason === 'quit') replacePiResumeHint(resumeCommand(session))
       if (reason === 'reload') runContext?.shutdown()
     })
   }

@@ -37,15 +37,15 @@ Denkzeug uses color for setup and sign-in in interactive terminals. Set `NO_COLO
 ```sh
 denkzeug agents
 denkzeug --agent "Code review"
-denkzeug --allow-browser
-denkzeug --resume <session-id> --allow-browser
+denkzeug --resume <session-id>
+denkzeug --no-browser
 ```
 
 Start a session in the directory you want Pi to work in. In Pi, use `/agent` to select a saved agent for a new chat without leaving the terminal. The previous chat is unchanged. Use `/model` to change only the model and `/denkzeug-tools` to see which remote tools the current agent can use. On Windows the model’s shell tool is PowerShell; Pi's manual `!` shortcut still requires Bash. Install `rg` and `fd` if you want Pi’s native search utilities in offline startup mode.
 
 ## Continue from the browser
 
-`--allow-browser` lets you send text to this Pi process from the **same signed-in Denkzeug account**. It is off by default because browser prompts can ask Pi to read or modify files and run commands with your local privileges. The terminal prints the chat link and resume ID; `/denkzeug` shows them again. Prompts run one at a time. Stop an active turn from Pi or the browser.
+New and resumed terminal sessions accept browser prompts from the **same signed-in Denkzeug account** by default. These prompts can ask Pi to read or modify files and run commands with your local privileges. Run `denkzeug --no-browser` or `denkzeug --resume <session-id> --no-browser` to turn off browser prompts for that run. The terminal prints the chat link and resume command; `/denkzeug` shows them again. Prompts run one at a time. Stop an active turn from Pi or the browser.
 
 Keep Pi open to continue in that process. If it disconnects, reopen the local session with the original device key, or use **Continue in hosted branch**. The branch copies the saved transcript, not the native Pi session, local files, or unpublished changes. Existing Workspace outputs remain accessible in the original chat. Interrupted commands aren't replayed.
 

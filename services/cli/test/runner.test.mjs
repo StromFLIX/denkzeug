@@ -8,6 +8,7 @@ import test from 'node:test'
 import { makeClient, serverOrigin } from '../src/client.mjs'
 import { adapter, bindModelFetch, buildModel } from '../src/pi.mjs'
 import { TurnEvents } from '../src/replication.mjs'
+import { browserPrompts, resumeCommand } from '../src/sessions.mjs'
 
 const origin = 'https://denkzeug.example'
 const baseUrl = `${origin}/api/cli/v1/sessions/ch/v1`
@@ -15,8 +16,19 @@ const key = 'dz_key_testfixture00000000000000'
 
 test('launcher and Pi adapter import on this platform', () => {
   const launcher = fileURLToPath(new URL('../bin/denkzeug.mjs', import.meta.url))
-  assert.match(execFileSync(process.execPath, [launcher, '--help'], { encoding: 'utf8' }), /--allow-browser/)
+  assert.match(execFileSync(process.execPath, [launcher, '--help'], { encoding: 'utf8' }), /--no-browser/)
   assert.equal(buildModel({ id: 'm', supports_images: true }).input[1], 'image')
+})
+
+test('browser prompts default on for new and resumed sessions with an explicit opt-out', () => {
+  for (const options of [{}, { resume: 'session' }]) {
+    assert.equal(browserPrompts(options), true)
+    assert.equal(browserPrompts({ ...options, 'allow-browser': true }), true)
+    assert.equal(browserPrompts({ ...options, 'no-browser': true }), false)
+    assert.throws(() => browserPrompts({ ...options, 'allow-browser': true, 'no-browser': true }), /not both/)
+  }
+  assert.equal(resumeCommand({ id: 'session', browser: true }), 'denkzeug --resume session')
+  assert.equal(resumeCommand({ id: 'session', browser: false }), 'denkzeug --resume session --no-browser')
 })
 
 test('device authentication is pinned to one HTTPS origin without redirects', async () => {

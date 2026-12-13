@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { credentials, credentialsPath, installedOrigin, makeClient, saveCredentials, serverOrigin, validKey } from '../src/client.mjs'
 import { pairDevice } from '../src/pairing.mjs'
-import { connectSession, disconnectSession, sessionDirectory } from '../src/sessions.mjs'
+import { browserPrompts, connectSession, disconnectSession, resumeCommand, sessionDirectory } from '../src/sessions.mjs'
 import { terminal, terminalText } from '../src/terminal.mjs'
 
 const out = terminal()
@@ -41,10 +41,10 @@ function showHelp () {
     ['/denkzeug', 'Show the chat link and resume command'],
     ['/denkzeug-tools', 'List available Denkzeug tools']
   ])
-  out.write(`  ${out.strong('--allow-browser')}`,
-    '  Accept prompts from the same signed-in account.',
-    '  Prompts can use your local tools. Use only on',
-    '  a trusted machine and in a trusted directory.', '')
+  out.write(`  ${out.strong('--no-browser')}`,
+    '  Turn off browser prompts for this session. By default,',
+    '  the same signed-in account can send prompts that use',
+    '  your local tools. Use only on a trusted machine.', '')
 }
 
 async function readKey () {
@@ -119,7 +119,11 @@ async function main (args) {
     if (!agents.length) console.log('No saved agents are available.')
     return
   }
-  const { values } = parseArgs({ args, options: { agent: { type: 'string' }, resume: { type: 'string' }, 'allow-browser': { type: 'boolean' } } })
+  const { values } = parseArgs({ args, options: {
+    agent: { type: 'string' }, resume: { type: 'string' },
+    'no-browser': { type: 'boolean' }, 'allow-browser': { type: 'boolean' }
+  } })
+  const browser = browserPrompts(values)
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Start Denkzeug in an interactive terminal.')
   if (values.agent && values.resume) throw new Error('A resumed session keeps its original agent.')
   if (values.resume && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(values.resume)) {
@@ -144,12 +148,13 @@ async function main (args) {
     agentId = matches[0].id
   }
   const session = await connectSession({ connection, id: values.resume, cwd: process.cwd(), agentId,
-    resume: Boolean(original), browser: Boolean(values['allow-browser']) })
+    resume: Boolean(original), browser })
   try {
     out.heading(original ? 'Resume session' : 'New session')
     out.write(`  ${out.strong('Session:')}  ${session.id}`,
       `  ${out.strong('Browser:')}  ${connection.origin}/chats/${encodeURIComponent(session.bootstrap.chat_id)}`,
-      `  ${out.strong('Resume:')}   denkzeug --resume ${session.id}`, '')
+      `  ${out.strong('Browser prompts:')} ${browser ? 'On for your account (use --no-browser to turn off)' : 'Off'}`,
+      `  ${out.strong('Resume:')}   ${resumeCommand(session)}`, '')
     const { startPi } = await import('../src/pi.mjs')
     await startPi(session)
   } finally {

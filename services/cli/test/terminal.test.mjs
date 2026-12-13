@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { stripVTControlCharacters } from 'node:util'
 import test from 'node:test'
-import { terminal } from '../src/terminal.mjs'
+import { replacePiResumeHint, terminal } from '../src/terminal.mjs'
 
 function render (isTTY, env = {}) {
   let output = ''
@@ -29,4 +29,21 @@ test('terminal decoration keeps the same labels and status when color is unavail
     assert.equal(render(tty, env), plain)
   }
   assert.doesNotMatch(plain, /\x1b/)
+})
+
+test('replace only the embedded Pi exit hint, with or without styling', () => {
+  for (const [open, close] of [['', ''], ['\x1b[2m', '\x1b[22m']]) {
+    const writes = []
+    const write = (chunk, ...args) => { writes.push([chunk, ...args]); return false }
+    const stream = { write }
+    const callback = () => {}
+    replacePiResumeHint('denkzeug --resume session --no-browser', stream)
+    assert.equal(stream.write('ordinary output\n'), false)
+    stream.write(`${open}To resume this session:${close}\npi --agent-dir /tmp/pi --session-dir '/tmp/with space' --session session\n`, 'utf8', callback)
+    assert.deepEqual(writes, [
+      ['ordinary output\n'],
+      [`${open}To resume this session:${close}\ndenkzeug --resume session --no-browser\n`, 'utf8', callback]
+    ])
+    assert.equal(stream.write, write)
+  }
 })
