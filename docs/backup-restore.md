@@ -48,18 +48,7 @@ On `restored_offline`, confirm the intended original images and storage/key sett
 
 ## Format 2 contract
 
-The root's name is the lowercase 32-hex snapshot ID. The root contains `manifest.json` and `datasets/`; dataset entries are real directories. Required manifest keys:
-
-| Key | Value |
-| --- | --- |
-| `format` | Integer `2`. Older manifests are not accepted by this utility. |
-| `id`, `created_at` | Snapshot ID, and an ISO 8601 timezone-aware timestamp. |
-| `app`, `environment`, `release` | Compose project label, environment, and application release identity. |
-| `core` | Map from `backend-data`, `agentgateway-data`, `postgres-data`, `workflows`, `artifacts`, `projects`, `chat-sessions`, `maxio-data` to the eight original Docker volume names. The **keys** are the core directories under `datasets/`. |
-| `dynamic` | Map from original broker volume names to their broker labels. The **names** are the dynamic directories under `datasets/`. `nautionette.deployment` is the original workflows **volume name**, not necessarily the Compose project. Package identity uses `nautionette.package`; ArtCraft identity uses `nautionette.artcraft` and its `.app`, `.version`, `.arch`, and `.sha256` labels. |
-| `fingerprint` | `tree-v1`: the fingerprint of each directory as implemented by `scripts.backup_restore.fingerprint`. The depth-first lexical walk includes the dataset root `.`. Each line is default Python `json.dumps([relative_path, st_mode, uid, gid, xattrs, value])` and a newline, hashed together with SHA-256. xattr names are sorted; values are hex. Entry values are `""` for directories, link target for symlinks, `["file", sha256]` for regular files and `["hardlink", first_relative_path]` for subsequent links. Modification times are not included. External hard links, nested mounts and special files are unsupported. |
-| `datasets`, `bytes` | Map from each dataset directory name to `{ "sha256": "…", "bytes": N }` (logical unique regular-file bytes), and the integer sum of all dataset bytes. |
-| `postgres` | `{ "kind": "physical", "major": "17", "image_id": "sha256:…", "sealed": true }`, for example. The producer must seal PostgreSQL before copying and capture the entire cluster, including both Temporal databases, WAL, users and roles. `PG_VERSION`, `global/pg_control`, `pg_wal`, and an empty `pg_tblspc` must be inside `datasets/postgres-data/`, with no `postmaster.pid`. Verifier does not run crash recovery. |
+The root's name is the lowercase 32-hex snapshot ID. It contains `manifest.json` and `datasets/`. The format-2 manifest records the source Compose identity, core volume mapping, broker-managed volumes and labels, tree checksums and byte counts, and the exact PostgreSQL image. See [`scripts/backup_restore.py`](../scripts/backup_restore.py) for the validator and `tree-v1` checksum definition. The PostgreSQL dataset must contain the entire cleanly shut-down cluster, including both Temporal databases, WAL, users and roles. External tablespaces, nested mounts, external hard links, and special files are unsupported.
 
 ## Rehearsal
 

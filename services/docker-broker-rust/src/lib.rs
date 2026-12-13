@@ -16,7 +16,6 @@ mod retired;
 pub mod runner;
 pub mod runtime;
 pub mod session;
-pub mod snapshot;
 pub mod stream;
 pub mod telemetry;
 pub mod turns;

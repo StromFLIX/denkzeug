@@ -152,24 +152,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             for mount in denkzeug_docker_broker_spike::prepare_test_artifacts(config, image, command == "verify-test-artifacts").await? { println!("{mount}"); }
             return Ok(());
         }
-        [command] if command == "snapshot-controller-version" => {
-            println!("1");
-            return Ok(());
-        }
-        [command, operation, state, rest @ ..] if command == "snapshot-controller" => {
-            let operation = operation.to_str().ok_or("Invalid snapshot operation encoding")?;
-            let destination = match rest {
-                [] => None,
-                [path] => Some(Path::new(path)),
-                _ => return Err("Unexpected snapshot controller arguments".into()),
-            };
-            let socket = PathBuf::from(setting("BROKER_DOCKER_SOCKET", "/var/run/docker.sock"));
-            let project = env::var("COMPOSE_PROJECT")?;
-            let namespace = env::var("WORKFLOWS_VOLUME")?;
-            let result = denkzeug_docker_broker_spike::snapshot::run(operation, Path::new(state), destination, socket, project, namespace).await?;
-            println!("{}", serde_json::to_string(&result)?);
-            return Ok(());
-        }
         [command] if command == "maintenance-launcher-version" => {
             println!("1");
             return Ok(());
