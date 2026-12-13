@@ -88,16 +88,16 @@ for (const width of [1280, 390, 320]) {
       try {
         const before = await composer.boundingBox()
         await send.click()
-        const progress = composer.getByRole('status').filter({ hasText: 'Starting on home-server-1…' })
+        const progress = page.getByRole('list', { name: 'Chat progress' }).getByText('Starting on home-server-1…')
         await expect(progress).toBeVisible()
         await expect(draft).toHaveValue('Where are you running?')
-        await expect(send).toBeHidden()
+        await expect(send).toBeVisible()
+        await expect(send).toBeDisabled()
         await expect(cliTrigger).toBeDisabled()
-        const [after, statusBox, targetBox] = await Promise.all([composer.boundingBox(), progress.boundingBox(), cliTrigger.boundingBox()])
-        expect(after.y).toBeCloseTo(before.y, 0)
+        await expect(composer.getByRole('list', { name: 'Chat progress' })).toHaveCount(0)
+        const [after, statusBox] = await Promise.all([composer.boundingBox(), progress.boundingBox()])
         expect(after.height).toBeCloseTo(before.height, 0)
-        expect(statusBox.x).toBeGreaterThanOrEqual(targetBox.x + targetBox.width)
-        expect(statusBox.x + statusBox.width).toBeLessThan(after.x + after.width)
+        expect(statusBox.y + statusBox.height).toBeLessThan(after.y)
         if (process.env.TARGET_PREVIEWS) await page.screenshot({ path: `/workspace/target-starting-${width}.png`, animations: 'disabled' })
       } finally {
         finishLaunch()
@@ -105,6 +105,12 @@ for (const width of [1280, 390, 320]) {
       await expect(page).toHaveURL('/chats/cli-chat')
       await expect(page.locator('.pane-head__meta')).toContainText('CLI · home-server-1 · Connected')
       await expect.poll(() => state.sent.map(message => message.text)).toEqual(['Where are you running?'])
+      const cli = state.chats['cli-chat']
+      cli.active_turn = { id: 'cli-turn', user_id: cli.messages[0].id, steps: [], chat_activity: true }
+      const progress = page.getByRole('list', { name: 'Chat progress' })
+      await expect(progress.getByRole('listitem')).toHaveText(['Chat started on home-server-1 (complete)', 'Starting…'])
+      cli.active_turn = null
+      await expect(progress).toHaveCount(0)
       expect(launchBody).toEqual({ agent_id: agent.id })
       expect(state.created).toEqual([])
       await expect(page.getByRole('button', { name: /^Run on:/ })).toHaveCount(0)

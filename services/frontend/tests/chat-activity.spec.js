@@ -23,13 +23,23 @@ for (const width of [1440, 390]) {
     })
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/chats/notes')
-    await expect(page.getByText('Starting…', { exact: true })).toBeVisible()
-    data.active_turn.timing = { active: 'model' }
-    await expect(page.getByText('Waiting for the model…', { exact: true })).toBeVisible()
+    const progress = page.getByRole('list', { name: 'Chat progress' })
+    await expect(progress.getByRole('listitem')).toHaveText('Starting…')
+    Object.assign(data.active_turn, {
+      status: "Preparing this chat's project worktrees",
+      timing: { active: 'other', worktrees: 'preparing' }
+    })
+    await expect(progress.getByRole('listitem')).toHaveText("Preparing this chat's project worktrees")
+    await expect(progress.locator('svg')).toHaveCSS('animation-name', 'none')
+    Object.assign(data.active_turn, { status: '', timing: { active: 'model', worktrees: 'ready' } })
+    await expect(progress.getByRole('listitem')).toHaveText(['Project worktrees ready (complete)', 'Waiting for the model…'])
+    expect(await progress.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
+    if (process.env.TARGET_PREVIEWS) await page.screenshot({path:`/workspace/startup-steps-${width}.png`})
     const steps = data.active_turn.steps
     steps.push(note('1:0', '**Check staging**\n\nRead the'))
     const stream = page.locator('.turn-activity__note-stream')
     await expect(stream).toContainText('Read the')
+    await expect(progress).toHaveCount(0)
     await expect(stream).not.toContainText('Check staging')
     await expect(stream).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await expect(page.locator('.turn-activity__note-card')).toHaveCount(0)

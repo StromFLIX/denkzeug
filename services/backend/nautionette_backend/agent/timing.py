@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, Literal
 
 
 class ActivityTiming:
@@ -14,6 +14,7 @@ class ActivityTiming:
         self.explicit_phases = False
         self.updated = time.monotonic()
         self.stopped = False
+        self.worktrees: Literal["preparing", "ready"] | None = None
 
     def _advance(self) -> None:
         now = time.monotonic()
@@ -26,6 +27,14 @@ class ActivityTiming:
             return
         self._advance()
         kind = event.get("type")
+        if kind == "status" and event.get("state") == "projects":
+            self.worktrees = "preparing"
+        elif self.worktrees == "preparing" and (
+            kind == "session_ready"
+            or (kind == "phase" and event.get("phase") in {"model", "thinking", "reply", "tool_input"})
+            or kind in {"thinking", "delta", "tool"}
+        ):
+            self.worktrees = "ready"
         if kind == "phase" and event.get("phase") in {"thinking", "reply", "model", "tool_input", "other"}:
             self.explicit_phases = True
             self.model_phase = event["phase"]
@@ -50,6 +59,7 @@ class ActivityTiming:
             **{f"{key}_ms": round(value) for key, value in self.totals.items()},
             "active": None if final or self.stopped else self.phase,
             "updated_at": time.time(),
+            **({"worktrees": self.worktrees} if self.worktrees and not final and not self.stopped else {}),
         }
 
     def finish(self) -> dict[str, Any]:

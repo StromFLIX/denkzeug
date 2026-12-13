@@ -56,7 +56,7 @@ for (const width of [1440, 320]) test(`recovery is visible live and after reload
   await page.locator('.bubble__recovery-summary').click()
   await expect(page.locator('.bubble__recovery-detail')).toBeVisible()
   await expect(page.locator('.bubble__recovery-detail')).toHaveText(notice.detail)
-  await expect(page.locator('.bubble__status')).toContainText('Recovering automatically')
+  await expect(page.locator('.turn-status')).toContainText('Recovering automatically')
   await expect(page.getByRole('button', { name: 'Stop response', exact: true })).toBeVisible()
   await expect(page.locator('.msg--user')).toHaveCount(1)
   data.active_turn.steps.push({ kind: 'text', text: 'Continued without repeating it.' })
@@ -80,7 +80,7 @@ for (const width of [1440, 320]) test(`recovery is visible live and after reload
 test('Stop remains available during recovery and targets the original turn', async ({ page, context }) => {
   const { posts } = await mockRecovery(context)
   await page.goto('/chats/recover')
-  await expect(page.locator('.bubble__status')).toContainText('Recovering automatically')
+  await expect(page.locator('.turn-status')).toContainText('Recovering automatically')
   await page.getByRole('button', { name: 'Stop response', exact: true }).click()
   await expect(page.getByText('Stopped by you.', { exact: true })).toBeVisible()
   await expect(page.getByRole('status').filter({ hasText: notice.message })).toBeVisible()

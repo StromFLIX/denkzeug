@@ -457,6 +457,8 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                 interrupted = True
             if kind == "status":
                 status = event.get("message", "")
+            elif kind == "session_ready" and timeline.timing.worktrees == "preparing":
+                status = ""
             elif kind in {
                 "started",
                 "delta",

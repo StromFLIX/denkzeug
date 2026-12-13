@@ -58,8 +58,9 @@ export const delivery = {
 
   enqueue (chatId, text, projectIds, attachments) {
     if (!outbox) throw new Error('Connect to an instance before sending.')
-    outbox.enqueue(chatId, text, projectIds, attachments)
+    const item = outbox.enqueue(chatId, text, projectIds, attachments)
     flush()
+    return item.id
   },
 
   reconcile (messages) { outbox?.reconcile(messages) },

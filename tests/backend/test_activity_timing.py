@@ -215,11 +215,34 @@ def test_timing_survives_reload_steering_and_restart_without_counting_downtime(t
     assert db.list_messages(chat)[1]["meta"]["timing"] == first
 
 
+def test_startup_worktrees_are_complete_only_after_bootstrap(clock):
+    tracker = timing.ActivityTiming()
+    assert "worktrees" not in tracker.snapshot()
+    tracker.observe({"type": "status", "state": "projects"}, False)
+    assert tracker.snapshot()["worktrees"] == "preparing"
+    tracker.observe({"type": "phase", "phase": "other"}, False)
+    assert tracker.snapshot()["worktrees"] == "preparing"
+    tracker.observe({"type": "session_ready"}, False)
+    tracker.observe({"type": "phase", "phase": "model"}, False)
+    assert tracker.snapshot()["worktrees"] == "ready"
+    assert tracker.snapshot()["active"] == "model"
+    assert "worktrees" not in tracker.finish()
+
+
 async def test_run_persists_live_and_final_timing_and_tool_duration(backend, monkeypatch):
     chat = backend.db.create_chat("Timings", "default")["id"]
     backend.db.accept_chat_message(chat, "Run", "active")
 
     async def agent(job):
+        yield {"type": "status", "state": "projects", "message": "Preparing project worktrees"}
+        turn = backend.db.chat_snapshot(chat)["active_turn"]
+        assert turn["status"] == "Preparing project worktrees"
+        assert turn["timing"]["worktrees"] == "preparing"
+        yield {"type": "phase", "phase": "model"}
+        turn = backend.db.chat_snapshot(chat)["active_turn"]
+        assert turn["status"] == ""
+        assert turn["timing"]["worktrees"] == "ready"
+        assert turn["timing"]["active"] == "model"
         yield {"type": "phase", "phase": "thinking"}
         snapshot = backend.db.chat_snapshot(chat)
         assert snapshot["active_turn"]["timing"]["active"] == "thinking"

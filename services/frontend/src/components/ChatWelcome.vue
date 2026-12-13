@@ -19,9 +19,10 @@
         </div>
       </div>
       <div class="welcome__composer">
+        <TurnStatus :items="busy ? [{ label: startLabel }] : []" />
         <Composer v-if="!account.ready || !isMember || !store.catalogLoaded || availableAgents.length" ref="composer" v-model="text" v-model:attachments="attachments" :agent-id="config.agent_id" :agent-name="config.agent_name || ''" :agent-customized="Boolean(config.agent_customized)" :system-prompt="config.system_prompt || ''"
           :agent-set="config.agent_set" :model="config.model" :reasoning-effort="config.reasoning_effort" :tools="config.tools" :tool-exposure="config.tool_exposure" :project-ids="config.project_ids" :packages="config.packages || []"
-          variant="welcome" :text-only="Boolean(selectedTarget)" :busy="busy" :busy-message="busy ? (selectedTarget ? `Starting on ${selectedTarget.name}…` : 'Starting chat…') : ''"
+          variant="welcome" :text-only="Boolean(selectedTarget)" :busy="busy"
           :configuration-ready="Boolean(account.user) && store.catalogLoaded" :send-disabled="Boolean(selectedTarget && !selectedTarget.can_start)" placeholder="Ask, build, or automate…"
           @update:agent-id="chooseAgent" @update:agent-set="override('agent_set', $event)" @select-model="selectModel"
           @update:reasoning-effort="override('reasoning_effort', $event)" @update:tools="override('tools', $event)" @update:project-ids="override('project_ids', $event)"
@@ -55,6 +56,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { backTo, chatLocation } from '../router'
 import Composer from './Composer.vue'
+import TurnStatus from './TurnStatus.vue'
 import ChatTargetPicker from './ChatTargetPicker.vue'
 import { api, server } from '../api.js'
 import BrandMark from './BrandMark.vue'
@@ -69,7 +71,7 @@ import { reusableChatSettings } from '../new-chat-settings'
 import { chatCacheScope } from '../chat-cache'
 import { useChatDraft } from '../chat-drafts'
 
-defineProps({ busy: Boolean, startError: { type: String, default: '' } })
+defineProps({ busy: Boolean, startLabel: { type: String, default: '' }, startError: { type: String, default: '' } })
 defineEmits(['start'])
 const host = ref('')
 const devices = ref([])

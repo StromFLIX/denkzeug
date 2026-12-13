@@ -4,7 +4,7 @@
     <h2>Archived chats</h2>
     <p>Select a conversation to see its messages and published outputs.</p>
   </div>
-  <ChatWelcome v-else-if="!chatId" :key="route.query.welcome === '1'" :busy="starting" :start-error="startError" @start="start" />
+  <ChatWelcome v-else-if="!chatId" :key="route.query.welcome === '1'" :busy="starting" :start-label="startLabel" :start-error="startError" @start="start" />
 
   <div v-else class="thread stack grow">
     <header class="pane-head pane-head--unified" data-skin-part="header">
@@ -80,7 +80,8 @@
         <MessageBubble
           v-if="conversation.activeTurn" role="assistant" live
           :content="conversation.liveSteps.length || conversation.liveStatus || conversation.activeTurn.chat_activity ? '' : '…'" :meta="{ chat_activity: conversation.activeTurn.chat_activity, steps: conversation.liveSteps, timing: conversation.activeTurn?.timing, outputs: conversation.liveOutputs, origin: conversation.activeTurn?.origin, sender_agent: conversation.activeTurn?.sender_agent || (chat?.agent_id ? { id: chat.agent_id, name: chat.agent_name } : null) }"
-          :chat-id="chatId" :status="conversation.liveStatus" @open-output="openOutput"
+          :chat-id="chatId" :status="conversation.liveStatus"
+          :launch-label="firstPrompt && firstPrompt.id === conversation.activeTurn.user_id ? firstPrompt.label : ''" @open-output="openOutput"
         />
         <section v-if="conversation.queuedMessages.length" class="thread__queue" aria-label="Queued messages">
           <div class="thread__queue-heading caption dim" role="status">
@@ -261,6 +262,8 @@ const liveOutputs = computed(() => {
 })
 const liveStatus = computed(() => activeTurn.value?.stop_requested ? 'Stopping...' : activeTurn.value?.status || '')
 const starting = ref(false)
+const startLabel = ref('')
+const firstPrompt = ref(null)
 const startError = ref('')
 const scroller = ref(null)
 const newMessages = ref(false)
@@ -415,6 +418,8 @@ async function start ({ text, configuration, attachments: images = [], target = 
   const request = { scope: chatCacheScope(), agentView: route.query.agent ?? null, path: route.fullPath }
   creation = request
   starting.value = true
+  startLabel.value = target ? `Starting on ${target.name}…` : 'Starting chat…'
+  const launchLabel = target ? `Chat started on ${target.name}` : 'Chat created'
   startError.value = ''
   try {
     // An untouched agent view selects the person, not a possibly stale catalog
@@ -452,7 +457,7 @@ async function start ({ text, configuration, attachments: images = [], target = 
     attachments.value = images
     chatDrafts.save('local:welcome', '', [])
     chat.value = chat.value || created
-    await send()
+    await send(launchLabel)
   } catch (error) {
     if (currentCreation(request)) startError.value = error.message
   } finally {
@@ -460,7 +465,7 @@ async function start ({ text, configuration, attachments: images = [], target = 
   }
 }
 
-async function send () {
+async function send (launchLabel = '') {
   if (sendingDraft.value || !chatId.value || workflowRunning.value || cliReadOnly.value || (chat.value?.cli && streaming.value)) return
   const id = chatId.value
   const version = generation
@@ -474,7 +479,8 @@ async function send () {
     const selectedProjects = [...(chat.value?.project_ids || [])]
     const uploaded = await uploadAttachments(id, images, api.uploadAttachment)
     if (version !== generation || id !== chatId.value) return
-    delivery.enqueue(id, text, selectedProjects, uploaded)
+    const messageId = delivery.enqueue(id, text, selectedProjects, uploaded)
+    if (launchLabel) firstPrompt.value = { id: messageId, label: launchLabel }
     if (!chat.value?.cli) chatSettings.remember(chat.value)
     // Do not erase edits made while file uploads were in progress.
     if (draft.value === original && attachments.value.map(item => item.id).join() === images.map(item => item.id).join()) {
@@ -601,6 +607,7 @@ watch([chatId, () => account.epoch], ([id]) => {
   creation = null
   starting.value = false
   startError.value = ''
+  firstPrompt.value = null
   readSuspended = false
   readKey = ''
   clearManualOnOpen = true

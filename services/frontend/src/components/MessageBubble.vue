@@ -12,7 +12,7 @@
       <div v-if="meta.attachments?.length" class="bubble__images">
         <ChatAttachment v-for="attachment in meta.attachments" :key="attachment.id" :attachment="attachment" :chat-id="chatId" />
       </div>
-      <TurnActivity v-if="live && meta.chat_activity && !steps.length && !status" :rows="[]" live current :phase="activityPhase" />
+      <TurnStatus v-if="live" :items="statusItems" />
       <template v-for="(part, index) in groupedParts" :key="part.id || index">
         <template v-if="part.kind === 'tool-group'">
           <ToolCallGroup :steps="part.steps" :live="live" :current="part === latestToolGroup" :timing="meta.timing">
@@ -43,9 +43,6 @@
       <p v-if="meta.app_diagnostic" class="caption dim" role="status">The interactive view was unavailable when this result was saved. The original run data is retained.</p>
       <McpAppView v-for="app in meta.apps || []" :key="app.id" :instance="app" :chat-id="chatId" :fallback-text="workflowAppResult ? content : ''" />
       <OutputRow v-for="output in meta.outputs || []" :key="`${output.id}:${output.revision}`" :chat-id="chatId" :output="output" @open="$emit('open-output', $event)" />
-      <div v-if="status" class="bubble__status caption">
-        <span class="material-icons bubble__spinner">autorenew</span>{{ status }}
-      </div>
       <div v-if="error" class="bubble__error caption">{{ error }}</div>
       <div v-if="role === 'assistant' && responseText.trim() && !meta.workflow_activity" class="bubble__actions">
         <button type="button" class="btn btn--icon btn--sm" aria-label="Copy response" @click="copy(responseText, 'Response')">
@@ -78,6 +75,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import ToolCall from './ToolCall.vue'
 import ToolCallGroup from './ToolCallGroup.vue'
 import TurnActivity from './TurnActivity.vue'
+import TurnStatus from './TurnStatus.vue'
 import ChatAttachment from './ChatAttachment.vue'
 import OutputRow from './OutputRow.vue'
 import McpAppView from './McpAppView.vue'
@@ -101,6 +99,7 @@ const props = defineProps({
   live: { type: Boolean, default: false },
   hideOrigin: { type: Boolean, default: false },
   status: { type: String, default: '' },
+  launchLabel: { type: String, default: '' },
   deliveryState: { type: String, default: '' },
   deliveryError: { type: String, default: '' }
 })
@@ -149,9 +148,23 @@ const recentCounts = computed(() => {
   }
   return counts
 })
-const activityPhase = computed(() => ({
-  model: 'Waiting for the model…', thinking: 'Thinking…', tool_input: 'Preparing a tool call…'
-})[props.meta.timing?.active] || 'Starting…')
+const phaseLabels = {
+  model: 'Waiting for the model…',
+  thinking: 'Thinking…',
+  tool_input: 'Preparing a tool call…',
+  reply: 'Starting the response…'
+}
+const statusItems = computed(() => {
+  const starting = props.meta.chat_activity && !steps.value.length
+  if (!starting) return props.status ? [{ label: props.status }] : []
+  const phase = props.meta.timing?.active
+  const worktrees = props.meta.timing?.worktrees
+  const items = props.launchLabel ? [{ label: props.launchLabel, done: true }] : []
+  if (worktrees === 'ready') items.push({ label: 'Project worktrees ready', done: true })
+  const phaseLabel = worktrees === 'preparing' ? 'Preparing project worktrees…' : phaseLabels[phase] || 'Starting…'
+  items.push({ label: props.status || phaseLabel })
+  return items
+})
 // Copy the whole answer, including narration between tool groups, as Markdown.
 // Tool arguments/results and UI status labels are not part of the answer.
 const responseText = computed(() => [
@@ -338,23 +351,11 @@ const time = computed(() => shortTime(props.createdAt))
   overflow-wrap: anywhere;
 }
 
-.bubble__recovery:not(.bubble__recovery--details),
-.bubble__status {
+.bubble__recovery:not(.bubble__recovery--details) {
   display: flex;
   align-items: center;
   gap: 6px;
   color: var(--text-muted);
-}
-
-.bubble__spinner {
-  font-size: 0.875rem;
-  animation: bubble-spin 1.4s linear infinite;
-}
-
-@keyframes bubble-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 @media (max-width: 480px) {

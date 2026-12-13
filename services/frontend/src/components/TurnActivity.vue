@@ -1,17 +1,14 @@
 <template>
-  <div v-if="rows.length || phase" class="turn-activity">
-    <component :is="rows.length ? 'button' : 'div'" ref="heading" class="turn-activity__heading"
-      :type="rows.length ? 'button' : undefined" :role="rows.length ? undefined : 'status'"
-      :aria-expanded="rows.length ? open : undefined" :aria-controls="rows.length ? historyId : undefined"
-      @click="toggle">
+  <div v-if="rows.length" class="turn-activity">
+    <button ref="heading" class="turn-activity__heading" type="button" :aria-expanded="open" :aria-controls="historyId" @click="open = !open">
       <svg class="turn-activity__indicator" viewBox="0 0 24 24" aria-hidden="true">
         <rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2" />
         <circle v-if="live && (current || pending)" cx="12" cy="12" r="4" fill="currentColor" />
       </svg>
       <span>{{ label }}</span>
       <span v-if="failed" class="turn-activity__failure">{{ failed }} failed</span>
-      <span v-if="rows.length" class="material-icons turn-activity__chevron" aria-hidden="true">{{ open ? 'expand_more' : 'chevron_right' }}</span>
-    </component>
+      <span class="material-icons turn-activity__chevron" aria-hidden="true">{{ open ? 'expand_more' : 'chevron_right' }}</span>
+    </button>
     <div :id="historyId" ref="history" v-show="open">
       <template v-if="open">
         <ActivityTiming v-if="timing" :timing="timing" :live="live" />
@@ -47,8 +44,7 @@ const props = defineProps({
   timing: { type: Object, default: null },
   live: Boolean,
   current: Boolean,
-  recentCount: { type: Number, default: 0 },
-  phase: { type: String, default: '' }
+  recentCount: { type: Number, default: 0 }
 })
 const open = ref(false)
 const heading = ref(null)
@@ -63,14 +59,9 @@ const recent = computed(() => Array.from({ length: props.recentCount }, (_, inde
 const earlier = computed(() => props.rows.length - recent.value.length)
 const label = computed(() => {
   const count = props.rows.length
-  if (!count) return props.phase
   if (props.live && recent.value.length) return earlier.value ? `Activity (${earlier.value} earlier)` : 'Activity'
   return `Activity · ${count} ${count === 1 ? 'step' : 'steps'}`
 })
-function toggle () {
-  if (props.rows.length) open.value = !open.value
-}
-
 // A streaming update can fold away the row being inspected with the keyboard.
 watch(() => [props.live, recent.value.map(index => keys.value[index])], ([live, visible]) => {
   const focused = document.activeElement
@@ -86,10 +77,9 @@ watch(() => [props.live, recent.value.map(index => keys.value[index])], ([live, 
 .turn-activity__heading {
   display: flex; align-items: flex-start; gap: 6px; min-height: 34px; max-width: 100%; padding: 6px 0;
   border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-muted);
-  font: inherit; font-size: .8125rem; line-height: 1.21875rem; text-align: left;
+  font: inherit; font-size: .8125rem; line-height: 1.21875rem; text-align: left; cursor: pointer;
 }
-button.turn-activity__heading { cursor: pointer; }
-button.turn-activity__heading:hover { color: var(--text); }
+.turn-activity__heading:hover { color: var(--text); }
 .turn-activity__indicator { flex: none; width: .75rem; height: .75rem; margin-top: calc((1lh - .75rem) / 2); color: var(--accent-hover); }
 .turn-activity__indicator rect { opacity: .55; }
 .turn-activity__indicator circle { animation: turn-pulse 1.25s ease-in-out infinite; }
