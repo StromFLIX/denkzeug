@@ -253,7 +253,7 @@ function remove () {
   align-items: center;
   justify-items: center;
   flex: none;
-  width: max(var(--chat-menu-width), 7ch);
+  width: max(var(--chat-menu-width), 5em);
   min-width: 0;
   font-size: .6875rem;
 }
@@ -267,6 +267,8 @@ function remove () {
   text-overflow: ellipsis;
   text-align: end;
   white-space: nowrap;
+  /* The bundled Sora has proportional digits but no tabular alternates. */
+  font-family: system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 .chat-list-item__menu {

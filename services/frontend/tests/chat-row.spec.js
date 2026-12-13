@@ -211,13 +211,14 @@ async function expectAlignedMetadata (page) {
       return { x, y, width, height }
     }
     return { square: bounds('.chat-status'), slot: bounds('.chat-list-item__status'),
-      trailing: bounds('.chat-list-item__trailing'), title: bounds('.row-item__title'),
+      time: bounds('.row-item__time'), trailing: bounds('.chat-list-item__trailing'), title: bounds('.row-item__title'),
       badge: el.querySelector('.chat-list-item__count') ? bounds('.chat-list-item__count') : null }
   }))
   expect(rows.length).toBeGreaterThan(1)
   for (const row of rows) {
     expect(row.square.x).toBeCloseTo(rows[0].square.x)
     expect(row.square.width).toBeCloseTo(rows[0].square.width)
+    expect(row.square.y + row.square.height / 2).toBeCloseTo(row.time.y + row.time.height / 2, 1)
     expect(row.trailing.x).toBeCloseTo(rows[0].trailing.x)
     expect(row.trailing.width).toBeCloseTo(rows[0].trailing.width)
     expect(row.title.width).toBeGreaterThan(0)
@@ -259,6 +260,28 @@ for (const [width, theme, interfaceSize] of [[1440, 'orbit', 100], [1440, 'dayli
     }
   })
 }
+
+test.describe('sidebar clock alignment', () => {
+  test.use({ locale: 'en-GB', timezoneId: 'UTC' })
+
+  test('rendered clock digits line up across rows, not just their slots', async ({ page, context }) => {
+    await alignmentFixture(page, context)
+    await page.goto('/chats')
+    const times = page.locator('.side__list .row-item__time')
+    await expect(times).toHaveText(['13:11', '12:27', '11:29', '10:42', 'Sun', '01 Oct'])
+    await page.evaluate(() => document.fonts.ready)
+    const clocks = await times.evaluateAll(elements => elements.slice(0, 4).map(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const { left, right } = range.getBoundingClientRect()
+      return { left, right }
+    }))
+    for (const clock of clocks) {
+      expect(clock.left).toBeCloseTo(clocks[0].left)
+      expect(clock.right).toBeCloseTo(clocks[0].right)
+    }
+  })
+})
 
 test('changing a tree count or removing its last agent never shifts the tile or title', async ({ page, context }) => {
   const chats = await alignmentFixture(page, context)
