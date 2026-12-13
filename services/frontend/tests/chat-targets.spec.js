@@ -35,7 +35,10 @@ for (const width of [1280, 390, 320]) {
       if (process.env.TARGET_PREVIEWS) await page.addInitScript(() => {
         localStorage.setItem('nautionette.preferences.v1', JSON.stringify({ theme: 'nebula' }))
       })
-      await page.goto('/')
+      await page.goto('/chats')
+      await page.getByRole('button', { name: 'New chat', exact: true }).click()
+      await expect(page).toHaveURL('/chats?welcome=1')
+      await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeFocused()
       const trigger = page.getByRole('button', { name: 'Run on: Denkzeug - app.denkzeug.ai' })
       const agentPicker = page.getByRole('button', { name: 'Select agent', exact: true })
       const agentLabel = agentPicker.locator('.composer__quick-agent-label')
@@ -79,6 +82,8 @@ for (const width of [1280, 390, 320]) {
       await expect(page.getByRole('button', { name: 'Attach files' })).toHaveCount(0)
       const draft = page.getByPlaceholder('Ask, build, or automate…')
       await draft.fill('Where are you running?')
+      expect(launchBody).toBeUndefined()
+      expect(state.created).toEqual([])
       const composer = page.locator('.composer--welcome')
       try {
         const before = await composer.boundingBox()
@@ -102,6 +107,9 @@ for (const width of [1280, 390, 320]) {
       await expect.poll(() => state.sent.map(message => message.text)).toEqual(['Where are you running?'])
       expect(launchBody).toEqual({ agent_id: agent.id })
       expect(state.created).toEqual([])
+      await expect(page.getByRole('button', { name: /^Run on:/ })).toHaveCount(0)
+      await page.reload()
+      await expect(page.locator('.pane-head__meta')).toContainText('CLI · home-server-1 · Connected')
     })
   })
 }

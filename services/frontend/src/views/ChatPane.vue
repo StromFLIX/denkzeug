@@ -1,10 +1,10 @@
 <template>
-  <div v-if="!chatId && !isNewChat && route.query.archive === '1'" class="archive-overview grow">
+  <div v-if="!chatId && route.query.archive === '1'" class="archive-overview grow">
     <span class="material-icons" aria-hidden="true">archive</span>
     <h2>Archived chats</h2>
     <p>Select a conversation to see its messages and published outputs.</p>
   </div>
-  <ChatWelcome v-else-if="!chatId && !isNewChat" :busy="starting" @start="start" />
+  <ChatWelcome v-else-if="!chatId" :key="route.query.welcome === '1'" :busy="starting" :start-error="startError" @start="start" />
 
   <div v-else class="thread stack grow">
     <header class="pane-head pane-head--unified" data-skin-part="header">
@@ -57,7 +57,7 @@
     <div v-show="activeTab === 'chat'" class="thread__conversation grow">
     <div id="chat-conversation-panel" ref="scroller" :role="chatId ? 'tabpanel' : undefined" :aria-labelledby="chatId ? 'chat-conversation-tab' : undefined" data-skin-part="conversation" class="thread__body scroll-y grow" @scroll.passive="conversationScrolled">
       <div class="thread__inner">
-        <p v-if="!isNewChat && !conversation.messages.length && !conversation.activeTurn" class="caption dim" role="status">
+        <p v-if="!conversation.messages.length && !conversation.activeTurn" class="caption dim" role="status">
           {{ connectionError ? 'Live updates unavailable.' : reconnecting ? 'Waiting for connection. No saved messages on this device.' : 'No messages yet.' }}
           <RouterLink v-if="chat && !chat.cli && !chat.workflow_run" :to="newChatTargetLocation()">Start a chat on a CLI instead</RouterLink>
         </p>
@@ -110,13 +110,7 @@
     </div>
 
     <div v-show="activeTab === 'chat'" class="thread__foot scroll-y">
-      <div v-if="(isNewChat && starting) || creationError || cacheError || (draftError && (draft || attachments.length)) || controlError || readError" class="thread__notices scroll-y" role="region" aria-label="Chat notices" tabindex="0">
-      <p v-if="isNewChat && starting" class="thread__creation caption dim" role="status">Creating chat… You can start typing.</p>
-      <p v-if="creationError" class="thread__creation caption" role="alert">
-        {{ creationError }}
-        <button class="btn btn--sm" @click="createNewChat">Retry creation</button>
-        <RouterLink to="/settings/general">Review defaults</RouterLink>
-      </p>
+      <div v-if="cacheError || (draftError && (draft || attachments.length)) || controlError || readError" class="thread__notices scroll-y" role="region" aria-label="Chat notices" tabindex="0">
       <p v-if="cacheError" class="caption" role="alert">{{ cacheError }}</p>
       <p v-if="draftError && (draft || attachments.length)" class="caption" role="alert">{{ draftError }}</p>
       <p v-if="controlError" class="caption" role="alert">{{ controlError }}</p>
@@ -141,7 +135,6 @@
         v-model="draft"
         v-model:attachments="attachments"
         :busy="sendingDraft"
-        :preparing="isNewChat"
         :agent-id="chat?.agent_id ?? null"
         :agent-name="chat?.agent_name || ''"
         :agent-customized="Boolean(chat?.agent_customized)"
@@ -177,7 +170,7 @@
 import ConnectionStatus from '../components/ConnectionStatus.vue'
 import { isTransientConnectionError } from '../connection-feedback.js'
 import { captureReadingPosition, isFollowingConversation } from '../conversation-scroll.js'
-import { computed, nextTick, onMounted, onUnmounted, ref, toRaw, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import ChatWelcome from '../components/ChatWelcome.vue'
@@ -200,9 +193,8 @@ import { delivery, onDelivery, pendingMessages } from '../delivery'
 import { latestContext } from '../context'
 import { cacheError, chatCache, chatCacheScope } from '../chat-cache'
 import { useChatSession } from '../chat-session.js'
-import { preferences, reducedMotion } from '../preferences'
-import { CONFIG_KEYS, agentConfig, belongsToAgent, defaultChatConfig } from '../agent-config'
-import { reusableChatSettings } from '../new-chat-settings'
+import { reducedMotion } from '../preferences'
+import { CONFIG_KEYS, belongsToAgent } from '../agent-config'
 import { useSelectionSnapshot } from '../selection-snapshot'
 import { useChatBranch } from '../chat-branch'
 
@@ -251,7 +243,7 @@ watch(activeTab, (tab) => {
     acknowledgeRead()
   })
 })
-const draftKey = ref('local:initial')
+const draftKey = ref('')
 const { text: draft, attachments, error: draftError } = useChatDraft(draftKey)
 const sendingDraft = ref(false)
 const streaming = computed(() => Boolean(activeTurn.value))
@@ -269,15 +261,13 @@ const liveOutputs = computed(() => {
 })
 const liveStatus = computed(() => activeTurn.value?.stop_requested ? 'Stopping...' : activeTurn.value?.status || '')
 const starting = ref(false)
-const creationError = ref('')
+const startError = ref('')
 const scroller = ref(null)
 const newMessages = ref(false)
 const composer = ref(null)
 const composerKey = ref(0)
 
-// /chats/new is a local draft, never a backend chat ID.
-const isNewChat = computed(() => route.name === 'chats' && route.params.id === 'new')
-const chatId = computed(() => route.name === 'chats' && !isNewChat.value ? route.params.id || '' : '')
+const chatId = computed(() => route.name === 'chats' ? route.params.id || '' : '')
 const queuedMessages = computed(() => savedMessages.value.filter((message) => message.meta?.queued))
 const messages = computed(() => {
   const known = new Set(savedMessages.value.map((message) => message.id))
@@ -417,54 +407,15 @@ function scrollDown (behavior = 'smooth') {
 
 function currentCreation (request) {
   return creation === request && route.name === 'chats' && request.scope === chatCacheScope() &&
-    (request.welcome === undefined || request.welcome === (route.query.welcome ?? null)) &&
-    request.agentView === (route.query.agent ?? null)
-}
-
-async function createNewChat () {
-  if (!isNewChat.value || starting.value) return
-  const request = { scope: chatCacheScope(), agentView: route.query.agent ?? null }
-  creation = request
-  starting.value = true
-  creationError.value = ''
-  nextTick(() => { if (currentCreation(request)) composer.value?.focus() })
-  try {
-    const agentId = typeof route.query.agent === 'string' ? route.query.agent : null
-    const remembered = !agentId && preferences.newChatSettings === 'last' ? chatSettings.load(request.scope) : null
-    chat.value = { title: 'New chat', ...(agentId ? agentConfig(store.catalog, agentId) : remembered || defaultChatConfig(store.catalog)) }
-    // Validate a remembered profile without delaying the editor. Initial/live
-    // discovery can supersede this read; only an actual catalog error is failure.
-    while (remembered && !store.catalogLoaded) {
-      await actions.loadCatalog()
-      if (!currentCreation(request)) return
-      if (!store.catalogLoaded && store.catalogError) throw new Error(store.catalogError)
-    }
-    if (!currentCreation(request)) return
-    // Empty means current backend defaults; explicit last settings stay pinned.
-    const saved = remembered && reusableChatSettings(store.catalog, remembered, store.agentNavigation.hiddenIds)
-    const payload = agentId ? { agent_id: agentId } : account.user?.role === 'member'
-      ? (saved?.agent_id ? { agent_id: saved.agent_id } : {}) : saved || {}
-    const created = await api.createChat(payload)
-    actions.addChat(created, request.scope)
-    if (!currentCreation(request)) return
-    chatSettings.remember(created, request.scope)
-    request.created = created
-    // Replace the temporary URL, preserving the same editor, draft and focus.
-    await router.replace(chatLocation(created.id))
-  } catch (error) {
-    if (currentCreation(request)) {
-      creationError.value = `Could not create chat: ${error.message}`
-    }
-  } finally {
-    if (creation === request) { creation = null; starting.value = false }
-  }
+    request.path === route.fullPath
 }
 
 async function start ({ text, configuration, attachments: images = [], target = null }) {
   if (starting.value || (!text.trim() && !images.length) || (target && images.length)) return
-  const request = { scope: chatCacheScope(), agentView: route.query.agent ?? null, welcome: route.query.welcome ?? null }
+  const request = { scope: chatCacheScope(), agentView: route.query.agent ?? null, path: route.fullPath }
   creation = request
   starting.value = true
+  startError.value = ''
   try {
     // An untouched agent view selects the person, not a possibly stale catalog
     // snapshot. Deliberate overrides have already returned the draft to All.
@@ -493,7 +444,9 @@ async function start ({ text, configuration, attachments: images = [], target = 
     actions.addChat(created, request.scope)
     if (!currentCreation(request)) return
     if (!target) chatSettings.remember(created, request.scope)
-    await router.push(chatLocation(created.id, belongsToAgent(created, route.query.agent) ? route.query.agent : null))
+    const destination = chatLocation(created.id, belongsToAgent(created, route.query.agent) ? route.query.agent : null)
+    if (route.query.welcome === '1') await router.replace(destination)
+    else await router.push(destination)
     if (chatId.value !== created.id || request.scope !== chatCacheScope()) return
     draft.value = text
     attachments.value = images
@@ -501,7 +454,7 @@ async function start ({ text, configuration, attachments: images = [], target = 
     chat.value = chat.value || created
     await send()
   } catch (error) {
-    if (currentCreation(request)) $q.notify({ type: 'negative', message: error.message })
+    if (currentCreation(request)) startError.value = error.message
   } finally {
     if (creation === request) { creation = null; starting.value = false }
   }
@@ -636,20 +589,18 @@ function remove () {
     })
 }
 
-watch(() => route.query.agent, () => {
-  if (creation && creation.agentView !== (route.query.agent ?? null)) {
-    creation = null
-    starting.value = false
-    creationError.value = ''
-  }
+watch(() => route.fullPath, () => {
+  // Late responses must not navigate back or overwrite another draft.
+  creation = null
+  starting.value = false
+  startError.value = ''
 })
 
-watch([() => route.params.id, () => account.epoch], ([id, epoch], [previous, previousEpoch] = []) => {
+watch([chatId, () => account.epoch], ([id]) => {
   generation++
-  const created = epoch === previousEpoch && previous === 'new' && creation?.created?.id === id ? creation.created : null
-  creation = null // Late responses must not navigate back or overwrite another draft.
+  creation = null
   starting.value = false
-  creationError.value = ''
+  startError.value = ''
   readSuspended = false
   readKey = ''
   clearManualOnOpen = true
@@ -658,20 +609,16 @@ watch([() => route.params.id, () => account.epoch], ([id, epoch], [previous, pre
   controlBusy.value = false
   controlError.value = ''
   titleBusy.value = false
-  resetChat(created)
+  resetChat()
   settingsSave = Promise.resolve(true)
   settingsPending.value = 0
   activeTab.value = 'chat'
   selectedOutputId.value = ''
   selectedOutputRevision.value = null
-  if (created) {
-    chatDrafts.save(id, draft.value, attachments.value.map(item => ({ ...toRaw(item) })))
-    chatDrafts.save('local:new', '', [])
-  } else composerKey.value++
-  draftKey.value = id === 'new' ? 'local:new' : id || 'local:welcome'
+  composerKey.value++
+  draftKey.value = id
   sendingDraft.value = false
   connectChat()
-  if (isNewChat.value && account.user) createNewChat()
 }, { immediate: true })
 
 const stopNavigation = router.afterEach((to, from, failure) => {
@@ -787,10 +734,6 @@ onUnmounted(() => {
 .thread__notices:empty { display: none; }
 .thread__foot:has(.composer--configuration) .thread__notices { max-height: 48px; }
 .thread__notices > p:last-child { margin-bottom: 10px; }
-
-.thread__creation {
-  margin: 0 0 var(--space-2);
-}
 
 .thread .pane-head__actions { min-width: 0; }
 .thread .pane-head__back { padding-inline: 0 var(--space-2); }

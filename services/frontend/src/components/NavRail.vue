@@ -26,8 +26,8 @@
 
     <WorkspaceSearchButton v-if="!mobile" class="rail__search" label="Search workspace" scope="all" :shortcut="searchShortcut"
       aria-keyshortcuts="Meta+K Control+K" />
-    <button v-if="!mobile" type="button" class="btn rail__new" :class="active === 'chats' && !chatHeader && route.query.archive !== '1' ? 'btn--primary' : 'btn--outline'" aria-label="New chat" title="New chat" :disabled="route.params.id === 'new'"
-      @click="router.push(chatLocation('new'))">
+    <button v-if="!mobile" type="button" class="btn rail__new" :class="active === 'chats' && !chatHeader && route.query.archive !== '1' ? 'btn--primary' : 'btn--outline'" aria-label="New chat" title="New chat" :disabled="active === 'chats' && route.query.welcome === '1'"
+      @click="router.push(newChatTargetLocation())">
       <span class="material-icons" aria-hidden="true">add</span><span class="rail__label">New chat</span>
     </button>
   </nav>
@@ -42,7 +42,7 @@ import BrandMark from './BrandMark.vue'
 import WorkspaceSearchButton from './WorkspaceSearchButton.vue'
 import { account } from '../auth-session.js'
 import { brand } from '../brand'
-import { chatLocation } from '../router'
+import { chatLocation, newChatTargetLocation } from '../router'
 
 // Reopening the current list should not leave its detail view or discard a draft.
 const props = defineProps({ mobile: Boolean, sidebarCollapsed: Boolean })

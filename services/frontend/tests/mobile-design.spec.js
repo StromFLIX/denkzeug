@@ -119,15 +119,11 @@ for (const [width, interfaceSize] of [[390, 125], [320, 150]]) {
     const chats = Array.from({ length: 28 }, (_, index) => ({
       ...data.chat, id: `chat-${index + 1}`, title: `Chat ${index + 1}`, last_activity_at: data.chat.updated_at - index * 60
     }))
-    let finishCreation
-    const pendingCreation = new Promise(resolve => { finishCreation = resolve })
-    const created = { ...data.chat, id: 'new-from-dock', title: 'New chat' }
-    await context.route('**/api/chats', async route => {
-      if (route.request().method() !== 'POST') return route.fulfill({ json: { chats } })
-      await pendingCreation
-      return route.fulfill({ json: created })
+    let creations = 0
+    await context.route('**/api/chats', route => {
+      if (route.request().method() === 'POST') creations++
+      return route.fulfill({ json: { chats } })
     })
-    await context.route('**/api/chats/new-from-dock', route => route.fulfill({ json: { ...data, chat: created } }))
     await context.addInitScript(({ key, interfaceSize }) => {
       localStorage.setItem(key, JSON.stringify({ interfaceSize, theme: 'orbit', chatGroupBy: 'date' }))
     }, { key: PREFERENCES_KEY, interfaceSize })
@@ -160,13 +156,11 @@ for (const [width, interfaceSize] of [[390, 125], [320, 150]]) {
     await page.screenshot({ path: testInfo.outputPath('mobile-dock-end.png') })
 
     await compose.tap()
-    try {
-      await expect(page).toHaveURL('/chats/new')
-      await expect(nav).toBeHidden()
-      await expect(compose).toBeHidden()
-      await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
-    } finally { finishCreation() }
-    await expect(page).toHaveURL('/chats/new-from-dock')
+    await expect(page).toHaveURL('/chats?welcome=1')
+    await expect(nav).toBeHidden()
+    await expect(compose).toBeHidden()
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
+    expect(creations).toBe(0)
   })
 }
 

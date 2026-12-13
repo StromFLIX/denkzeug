@@ -87,8 +87,9 @@ for (const width of [1440, 320]) {
     expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.goto('/chats')
     await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use the configured defaults')
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
     await expect(page).toHaveURL(/\/chats\/created-1$/)
-    expect(state.created[0]).toEqual({})
     const chat = state.chats['created-1'].chat
     expect(chat.agent_set).toBe('research')
     expect(chat.reasoning_effort).toBe('high')
@@ -135,6 +136,8 @@ for (const width of [1440, 320]) {
     expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.goto('/chats')
     await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use agent settings')
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
     await expect(page).toHaveURL(/\/chats\/created-1$/)
     await openChatConfiguration(page)
     await expect(page.getByRole('button', { name: 'Select agent', exact: true })).toContainText('Writer')
@@ -452,8 +455,11 @@ test('sidebar chat creation reports stale defaults instead of silently dropping 
   state.chatFailure = true
   await page.goto('/chats')
   await page.getByRole('button', { name: 'New chat', exact: true }).click()
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('Keep my draft')
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('no longer ready')
-  await expect(page.getByRole('link', { name: 'Review defaults', exact: true })).toBeVisible()
+  await expect(message).toHaveValue('Keep my draft')
   expect(state.created).toEqual([])
 })
 

@@ -37,11 +37,13 @@ test('configuration opens only manually, including legacy preferences and reused
   await toggle(page).click()
   await expect(page.getByRole('region', { name: 'Chat preferences' })).toBeVisible()
   await newChat(page)
-  await expect(page).toHaveURL(/\/chats\/created-1$/)
+  await expect(page).toHaveURL('/chats?welcome=1')
   await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false')
+  await send(page)
+  await expect(page).toHaveURL('/chats/created-1')
   await toggle(page).click()
-  await newChat(page) // Same ChatPane, different chat ID.
-  await expect(page).toHaveURL(/\/chats\/created-2$/)
+  await newChat(page)
+  await expect(page).toHaveURL('/chats?welcome=1')
   await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false')
   await toggle(page).click()
   await page.reload()
@@ -74,14 +76,12 @@ for (const entry of ['sidebar', 'welcome']) {
     await page.goto('/chats')
     await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false')
     if (entry === 'sidebar') await newChat(page)
-    else {
-      await openChatConfiguration(page)
-      await expect(page.getByLabel('Select agent', { exact: true })).toContainText('Writer')
-      await expect(page.getByLabel('Reasoning effort', { exact: true })).toContainText('High')
-      await expect(page.getByLabel('Select projects', { exact: true })).toContainText('1 project')
-      await expect(page.getByLabel('Select extensions', { exact: true })).toContainText('1 selected')
-      await send(page)
-    }
+    await openChatConfiguration(page)
+    await expect(page.getByLabel('Select agent', { exact: true })).toContainText('Writer')
+    await expect(page.getByLabel('Reasoning effort', { exact: true })).toContainText('High')
+    await expect(page.getByLabel('Select projects', { exact: true })).toContainText('1 project')
+    await expect(page.getByLabel('Select extensions', { exact: true })).toContainText('1 selected')
+    await send(page)
     await expect.poll(() => state.created.length).toBe(1)
     expect(state.created[0]).toEqual(settings)
     await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false')
@@ -102,6 +102,7 @@ test('unsent welcome selections survive reload and are used by the sidebar', asy
   await expect(page.getByLabel('Reasoning effort', { exact: true })).toContainText('High')
   await expect(page.getByLabel('Select tools', { exact: true })).toContainText('0/2 tools')
   await newChat(page)
+  await send(page)
   await expect.poll(() => state.created.length).toBe(1)
   expect(state.created[0]).toMatchObject({ reasoning_effort: 'high', tools: [], project_ids: [], packages: [] })
 })
@@ -123,15 +124,14 @@ for (const entry of ['sidebar', 'welcome']) {
     state.settings.default_agent_id = agent.id
     await page.goto('/chats')
     if (entry === 'sidebar') await newChat(page)
-    else await send(page)
+    await send(page)
     await expect.poll(() => state.created.length).toBe(1)
-    if (entry === 'sidebar') expect(state.created[0]).toEqual({})
     const created = state.chats['created-1'].chat
     expect(created).toMatchObject({ agent_id: agent.id, reasoning_effort: null, tools: ['mail_read'], project_ids: [projectId] })
     // The request reaching the mock does not mean the browser received the save.
     // Wait for creation and persistence before navigating away from the welcome view.
     await expect(page).toHaveURL(/\/chats\/created-1$/)
-    if (entry === 'welcome') await expect.poll(() => state.sent.length).toBe(2)
+    await expect.poll(() => state.sent.length).toBe(2)
     await expect.poll(() => stored(page)).toMatchObject({ agent_id: agent.id, tools: ['mail_read'], project_ids: [projectId] })
     // Recording still works in defaults mode so switching back uses the latest chat.
     await page.goto('/settings/workspace')
@@ -156,6 +156,7 @@ test('only confirmed configuration edits update last settings, not failed saves'
   expect((await stored(page)).reasoning_effort).toBe(null)
   state.chatPatchFailure = false
   await newChat(page)
+  await send(page)
   await expect.poll(() => state.created.length).toBe(1)
   expect(state.created[0]).toMatchObject({ tools: [], reasoning_effort: null })
 })

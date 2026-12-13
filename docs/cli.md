@@ -54,6 +54,6 @@ Keep Pi open to continue in that process. If it disconnects, reopen the local se
 
 ## Start a CLI chat from the browser
 
-Run `denkzeug listen --name home-server-1` in a trusted working directory. In the welcome composer, choose the CLI under **Run on**, pick an agent, and send a text prompt. This opens a fresh Pi session without replacing a terminal chat. The name defaults to the hostname; offline devices are shown for up to 30 days.
+Run `denkzeug listen --name home-server-1` in a trusted working directory. Open **New chat**, choose the CLI under **Run on**, pick an agent, and send your first text prompt to lock in the target. This opens a fresh Pi session without replacing a terminal chat. The name defaults to the hostname; offline devices are shown for up to 30 days.
 
 Keep the listener running (up to four browser sessions). Deleting a browser chat frees its slot. Ctrl+C takes those sessions offline; reopen with `denkzeug --resume <session-id>` and the original device key. The listener prints each session ID. Your signed-in account can use local tools with the listener’s OS permissions.

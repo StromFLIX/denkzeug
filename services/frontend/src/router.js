@@ -6,6 +6,7 @@ import { canonicalSettingsLocation, settingsPath } from './settings-registry.js'
 const routes = [
   // Keep /chats as the mobile list/back destination; launch into the composer.
   { path: '/', redirect: { path: '/chats', query: { welcome: '1' } } },
+  { path: '/chats/new', redirect: to => ({ path: '/chats', query: { ...to.query, archive: undefined, welcome: '1' } }) },
   { path: '/chats/:id?', name: 'chats', component: () => import('./views/ChatPane.vue') },
   { path: '/workflows/:name?', name: 'workflows', component: () => import('./views/WorkflowPane.vue') },
   { path: '/workflows/:name/runs/:id', name: 'workflow-run', meta: { section: 'workflows' }, component: () => import('./views/RunPane.vue') },
@@ -67,7 +68,7 @@ export const archivedChatsLocation = () => ({ path: '/chats', query: { archive: 
 /** Chat links retain the list they were opened from, including on mobile. An explicit agent selection leaves the archive. */
 export function chatLocation (id = '', agent = undefined) {
   const current = router.currentRoute.value.query
-  if (agent === undefined && current.archive === '1' && id !== 'new') {
+  if (agent === undefined && current.archive === '1') {
     return { ...archivedChatsLocation(), path: id ? `/chats/${id}` : '/chats' }
   }
   const selected = agent === undefined ? current.agent : agent

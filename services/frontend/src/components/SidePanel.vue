@@ -136,7 +136,7 @@
     </div>
 
     <button v-if="mobile && section === 'chats' && !archived" type="button" class="btn btn--icon side__new"
-      title="New chat" aria-label="New chat" :disabled="route.params.id === 'new'" @click="startChat">
+      title="New chat" aria-label="New chat" @click="startChat">
       <svg viewBox="0 -960 960 960" aria-hidden="true" focusable="false">
         <path fill="currentColor" d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h357l-80 80H200v560h560v-278l80-80v358q0 33-23.5 56.5T760-120H200Zm280-360ZM360-360v-170l367-367q12-12 27-18t30-6q16 0 30.5 6t26.5 18l56 57q11 12 17 26.5t6 29.5q0 15-5.5 29.5T897-728L530-360H360Zm481-424-56-56 56 56ZM440-440h56l232-232-28-28-29-28-231 231v57Zm260-260-29-28 29 28 28 28-28-28Z" />
       </svg>
@@ -157,7 +157,7 @@ import { preferences } from '../preferences'
 import { groupChats } from '../chat-groups'
 import { chatAncestors, chatForest, filterChatForest, chatTreeRows } from '../chat-tree'
 import { belongsToAgent } from '../agent-config'
-import { archivedChatsLocation, chatLocation } from '../router'
+import { archivedChatsLocation, chatLocation, newChatTargetLocation } from '../router'
 
 const props = defineProps({
   mobile: Boolean,
@@ -263,7 +263,7 @@ const systemWorkflowRows = computed(() => workflowRows.value.filter(workflow => 
 async function startChat () {
   // Keep the list beneath the draft even if clicked during initial lazy routing.
   await router.isReady()
-  router.push(chatLocation('new'))
+  router.push(newChatTargetLocation())
 }
 
 function refresh () {

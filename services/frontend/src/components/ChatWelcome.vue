@@ -36,6 +36,7 @@
         <div v-else class="notice" role="status">Your account is ready. Ask an administrator to share an agent with you to start chatting. Your conversations will stay private. <button class="btn" @click="actions.loadCatalog(true)">Refresh access</button></div>
         <p v-if="!busy && selectedTarget && attachments.length" class="caption" role="status">Remove attachments or choose Denkzeug. CLI chats accept text only.</p>
         <p v-else-if="!busy && selectedTarget && !selectedTarget.can_start" class="caption" role="status">{{ selectedTarget.name }} can’t start a chat right now. Reconnect it or choose Denkzeug.</p>
+        <p v-if="startError" class="caption" role="alert">{{ startError }}</p>
         <p v-if="draftError" class="caption" role="alert">{{ draftError }}</p>
         <p v-if="account.user && !store.catalogLoaded && store.catalogError" class="caption" role="alert">{{ store.catalogError }} <button class="btn btn--sm" @click="actions.loadCatalog(true)">Retry defaults</button></p>
 
@@ -68,7 +69,7 @@ import { reusableChatSettings } from '../new-chat-settings'
 import { chatCacheScope } from '../chat-cache'
 import { useChatDraft } from '../chat-drafts'
 
-defineProps({ busy: { type: Boolean, default: false } })
+defineProps({ busy: Boolean, startError: { type: String, default: '' } })
 defineEmits(['start'])
 const host = ref('')
 const devices = ref([])
@@ -207,7 +208,9 @@ const quickAgents = computed(() => topAgents(availableAgents.value, {
 }))
 function chooseAgent (id) {
   selectedAgent.value = id; overrides.value = {}; customized.value = false
-  if (route.query.agent && route.query.agent !== id) router.replace(chatLocation('', null))
+  if (route.query.agent && route.query.agent !== id) {
+    router.replace({ path: route.path, query: { ...route.query, agent: undefined } })
+  }
 }
 function pickQuickAgent (id) {
   chooseAgent(id)

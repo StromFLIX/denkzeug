@@ -201,7 +201,7 @@ const props = defineProps({
   reasoningEffort: { type: String, default: null }, tools: { type: Array, default: null },
   toolExposure: { type: Object, default: null },
   packages: { type: Array, default: () => [] }, commands: { type: Array, default: () => [] },
-  projectIds: { type: Array, default: () => [] }, busy: { type: Boolean, default: false }, busyMessage: { type: String, default: '' }, preparing: Boolean,
+  projectIds: { type: Array, default: () => [] }, busy: { type: Boolean, default: false }, busyMessage: { type: String, default: '' },
   running: { type: Boolean, default: false }, stopping: { type: Boolean, default: false },
   context: { type: Object, default: null }, variant: { type: String, default: 'docked' },
   placeholder: { type: String, default: 'Message…' }, configurationReady: { type: Boolean, default: true }, configurationSaving: Boolean, canSendWithoutModel: Boolean
@@ -255,7 +255,7 @@ const hasImages = computed(() => props.attachments.some(isImage))
 const hasDraft = computed(() => Boolean(props.modelValue.trim() || props.attachments.length))
 const showStop = computed(() => props.running && (props.externalRunner || !hasDraft.value))
 // Preparing a new chat gates server-dependent actions, never typing or attachments.
-const configurationBusy = computed(() => props.busy || props.preparing)
+const configurationBusy = computed(() => props.busy)
 const effectiveModelId = computed(() => props.model || store.catalog.default_model)
 const canSubmit = computed(() => !props.sendDisabled && !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && ((props.externalRunner || props.textOnly) ? !props.running && Boolean(props.modelValue.trim()) && !props.attachments.length : (Boolean(effectiveModelId.value) || props.canSendWithoutModel) && hasDraft.value && !(hasImages.value && imageSupport.value === false)))
 const imageNotice = computed(() => {
