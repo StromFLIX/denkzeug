@@ -28,11 +28,7 @@ For a manual install, download the `stromflix-denkzeug-cli-*.tgz` from a [Denkze
 
 On first launch, `denkzeug` prints a one-time device code and your instance’s `/cli/connect` link. Open the link, sign in, enter the terminal code, and review the permissions. `cli:connect` allows the device to run accessible agents and sync its own chats. Eligible remote tools, hosted subagent tools and Workspace actions are initially selected, with their groups collapsed. Expand a group or search to review individual tools, deselect a whole group, or clear all tools for a connection-only credential. Selection can include tools that write to connected systems. Approval saves only the selected names in `cli:tools`; tools added later are not automatically granted. This is a device-wide selection, so it can include tools that aren’t enabled for the current agent. The account and active agent must still allow each tool when the device calls it.
 
-The code expires after 10 minutes and cannot retrieve the credential by itself. After approval, the credential goes directly to the waiting terminal, which opens Pi without another command. The device credential lasts 90 days and is listed in **Settings → API keys**, where it can be revoked. `denkzeug logout` only removes the saved local copy.
-
-Manual key login (`denkzeug login https://your-instance.example`) is still available for installations from a tarball. The terminal prompt hides the key as you type.
-
-Denkzeug uses color for setup and sign-in in interactive terminals. Set `NO_COLOR=1` for plain output; redirected output is also plain. Pi manages its own theme after launch.
+The code expires after 10 minutes and cannot retrieve the credential by itself. After approval, the credential goes directly to the waiting terminal, which opens Pi without another command. The device credential lasts 90 days and is listed in **Settings → API keys**, where it can be revoked. `denkzeug logout` only removes the local copy. Use `denkzeug login https://your-instance.example` for manual API-key login, or `NO_COLOR=1` for plain setup output.
 
 ```sh
 denkzeug agents
@@ -58,24 +54,6 @@ Keep Pi open to continue in that process. If it disconnects, reopen the local se
 
 ## Start a CLI chat from the browser
 
-On the machine that should run the chat, open a trusted working directory and run
-`denkzeug listen --name home-server-1`. The name defaults to the machine’s hostname.
-In the Denkzeug welcome composer, open **Run on** and choose your CLI. Select an agent and send
-a text message. Denkzeug starts a fresh Pi session on that machine; it does not take over
-an open terminal chat. The computer does not need to accept inbound connections.
+Run `denkzeug listen --name home-server-1` in a trusted working directory. In the welcome composer, choose the CLI under **Run on**, pick an agent, and send a text prompt. This opens a fresh Pi session without replacing a terminal chat. The name defaults to the hostname; offline devices are shown for up to 30 days.
 
-Keep the listener running while using its browser chats. It supports up to four browser-created
-sessions at once. Deleting a browser-created chat frees its slot. Stop the listener with Ctrl+C
-to take it and its browser sessions offline.
-To continue a saved session at the terminal after stopping the listener, use
-`denkzeug --resume <session-id>` with the original device key. The listener prints each
-ready session’s ID. A normal interactive CLI appears as connected but does not accept
-new browser sessions by itself. Offline devices stay visible for up to 30 days.
-
-Only start the listener on a trusted machine: your signed-in account can start agents with local
-tools using the listener’s working directory and OS permissions. The picker shows the current
-Denkzeug instance, not a federation of separate instances.
-
-## Runtime compatibility
-
-This version uses upstream Pi. The `/api/cli/v1` service owns authorization, leases, chat events and tool/Workspace calls; `services/cli/src/pi.mjs` adapts those operations to Pi. The model endpoint currently speaks Pi’s native streaming protocol. A future [Pi-Bolt](https://pi-bolt.opensec.in/) adapter should be verified against the same tests for model streaming, extension hooks, sessions, tool execution, and browser delivery before changing the bundled runtime. Native session compatibility is not assumed.
+Keep the listener running (up to four browser sessions). Deleting a browser chat frees its slot. Ctrl+C takes those sessions offline; reopen with `denkzeug --resume <session-id>` and the original device key. The listener prints each session ID. Your signed-in account can use local tools with the listener’s OS permissions.
