@@ -11,12 +11,13 @@ import sqlite3
 import threading
 import time
 from collections.abc import Generator, Iterable, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, TypedDict
 
 from nautionette.ids import new_id
 
+from .backup_admission import BackupAdmission
 from .config import settings
 from .db_telemetry import observed_lock
 from .output_ids import publication_request_id
@@ -122,30 +123,53 @@ class EventRecord(TypedDict):
 
 
 class Database:
-    def __init__(self, path: str) -> None:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, path: str, *, backup_admission: BackupAdmission | None = None) -> None:
         self.path = path
         self._lock = threading.Lock()
-        self._conn = open_database(path)
-        try:
-            self.schema_revision = migrate(
-                self._conn,
-                MigrationDefaults(settings.agent_model or "openai/gpt-4o-mini", settings.default_agent_set),
-            )
-        except BaseException:
-            self._conn.close()
-            raise
+        self._backup_admission = backup_admission
+        with self._mutation_lease():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            self._conn = open_database(path)
+            try:
+                self.schema_revision = migrate(
+                    self._conn,
+                    MigrationDefaults(
+                        settings.agent_model or "openai/gpt-4o-mini", settings.default_agent_set
+                    ),
+                )
+            except BaseException:
+                self._conn.close()
+                raise
+
+    def _mutation_lease(self) -> AbstractContextManager[None]:
+        if self._backup_admission is None:
+            return nullcontext()
+        return self._backup_admission.mutation()
+
+    @contextmanager
+    def _write(self, operation: str) -> Generator[None]:
+        with observed_lock(self._lock, operation), self._mutation_lease(), self._conn:
+            yield
+
+    @contextmanager
+    def _read(self, operation: str) -> Generator[None]:
+        with observed_lock(self._lock, operation):
+            if self._backup_admission is not None:
+                self._conn.execute("PRAGMA query_only = ON")
+            try:
+                yield
+            finally:
+                if self._backup_admission is not None:
+                    self._conn.execute("PRAGMA query_only = OFF")
 
     # ------------------------------------------------------------------ basics
 
     def execute(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
-        with observed_lock(self._lock, "execute"):
-            cur = self._conn.execute(sql, tuple(params))
-            self._conn.commit()
-            return cur
+        with self._write("execute"):
+            return self._conn.execute(sql, tuple(params))
 
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
-        with observed_lock(self._lock, "query"):
+        with self._read("query"):
             rows = self._conn.execute(sql, tuple(params)).fetchall()
         return [dict(row) for row in rows]
 
@@ -156,7 +180,7 @@ class Database:
     @contextmanager
     def transaction(self) -> Generator[sqlite3.Connection]:
         """Serialize a complete operation and commit or roll it back atomically."""
-        with observed_lock(self._lock, "transaction"), self._conn:
+        with self._write("transaction"):
             # Acquire the SQLite write reservation BEFORE reading invariants.
             # A Python lock alone cannot serialize multiple backend processes;
             # bootstrap, one-time redemption and last-admin checks must do so.
@@ -166,7 +190,7 @@ class Database:
     @contextmanager
     def read_snapshot(self) -> Generator[sqlite3.Connection]:
         """A consistent read across related projections without a write reservation."""
-        with observed_lock(self._lock, "read_snapshot"):
+        with self._read("read_snapshot"):
             self._conn.execute("BEGIN")
             try:
                 yield self._conn
@@ -175,7 +199,7 @@ class Database:
 
     def compact(self) -> None:
         """Explicitly reclaim pages freed by legacy output migration/cleanup."""
-        with observed_lock(self._lock, "compact"):
+        with observed_lock(self._lock, "compact"), self._mutation_lease():
             self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             self._conn.execute("VACUUM")
             self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -505,7 +529,7 @@ class Database:
         Manual changes advance a revision so in-flight acknowledgements cannot undo them.
         Read state never changes the chat's ordering timestamp.
         """
-        with observed_lock(self._lock, "chat_read_state"), self._conn:
+        with self._write("chat_read_state"):
             if unread is not None:
                 return bool(
                     self._conn.execute(
@@ -704,7 +728,7 @@ class Database:
         cli_job: dict[str, Any] | None = None,
         cli_runner: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        with observed_lock(self._lock, "chat_accept"), self._conn:
+        with self._write("chat_accept"):
             existing = self._conn.execute(
                 "SELECT m.* FROM chat_turns t JOIN messages m ON m.id = t.user_id WHERE t.id = ?",
                 (message_id,),
@@ -831,7 +855,7 @@ class Database:
         }
 
     def next_chat_turn(self, chat_id: str) -> dict[str, Any] | None:
-        with observed_lock(self._lock, "chat_dequeue"), self._conn:
+        with self._write("chat_dequeue"):
             if self._conn.execute(
                 "SELECT 1 FROM chats WHERE id = ? AND queue_paused = 1 "
                 "UNION ALL SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'running' "
@@ -857,7 +881,7 @@ class Database:
         self, turn_id: str, message_id: str, content: str = "", meta: dict[str, Any] | None = None
     ) -> bool:
         """Commit the preceding answer and its consumed input as one transcript boundary."""
-        with observed_lock(self._lock, "chat_consume"), self._conn:
+        with self._write("chat_consume"):
             changed = self._conn.execute(
                 "UPDATE chat_turns SET state = 'steered', steered_into = ?, started_at = ? "
                 "WHERE id = ? AND state = 'queued' "
@@ -882,7 +906,7 @@ class Database:
             return bool(changed)
 
     def stop_chat_turn(self, chat_id: str, turn_id: str) -> bool:
-        with observed_lock(self._lock, "chat_stop"), self._conn:
+        with self._write("chat_stop"):
             changed = self._conn.execute(
                 "UPDATE chat_turns SET stop_requested = 1 WHERE id = ? AND chat_id = ? AND state = 'running'",
                 (turn_id, chat_id),
@@ -902,7 +926,7 @@ class Database:
         cli_sequence: int | None = None,
     ) -> bool:
         """Persist live activity for snapshots/filtering without advancing list order."""
-        with observed_lock(self._lock, "chat_progress"), self._conn:
+        with self._write("chat_progress"):
             if (
                 cli_sequence is not None
                 and not self._conn.execute(
@@ -948,7 +972,7 @@ class Database:
     def finish_chat_turn(
         self, turn_id: str, content: str, meta: dict[str, Any], *, cli_sequence: int | None = None
     ) -> None:
-        with observed_lock(self._lock, "chat_finish"), self._conn:
+        with self._write("chat_finish"):
             turn = self._conn.execute(
                 "SELECT * FROM chat_turns WHERE id = ? AND state = 'running'", (turn_id,)
             ).fetchone()
@@ -1239,7 +1263,7 @@ class Database:
 
     def save_settings(self, values: Mapping[str, Any]) -> None:
         """Publish settings atomically; null resets except for explicit all-tool access."""
-        with observed_lock(self._lock, "settings_save"), self._conn:
+        with self._write("settings_save"):
             for key, value in values.items():
                 if value is None and key != "default_tools":
                     self._conn.execute("DELETE FROM settings WHERE key = ?", (key,))
@@ -1252,7 +1276,7 @@ class Database:
 
     def delete_agent(self, agent_id: str) -> None:
         """Keep existing chat snapshots; fall back to global defaults for new chats."""
-        with observed_lock(self._lock, "agent_delete"), self._conn:
+        with self._write("agent_delete"):
             self._conn.execute("DELETE FROM agent_profiles WHERE id = ?", (agent_id,))
             for row in self._conn.execute("SELECT id, allowed_subagents FROM agent_profiles").fetchall():
                 allowed = json.loads(row["allowed_subagents"])

@@ -1,146 +1,111 @@
-"""Human-admin bridge to the opt-in host backup controller, never a Docker client."""
+"""Human-admin access to encrypted instance backups, not online restore."""
 
 from __future__ import annotations
 
-import json
-import socket
-from pathlib import Path
-from typing import Annotated, Literal
+from collections.abc import Iterator
+from typing import BinaryIO
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 
-from ..security import require_admin, require_recent
+from .. import backup_controller
+from ..background import run_blocking, spawn
+from ..backup_admission import BackupRecoveryRequired
+from ..backup_archive import validate_recipient
+from ..backup_jobs import BackupID, BackupJob, BackupJobBusy, BackupJobRequest, BackupOverview
+from ..backup_storage import BackupEstimate, BackupStorageError, Destination
+from ..security import require_admin, require_recent, require_user
 
 router = APIRouter(prefix="/api/settings/backups", dependencies=[Depends(require_admin)])
-SOCKET = Path("/run/denkzeug-backups/control.sock")
-MAX_RESPONSE = 256 * 1024
-Action = Literal["create", "verify", "restore"]
-Status = Literal["queued", "running", "succeeded", "failed", "awaiting_resume"]
-BackupID = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+phase_router = APIRouter(dependencies=[Depends(require_user)])
+_PRIVATE = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 
 
-class Policy(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    interval_hours: int = Field(default=0, ge=0, le=720)
-    keep: int = Field(default=7, ge=1, le=90)
-
-
-class JobRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    action: Action
-    backup_id: BackupID | None = None
-    confirmation: Literal["RESTORE"] | None = None
-
-
-class Job(BaseModel):
-    id: BackupID
-    action: Action
-    status: Status
-    backup_id: BackupID | None
-    message: str
-
-
-class Backup(BaseModel):
-    id: BackupID
-    created_at: str
-    bytes: int
-    release: str
-
-
-class DatasetSize(BaseModel):
-    name: str
-    bytes: int
-
-
-class Capacity(BaseModel):
-    datasets: list[DatasetSize]
-    estimated_bytes: int
-    required_bytes: int
-    available_bytes: int
-
-
-class Estimate(BaseModel):
-    status: Literal["idle", "running", "ready", "failed"]
-    capacity: Capacity | None = None
-    message: str = ""
-
-
-class Overview(BaseModel):
-    available: bool = False
-    supports_estimates: bool = False
-    destination: str | None = None
-    policy: Policy = Field(default_factory=Policy)
-    backups: list[Backup] = Field(default_factory=list)
-    job: Job | None = None
-    last_verified_at: str | None = None
-
-
-def exchange(operation: str, payload: BaseModel | None = None) -> object:
-    request = {"operation": operation, "payload": payload.model_dump() if payload is not None else {}}
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.settimeout(3)
-        connection.connect(str(SOCKET))
-        connection.sendall(json.dumps(request).encode() + b"\n")
-        with connection.makefile("rb") as stream:
-            line = stream.readline(MAX_RESPONSE + 1)
-    if len(line) > MAX_RESPONSE or not line.endswith(b"\n"):
-        raise ValueError("Invalid controller response")
-    response = json.loads(line)
-    if not isinstance(response, dict):
-        raise ValueError("Invalid controller response")
-    if response.get("error"):
-        raise HTTPException(
-            409, "The backup controller rejected this request. Refresh its status and try again."
-        )
-    return response["result"]
+@phase_router.get("/api/system/backup-phase")
+def backup_phase(response: Response) -> dict[str, str]:
+    response.headers.update(_PRIVATE)
+    return {"phase": backup_controller.phase()}
 
 
 @router.get("")
-def overview() -> Overview:
-    """Show filesystem backups, controller availability and the latest job."""
-    try:
-        return Overview.model_validate(exchange("overview"))
-    except (OSError, ValueError, KeyError, TypeError):
-        return Overview()
+def overview(response: Response) -> BackupOverview:
+    response.headers.update(_PRIVATE)
+    jobs = backup_controller.jobs
+    return jobs.overview() if jobs is not None else BackupOverview()
 
 
 @router.get("/estimate")
-def get_estimate() -> Estimate:
-    return read_estimate("estimate")
-
-
-@router.post("/estimate", status_code=202)
-def start_estimate() -> Estimate:
-    return read_estimate("measure")
-
-
-def read_estimate(operation: Literal["estimate", "measure"]) -> Estimate:
+async def estimate(response: Response, destination: Destination = "download") -> BackupEstimate:
+    response.headers.update(_PRIVATE)
+    jobs = backup_controller.jobs
+    if jobs is None:
+        raise HTTPException(503, "In-app backups are unavailable.")
     try:
-        return Estimate.model_validate(exchange(operation))
-    except (OSError, ValueError, KeyError, TypeError):
-        raise HTTPException(503, "The host backup controller is unavailable.") from None
-
-
-@router.put("/policy", dependencies=[Depends(require_recent)])
-def update_policy(policy: Policy) -> Policy:
-    """Set the host controller's interval and count-based automatic retention."""
-    try:
-        return Policy.model_validate(exchange("policy", policy))
-    except (OSError, ValueError, KeyError, TypeError):
-        raise HTTPException(503, "The host backup controller is unavailable.") from None
+        return await run_blocking(jobs.estimate, backup_controller.adapter(), destination)
+    except BackupStorageError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except OSError:
+        raise HTTPException(503, "Backup capacity could not be measured.") from None
 
 
 @router.post("/jobs", status_code=202, dependencies=[Depends(require_recent)])
-def queue_job(job: JobRequest) -> Job:
-    """Queue a capture, checksum verification or explicitly confirmed offline restore."""
-    if (job.action == "create") != (job.backup_id is None) or (
-        (job.action == "restore") != (job.confirmation == "RESTORE")
-    ):
-        raise HTTPException(
-            422, "Select a backup for verification or restore and explicitly confirm restores."
-        )
+async def queue_job(request: BackupJobRequest, response: Response) -> BackupJob:
+    response.headers.update(_PRIVATE)
+    jobs = backup_controller.jobs
+    if jobs is None:
+        raise HTTPException(503, "In-app backups are unavailable.")
     try:
-        return Job.model_validate(exchange("job", job))
-    except (OSError, ValueError, KeyError, TypeError):
-        raise HTTPException(503, "The host backup controller is unavailable.") from None
+        await run_blocking(validate_recipient, request.recipient)
+    except ValueError:
+        raise HTTPException(422, "Enter a valid native age public key.") from None
+    except OSError:
+        raise HTTPException(503, "Backup encryption is unavailable.") from None
+    try:
+        # Keep reservation and task ownership in the same event-loop turn:
+        # cancellation cannot strand a reserved job between these operations.
+        job = jobs.reserve(request)
+        spawn(
+            run_blocking(jobs.run, job, request.recipient, backup_controller.adapter), name=f"backup-{job.id}"
+        )
+    except (BackupJobBusy, BackupStorageError) as exc:
+        raise HTTPException(409, str(exc)) from None
+    except (OSError, BackupRecoveryRequired):
+        raise HTTPException(503, "Backup admission could not be verified.") from None
+    return job.model_copy()
+
+
+def _stream(file: BinaryIO) -> Iterator[bytes]:
+    with file:
+        while chunk := file.read(1024 * 1024):
+            yield chunk
+
+
+@router.get("/jobs/{job_id}/download", response_class=StreamingResponse)
+def download(job_id: BackupID) -> StreamingResponse:
+    jobs = backup_controller.jobs
+    item = jobs.download(job_id) if jobs is not None else None
+    if item is None:
+        raise HTTPException(404, "This encrypted backup is no longer available.", headers=_PRIVATE)
+    file, size = item
+    return StreamingResponse(
+        _stream(file),
+        media_type="application/octet-stream",
+        background=BackgroundTask(file.close),
+        headers={
+            **_PRIVATE,
+            "Content-Length": str(size),
+            "Content-Disposition": f'attachment; filename="denkzeug-{job_id}.tar.gz.age"',
+        },
+    )
+
+
+@router.delete("/jobs/{job_id}/download", status_code=204)
+def delete_download(job_id: BackupID) -> Response:
+    jobs = backup_controller.jobs
+    if jobs is not None:
+        try:
+            jobs.delete_download(job_id)
+        except BackupJobBusy as exc:
+            raise HTTPException(409, str(exc)) from None
+    return Response(status_code=204, headers=_PRIVATE)

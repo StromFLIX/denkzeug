@@ -11,6 +11,8 @@ import logging
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+from . import backup_runtime
+
 log = logging.getLogger("nautionette")
 
 _running: set[asyncio.Task[Any]] = set()
@@ -25,11 +27,15 @@ def _finished(task: asyncio.Task[Any]) -> None:
         log.error("background task %s failed: %s", task.get_name(), error)
 
 
-def spawn(coro: Coroutine[Any, Any, Any], name: str, *, chat_turn: bool = False) -> asyncio.Task[Any]:
+def spawn(
+    coro: Coroutine[Any, Any, Any], name: str, *, chat_turn: bool = False, backup_work: bool = False
+) -> asyncio.Task[Any]:
     task = asyncio.create_task(coro, name=name)
     _running.add(task)
     if chat_turn:
         _chat_turns.add(task)
+    if chat_turn or backup_work:
+        backup_runtime.track_task(task)
     task.add_done_callback(_finished)
     return task
 

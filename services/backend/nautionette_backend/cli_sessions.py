@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from nautionette.ids import new_id
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import access, account_streams, agent_profiles
+from . import access, account_streams, agent_profiles, backup_runtime
 from .agent import Timeline
 from .background import is_draining
 from .db import db
@@ -218,6 +218,7 @@ def active(who: Principal, chat_id: str, runner_id: str, turn_id: str) -> dict[s
 def accept(
     chat_id: str, text: str, turn_id: str, runner_id: str | None, config: dict[str, Any]
 ) -> dict[str, Any]:
+    backup_runtime.require_open()
     if is_draining():
         raise HTTPException(503, "Denkzeug is restarting; retry shortly")
     text = text.strip()
@@ -295,6 +296,8 @@ def poll(chat_id: str, runner_id: str, *, idle: bool) -> dict[str, Any]:
         if row["stop_requested"]:
             return {"stop": row["id"]} if row["runner_id"] == runner_id else {}
         if idle and row["browser_prompt"] and row["runner_id"] in (None, runner_id):
+            if backup_runtime.blocked() and row["runner_id"] is None:
+                return {}
             # Same runner can fetch again after a lost response. An active/unsynced
             # client never requests an idle prompt; new processes cannot take over.
             conn.execute("UPDATE cli_turns SET runner_id=? WHERE turn_id=?", (runner_id, row["id"]))

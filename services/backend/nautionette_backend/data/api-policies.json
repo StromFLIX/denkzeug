@@ -138,6 +138,11 @@
     "authentication": "account",
     "resource": "project:project_id"
   },
+  "DELETE /api/settings/backups/jobs/{job_id}/download": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
   "DELETE /api/tokens/{token_id}": {
     "scope": "tokens:manage",
     "authentication": "session",
@@ -525,6 +530,11 @@
     "authentication": "session",
     "resource": null
   },
+  "GET /api/settings/backups/jobs/{job_id}/download": {
+    "scope": "system:read",
+    "authentication": "session",
+    "resource": null
+  },
   "GET /api/settings/storage": {
     "scope": "settings:read",
     "authentication": "account",
@@ -552,6 +562,11 @@
   },
   "GET /api/speech": {
     "scope": "speech:read",
+    "authentication": "session",
+    "resource": null
+  },
+  "GET /api/system/backup-phase": {
+    "scope": "system:read",
     "authentication": "session",
     "resource": null
   },
@@ -1020,11 +1035,6 @@
     "authentication": "account",
     "resource": "run:workflow_id"
   },
-  "POST /api/settings/backups/estimate": {
-    "scope": "system:control",
-    "authentication": "session",
-    "resource": null
-  },
   "POST /api/settings/backups/jobs": {
     "scope": "system:control",
     "authentication": "session",
@@ -1248,11 +1258,6 @@
   "PUT /api/settings": {
     "scope": "settings:write",
     "authentication": "account",
-    "resource": null
-  },
-  "PUT /api/settings/backups/policy": {
-    "scope": "system:control",
-    "authentication": "session",
     "resource": null
   },
   "PUT /api/settings/storage": {

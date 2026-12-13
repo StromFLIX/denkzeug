@@ -20,7 +20,7 @@ from fastapi import HTTPException
 from nautionette.ids import new_id
 from nautionette.telemetry import scoped_context
 
-from . import agent_profiles, catalog, provenance, system_workflows
+from . import agent_profiles, backup_runtime, catalog, provenance, system_workflows
 from .background import spawn
 from .db import db
 from .events import bus
@@ -320,6 +320,7 @@ async def _finish_and_retry(attempt: SelfHealAttemptRow, ok: bool, error: str | 
     run_input = failed_run["input"] if failed_run and isinstance(failed_run.get("input"), dict) else {}
     original_owner = failed_run.get("owner_user_id") if failed_run else None
 
+    await backup_runtime.wait_open()
     try:
         started = await runs.start(
             workflow_name,
@@ -361,9 +362,21 @@ async def _finish_and_retry(attempt: SelfHealAttemptRow, ok: bool, error: str | 
 
 
 async def _run_attempt(attempt_id: str) -> None:
+    await backup_runtime.wait_open()
+    with backup_runtime.lease():
+        chat = await _start_attempt(attempt_id)
+    if chat is not None:
+        chat_id, turn_id = chat
+        ok, error = await _await_turn(chat_id, turn_id)
+        latest = _get_attempt(attempt_id)
+        if latest is not None and latest["status"] == "healing":
+            await _finish_and_retry(latest, ok, error)
+
+
+async def _start_attempt(attempt_id: str) -> tuple[str, str] | None:
     attempt = _get_attempt(attempt_id)
     if attempt is None or attempt["status"] != "pending":
-        return
+        return None
 
     workflow_name = attempt["workflow"]
     failed_workflow_id = attempt["failed_workflow_id"]
@@ -452,13 +465,8 @@ async def _run_attempt(attempt_id: str) -> None:
         except Exception as exc:  # noqa: BLE001 - never crash the run watcher
             log.exception("Failed to start self-healing agent for %s (%s)", workflow_name, failed_workflow_id)
             _update_attempt(attempt_id, status="failed", error=f"Failed to start self-healing agent: {exc}")
-            return
-
-        ok, error = await _await_turn(chat_id, turn_id)
-        latest = _get_attempt(attempt_id)
-        if latest is None or latest["status"] != "healing":
-            return
-        await _finish_and_retry(latest, ok, error)
+            return None
+        return chat_id, turn_id
 
 
 async def _resume_attempt(attempt_id: str) -> None:

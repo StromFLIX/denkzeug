@@ -26,6 +26,7 @@ from . import (
     artcraft,
     auth,
     auth_mail,
+    backup_controller,
     cli_sessions,
     dream_workflow,
     github_mentions,
@@ -68,6 +69,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     validate_routes(app)
     auth.initialize()
     agent_profiles.ensure_system_agents()
+    spawn(backup_controller.maintain(), name="backup-storage-maintenance")
     spawn(api_keys.maintenance(), name="api-key-audit-retention")
     spawn(auth_mail.maintenance(), name="account-mail-maintenance")
     spawn(access.account_maintenance(), name="account-access-maintenance")

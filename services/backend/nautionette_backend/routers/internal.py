@@ -9,7 +9,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from nautionette.ids import new_id
 from pydantic import BaseModel, Field
 
-from .. import provenance, run_statistics, runs, workflow_agents, workflow_chats
+from .. import backup_runtime, provenance, run_statistics, runs, workflow_agents, workflow_chats
 from ..agent import agent_job, call_agent
 from ..agent.runner import AgentCallResult
 from ..clients import temporal
@@ -29,6 +29,11 @@ log = logging.getLogger(__name__)
 @router.post("/internal/agent/call")
 async def internal_agent_call(payload: dict[str, Any] = Body(...)) -> AgentCallResult:
     """Activity mode. The worker asks, the backend runs one container, one object comes back."""
+    with backup_runtime.lease(continuation=bool(payload.get("source"))):
+        return await _internal_agent_call(payload)
+
+
+async def _internal_agent_call(payload: dict[str, Any]) -> AgentCallResult:
     model = runtime("default_model")
     if not model:
         raise HTTPException(
@@ -124,6 +129,7 @@ class ProfileAgentTask(BaseModel):
 
 
 @router.post("/internal/agent/tasks/{key}")
+@backup_runtime.workflow_callback
 async def start_profile_agent_task(key: str, payload: ProfileAgentTask) -> dict[str, Any]:
     """Idempotently admit a saved-profile task through the normal chat pipeline."""
     return await workflow_agents.start(
@@ -142,6 +148,7 @@ async def profile_agent_task_status(key: str) -> dict[str, Any]:
 
 
 @router.delete("/internal/agent/tasks/{key}")
+@backup_runtime.workflow_callback
 async def stop_profile_agent_task(key: str) -> dict[str, Any]:
     return await workflow_agents.stop(key)
 
@@ -153,6 +160,7 @@ class McpCallObservation(BaseModel):
 
 
 @router.post("/internal/runs/{workflow_id}/mcp-calls")
+@backup_runtime.workflow_callback
 async def record_mcp_call(workflow_id: str, payload: McpCallObservation) -> dict[str, bool]:
     """Idempotent observations only; never persist tool arguments or results."""
     run_statistics.record_call(
@@ -170,16 +178,17 @@ async def record_mcp_call(workflow_id: str, payload: McpCallObservation) -> dict
 @router.post("/internal/events")
 async def internal_event(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     if payload.get("kind") == "workflow.progress" and payload.get("scope") == "workflow":
-        data = payload.get("payload")
-        markdown = data.get("markdown") if isinstance(data, dict) else None
-        source = payload.get("source")
-        if not isinstance(markdown, str) or not markdown.strip() or len(markdown) > 16_000:
-            raise HTTPException(422, "Workflow progress needs 1–16000 characters of markdown")
-        if not isinstance(source, dict):
-            raise HTTPException(422, "Workflow progress needs worker execution provenance")
-        origin = await provenance.workflow_call(source)
-        if await runs.prepare_call_chat(origin):
-            workflow_chats.progress(origin["workflow_id"], origin["run_id"], markdown)
+        with backup_runtime.lease(continuation=True):
+            data = payload.get("payload")
+            markdown = data.get("markdown") if isinstance(data, dict) else None
+            source = payload.get("source")
+            if not isinstance(markdown, str) or not markdown.strip() or len(markdown) > 16_000:
+                raise HTTPException(422, "Workflow progress needs 1–16000 characters of markdown")
+            if not isinstance(source, dict):
+                raise HTTPException(422, "Workflow progress needs worker execution provenance")
+            origin = await provenance.workflow_call(source)
+            if await runs.prepare_call_chat(origin):
+                workflow_chats.progress(origin["workflow_id"], origin["run_id"], markdown)
         return {"ok": True}
     bus.publish(
         payload.get("kind", "worker.event"),

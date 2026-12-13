@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from . import cli_sessions
+from . import backup_runtime, cli_sessions
 from .background import is_draining
 from .db import db
 from .security import Principal
@@ -96,6 +96,7 @@ def targets(who: Principal, origin: str) -> Targets:
 
 
 def request_launch(who: Principal, device_id: str, body: LaunchRequest) -> LaunchStatus:
+    backup_runtime.require_open()
     if is_draining():
         raise HTTPException(503, "Denkzeug is restarting; try again shortly")
     # Do not expose system agents through the new-chat path.
@@ -181,7 +182,7 @@ def poll(who: Principal, runner: UUID, body: Heartbeat) -> Work | None:
         ).rowcount
         if not changed:
             raise HTTPException(409, "Another listener is already running with this device key")
-        if not body.available or is_draining():
+        if not body.available or is_draining() or backup_runtime.blocked():
             return None
         row = conn.execute(
             "UPDATE cli_launches SET state='claimed' WHERE id=(SELECT id FROM cli_launches "

@@ -27,7 +27,7 @@ from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.worker import Worker
 
-from . import dreams
+from . import backup_runtime, dreams
 from .clients import temporal
 from .config import settings
 from .db import db
@@ -70,6 +70,7 @@ def _track_activity_run(agent_id: str, manual: bool) -> str | None:
 
 
 @activity.defn(name=ACTIVITY)
+@backup_runtime.workflow_callback
 async def reflect_agent(
     agent_id: str, schedule_revision: int, scheduled_at: str, manual: bool = False
 ) -> str:
@@ -92,6 +93,7 @@ async def reflect_agent(
         raise ApplicationError("Could not update the agent dream", type="unexpected_error") from None
 
 
+@backup_runtime.admitted
 async def start_manual(agent_id: str) -> dict[str, Any]:
     """Start an on-demand dreaming run for an agent owned by the current user."""
     row = dreams.require_enabled_for_owner(agent_id)
@@ -126,6 +128,7 @@ async def start_manual(agent_id: str) -> dict[str, Any]:
     }
 
 
+@backup_runtime.admitted
 async def reconcile(client: Client) -> None:
     desired = {SCHEDULE_PREFIX + row["agent_id"]: row for row in dreams.scheduled_agents()}
     # Existing schedules can have operator pauses (notably staging refresh).
@@ -191,7 +194,8 @@ async def reconcile(client: Client) -> None:
 async def _reconcile_loop(client: Client) -> None:
     while True:
         try:
-            await reconcile(client)
+            if not backup_runtime.blocked():
+                await reconcile(client)
         except Exception:
             log.warning("Dream schedule reconciliation failed; will retry")
         await asyncio.sleep(30)

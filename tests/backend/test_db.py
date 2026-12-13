@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
+
+import pytest
+from nautionette_backend.backup_admission import BackupAdmission, BackupAdmissionClosed
 from nautionette_backend.db import Database
+from nautionette_backend.sqlite_rehearsal import backup
 
 
 def test_a_chat_summary_carries_its_last_message(db):
@@ -108,3 +114,37 @@ def test_the_event_log_does_not_grow_without_end(db):
 def test_a_fresh_database_creates_its_own_directory(tmp_path):
     Database(str(tmp_path / "nested" / "deeper" / "test.db"))
     assert (tmp_path / "nested" / "deeper" / "test.db").is_file()
+
+
+def test_backup_fence_preserves_sqlite_reads_and_captures_committed_wal(tmp_path):
+    control = tmp_path / "control"
+    control.mkdir()
+    gate = BackupAdmission(control)
+    gate.initialize()
+    source, snapshot = tmp_path / "source.db", tmp_path / "snapshot.db"
+    fenced = Database(str(source), backup_admission=gate)
+    fenced.execute("PRAGMA journal_mode=WAL")
+    chat = fenced.create_chat("Research", "default")
+    message = fenced.add_message(chat["id"], "user", "committed before capture")
+    assert source.with_name("source.db-wal").stat().st_size > 0
+
+    with gate.snapshot(drain_timeout_seconds=1):
+        assert fenced.list_chats()[0]["title"] == "Research"
+        with fenced.read_snapshot() as conn:
+            assert conn.execute("SELECT id FROM messages").fetchone()[0] == message["id"]
+        with pytest.raises(BackupAdmissionClosed):
+            fenced.set_setting("denied", True)
+        with pytest.raises(BackupAdmissionClosed):
+            fenced.execute("DELETE FROM messages")
+        with pytest.raises(BackupAdmissionClosed):
+            fenced.create_chat("New", "default")
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            fenced.query("DELETE FROM messages RETURNING id")
+        backup(source, snapshot)
+
+    fenced.set_setting("allowed", True)
+    assert fenced.get_setting("allowed") is True
+    with closing(sqlite3.connect(snapshot)) as restored:
+        assert restored.execute("PRAGMA quick_check").fetchone() == ("ok",)
+        assert restored.execute("SELECT id FROM messages").fetchall() == [(message["id"],)]
+        assert restored.execute("SELECT title FROM chats").fetchall() == [("Research",)]

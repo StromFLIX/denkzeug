@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import HTTPException
 from nautionette.ids import new_id
 
-from . import agent_profiles, chat_outputs, provenance
+from . import agent_profiles, backup_runtime, chat_outputs, provenance
 from .db import db
 from .events import bus
 from .reasoning import InheritedEffort, ReasoningEffort
@@ -126,6 +126,7 @@ def select_tools(
     return requested
 
 
+@backup_runtime.admitted
 async def start(
     grant: str,
     request_id: str,

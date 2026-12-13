@@ -21,7 +21,7 @@ WORKDIR /app
 
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends git ca-certificates libgomp1 tzdata \
+    && apt-get install -y --no-install-recommends age git ca-certificates libgomp1 tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # Workspace root: every member's manifest is needed to resolve the lock.
@@ -42,7 +42,8 @@ RUN python -c "from nautionette_backend.search_model import load_encoder; load_e
 RUN useradd --create-home --uid 10001 app \
     && mkdir -p /data /artifacts /workflows /projects /chat-sessions \
     && chown -R app:app /app /data /artifacts /workflows /projects /chat-sessions \
-    && chmod 700 /chat-sessions
+    && chmod 700 /chat-sessions \
+    && install -d -m 0700 -o app -g app /var/lib/denkzeug-backup/control /var/lib/denkzeug-backup/scratch
 USER app
 # Verify every cached artifact is usable offline by the actual runtime user.
 # Hub tree-cache files can otherwise retain root-only permissions from download.

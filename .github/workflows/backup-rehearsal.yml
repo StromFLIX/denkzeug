@@ -1,0 +1,36 @@
+name: Backup recovery rehearsal
+
+on:
+  workflow_dispatch:
+  # Exercise the unfinished integration on a disposable runner, never shared staging.
+  push:
+    branches: [backup-rehearsal]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recover:
+    name: Capture and restore a seeded instance
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Test manifest verification and destructive-operation guards
+        run: uv run --locked --only-dev python -m pytest --noconftest tests/test_backup_restore.py tests/test_backup_seal.py
+      - name: Check local Docker and install archive tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends age rsync
+          sudo /usr/bin/docker --host unix:///var/run/docker.sock info --format '{{.OSType}}'
+          sudo /usr/bin/docker compose version
+          test -x /usr/bin/rsync
+      - name: Rehearse on the disposable Docker host
+        run: sudo /usr/bin/python3 -m scripts.backup_rehearsal --disposable-host

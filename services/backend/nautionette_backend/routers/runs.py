@@ -11,7 +11,16 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from temporalio.service import RPCError, RPCStatusCode
 
-from .. import access, local_apps, run_statistics, runs, self_healing, system_workflows, workflow_chats
+from .. import (
+    access,
+    backup_runtime,
+    local_apps,
+    run_statistics,
+    runs,
+    self_healing,
+    system_workflows,
+    workflow_chats,
+)
 from ..clients import temporal
 from ..db import db
 from ..events import bus
@@ -309,12 +318,14 @@ async def read_run(
 
 
 @router.post("/api/runs/{workflow_id}/cancel", dependencies=[Depends(require_user)])
+@backup_runtime.admitted
 async def cancel_run(workflow_id: str) -> OkResponse:
     await temporal.cancel(workflow_id)
     return OkResponse()
 
 
 @router.post("/api/runs/{workflow_id}/terminate", dependencies=[Depends(require_user)])
+@backup_runtime.admitted
 async def terminate_run(
     workflow_id: str, payload: TerminateRunRequest = Body(default_factory=TerminateRunRequest)
 ) -> OkResponse:

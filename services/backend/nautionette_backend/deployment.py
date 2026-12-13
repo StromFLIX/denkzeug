@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from temporalio.service import RPCError, RPCStatusCode
 
-from . import access, api_keys
+from . import access, api_keys, backup_runtime
 from .clients import authoring, temporal
 from .events import bus
 from .runs import restart_worker
@@ -22,6 +22,7 @@ class WorkflowSource(BaseModel):
     message: str = ""
 
 
+@backup_runtime.admitted
 async def deploy(
     name: str, code: str, message: str = "", files: dict[str, str] | None = None
 ) -> dict[str, Any]:

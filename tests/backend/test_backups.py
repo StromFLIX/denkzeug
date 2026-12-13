@@ -1,84 +1,77 @@
 from __future__ import annotations
 
-import os
-import threading
+from pathlib import Path
 
+import pytest
+from nautionette_backend import backup_controller
+from nautionette_backend.backup_jobs import BackupJob, BackupJobs
 from nautionette_backend.routers import backups
 
-from scripts import backup_host
-
 PATH = "/api/settings/backups"
+PHASE = "/api/system/backup-phase"
+RECIPIENT = "age1" + "q" * 58
 
 
-def test_only_human_admin_can_access_backups(anonymous, client, db, monkeypatch):
-    def unavailable(*args):
-        raise FileNotFoundError
+@pytest.fixture
+def controller(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> BackupJobs:
+    control, scratch = tmp_path / "control", tmp_path / "scratch"
+    control.mkdir()
+    scratch.mkdir()
+    jobs = BackupJobs(control, scratch, None, drain_seconds=1)
+    jobs.admission.initialize()
+    monkeypatch.setattr(backup_controller, "jobs", jobs)
+    return jobs
 
-    monkeypatch.setattr(backups, "exchange", unavailable)
+
+def test_only_human_admin_can_access_backups(anonymous, client, db, controller: BackupJobs):
     assert anonymous.get(PATH).status_code == 401
-    assert anonymous.post(PATH + "/estimate").status_code == 401
-    assert client.get(PATH).json()["available"] is False
-    assert client.post(PATH + "/jobs", json={"action": "create"}).status_code == 503
+    assert anonymous.get(PHASE).status_code == 401
+    assert anonymous.get(PATH + "/jobs/" + "a" * 32 + "/download").status_code == 401
+    assert client.get(PATH).json()["available"] is True
     db.execute("UPDATE auth_users SET role='member' WHERE id='test-admin'")
     assert client.get(PATH).status_code == 403
     assert client.get(PATH + "/estimate").status_code == 403
-    assert client.post(PATH + "/estimate").status_code == 403
-    assert client.put(PATH + "/policy", json={"interval_hours": 24, "keep": 3}).status_code == 403
+    assert client.get(PATH + "/jobs/" + "a" * 32 + "/download").status_code == 403
+    assert client.get(PHASE).json() == {"phase": "open"}
 
 
-def test_recent_confirmation_validation_and_job_contract(client, db, monkeypatch):
+def test_recent_confirmation_validation_and_job_contract(client, db, controller: BackupJobs, monkeypatch):
+    payload = {"destination": "download", "recipient": RECIPIENT}
     db.execute("UPDATE auth_sessions SET reauth_at=0 WHERE id='test-session'")
-    assert client.post(PATH + "/jobs", json={"action": "create"}).status_code == 403
+    assert client.post(PATH + "/jobs", json=payload).status_code == 403
     db.execute("UPDATE auth_sessions SET reauth_at=unixepoch() WHERE id='test-session'")
-    calls = []
-
-    def exchange(operation, payload=None):
-        calls.append(operation)
-        if operation == "policy":
-            return payload.model_dump()
-        return {
-            "id": "1" * 32,
-            "action": payload.action,
-            "status": "queued",
-            "backup_id": payload.backup_id,
-            "message": "Waiting for the host controller.",
-        }
-
-    monkeypatch.setattr(backups, "exchange", exchange)
-    assert client.post(PATH + "/jobs", json={"action": "restore", "backup_id": "a" * 32}).status_code == 422
-    assert client.post(PATH + "/jobs", json={"action": "verify", "backup_id": "../x"}).status_code == 422
-    assert client.put(PATH + "/policy", json={"interval_hours": True, "keep": 3}).status_code == 422
-    assert calls == []
-    response = client.post(
-        PATH + "/jobs", json={"action": "restore", "backup_id": "a" * 32, "confirmation": "RESTORE"}
+    assert (
+        client.post(PATH + "/jobs", json={"action": "restore", "confirmation": "RESTORE"}).status_code == 422
     )
+    assert client.post(PATH + "/jobs", json={**payload, "recipient": "secret-key"}).status_code == 422
+    monkeypatch.setattr(backups, "validate_recipient", lambda _: None)
+    scheduled: list[str] = []
+
+    def spawn(coro, *, name: str):
+        scheduled.append(name)
+        coro.close()
+
+    monkeypatch.setattr(backups, "spawn", spawn)
+    response = client.post(PATH + "/jobs", json=payload)
     assert response.status_code == 202
-    assert response.json()["status"] == "queued"
-    assert client.put(PATH + "/policy", json={"interval_hours": 24, "keep": 3}).json() == {
-        "interval_hours": 24,
-        "keep": 3,
-    }
-    assert calls == ["job", "policy"]
+    job = BackupJob.model_validate(response.json())
+    assert job.status == "queued"
+    assert scheduled == [f"backup-{job.id}"]
+    assert client.post(PATH + "/jobs", json=payload).status_code == 409
+    assert client.get(PATH + f"/jobs/{job.id}/download").status_code == 404
 
 
-def test_api_round_trip_with_real_host_socket(client, tmp_path, monkeypatch):
-    state = tmp_path / "state"
-    state.mkdir()
-    socket_path = tmp_path / "control.sock"
-    controller = backup_host.Controller("test-stack", "development", tmp_path, state)
-    monkeypatch.setattr(backup_host, "BACKEND_UID", os.getuid())
-    monkeypatch.setattr(backups, "SOCKET", socket_path)
-    with backup_host.Server(socket_path, controller) as server:
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            overview = client.get(PATH).json()
-            assert overview["available"] is True
-            assert overview["supports_estimates"] is True
-            assert client.get(PATH + "/estimate").json()["status"] == "idle"
-            assert client.post(PATH + "/jobs", json={"action": "create"}).status_code == 202
-            assert client.get(PATH).json()["job"]["status"] == "queued"
-            assert client.post(PATH + "/jobs", json={"action": "create"}).status_code == 409
-        finally:
-            server.shutdown()
-            thread.join()
+def test_encrypted_attachment_requires_session_and_is_not_cacheable(
+    client, anonymous, controller, monkeypatch
+):
+    job_id = "e" * 32
+    ciphertext = controller.scratch / "ciphertext"
+    ciphertext.write_bytes(b"example ciphertext")
+    monkeypatch.setattr(controller, "download", lambda _: (ciphertext.open("rb"), ciphertext.stat().st_size))
+    path = PATH + f"/jobs/{job_id}/download"
+    assert anonymous.get(path).status_code == 401
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.content == b"example ciphertext"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["content-disposition"] == f'attachment; filename="denkzeug-{job_id}.tar.gz.age"'

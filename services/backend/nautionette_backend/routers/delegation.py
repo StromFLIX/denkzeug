@@ -13,7 +13,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import access, provenance
+from .. import access, backup_runtime, provenance
 from ..auth_store import fail
 from ..db import db
 from ..schemas import ActivityGrantResponse, RevokedResponse, WorkflowMcpTargetsResponse
@@ -60,6 +60,7 @@ async def workflow_mcp_targets() -> WorkflowMcpTargetsResponse:
 
 
 @router.post("/internal/auth/activity-grant")
+@backup_runtime.workflow_callback
 async def activity_grant(body: ActivityGrant) -> ActivityGrantResponse:
     if not body.tool.startswith(("backend_", "workflows_")):
         fail(422, "invalid_tool", "This adapter is only for first-party account-scoped tools.")
@@ -112,6 +113,7 @@ def revoke_activity_grant(body: ActivityRevoke) -> RevokedResponse:
 
 
 @router.post("/internal/mcp/workflow-call")
+@backup_runtime.workflow_callback
 async def workflow_call(body: WorkflowTool) -> dict[str, Any]:
     from ..main import backend_mcp
 

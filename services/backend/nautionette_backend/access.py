@@ -483,7 +483,7 @@ async def authorize_request(request: Request, who: Principal) -> None:
         return
     if path in {"/api/settings/usage", "/api/settings/usage/export"} and method == "GET":
         return  # Session-only analytics; the service constrains every member projection.
-    if path == "/api/catalog" and method == "GET":
+    if path in {"/api/catalog", "/api/system/backup-phase"} and method == "GET":
         return
     if path.startswith("/api/speech") and method in {"GET", "POST"}:
         return  # Enabled local dictation is a workspace capability; tickets are single-use.

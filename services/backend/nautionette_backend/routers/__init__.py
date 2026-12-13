@@ -50,6 +50,7 @@ ROUTERS = (
     usage.router,
     storage.router,
     backups.router,
+    backups.phase_router,
     agents.router,
     apps.router,
     subagents.router,

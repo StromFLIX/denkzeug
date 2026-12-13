@@ -23,7 +23,7 @@ from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
-from . import provenance, run_delivery, self_healing, system_workflows, workflow_chats
+from . import backup_runtime, provenance, run_delivery, self_healing, system_workflows, workflow_chats
 from .background import run_blocking, spawn
 from .clients import authoring, broker, temporal
 from .clients.temporal_server import ScheduledExecutionInfo, TemporalExecutionDescription
@@ -60,6 +60,7 @@ def follow(name: str, workflow_id: str) -> None:
     task.add_done_callback(finished)
 
 
+@backup_runtime.workflow_callback
 async def discover_scheduled_runs(*, started_since: float | None = None) -> None:
     async for execution in temporal.scheduled_executions(started_since=started_since):
         try:
@@ -103,7 +104,8 @@ async def poll_scheduled_runs() -> None:
     # a cursor or rescanning the entire retention window every five seconds.
     while True:
         try:
-            await discover_scheduled_runs(started_since=time.time() - SCHEDULE_DISCOVERY_LOOKBACK_SECONDS)
+            if not backup_runtime.blocked(continuation=True):
+                await discover_scheduled_runs(started_since=time.time() - SCHEDULE_DISCOVERY_LOOKBACK_SECONDS)
         except Exception:  # noqa: BLE001 - the next poll or full recovery will retry
             log.exception("Recent scheduled-run discovery failed")
         await asyncio.sleep(SCHEDULE_DISCOVERY_SECONDS)
@@ -131,6 +133,7 @@ async def prepare_call_chat(origin: dict[str, Any]) -> str | None:
         return workflow_chats.ensure(workflow_id, title=title)
 
 
+@backup_runtime.admitted
 async def reconcile_schedule_timeouts() -> None:
     schedules = await temporal.schedules()
     if not schedules:
@@ -168,12 +171,15 @@ async def reconcile_schedules() -> None:
             discover_scheduled_runs,
         ):
             try:
+                if backup_runtime.blocked():
+                    break
                 await operation()
             except Exception:  # noqa: BLE001 - startup/outages must not kill the recovery loop
                 log.exception("Schedule reconciliation failed: %s", operation.__name__)
         await asyncio.sleep(RECONCILE_SECONDS)
 
 
+@backup_runtime.admitted
 async def restart_worker() -> dict[str, Any]:
     try:
         result = await broker.restart_worker()
@@ -184,6 +190,7 @@ async def restart_worker() -> dict[str, Any]:
         return {"ok": False, "error": str(exc)[:200]}
 
 
+@backup_runtime.admitted
 async def start(
     name: str,
     payload: dict[str, Any],
@@ -336,12 +343,14 @@ async def reconcile_deliveries() -> None:
     """Independent recovery: slow Temporal/schedule discovery cannot delay results."""
     while True:
         try:
-            await retry_deliveries()
+            if not backup_runtime.blocked(continuation=True):
+                await retry_deliveries()
         except Exception:  # noqa: BLE001 - a DB outage must not kill recovery permanently
             log.warning("Workflow result outbox recovery will retry")
         await asyncio.sleep(5)
 
 
+@backup_runtime.workflow_callback
 async def retry_deliveries() -> None:
     """Drain the durable outbox independently of Temporal availability."""
     for row in run_delivery.pending():
@@ -361,6 +370,7 @@ async def try_delivery(name: str, workflow_id: str, status: str, result: Any) ->
         log.warning("Workflow result delivery pending: %s", workflow_id)
 
 
+@backup_runtime.workflow_callback
 async def complete_run(name: str, workflow_id: str, status: str, result: Any) -> None:
     await run_blocking(
         partial(
@@ -417,6 +427,7 @@ async def _watch_run(name: str, workflow_id: str) -> None:
                 log.warning("Could not retrieve output for closed run %s", workflow_id)
                 continue  # Do not seal a missing result as a successful silent run.
         status = info["status"].lower()
+        await backup_runtime.wait_open(continuation=True)
         await complete_run(name, workflow_id, status, result)
         return
 

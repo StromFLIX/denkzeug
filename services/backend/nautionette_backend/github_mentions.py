@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import HTTPException
 from nautionette.brand import NAME
 
-from . import github_setup, projects
+from . import backup_runtime, github_setup, projects
 from .db import db
 from .events import bus
 
@@ -206,6 +206,7 @@ async def process(row: dict[str, Any]) -> None:
     bus.publish("github.mention_submitted", {"chat_id": chat_id, "comment_id": payload["comment"]["id"]})
 
 
+@backup_runtime.admitted
 async def consume_once() -> None:
     # FIFO per issue, including retries; one broken connection must not block others.
     blocked: set[tuple[Any, ...]] = set()
@@ -238,5 +239,6 @@ async def consume_once() -> None:
 
 async def consume() -> None:
     while True:
-        await consume_once()
+        if not backup_runtime.blocked():
+            await consume_once()
         await asyncio.sleep(2)

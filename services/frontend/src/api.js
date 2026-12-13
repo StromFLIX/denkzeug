@@ -102,6 +102,8 @@ export async function request (path, options = {}, retried = 0) {
 
 const json = (body) => ({ body: JSON.stringify(body ?? {}) })
 
+export const backupDownloadPath = id => `/api/settings/backups/jobs/${encodeURIComponent(id)}/download`
+
 export const api = {
   health: () => request('/healthz', { signal: AbortSignal.timeout(5000) }),
   speech: () => request('/api/speech'),
@@ -127,11 +129,12 @@ export const api = {
   workflowWebhookToken: (name, days = 7) => request(`/api/workflows/${encodeURIComponent(name)}/webhook-token`, { method: 'POST', ...json({ days }) }),
   settings: () => request('/api/settings', { signal: AbortSignal.timeout(20000) }),
   saveSettings: (payload) => request('/api/settings', { method: 'PUT', ...json(payload) }),
-  backups: signal => request('/api/settings/backups', { signal }),
-  backupEstimate: signal => request('/api/settings/backups/estimate', { signal }),
-  measureBackup: signal => request('/api/settings/backups/estimate', { method: 'POST', signal }),
-  saveBackupPolicy: policy => request('/api/settings/backups/policy', { method: 'PUT', ...json(policy) }),
-  startBackupJob: payload => request('/api/settings/backups/jobs', { method: 'POST', ...json(payload) }),
+  backups: signal => request('/api/settings/backups', { cache: 'no-store', signal }),
+  backupEstimate: (destination, signal) => request(`/api/settings/backups/estimate?${new URLSearchParams({ destination })}`, { cache: 'no-store', signal }),
+  startBackupJob: (payload, signal) => request('/api/settings/backups/jobs', { method: 'POST', ...json(payload), signal }),
+  downloadBackup: (id, signal) => request(backupDownloadPath(id), { responseType: 'blob', signal }),
+  deleteBackupDownload: (id, signal) => request(backupDownloadPath(id), { method: 'DELETE', signal }),
+  backupPhase: signal => request('/api/system/backup-phase', { signal }),
   usage: (params = {}, signal) => request(`/api/settings/usage?${new URLSearchParams(params)}`, { signal }),
   exportUsage: (params = {}, signal) => request(`/api/settings/usage/export?${new URLSearchParams(params)}`, { responseType: 'blob', signal }),
   worktreeRetention: () => request('/api/settings/worktrees', { signal: AbortSignal.timeout(30000) }),

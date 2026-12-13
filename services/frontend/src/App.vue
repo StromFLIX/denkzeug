@@ -2,6 +2,7 @@
   <div class="app-frame" :class="{ 'app-frame--desktop-overlay': desktopOverlay }">
     <div v-if="desktopOverlay" class="desktop-titlebar" aria-hidden="true" />
     <EnvironmentBanner />
+    <BackupBanner v-if="!gate" :key="account.user?.id" />
     <AccountGate v-if="showAccountGate" :fragment="authFragment" @done="authFragment = null" />
     <ReauthDialog />
     <main v-if="showShell && isPairing" :key="shellKey" class="shell__pairing">
@@ -40,6 +41,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import EnvironmentBanner from './components/EnvironmentBanner.vue'
+import BackupBanner from './components/BackupBanner.vue'
 import NavRail from './components/NavRail.vue'
 import AccountGate from './components/AccountGate.vue'
 import ReauthDialog from './components/ReauthDialog.vue'

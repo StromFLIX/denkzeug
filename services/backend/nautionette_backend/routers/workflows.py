@@ -21,7 +21,7 @@ from nautionette.workspace_definition import (
 from pydantic import Field
 from temporalio.service import RPCError, RPCStatusCode
 
-from .. import access, local_apps, self_healing, system_workflows
+from .. import access, backup_runtime, local_apps, self_healing, system_workflows
 from ..clients import authoring, temporal
 from ..db import db
 from ..deployment import WorkflowSource, _deploy, deploy
@@ -163,6 +163,7 @@ class WorkspaceEdit(Bindings):
 
 
 @router.post("/api/workflows/{name}/workspace", include_in_schema=False)
+@backup_runtime.admitted
 async def edit_workspace(name: str, payload: WorkspaceEdit) -> dict[str, Any]:
     _reject_system_mutation(name)
     who = access.principal()
@@ -231,6 +232,7 @@ async def workflow_input_options(
 
 
 @router.patch("/api/workflows/{name}/settings")
+@backup_runtime.admitted
 async def patch_workflow_settings(
     name: str, payload: WorkflowSettingsPatch = Body(...)
 ) -> WorkflowSettingsResponse:
@@ -294,6 +296,7 @@ async def delete_workflow(name: str) -> WorkflowDeleteResponse:
         return WorkflowDeleteResponse.model_validate(await _delete_workflow(name))
 
 
+@backup_runtime.admitted
 async def _delete_workflow(name: str) -> dict[str, Any]:
     # Stop Temporal before removing the definition. If Temporal is unavailable,
     # leave the file/settings intact so deletion can be retried safely.
@@ -367,6 +370,7 @@ async def update_workflow_schedule(
     return ScheduleSaveResponse.model_validate({**result, "id": result["schedule_id"]})
 
 
+@backup_runtime.admitted
 async def _save_schedule(
     name: str, payload: ScheduleRequest, *, schedule_id: str | None = None, update_only: bool = False
 ) -> dict[str, Any]:
@@ -417,6 +421,7 @@ async def delete_workflow_schedule(name: str, schedule_id: str) -> OkResponse:
     return await _remove_schedule(name, schedule_id=schedule_id)
 
 
+@backup_runtime.admitted
 async def _remove_schedule(name: str, *, schedule_id: str | None = None) -> OkResponse:
     _reject_system_mutation(name)
     async with workflow_lock(name):
@@ -447,6 +452,7 @@ async def get_draft(name: str) -> DraftDetailResponse:
 
 
 @router.post("/api/drafts/{name}/approve")
+@backup_runtime.admitted
 async def approve_draft(name: str) -> DraftPublishResponse:
     published = await authoring.publish(name)
     bus.publish("workflow.published", {"workflow": name})
@@ -455,6 +461,7 @@ async def approve_draft(name: str) -> DraftPublishResponse:
 
 
 @router.delete("/api/drafts/{name}")
+@backup_runtime.admitted
 async def discard_draft(name: str) -> DraftDiscardResponse:
     result = await authoring.discard(name)
     bus.publish("workflow.draft_discarded", {"workflow": name})

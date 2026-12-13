@@ -15,6 +15,7 @@ from typing import Any
 from nautionette.telemetry import scoped_context
 
 from . import (
+    backup_runtime,
     chat_attachments,
     chat_sessions,
     dreams,
@@ -90,7 +91,7 @@ async def recover_chat_agents() -> None:
 
 
 def launch_next(chat_id: str) -> None:
-    if is_draining():
+    if is_draining() or backup_runtime.blocked():
         return
     turn = db.next_chat_turn(chat_id)
     if turn:
@@ -145,14 +146,19 @@ async def control_turn(
                 turn["stop_requested"] = 1
             if turn["stop_requested"]:
                 await broker.control_agent(chat_id, turn_id, {"id": f"stop-{turn_id}", "type": "stop"})
-            elif not is_draining():
+            elif not is_draining() and not backup_runtime.blocked():
                 queued = db.query(
                     "SELECT * FROM chat_turns WHERE chat_id = ? AND state = 'queued' ORDER BY rowid",
                     (chat_id,),
                 )
                 for pending in queued:
                     # A prior control delivery may have yielded during SIGTERM.
-                    if is_draining() or not pending["job"] or chat_sessions.has_pending_context(chat_id):
+                    if (
+                        is_draining()
+                        or backup_runtime.blocked()
+                        or not pending["job"]
+                        or chat_sessions.has_pending_context(chat_id)
+                    ):
                         # Results arriving during this turn need a fresh native
                         # import boundary, never text-only steering past them.
                         break
@@ -286,7 +292,9 @@ async def run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
             # The regular finalizer itself can fail (or be cancelled a second time).
             # Keep recovery independently owned so cancellation of this task cannot
             # strand SQL state or release a worktree while its agent is still alive.
-            recovery = spawn(recover_failed_turn(turn_id, chat_id, error), name=f"chat-recovery-{turn_id}")
+            recovery = spawn(
+                recover_failed_turn(turn_id, chat_id, error), name=f"chat-recovery-{turn_id}", chat_turn=True
+            )
             await asyncio.shield(recovery)
             raise
         finally:
@@ -624,6 +632,7 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
             spawn(
                 refine_chat_title(chat_id, job.get("model") or runtime("default_model")),
                 name=f"chat-title-refine-{chat_id}",
+                backup_work=True,
             )
         if failure is None and not shutdown and not cleanup_failed:
             launch_next(chat_id)

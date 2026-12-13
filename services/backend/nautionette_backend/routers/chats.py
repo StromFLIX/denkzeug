@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from .. import (
     access,
     agent_profiles,
+    backup_runtime,
     catalog,
     chat_attachments,
     chat_branches,
@@ -495,7 +496,8 @@ def _message_accepted(result: dict[str, object]) -> JSONResponse:
     return JSONResponse(accepted.model_dump(mode="json", exclude_unset=True), status_code=202)
 
 
-def _require_chat_admission() -> None:
+def _require_chat_admission(*, continuation: bool = False) -> None:
+    backup_runtime.require_open(continuation=continuation)
     if is_draining():
         raise HTTPException(
             503,
@@ -521,7 +523,10 @@ async def submit_message(
 ) -> Response:
     """Submit through the normal chat pipeline, including its durable follow-up queue."""
     access.require_owner_execution("chats", chat_id)
-    _require_chat_admission()
+    workflow_continuation = bool(
+        origin and origin.get("kind") == "workflow" and origin.get("relation") in {"call", "recall"}
+    )
+    _require_chat_admission(continuation=workflow_continuation)
     chat = _chat_or_404(chat_id)
     if chat.get("cli"):
         raise HTTPException(409, "Only the connected CLI can execute this chat")
@@ -600,7 +605,7 @@ async def submit_message(
         project_ids = projects.selection(project_ids)
     # Model discovery above may have yielded while a shutdown signal arrived.
     # From this fence through job persistence/task registration there is no await.
-    _require_chat_admission()
+    _require_chat_admission(continuation=workflow_continuation)
     if before_accept:
         before_accept(chat)
     current_run = db.workflow_chat_state(chat_id)
@@ -642,6 +647,7 @@ async def submit_message(
             spawn(
                 rewrite_chat_title(chat_id, title_source[:12000], effective_model_id, preview),
                 name=f"chat-title-{chat_id}",
+                backup_work=True,
             )
 
     job = agent_job(
@@ -828,6 +834,7 @@ async def discard_queued_message(chat_id: str, message_id: str) -> ChatSnapshotR
 
 
 @router.post("/api/chats/{chat_id}/promote")
+@backup_runtime.admitted
 async def promote(chat_id: str) -> ChatPromoteResponse:
     chat = _chat_or_404(chat_id)
     if chat.get("cli"):
