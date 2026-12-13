@@ -157,6 +157,9 @@ class Drill:
             "BACKEND_PORT": str(port),
             "BACKEND_CHAT_DRAIN_SECONDS": "10",
             "BACKEND_STOP_GRACE_PERIOD": "60s",
+            # Use the broker's normal exact-fingerprint pull path instead of
+            # forcing a cold Pi build on every disposable runner.
+            "AGENT_IMAGE_REGISTRY_PREFIX": "ghcr.io/stromflix/denkzeug/pi-",
         }
         self.snapshots.mkdir(mode=0o700)
         self.env_file.write_text("".join(f"{key}={value}\n" for key, value in self.values.items()))
@@ -191,6 +194,35 @@ class Drill:
             raise RuntimeError(f"Docker operation failed: {operation}") from None
         return result.stdout.strip() if capture else ""
 
+    def wait_compose(self, phase: str, *services: str, seconds: int = 360) -> None:
+        print(f"Rehearsal: {phase}", flush=True)
+        try:
+            self.compose(
+                "up",
+                "--detach",
+                "--no-build",
+                "--wait",
+                "--wait-timeout",
+                str(seconds),
+                *services,
+                timeout=seconds + 30,
+            )
+        except RuntimeError as exc:
+            # Project-scoped state only, not environment, commands or service logs.
+            states = []
+            try:
+                output = self.compose("ps", "--all", "--format", "json", timeout=15)
+                rows = json.loads(output) if output.startswith("[") else map(json.loads, output.splitlines())
+                states = [
+                    f"{row['Service']}={row['State']}/{row['Health'] or 'n/a'} (exit {row['ExitCode']})"
+                    for row in rows
+                    if row["Service"] in SERVICES
+                ]
+            except (RuntimeError, ValueError, KeyError, TypeError):
+                pass
+            detail = "; ".join(states) or "service state unavailable"
+            raise RuntimeError(f"{phase} failed the Compose readiness gate: {detail}") from exc
+
     def compose(self, *args: str, **kwargs) -> str:
         try:
             return self.docker(*self.compose_args, *args, **kwargs)
@@ -223,9 +255,8 @@ class Drill:
         self.token = authenticate(self.base, USERNAME, self.scratch, initialize=initialize)
 
     def up(self) -> None:
-        self.compose(
-            "up", "--detach", "--no-build", "--wait", "--wait-timeout", "360", *SERVICES, timeout=390
-        )
+        # Broker readiness includes image preparation on a cold host.
+        self.wait_compose("application services", *SERVICES, seconds=900)
         until("backend readiness", self.healthy, bool)
 
     def run_history(self, run: str) -> None:
@@ -394,9 +425,10 @@ class Drill:
             capture=False,
             timeout=3000,
         )
-        self.compose("up", "--detach", "--wait", "postgres")
+        self.wait_compose("PostgreSQL initialization", "postgres")
+        print("Rehearsal: initialize empty Temporal schema", flush=True)
         self.compose("--profile", "maintenance", "run", "--rm", "temporal-schema", "initialize-empty")
-        self.compose("up", "--detach", "--wait", "temporal")
+        self.wait_compose("Temporal server startup", "temporal")
         self.compose(
             "exec",
             "-T",
@@ -542,4 +574,8 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except RuntimeError as exc:
         print(f"Backup rehearsal failed: {exc}", file=sys.stderr)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # Make failures visible through Checks even without log access.
+            message = str(exc).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::error title=Backup rehearsal failed::{message}", flush=True)
         raise SystemExit(1) from None

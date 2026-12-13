@@ -33,4 +33,4 @@ jobs:
           sudo /usr/bin/docker compose version
           test -x /usr/bin/rsync
       - name: Rehearse on the disposable Docker host
-        run: sudo /usr/bin/python3 -m scripts.backup_rehearsal --disposable-host
+        run: sudo --preserve-env=GITHUB_ACTIONS /usr/bin/python3 -m scripts.backup_rehearsal --disposable-host
