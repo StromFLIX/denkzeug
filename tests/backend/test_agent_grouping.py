@@ -121,6 +121,7 @@ def test_legacy_grouping_is_classified_once_then_survives_profile_edits_and_rest
     clean = database.create_chat("Clean", "default", model="test/model", tools=[], agent_id="writer")
     custom = database.create_chat("Custom", "default", model="test/model", tools=None, agent_id="writer")
     database.set_setting("default_model", "test/model")
+    database.execute("DROP TABLE schema_migrations")
     database.execute("ALTER TABLE chats DROP COLUMN agent_customized")
     database._conn.close()
     upgraded = Database(path)

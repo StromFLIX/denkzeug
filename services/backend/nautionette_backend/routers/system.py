@@ -15,15 +15,18 @@ from ..account_streams import guarded, visible
 from ..background import is_draining, spawn
 from ..clients import authoring, broker, gateway, temporal
 from ..config import settings
+from ..db import db
 from ..events import bus
 from ..runtime import agent_has_answered, runtime
 from ..schemas import (
     ComponentHealth,
     HealthzResponse,
     RecentEventsResponse,
+    SQLiteSchemaStatus,
     SystemStatusResponse,
 )
 from ..security import current_principal, require_user
+from ..sqlite_migrations import schema_target
 
 router = APIRouter()
 
@@ -93,6 +96,7 @@ async def probe_components() -> dict[str, Any]:
 def status_payload(snapshot: dict[str, Any], *, stale: bool = False) -> SystemStatusResponse:
     return SystemStatusResponse(
         version=settings.version,
+        sqlite_schema=SQLiteSchemaStatus(current=db.schema_revision, target=schema_target()),
         build_commit=settings.build_commit,
         release_tag=settings.release_tag,
         environment=settings.environment,

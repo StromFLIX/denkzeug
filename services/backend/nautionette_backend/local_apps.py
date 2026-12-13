@@ -38,32 +38,6 @@ CSP = {"connectDomains": [], "resourceDomains": []}
 _VALIDATION_SLOTS = BoundedSemaphore(2)
 
 
-def install_schema(conn: sqlite3.Connection) -> None:
-    for statement in (
-        "CREATE TABLE IF NOT EXISTS local_apps (owner_user_id TEXT NOT NULL, id TEXT NOT NULL, "
-        "title TEXT NOT NULL, description TEXT NOT NULL, active_revision INTEGER NOT NULL, "
-        "archived INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL, "
-        "PRIMARY KEY(owner_user_id,id))",
-        "CREATE TABLE IF NOT EXISTS local_app_revisions (owner_user_id TEXT NOT NULL, app_id TEXT NOT NULL, "
-        "revision INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, html TEXT NOT NULL, "
-        "html_sha256 TEXT NOT NULL, input_schema TEXT NOT NULL, sample_data TEXT NOT NULL, "
-        "change_note TEXT NOT NULL, created_at REAL NOT NULL, size_bytes INTEGER NOT NULL, "
-        "PRIMARY KEY(owner_user_id,app_id,revision), FOREIGN KEY(owner_user_id,app_id) "
-        "REFERENCES local_apps(owner_user_id,id))",
-        "CREATE TABLE IF NOT EXISTS app_instances (id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, "
-        "chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE, "
-        "run_id TEXT UNIQUE REFERENCES runs(id) ON DELETE SET NULL, app_id TEXT NOT NULL, "
-        "revision INTEGER NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, data TEXT NOT NULL, "
-        "created_at REAL NOT NULL, size_bytes INTEGER NOT NULL, "
-        "FOREIGN KEY(owner_user_id,app_id,revision) "
-        "REFERENCES local_app_revisions(owner_user_id,app_id,revision))",
-        "CREATE INDEX IF NOT EXISTS app_instances_owner ON app_instances(owner_user_id)",
-        "CREATE TABLE IF NOT EXISTS workflow_app_diagnostics (run_id TEXT PRIMARY KEY "
-        "REFERENCES runs(id) ON DELETE CASCADE, code TEXT NOT NULL)",
-    ):
-        conn.execute(statement)
-
-
 def owner() -> str:
     value = access.human_id()
     if not value:

@@ -9,8 +9,9 @@ import pytest
 from nautionette_backend import chat_search
 from nautionette_backend.chat_search import ChatSearch
 from nautionette_backend.config import settings
-from nautionette_backend.db import _SCHEMA, Database
-from nautionette_backend.search_index import DIMENSIONS, INDEX_VERSION, chunks, install
+from nautionette_backend.db import Database
+from nautionette_backend.search_index import DIMENSIONS, INDEX_VERSION, chunks
+from nautionette_backend.sqlite_revision_0001 import CORE_SCHEMA, install_search_index
 
 
 class Encoder:
@@ -211,7 +212,7 @@ def test_auth_bounds_and_limit(client, anonymous, backend, search):
 def test_legacy_backfill_restart_and_model_version_rebuild(tmp_path):
     path = str(tmp_path / "legacy.db")
     conn = sqlite3.connect(path)
-    conn.executescript(_SCHEMA)
+    conn.executescript(CORE_SCHEMA)
     conn.execute("INSERT INTO chats(id,title,created_at,updated_at) VALUES ('old','Legacy title',1,1)")
     conn.execute(
         "INSERT INTO messages(id,chat_id,role,content,created_at) "
@@ -231,12 +232,12 @@ def test_legacy_backfill_restart_and_model_version_rebuild(tmp_path):
     service.encoder = Encoder()
     assert database.query("SELECT id, indexed_revision FROM search_documents") == ids
     with database.transaction() as conn:
-        install(conn)
+        install_search_index(conn)
     assert database.query("SELECT id, indexed_revision FROM search_documents") == ids
     assert database.one("SELECT COUNT(*) AS n FROM search_vectors")["n"] == 2
     database.execute("UPDATE search_index_version SET version = 'previous-model'")
     with database.transaction() as conn:
-        install(conn)
+        install_search_index(conn)
     assert database.one("SELECT version FROM search_index_version")["version"] == INDEX_VERSION
     assert database.one("SELECT COUNT(*) AS n FROM search_vectors")["n"] == 0
     assert service.keyword("ancient")

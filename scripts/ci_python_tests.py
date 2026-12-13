@@ -16,6 +16,7 @@ from scripts.ci_changes import changed_paths_from_git
 SPECIALIZED = (
     "tests/backend/test_output_maxio.py",
     "tests/backend/test_chat_search_model.py",
+    "tests/backend/test_sqlite_migrations.py",
     "tests/backend/test_mcp_oauth_e2e.py",
     "tests/backend/test_mcp_http_oauth_e2e.py",
     "tests/test_temporal_upgrade.py",

@@ -87,6 +87,7 @@ def test_upgrade_retires_state_preserves_chats_jobs_and_runs_and_survives_restar
     database._conn.close()
     with sqlite3.connect(path) as old:
         old.execute("PRAGMA foreign_keys=ON")
+        old.execute("DROP TABLE schema_migrations")
         old.executescript(_LEGACY_SCHEMA)
         if partial:
             old.execute("DROP TABLE dashboard_action_requests")

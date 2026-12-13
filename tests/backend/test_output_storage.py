@@ -495,6 +495,7 @@ def test_nullable_blob_schema_upgrade_retains_legacy_bytes_and_foreign_key_clean
     raw = sqlite3.connect(path)
     # This fixture downgrades a current DB; ALTER validates its vec0 triggers.
     load_extension(raw)
+    raw.execute("DROP TABLE schema_migrations")
     raw.execute("DROP TRIGGER output_file_deleted")
     raw.execute("ALTER TABLE chat_output_files RENAME TO temporary_files")
     raw.execute(

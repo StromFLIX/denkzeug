@@ -27,6 +27,7 @@ def test_chats_and_jobs_have_no_network_permission(client, broker):
 def test_upgrade_removes_state_and_queued_instructions_without_losing_work(tmp_path, status):
     path = str(tmp_path / "legacy.sqlite3")
     old = Database(path)
+    old.execute("DROP TABLE schema_migrations")
     for column in ("internet_status", "internet_reason", "internet_turn_id"):
         old.execute(f"ALTER TABLE chats ADD COLUMN {column} TEXT")
     chat = old.create_chat("Keep this chat", "default", project_ids=["project"])

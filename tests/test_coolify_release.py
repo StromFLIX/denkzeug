@@ -538,7 +538,16 @@ def health_state(monkeypatch):
 
 
 def test_health_requires_authenticated_environment_and_all_components(health_state):
+    release.healthy("production")  # Pre-versioning releases remain deployable.
+    health_state["sqlite_schema"] = {"current": 1, "target": 1}
     release.healthy("production")
+
+
+@pytest.mark.parametrize("schema", [None, {"current": 1, "target": 2}, {"current": True, "target": 1}])
+def test_health_rejects_unverified_sqlite_revision(health_state, schema):
+    health_state["sqlite_schema"] = schema
+    with pytest.raises(RuntimeError, match="SQLite revision does not match its target"):
+        release.healthy("production")
 
 
 @pytest.mark.parametrize(

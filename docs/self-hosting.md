@@ -35,7 +35,8 @@ Stop writers or use consistent snapshots, protect backups as secrets, and test a
 restore. An SQLite backup alone does not include published files.
 
 Before upgrading, read the release notes and keep the existing deployment's
-namespaces, buckets, credentials and volumes. For a Temporal version change,
+namespaces, buckets, credentials and volumes. [Rehearse backend SQLite upgrades](sqlite-upgrades.md)
+on a backup before upgrading. For a Temporal version change,
 [follow the migration guidance](temporal-upgrade.md) before starting Compose;
 plain Compose does not run the Coolify hooks. Do not use `docker compose down -v`
 to troubleshoot or stop an installation you want to keep.

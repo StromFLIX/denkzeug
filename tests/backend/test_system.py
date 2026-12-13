@@ -19,6 +19,7 @@ def test_every_component_reports_in(client):
     payload = client.get("/api/system").json()
     assert payload["version"] == "test"
     assert payload["auth_enabled"] is True
+    assert payload["sqlite_schema"]["current"] == payload["sqlite_schema"]["target"] > 0
     assert {item["name"] for item in payload["components"]} == {
         "temporal",
         "broker",

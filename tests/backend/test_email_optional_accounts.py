@@ -4,9 +4,11 @@ import sqlite3
 import time
 
 from fastapi.testclient import TestClient
-from nautionette_backend import auth, auth_store, main
+from nautionette_backend import auth, main
 from nautionette_backend.config import settings
 from nautionette_backend.security import current_principal
+from nautionette_backend.sqlite_migrations import write_transaction
+from nautionette_backend.sqlite_revision_0001 import AUTH_SCHEMA, install_auth_schema
 
 PASSWORD = "a private email-free account passphrase 728!"
 
@@ -117,7 +119,7 @@ def test_optional_email_upgrade_preserves_account_and_referencing_session():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
-    old = auth_store._SCHEMA.replace(
+    old = AUTH_SCHEMA.replace(
         " email TEXT UNIQUE COLLATE NOCASE", " email TEXT NOT NULL UNIQUE COLLATE NOCASE"
     )
     conn.executescript(old)
@@ -132,7 +134,8 @@ def test_optional_email_upgrade_preserves_account_and_referencing_session():
         (now, now, now + 86400, now + 86400, now),
     )
     conn.commit()
-    auth_store.install(conn)
+    with write_transaction(conn, rebuild_parent_tables=True):
+        install_auth_schema(conn)
     assert conn.execute("SELECT user_id FROM auth_sessions").fetchone()[0] == "owner"
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert not conn.execute("PRAGMA foreign_key_check").fetchall()

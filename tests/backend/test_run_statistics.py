@@ -256,6 +256,7 @@ def test_migration_preserves_old_runs_without_claiming_recorded_statistics(tmp_p
     path = str(tmp_path / "old.sqlite")
     old = Database(path)
     old.record_run("digest", "legacy", "r1", "manual", {"url": "https://example.com"})
+    old.execute("DROP TABLE schema_migrations")
     old.execute("ALTER TABLE runs DROP COLUMN statistics_version")
     old._conn.close()
     upgraded = Database(path)

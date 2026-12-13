@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 import time
 from typing import Any
 
@@ -12,17 +11,6 @@ from fastapi import HTTPException
 
 from . import access, local_apps
 from .app_sandbox import origin
-
-
-def install_schema(conn: sqlite3.Connection) -> None:
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS mcp_app_instances (id TEXT PRIMARY KEY, "
-        "chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, "
-        "turn_id TEXT NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE, "
-        "owner_user_id TEXT NOT NULL, payload TEXT NOT NULL, size_bytes INTEGER NOT NULL, "
-        "created_at REAL NOT NULL)"
-    )
-    conn.execute("CREATE INDEX IF NOT EXISTS mcp_app_instances_owner ON mcp_app_instances(owner_user_id)")
 
 
 def approved_csp(value: Any) -> dict[str, list[str]]:

@@ -27,6 +27,7 @@ def test_legacy_chat_migration_is_safe_and_idempotent(tmp_path):
     old = Database(path)
     chat = old.create_chat("Legacy", "default")
     old.add_message(chat["id"], "user", "Retain this")
+    old.execute("DROP TABLE schema_migrations")
     old.execute("ALTER TABLE chats DROP COLUMN timeout_exempt")
     old._conn.close()
     migrated = Database(path)

@@ -3,7 +3,7 @@
 import json
 import sqlite3
 
-from nautionette_backend.migrations import add_delegated_chat_tree
+from nautionette_backend.sqlite_revision_0001 import add_delegated_chat_tree
 
 
 def test_legacy_delegation_backfill_is_idempotent_and_preserves_renames():

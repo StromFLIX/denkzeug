@@ -168,59 +168,6 @@ def human_id() -> str | None:
     return who.user_id if who is not None and not who.service else None
 
 
-def install_access_schema(conn: sqlite3.Connection) -> None:
-    """Idempotent migration, using the caller's transaction (no executescript)."""
-    conn.create_function("access_user_id", 0, human_id)
-    for statement in (
-        "CREATE TABLE IF NOT EXISTS access_state (id INTEGER PRIMARY KEY CHECK(id=1), legacy_owner TEXT)",
-        "CREATE TABLE IF NOT EXISTS access_revocations (user_id TEXT PRIMARY KEY,created_at REAL NOT NULL)",
-        "INSERT OR IGNORE INTO access_state(id) VALUES(1)",
-        "CREATE TABLE IF NOT EXISTS access_resources (kind TEXT NOT NULL, resource_id TEXT NOT NULL, "
-        "owner_user_id TEXT NOT NULL, PRIMARY KEY(kind,resource_id))",
-        "CREATE TABLE IF NOT EXISTS access_legacy_artifacts "
-        "(path TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS access_workflow_chats (workflow TEXT NOT NULL,user_id TEXT NOT NULL,"
-        "chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,PRIMARY KEY(workflow,user_id))",
-        "CREATE TABLE IF NOT EXISTS access_grants (kind TEXT NOT NULL, resource_id TEXT NOT NULL, "
-        "user_id TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY(kind,resource_id,user_id))",
-    ):
-        conn.execute(statement)
-    for table, key in OWNED_TABLES.items():
-        columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}  # noqa: S608
-        if "owner_user_id" not in columns:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN owner_user_id TEXT")  # noqa: S608
-        conn.execute(f"CREATE INDEX IF NOT EXISTS {table}_owner ON {table}(owner_user_id)")  # noqa: S608
-        inherited = "NULL"
-        if table == "runs":
-            inherited = (
-                "(SELECT owner_user_id FROM access_resources "
-                "WHERE kind='workflow' AND resource_id=NEW.workflow)"
-            )
-        elif table == "chats":
-            inherited = "(SELECT owner_user_id FROM chats WHERE id=NEW.delegated_parent_chat_id)"
-        elif table == "workflow_settings":
-            inherited = (
-                "(SELECT owner_user_id FROM access_resources WHERE kind='workflow' AND resource_id=NEW.name)"
-            )
-        # Prior to bootstrap unowned legacy writes remain migratable. Once the
-        # first account exists, missing context cannot create orphan private data.
-        owner = f"COALESCE(NEW.owner_user_id,access_user_id(),{inherited})"
-        conn.execute(
-            f"CREATE TRIGGER IF NOT EXISTS {table}_access_insert AFTER INSERT ON {table} BEGIN "  # noqa: S608
-            f"UPDATE {table} SET owner_user_id={owner} WHERE {key}=NEW.{key}; "
-            f"SELECT CASE WHEN (SELECT legacy_owner FROM access_state WHERE id=1) IS NOT NULL "
-            f"AND (SELECT owner_user_id FROM {table} WHERE {key}=NEW.{key}) IS NULL "
-            "THEN RAISE(ABORT,'owner required') END; END"
-        )
-    for kind, table in (("agent", "agent_profiles"), ("project", "projects")):
-        conn.execute(
-            f"CREATE TRIGGER IF NOT EXISTS {table}_resource_owner AFTER INSERT ON {table} "  # noqa: S608
-            "WHEN access_user_id() IS NOT NULL BEGIN "
-            "INSERT OR IGNORE INTO access_resources(kind,resource_id,owner_user_id) "
-            f"VALUES('{kind}',NEW.id,access_user_id()); END"
-        )
-
-
 def claim_legacy(user_id: str, conn: sqlite3.Connection | None = None) -> None:
     """Claim ALL pre-account records exactly once, in the bootstrap transaction."""
     if conn is None:

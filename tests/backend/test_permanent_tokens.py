@@ -12,6 +12,8 @@ from nautionette_backend import api_keys, main
 from nautionette_backend.account_streams import live
 from nautionette_backend.config import settings
 from nautionette_backend.security import Principal
+from nautionette_backend.sqlite_migrations import write_transaction
+from nautionette_backend.sqlite_revision_0001 import API_KEY_SCHEMA, install_api_keys
 
 from .test_api_keys import create, external
 
@@ -145,7 +147,7 @@ def test_nullable_expiry_migration_preserves_hashes_history_and_foreign_keys():
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("CREATE TABLE auth_users(id TEXT PRIMARY KEY)")
     conn.execute("INSERT INTO auth_users VALUES('owner')")
-    conn.executescript(api_keys.SCHEMA.replace("expires_at REAL,", "expires_at REAL NOT NULL,"))
+    conn.executescript(API_KEY_SCHEMA.replace("expires_at REAL,", "expires_at REAL NOT NULL,"))
     conn.execute(
         "INSERT INTO api_keys(id,owner_user_id,name,prefix,secret_hash,kind,grants,created_at,expires_at) "
         "VALUES('legacy','owner','Existing','prefix','hash','api_key','[]',1,9999999999)"
@@ -156,7 +158,8 @@ def test_nullable_expiry_migration_preserves_hashes_history_and_foreign_keys():
     )
     conn.execute("INSERT INTO api_key_daily VALUES('legacy',0,1,0)")
     conn.commit()
-    api_keys.install(conn)
+    with write_transaction(conn, rebuild_parent_tables=True):
+        install_api_keys(conn)
     assert conn.execute("SELECT secret_hash,expires_at FROM api_keys").fetchone() == ("hash", 9999999999)
     assert conn.execute("SELECT request_id FROM api_key_requests").fetchone() == ("trace",)
     assert conn.execute("SELECT requests FROM api_key_daily").fetchone() == (1,)
@@ -164,7 +167,8 @@ def test_nullable_expiry_migration_preserves_hashes_history_and_foreign_keys():
     assert not conn.execute("PRAGMA foreign_key_check").fetchall()
     conn.execute("UPDATE api_keys SET expires_at=NULL")
     conn.commit()
-    api_keys.install(conn)  # Idempotent, including already non-expiring keys.
+    with write_transaction(conn, rebuild_parent_tables=True):
+        install_api_keys(conn)  # Idempotent, including already non-expiring keys.
     assert conn.execute("SELECT expires_at FROM api_keys").fetchone() == (None,)
     conn.execute("DELETE FROM api_keys WHERE id='legacy'")
     assert not conn.execute("SELECT * FROM api_key_requests").fetchall()

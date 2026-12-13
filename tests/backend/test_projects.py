@@ -311,6 +311,7 @@ async def test_installation_tokens_are_repository_scoped_and_refreshed(db, monke
 def test_old_exclusive_reservations_migrate_without_losing_data(tmp_path):
     path = str(tmp_path / "migration.db")
     database = Database(path)
+    database.execute("DROP TABLE schema_migrations")
     database.execute("DROP TABLE project_leases")
     database.execute(
         "CREATE TABLE project_leases (project_id TEXT PRIMARY KEY REFERENCES projects(id), "

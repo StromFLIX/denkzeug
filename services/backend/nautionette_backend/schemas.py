@@ -34,8 +34,14 @@ class ComponentHealth(BaseModel):
     detail: Any = None
 
 
+class SQLiteSchemaStatus(BaseModel):
+    current: int
+    target: int
+
+
 class SystemStatusResponse(BaseModel):
     version: str
+    sqlite_schema: SQLiteSchemaStatus
     build_commit: str | None = None
     release_tag: str | None = None
     environment: str

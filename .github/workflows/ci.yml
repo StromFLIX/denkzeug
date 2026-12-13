@@ -66,6 +66,10 @@ jobs:
           - 9000/tcp
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The SQLite rehearsal builds fixtures from pinned release commits.
+          fetch-depth: 0
+          persist-credentials: false
 
       # setup-uv publishes no floating major tag, so this is pinned exactly.
       - uses: astral-sh/setup-uv@v10.4.2
@@ -112,6 +116,9 @@ jobs:
           npm --prefix services/agentgateway ci --ignore-scripts --no-audit --no-fund
           npm --prefix services/agentgateway run build
           npm --prefix services/agentgateway test
+
+      - name: Rehearse backend SQLite upgrades and rollback
+        run: uv run --locked pytest --no-testmon tests/backend/test_sqlite_migrations.py
 
       - name: Restore Python test impact baseline
         id: testmon

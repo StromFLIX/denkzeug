@@ -52,58 +52,6 @@ MEMBER_SCOPES = frozenset(
 transport_secret: ContextVar[str | None] = ContextVar("api_key_transport", default=None)
 transport_tool: ContextVar[str | None] = ContextVar("api_key_tool", default=None)
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS api_keys (
- id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
- name TEXT NOT NULL, prefix TEXT NOT NULL, secret_hash TEXT NOT NULL UNIQUE,
- kind TEXT NOT NULL CHECK(kind IN ('api_key','webhook')), grants TEXT NOT NULL,
- created_at REAL NOT NULL, expires_at REAL, revoked_at REAL, last_used_at REAL,
- replacement_for TEXT, total_requests INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS api_keys_owner ON api_keys(owner_user_id,created_at);
-CREATE TABLE IF NOT EXISTS api_resource_ids (
- kind TEXT NOT NULL, name TEXT NOT NULL, id TEXT NOT NULL UNIQUE, PRIMARY KEY(kind,name)
-);
-CREATE TABLE IF NOT EXISTS api_key_requests (
- id INTEGER PRIMARY KEY AUTOINCREMENT, token_id TEXT NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
- request_id TEXT NOT NULL, created_at REAL NOT NULL, method TEXT NOT NULL, route TEXT NOT NULL,
- resource_id TEXT, required_scope TEXT, status INTEGER NOT NULL DEFAULT 0,
- duration_ms REAL NOT NULL DEFAULT 0, outcome TEXT NOT NULL DEFAULT 'started', tool TEXT, run_id TEXT
-);
-CREATE INDEX IF NOT EXISTS api_key_requests_token ON api_key_requests(token_id,id DESC);
-CREATE INDEX IF NOT EXISTS api_key_requests_age ON api_key_requests(created_at);
-CREATE TABLE IF NOT EXISTS api_key_daily (
- token_id TEXT NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE, day INTEGER NOT NULL,
- requests INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
- PRIMARY KEY(token_id,day)
-);
-"""
-
-
-def install(conn: sqlite3.Connection) -> None:
-    """Allow non-expiring keys without losing IDs, hashes or retained request history."""
-    conn.executescript(SCHEMA)
-    if not any(row[1] == "expires_at" and row[3] for row in conn.execute("PRAGMA table_info(api_keys)")):
-        return
-    # Do not rename the old table: SQLite would retarget the children's FKs.
-    # Copy/drop/rename under FK-off preserves their references to api_keys.
-    conn.commit()
-    foreign_keys = conn.execute("PRAGMA foreign_keys").fetchone()[0]
-    conn.execute("PRAGMA foreign_keys=OFF")
-    try:
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            create = SCHEMA.split("CREATE INDEX IF NOT EXISTS api_keys_owner", 1)[0].strip()
-            conn.execute(create.replace("IF NOT EXISTS api_keys", "api_keys_nullable"))
-            conn.execute("INSERT INTO api_keys_nullable SELECT * FROM api_keys")
-            conn.execute("DROP TABLE api_keys")
-            conn.execute("ALTER TABLE api_keys_nullable RENAME TO api_keys")
-            if conn.execute("PRAGMA foreign_key_check").fetchone():
-                raise RuntimeError("API-key expiry migration failed foreign-key validation")
-    finally:
-        conn.execute(f"PRAGMA foreign_keys={int(foreign_keys)}")
-    conn.executescript(SCHEMA)  # Recreate the indexes dropped with the old table.
-
 
 def workflow_identity(name: str) -> str:
     """Generation ID, never a re-usable workflow name. Invalidated on deletion."""

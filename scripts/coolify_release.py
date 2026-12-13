@@ -279,6 +279,19 @@ def healthy(target: str) -> None:
         problems.append("environment does not match deployment target")
     if state.get("auth_enabled") is not True:
         problems.append("auth_enabled is not true")
+    # The controller on main can also deploy releases from before SQLite versioning.
+    if "sqlite_schema" in state:
+        schema = state["sqlite_schema"]
+        if (
+            not isinstance(schema, dict)
+            or type(schema.get("current")) is not int
+            or type(schema.get("target")) is not int
+            or schema["current"] < 1
+            or schema["current"] != schema["target"]
+        ):
+            problems.append("backend SQLite revision does not match its target")
+        else:
+            print(f"Backend SQLite revision {schema['current']} verified.", flush=True)
     expected = {"temporal", "broker", "agentgateway", "workflow-mcp"}
     components = state.get("components")
     if not isinstance(components, list) or any(not isinstance(item, dict) for item in components):
