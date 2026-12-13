@@ -36,6 +36,11 @@ for (const width of [1440, 320]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/chats/copy')
     const message = page.locator('.msg--assistant')
+    const copyResponse = message.getByRole('button', { name: 'Copy response', exact: true })
+    // Playwright considers opacity: 0 visible, so check the action row too.
+    expect(await message.evaluate(el => el.matches(':hover, :focus-within'))).toBe(false)
+    await expect(copyResponse).toBeVisible()
+    await expect(message.locator('.bubble__actions')).toHaveCSS('opacity', '1')
     const buttons = message.getByRole('button', { name: 'Copy code', exact: true })
     await expect(buttons).toHaveCount(3)
     for (const [index, expected] of [code, '  unlabelled & <raw>', 'last block'].entries()) {
@@ -48,7 +53,7 @@ for (const width of [1440, 320]) {
     await buttons.first().focus()
     await page.keyboard.press('Enter')
     expect(await clipboard(page)).toBe(code)
-    await message.getByRole('button', { name: 'Copy response', exact: true }).click()
+    await copyResponse.click()
     await expect(message.locator('.bubble__copy-status')).toHaveText('Response copied')
     expect(await clipboard(page)).toBe(`${intro}\n\n${ending}`)
     expect(await message.locator('.bubble__body').first().evaluate((el) => getComputedStyle(el).userSelect)).toBe('text')

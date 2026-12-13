@@ -379,8 +379,4 @@ const time = computed(() => shortTime(props.createdAt))
   }
 }
 
-@media (hover: hover) {
-  .bubble__actions { opacity: 0; transition: opacity var(--transition); }
-  .msg:hover .bubble__actions, .msg:focus-within .bubble__actions { opacity: 1; }
-}
 </style>
