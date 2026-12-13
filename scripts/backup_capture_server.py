@@ -111,6 +111,7 @@ class Handler(socketserver.StreamRequestHandler):
         if uid != APP_UID:
             return
         started_stream = False
+        operation: object = None
         try:
             line = self.rfile.readline(MAX_REQUEST + 1)
             if len(line) > MAX_REQUEST or not line.endswith(b"\n"):
@@ -193,7 +194,14 @@ class Handler(socketserver.StreamRequestHandler):
             self.reply({"ok": True})
         except (BrokenPipeError, ConnectionResetError):
             return
-        except Exception:  # noqa: BLE001 -- never forward host paths, service output or submitted values
+        except Exception as exc:  # noqa: BLE001 -- never forward host paths, service output or submitted values
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                # Only fixed diagnostics from the host verifier, never inspect data,
+                # tracebacks, or values from a client or from Docker.
+                verbs = {"inventory", "capture", "release", "package", "discard"}
+                verb = operation if isinstance(operation, str) and operation in verbs else "request"
+                detail = str(exc) if isinstance(exc, (backup_restore.Rejected,)) else type(exc).__name__
+                print(f"::error title=Disposable backup host ({verb})::{detail}", flush=True)
             LOG.warning(
                 "Private backup operation failed; check the capture journal on the Docker host", exc_info=True
             )
