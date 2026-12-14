@@ -34,7 +34,7 @@ for (const [width, theme, interfaceSize] of [[1440, 'orbit', 100], [320, 'orbit'
     await expect(titles).toHaveText(['Build the website', 'Plan next release'])
     const rootToggle = page.getByRole('button', { name: 'Expand agent chats for Build the website (3)', exact: true })
     await expect(rootToggle).toHaveAttribute('aria-expanded', 'false')
-    await expect(rootToggle).toHaveAccessibleDescription('Agent chats active · Unread agent replies')
+    await expect(rootToggle).toHaveAccessibleDescription('Agent chats active')
     await expect(rootToggle.locator('.chat-list-item__count')).toHaveText('3')
     await expect(rootToggle.locator('.chat-status__lines')).toHaveCount(1)
     await expect(rootToggle.locator('.chat-status')).toHaveCSS('animation-name', 'chat-status-pulse')
@@ -45,9 +45,9 @@ for (const [width, theme, interfaceSize] of [[1440, 'orbit', 100], [320, 'orbit'
     expect(toggleBox.x).toBeGreaterThan(parentTitleBox.x + parentTitleBox.width)
     expect(toggleBox.y + toggleBox.height / 2).toBeCloseTo(parentTitleBox.y + parentTitleBox.height / 2, 0)
     const rootRow = list.locator('.chat-list-item').first()
-    await expect(rootRow.locator('a')).toHaveAccessibleDescription('Agent chats active · Unread agent replies')
+    await expect(rootRow.locator('a')).toHaveAccessibleDescription('Agent chats active')
     await page.screenshot({ path: `/tmp/chat-tree-collapsed-${width}-${theme}.png` })
-    await expect(rootToggle.locator('.chat-status')).toHaveAttribute('aria-label', 'Agent chats active · Unread agent replies')
+    await expect(rootToggle.locator('.chat-status')).toHaveAttribute('aria-label', 'Agent chats active')
     const standalone = list.locator('.chat-list-item').last()
     await expect(standalone.locator('.chat-status__lines')).toHaveCount(0)
     await expect(standalone.locator('.chat-status rect')).toHaveCount(1)
@@ -63,6 +63,8 @@ for (const [width, theme, interfaceSize] of [[1440, 'orbit', 100], [320, 'orbit'
     const family = list.getByRole('group', { name: 'Agent chats for Build the website', exact: true })
     await expect(family.locator('.row-item__title')).toHaveText(['Design website branding', 'Research accessible colours', 'Implement responsive layout'])
     await expect(family.getByRole('group', { name: 'Agent chats for Design website branding', exact: true })).toBeVisible()
+    await expect(family.locator('a[href="/chats/research"]')).toHaveAccessibleDescription('Active · Unread messages')
+    await expect(family.locator('a[href="/chats/branding"]')).toHaveAccessibleDescription('Agent chats active')
     await expect(family.locator('a[href="/chats/unrelated"]')).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Collapse agent chats for Build the website (3)', exact: true })).toHaveAttribute('aria-controls', await family.getAttribute('id'))
     const rail = family.locator(':scope > .chat-tree').last()
@@ -138,7 +140,11 @@ for (const preferences of [{}, { chatListAnimation: false }, { motion: 'reduced'
     const animation = preferences.chatListAnimation === false || preferences.motion === 'reduced' ? 'none' : 'chat-status-pulse'
     await expect(square).toHaveCSS('animation-name', animation)
     await expect(square).not.toHaveCSS('fill', 'none')
-    await expect(row.locator('a')).toHaveAccessibleDescription('Agent chats active · Unread agent replies')
+    await expect(row.locator('a')).toHaveAccessibleDescription('Agent chats active')
+    await expect(square).toHaveCSS('outline-style', 'none')
+    chats[0].unread = true
+    await page.evaluate(async () => (await import('/src/store.js')).actions.loadChats())
+    await expect(row.locator('a')).toHaveAccessibleDescription('Agent chats active · Unread messages')
     await expect(row.locator('.row-item__title')).toHaveCSS('font-weight', '600')
     await expect(square).toHaveCSS('outline-style', 'solid')
     await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -147,9 +153,14 @@ for (const preferences of [{}, { chatListAnimation: false }, { motion: 'reduced'
     chats.find(chat => chat.id === 'research').answering = false
     await page.evaluate(async () => (await import('/src/store.js')).actions.loadChats())
     await expect(square).not.toHaveClass(/chat-status--active/)
-    await expect(row.locator('a')).toHaveAccessibleDescription('Inactive · Unread agent replies')
+    await expect(row.locator('a')).toHaveAccessibleDescription('Inactive · Unread messages')
     await expect(row.locator('.row-item__title')).toHaveCSS('font-weight', '600')
     await expect(square).toHaveCSS('outline-style', 'solid')
+    chats[0].unread = false
+    await page.evaluate(async () => (await import('/src/store.js')).actions.loadChats())
+    // The delegated chat's own reminder is still unread but must not affect its ancestors.
+    await expect(row.locator('a')).toHaveAccessibleDescription('Inactive')
+    await expect(square).toHaveCSS('outline-style', 'none')
     chats.splice(1, 3) // Removing the final children changes the same tile to a plain square.
     await page.evaluate(async () => (await import('/src/store.js')).actions.loadChats())
     await expect(row.locator('.chat-list-item__tree, .chat-status__lines, .chat-list-item__count')).toHaveCount(0)

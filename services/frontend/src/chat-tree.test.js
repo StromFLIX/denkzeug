@@ -16,7 +16,12 @@ test('trees collapse by default, count every descendant and aggregate hidden act
   const root = forest[1]
   assert.equal(root.count, 3)
   assert.equal(root.summary.answering, true)
-  assert.equal(root.summary.unread, true)
+  assert.equal(Boolean(root.summary.unread), false)
+  const child = root.children.find(node => node.chat.id === 'child')
+  assert.equal(Boolean(child.summary.unread), false)
+  assert.equal(child.children[0].summary.unread, true)
+  const [unreadRoot] = chatForest([{ ...chats[0], unread: true }, ...chats.slice(1, 4)])
+  assert.equal(unreadRoot.summary.unread, true)
   assert.equal(root.summary.last_activity_at, 4)
   assert.equal(root.chat.answering, undefined)
   assert.equal(chatTreeRows(root, new Set()).length, 1)

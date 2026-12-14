@@ -24,6 +24,36 @@ def test_only_assistant_replies_make_a_chat_unread(client, db):
     assert client.get("/api/chats").json()["chats"][0]["unread"] is True
 
 
+def test_delegated_replies_do_not_require_reading_subagent_chats(client, db):
+    root = db.create_chat("Main chat", "default")["id"]
+    child = db.create_chat("Subagent", "default")["id"]
+    grandchild = db.create_chat("Nested subagent", "default")["id"]
+    for chat_id, parent_id in [(child, root), (grandchild, child)]:
+        db.execute("UPDATE chats SET delegated_parent_chat_id=? WHERE id=?", (parent_id, chat_id))
+        db.add_message(chat_id, "assistant", "Internal result")
+        snapshot = client.get(f"/api/chats/{chat_id}").json()
+        assert snapshot["chat"]["unread"] is False
+        assert snapshot["messages"][-1]["content"] == "Internal result"
+    reply = db.add_message(root, "assistant", "Summary for the user")
+
+    def list_read_states():
+        return {chat["id"]: chat["unread"] for chat in client.get("/api/chats").json()["chats"]}
+
+    assert list_read_states() == {root: True, child: False, grandchild: False}
+    result = client.patch(f"/api/chats/{root}/read-state", json={"message_id": reply["id"], "revision": 0})
+    assert result.status_code == 200
+    assert result.json()["unread"] is False
+    db.add_message(grandchild, "assistant", "Late internal result")
+    assert list_read_states() == {root: False, child: False, grandchild: False}
+
+    # Deliberately marking a debug chat as unread is still possible and stays local.
+    reminder = client.patch(f"/api/chats/{child}/read-state", json={"unread": True})
+    assert reminder.json()["unread"] is True
+    assert list_read_states() == {root: False, child: True, grandchild: False}
+    cleared = client.patch(f"/api/chats/{child}/read-state", json={"unread": False})
+    assert cleared.json()["unread"] is False
+
+
 def test_acknowledgements_cannot_hide_newer_replies_or_move_backwards(client, db):
     chat = db.create_chat("Concurrent", "default")
     first = db.add_message(chat["id"], "assistant", "first")

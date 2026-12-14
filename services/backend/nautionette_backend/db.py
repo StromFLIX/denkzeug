@@ -60,12 +60,13 @@ WORKFLOW_DEFAULTS = {
     "self_healing_reasoning_effort": None,
 }
 
-# Only incoming, saved replies count as unread; queue edits and user messages do not.
-_CHAT_UNREAD = """(marked_unread = 1 OR EXISTS (
+# Delegated replies are for the calling agent, not the user's unread inbox.
+# Explicit reminders still work per chat, including on delegated chats.
+_CHAT_UNREAD = """(marked_unread = 1 OR (delegated_parent_chat_id IS NULL AND EXISTS (
     SELECT 1 FROM messages m WHERE m.chat_id = chats.id AND m.role = 'assistant'
     AND json_extract(m.meta, '$.workflow_activity') IS NULL
     AND m.rowid > COALESCE((SELECT rowid FROM messages WHERE id = chats.last_read_message_id), 0)
-)) AS unread"""
+))) AS unread"""
 
 
 def _dump_tools(tools: list[str] | None) -> str | None:

@@ -23,7 +23,7 @@ export function chatForest (chats) {
     node.summary = {
       ...node.chat,
       answering: Boolean(node.chat.answering || node.children.some(child => child.summary.answering)),
-      unread: Boolean(node.chat.unread || node.children.some(child => child.summary.unread)),
+      // Unread is per chat; only activity and recency roll up the tree.
       last_activity_at: Math.max(chatActivityAt(node.chat), ...node.children.map(child => chatActivityAt(child.summary)))
     }
   }

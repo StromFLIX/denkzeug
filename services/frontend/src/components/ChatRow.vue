@@ -65,7 +65,6 @@ const props = defineProps({
   readBusy: { type: String, default: '' },
   treeDepth: { type: Number, default: 0 },
   treeAnswering: { type: Boolean, default: false },
-  treeUnread: { type: Boolean, default: false },
   treeActivityAt: { type: Number, default: 0 },
   treeCount: { type: Number, default: 0 },
   treeOpen: { type: Boolean, default: false },
@@ -96,10 +95,10 @@ const settingsBusy = ref(false)
 const { branch, branchBusy } = useChatBranch(() => props.chat)
 const statusId = useId()
 const active = computed(() => props.chat.answering || props.treeAnswering)
-const unread = computed(() => props.chat.unread || props.treeUnread)
+const unread = computed(() => Boolean(props.chat.unread))
 const statusLabel = computed(() => [
   props.chat.answering ? 'Active' : props.treeAnswering ? 'Agent chats active' : 'Inactive',
-  props.chat.unread ? 'Unread messages' : props.treeUnread ? 'Unread agent replies' : ''
+  unread.value ? 'Unread messages' : ''
 ].filter(Boolean).join(' · '))
 const activityAt = computed(() => props.treeActivityAt || chatActivityAt(props.chat))
 

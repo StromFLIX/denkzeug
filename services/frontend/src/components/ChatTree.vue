@@ -1,7 +1,7 @@
 <template>
   <div class="chat-tree" :class="{ 'chat-tree--root': depth === 0, 'chat-tree--expanded': open, 'chat-tree--deep': depth >= 4 }">
     <ChatRow :chat="node.chat" :active-route-id="activeRouteId" :read-busy="readBusy" :tree-depth="depth"
-      :tree-answering="node.summary.answering" :tree-unread="node.summary.unread" :tree-activity-at="node.summary.last_activity_at"
+      :tree-answering="node.summary.answering" :tree-activity-at="node.summary.last_activity_at"
       :tree-count="node.count" :tree-open="open" :tree-children-id="childrenId"
       @toggle-tree="$emit('toggle-tree', $event)" @toggle-unread="(chat, unread) => $emit('toggle-unread', chat, unread)" />
     <div v-if="open" :id="childrenId" class="chat-tree__children" role="group" :aria-label="`Agent chats for ${node.chat.title}`">
