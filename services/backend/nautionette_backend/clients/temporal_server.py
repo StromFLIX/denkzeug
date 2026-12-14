@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, NotRequired, TypedDict
 
 from nautionette.telemetry import temporal_interceptors
+from nautionette.workflow_authority import OWNER_MEMO, SCHEDULED_BY, guarded_queue
 from temporalio.api.enums.v1 import PendingActivityState
 from temporalio.api.namespace.v1 import NamespaceConfig
 from temporalio.api.workflowservice.v1 import DescribeNamespaceRequest, UpdateNamespaceRequest
@@ -113,6 +114,17 @@ class ScheduledExecutionInfo(TypedDict):
     start_time: float
 
 
+class ExecutionStart(TypedDict):
+    input: dict[str, Any]
+    workflow: str
+    task_queue: str
+    schedule_id: object
+    owner_user_id: object
+    first_run_id: str
+    parent_workflow_id: str
+    parent_run_id: str
+
+
 class WorkflowStartResult(TypedDict):
     workflow_id: str
     run_id: str | None
@@ -181,15 +193,24 @@ class TemporalGateway:
         )
 
     async def start(
-        self, workflow: str, workflow_id: str, payload: dict[str, Any], timeout_minutes: int = 30
+        self,
+        workflow: str,
+        workflow_id: str,
+        payload: dict[str, Any],
+        timeout_minutes: int = 30,
+        *,
+        owner_user_id: str | None = None,
     ) -> WorkflowStartResult:
         client = await self.client()
         handle = await client.start_workflow(
             workflow,
             payload,
             id=workflow_id,
-            task_queue=settings.temporal_task_queue,
+            task_queue=(
+                guarded_queue(settings.temporal_task_queue) if owner_user_id else settings.temporal_task_queue
+            ),
             execution_timeout=timedelta(minutes=timeout_minutes),
+            memo={OWNER_MEMO: owner_user_id} if owner_user_id else None,
         )
         return {"workflow_id": handle.id, "run_id": handle.result_run_id}
 
@@ -256,7 +277,7 @@ class TemporalGateway:
         """
         client = await self.client()
         queue = settings.temporal_task_queue.replace("'", "''")
-        query = f"TaskQueue = '{queue}' AND TemporalScheduledById IS NOT NULL"
+        query = f"TaskQueue IN ('{queue}', '{guarded_queue(queue)}') AND {SCHEDULED_BY} IS NOT NULL"
         if started_since is not None:
             since = datetime.fromtimestamp(started_since, tz=UTC).isoformat()
             query += f" AND StartTime >= '{since}'"
@@ -269,19 +290,40 @@ class TemporalGateway:
                 "start_time": execution.start_time.timestamp(),
             }
 
-    async def execution_input(self, workflow_id: str, run_id: str) -> dict[str, Any]:
-        """Decode the original input without the prompt history's clipping."""
+    async def execution_start(self, workflow_id: str, run_id: str) -> ExecutionStart:
+        """Read immutable start metadata, not visibility or a later schedule edit."""
         client = await self.client()
         handle = client.get_workflow_handle(workflow_id, run_id=run_id)
         async for event in handle.fetch_history_events():
             if event.HasField("workflow_execution_started_event_attributes"):
                 body = event.workflow_execution_started_event_attributes
                 values = await client.data_converter.decode(list(body.input.payloads))
-                if not values:
-                    return {}
-                if len(values) != 1 or not isinstance(values[0], dict):
+                if values and (len(values) != 1 or not isinstance(values[0], dict)):
                     raise ValueError("Expected one workflow input object")
-                return values[0]
+                attributes = body.search_attributes.indexed_fields
+                memo = body.memo.fields
+                schedule = (
+                    (await client.data_converter.decode([attributes[SCHEDULED_BY]]))[0]
+                    if SCHEDULED_BY in attributes
+                    else None
+                )
+                if isinstance(schedule, list) and len(schedule) == 1:
+                    schedule = schedule[0]
+                owner = (
+                    (await client.data_converter.decode([memo[OWNER_MEMO]]))[0]
+                    if OWNER_MEMO in memo
+                    else None
+                )
+                return {
+                    "input": values[0] if values else {},
+                    "workflow": body.workflow_type.name,
+                    "task_queue": body.task_queue.name,
+                    "schedule_id": schedule,
+                    "owner_user_id": owner,
+                    "first_run_id": body.first_execution_run_id,
+                    "parent_workflow_id": body.parent_workflow_execution.workflow_id,
+                    "parent_run_id": body.parent_workflow_execution.run_id,
+                }
         raise ValueError("Workflow start event is unavailable")
 
     async def history(
@@ -539,6 +581,7 @@ class TemporalGateway:
         *,
         schedule_id: str | None = None,
         update_only: bool = False,
+        owner_user_id: str | None = None,
     ) -> dict[str, Any]:
         client = await self.client()
         legacy = schedule_id is None or schedule_id == self._schedule_id(workflow)
@@ -549,8 +592,11 @@ class TemporalGateway:
                 workflow,
                 payload,
                 id=f"wfr_{workflow}-scheduled" if legacy else f"wfr_{schedule_id}",
-                task_queue=settings.temporal_task_queue,
+                task_queue=guarded_queue(settings.temporal_task_queue)
+                if owner_user_id
+                else settings.temporal_task_queue,
                 execution_timeout=timedelta(minutes=timeout_minutes),
+                memo={OWNER_MEMO: owner_user_id} if owner_user_id else None,
             ),
             spec=spec,
             state=ScheduleState(paused=paused),
@@ -572,6 +618,8 @@ class TemporalGateway:
                         action=replace(
                             action,
                             args=new_action.args,
+                            task_queue=new_action.task_queue,
+                            memo={**(action.memo or {}), **(new_action.memo or {})},
                             execution_timeout=new_action.execution_timeout,
                         ),
                     )
@@ -649,6 +697,16 @@ class TemporalGateway:
             )
 
         await client.get_schedule_handle(schedule_id or self._schedule_id(workflow)).update(update)
+
+    async def schedule_uses_guard(self, schedule_id: str) -> bool:
+        client = await self.client()
+        description = await client.get_schedule_handle(schedule_id).describe()
+        action = description.schedule.action
+        return (
+            isinstance(action, ScheduleActionStartWorkflow)
+            and action.task_queue == guarded_queue(settings.temporal_task_queue)
+            and OWNER_MEMO in (action.memo or {})
+        )
 
     async def schedule(self, workflow: str, *, schedule_id: str | None = None) -> dict[str, Any]:
         client = await self.client()

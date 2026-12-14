@@ -1170,6 +1170,11 @@
     "authentication": "internal",
     "resource": null
   },
+  "POST /internal/runs/authorize-inputs": {
+    "scope": "system:control",
+    "authentication": "internal",
+    "resource": null
+  },
   "POST /internal/runs/{workflow_id}/mcp-calls": {
     "scope": "mcp:execute",
     "authentication": "internal",

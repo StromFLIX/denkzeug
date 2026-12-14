@@ -78,41 +78,47 @@ def test_options_search_exact_selection_and_deleted_reference(client, typed):
     )
 
 
-def test_resource_schedule_is_rejected_before_temporal(client, typed):
-    response = client.post(
-        "/api/workflows/typed_job/schedule",
-        json={
-            "frequency": "daily",
-            "timezone": "Europe/Berlin",
-            "at": "09:00",
-            "input": {"mode": "preview"},
-        },
-    )
-    assert response.status_code == 400
-    assert "manual" in response.text
-    assert not typed.temporal.schedule_specs
+def test_resource_schedule_create_and_update_validate_before_temporal(client, typed):
+    base = "/api/workflows/typed_job"
+    request = {
+        "frequency": "daily",
+        "timezone": "Europe/Berlin",
+        "at": "09:00",
+        "input": {"mode": "preview", "agent": "agent-a"},
+    }
+    assert client.post(f"{base}/schedule", json=request).status_code == 200
+    schedule_id = client.post(f"{base}/schedules", json=request).json()["id"]
+    assert typed.temporal.schedule_owners == {"schedule-typed_job": "test-admin", schedule_id: "test-admin"}
+    updated = {**request, "at": "10:00"}
+    assert client.put(f"{base}/schedules/{schedule_id}", json=updated).json()["at"] == "10:00"
+    typed.db.execute("DELETE FROM agent_profiles WHERE id='agent-a'")
+    for response in (
+        client.post(f"{base}/schedule", json=request),
+        client.post(f"{base}/schedules", json=request),
+        client.put(f"{base}/schedules/{schedule_id}", json=request),
+    ):
+        assert response.status_code == 400
+        assert response.json()["detail"]["field_errors"][0]["path"] == "/agent"
+    assert client.get(base).json()["schedules"][1]["at"] == "10:00"
 
 
-def test_resource_deploy_cannot_leave_an_existing_schedule_enabled(client, typed):
-    from nautionette_backend.clients import temporal
-
-    async def existing(_):
-        return {"schedule_id": "existing"}
-
-    # Only the schedule lookup is needed: refusal must precede authoring mutation.
-    original = temporal.schedule
-    temporal.schedule = existing
-    try:
-        response = client.post(
-            "/api/workflows/typed_job/deploy",
-            json={
-                "code": "MANIFEST = "
-                + repr({"inputs": typed.authoring.workflows["typed_job"]["manifest"]["inputs"]})
-            },
-        )
-        assert response.status_code == 409
-    finally:
-        temporal.schedule = original
+@pytest.mark.parametrize("route", ["deploy", "approve"])
+def test_publish_resource_fields_requires_re_saving_legacy_schedules(client, typed, route):
+    # A legacy schedule may exist from before a workflow introduced resource fields.
+    request = {"frequency": "daily", "timezone": "Europe/Berlin", "at": "09:00", "input": {"mode": "preview"}}
+    schedule_id = client.post("/api/workflows/typed_job/schedules", json=request).json()["id"]
+    typed.temporal.schedule_owners.clear()
+    code = "MANIFEST = " + repr(typed.authoring.workflows["typed_job"]["manifest"])
+    if route == "approve":
+        typed.authoring.drafts["typed_job"] = {"name": "typed_job", "code": code, "diff": ""}
+        path, payload = "/api/drafts/typed_job/approve", {}
+    else:
+        path, payload = "/api/workflows/typed_job/deploy", {"code": code}
+    response = client.post(path, json=payload)
+    assert response.status_code == 409
+    assert "Re-save" in response.text
+    assert client.put(f"/api/workflows/typed_job/schedules/{schedule_id}", json=request).status_code == 200
+    assert client.post(path, json=payload).status_code == 200
 
 
 @pytest.mark.parametrize("missing", [True, False])
@@ -125,6 +131,7 @@ def test_schedule_not_found_is_distinct_from_outage(client, typed, monkeypatch, 
             "schedule unavailable", RPCStatusCode.NOT_FOUND if missing else RPCStatusCode.UNAVAILABLE, b""
         )
 
+    monkeypatch.setattr(typed.temporal, "schedule", unavailable)
     monkeypatch.setattr(temporal, "schedule", unavailable)
     result = client.get("/api/workflows/typed_job").json()
     assert result["schedule"] is None

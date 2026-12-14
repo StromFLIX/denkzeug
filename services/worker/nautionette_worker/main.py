@@ -20,12 +20,14 @@ from typing import Any
 
 import httpx
 from nautionette.telemetry import configure, flush, install_log_context, temporal_interceptors
+from nautionette.workflow_authority import guarded_queue
 from temporalio.client import Client
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from . import health
 from .activities import ALL as ACTIVITIES
 from .loader import install_dependencies, load_workflows
+from .workflow_admission import InputAdmission, authorize_inputs
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s worker %(levelname)s %(message)s")
 install_log_context()
@@ -84,8 +86,11 @@ async def run_worker(runtime: Path) -> None:
     health.clear()
     client = await connect_with_retry()
     loaded_sources = health.sources(WORKFLOWS_DIR)
-    activities = list(ACTIVITIES)
-    workflows, report = load_workflows(WORKFLOWS_DIR, BAD_HEADERS, runtime=runtime, activities=activities)
+    activities = [*ACTIVITIES, authorize_inputs]
+    references: dict[str, dict[str, str]] = {}
+    workflows, report = load_workflows(
+        WORKFLOWS_DIR, BAD_HEADERS, runtime=runtime, activities=activities, references=references
+    )
     log.info(
         "starting worker on %s with %d workflow(s) and %d activities",
         TASK_QUEUE,
@@ -94,19 +99,23 @@ async def run_worker(runtime: Path) -> None:
     )
     await announce(report)
 
-    worker = Worker(
-        client,
-        task_queue=TASK_QUEUE,
-        workflows=workflows,
-        activities=activities,
-        # Workflow files are user code loaded at runtime; the sandbox cannot see them.
-        workflow_runner=UnsandboxedWorkflowRunner(),
-        # Without this a bug in a workflow file fails the workflow task and Temporal
-        # retries it forever, so the run sits at RUNNING and nobody is told why.
-        workflow_failure_exception_types=[Exception],
-        graceful_shutdown_timeout=timedelta(seconds=GRACE_SECONDS),
-        max_concurrent_activities=8,
-    )
+    def make_worker(queue: str, *, guarded: bool = False) -> Worker:
+        return Worker(
+            client,
+            task_queue=queue,
+            workflows=workflows,
+            activities=activities,
+            interceptors=[InputAdmission(references, guarded=guarded)],
+            # Workflow files are user code loaded at runtime; the sandbox cannot see them.
+            workflow_runner=UnsandboxedWorkflowRunner(),
+            # Report authored code failures instead of retrying the workflow task forever.
+            workflow_failure_exception_types=[Exception],
+            graceful_shutdown_timeout=timedelta(seconds=GRACE_SECONDS),
+            max_concurrent_activities=8,
+        )
+
+    worker = make_worker(TASK_QUEUE)
+    guarded_worker = make_worker(guarded_queue(TASK_QUEUE), guarded=True)
 
     stopping = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -115,7 +124,7 @@ async def run_worker(runtime: Path) -> None:
             loop.add_signal_handler(sig, stopping.set)
 
     try:
-        async with worker, asyncio.TaskGroup() as tasks:
+        async with worker, guarded_worker, asyncio.TaskGroup() as tasks:
             tasks.create_task(health.maintain(stopping, report, loaded_sources))
             await stopping.wait()
             health.clear()

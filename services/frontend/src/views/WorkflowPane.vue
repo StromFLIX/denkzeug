@@ -182,8 +182,8 @@
             </button>
           </div>
           <p v-if="workflow.schedule_status === 'unavailable'" class="notice" role="alert">Schedules couldn’t be loaded.<button class="btn btn--sm" @click="refreshSchedule()">Retry</button></p>
-          <p v-if="hasResourceInputs && !isSystem" class="notice">Workflows with resource fields can only run manually.</p>
-          <p v-if="workflow.schedule_status !== 'unavailable' && !schedules.length" class="schedule-empty dim">{{ isSystem ? 'No active schedules yet. Enable dreaming on an agent to create one.' : `No schedules yet. ${disabled ? 'Enable this workflow to add one.' : hasResourceInputs ? '' : 'Add one to run this workflow automatically.'}` }}</p>
+          <p v-if="hasResourceInputs && !isSystem" class="notice">When you save a schedule, it runs with your access. A run stops if that account no longer has access to the workflow or a selected agent or chat.</p>
+          <p v-if="workflow.schedule_status !== 'unavailable' && !schedules.length" class="schedule-empty dim">{{ isSystem ? 'No active schedules yet. Enable dreaming on an agent to create one.' : `No schedules yet. ${disabled ? 'Enable this workflow to add one.' : 'Add one to run this workflow automatically.'}` }}</p>
           <ul v-if="schedules.length" class="schedule-list" aria-label="Saved schedules">
             <li v-for="entry in schedules" :key="entry.id" class="schedule-current">
               <span class="material-icons schedule-current__icon" aria-hidden="true">event_repeat</span>
@@ -255,7 +255,7 @@
               </div>
               <section class="scheduled-inputs">
                 <h3 class="section-label">Inputs for scheduled runs</h3>
-                <p class="block__intro">These inputs are saved for this schedule only.</p>
+                <p class="block__intro">{{ hasResourceInputs ? 'Saving makes your account the schedule owner. Each run checks your access to these selections.' : 'These inputs are saved for this schedule only.' }}</p>
                 <WorkflowInputForm ref="scheduleForm" v-model="scheduleInputs" :schema="inputSchema" :workflow="name" :server-errors="scheduleErrors" />
               </section>
             </div>
@@ -557,7 +557,7 @@ async function saveSelfHealing () {
     selfHealSaving.value = false
   }
 }
-const canEditSchedules = computed(() => !disabled.value && !togglingDisabled.value && !hasResourceInputs.value && workflow.value?.schedule_status !== 'unavailable')
+const canEditSchedules = computed(() => !disabled.value && !togglingDisabled.value && workflow.value?.schedule_status !== 'unavailable')
 const schedules = computed(() => workflowSchedules(workflow.value))
 const nextSchedule = computed(() => nextWorkflowSchedule(schedules.value))
 function scheduleLabel (entry) { return `${entry.description} (${entry.timezone})` }

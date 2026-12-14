@@ -6,6 +6,8 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException
+from nautionette.source import SourceError, parse_manifest
+from nautionette.workflow_authority import resource_fields
 from pydantic import BaseModel
 from temporalio.service import RPCError, RPCStatusCode
 
@@ -32,33 +34,7 @@ async def deploy(
 
 async def _deploy(name: str, code: str, message: str, files: dict[str, str] | None = None) -> dict[str, Any]:
     access.require_execution()
-    from nautionette.source import SourceError, parse_manifest
-
-    from .workflow_inputs import resource_fields
-
-    try:
-        candidate = parse_manifest(code)
-    except (SourceError, SyntaxError, ValueError):
-        candidate = {}  # The authoring validator returns its existing detailed errors.
-    if resource_fields(candidate.get("inputs")):
-        try:
-            schedule = len(await temporal.workflow_schedule_ids(name)) > 1 or await temporal.schedule(name)
-        except RPCError as exc:
-            if exc.status != RPCStatusCode.NOT_FOUND:
-                raise HTTPException(
-                    503, "Cannot verify schedule state. Resource input workflows must be manual-only."
-                ) from exc
-            schedule = None
-        except Exception as exc:
-            raise HTTPException(
-                503, "Cannot verify schedule state. Resource input workflows must be manual-only."
-            ) from exc
-        if schedule:
-            raise HTTPException(
-                409,
-                "Remove all schedules before deploying resource input fields; "
-                "they currently support manual runs only.",
-            )
+    await require_guarded_schedules(name, code)
     access.register_resource("workflow", name)
     try:
         result = (
@@ -77,3 +53,30 @@ async def _deploy(name: str, code: str, message: str, files: dict[str, str] | No
     result["worker_restart"] = await restart_worker()
     result["ready"] = bool(result["worker_restart"].get("ok"))
     return result
+
+
+async def require_guarded_schedules(name: str, code: str) -> None:
+    """Do not introduce reference fields on a schedule an old worker could pick up."""
+    try:
+        candidate = parse_manifest(code)
+    except (SourceError, SyntaxError, ValueError):
+        candidate = {}  # The authoring validator returns its existing detailed errors.
+    if not resource_fields(candidate.get("inputs")):
+        return
+    try:
+        ids = await temporal.workflow_schedule_ids(name)
+        for schedule_id in ids:
+            try:
+                guarded = await temporal.schedule_uses_guard(schedule_id)
+            except RPCError as exc:
+                if exc.status == RPCStatusCode.NOT_FOUND:
+                    continue
+                raise
+            if not guarded:
+                raise HTTPException(
+                    409, "Re-save or remove older schedules before publishing resource fields."
+                )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Cannot verify schedule state before publishing resource fields.") from exc

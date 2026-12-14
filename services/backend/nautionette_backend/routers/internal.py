@@ -20,10 +20,25 @@ from ..gateway_config import attempt
 from ..runtime import remember_agent_result, runtime
 from ..schemas import WorkflowDeleteResponse
 from ..security import require_internal
+from ..workflow_admission import verify
 from .workflows import delete_workflow
 
 router = APIRouter(dependencies=[Depends(require_internal)])
 log = logging.getLogger(__name__)
+
+
+class WorkflowInputAdmission(BaseModel):
+    workflow_id: str = Field(min_length=1, max_length=255)
+    run_id: str = Field(min_length=1, max_length=80)
+    workflow: str = Field(min_length=1, max_length=100)
+    references: dict[str, Literal["agent", "chat"]]
+
+
+@router.post("/internal/runs/authorize-inputs", include_in_schema=False)
+@backup_runtime.workflow_callback
+async def authorize_workflow_inputs(payload: WorkflowInputAdmission) -> dict[str, bool]:
+    await verify(payload.workflow_id, payload.run_id, payload.workflow, dict(payload.references))
+    return {"ok": True}
 
 
 @router.post("/internal/agent/call")

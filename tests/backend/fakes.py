@@ -272,6 +272,7 @@ class FakeTemporal:
         self.histories: dict[str, list[dict[str, Any]]] = {}
         self.schedule_specs: dict[str, dict[str, Any]] = {}
         self.disabled_schedules: set[str] = set()
+        self.schedule_owners: dict[str, str] = {}
         self.cancelled: list[str] = []
         self.terminated: list[tuple[str, str]] = []
 
@@ -282,7 +283,13 @@ class FakeTemporal:
         pass
 
     async def start(
-        self, workflow: str, workflow_id: str, payload: dict[str, Any], timeout_minutes: int = 30
+        self,
+        workflow: str,
+        workflow_id: str,
+        payload: dict[str, Any],
+        timeout_minutes: int = 30,
+        *,
+        owner_user_id: str | None = None,
     ) -> dict[str, Any]:
         self.started.append(
             {"workflow": workflow, "workflow_id": workflow_id, "input": payload, "timeout": timeout_minutes}
@@ -291,6 +298,7 @@ class FakeTemporal:
             "workflow_id": workflow_id,
             "run_id": "run-1",
             "workflow_type": workflow,
+            "owner_user_id": owner_user_id,
             "status": "RUNNING",
             "start_time": "2026-01-01T00:00:00+00:00",
             "close_time": None,
@@ -333,6 +341,7 @@ class FakeTemporal:
         *,
         schedule_id: str | None = None,
         update_only: bool = False,
+        owner_user_id: str | None = None,
     ) -> dict[str, Any]:
         from nautionette_backend.schedules import schedule_summary
         from temporalio.service import RPCError, RPCStatusCode
@@ -349,6 +358,8 @@ class FakeTemporal:
             "paused": paused,
             "timeout_minutes": timeout_minutes,
         }
+        if owner_user_id:
+            self.schedule_owners[schedule_id] = owner_user_id
         if not hasattr(self, "_schedule_ids"):
             self._schedule_ids: dict[str, tuple[str, str]] = {}
         self._schedule_ids[key] = (schedule_id, workflow)
@@ -397,13 +408,29 @@ class FakeTemporal:
             if item.get("scheduled") and (started_since is None or start_time >= started_since):
                 yield {**item, "start_time": start_time}
 
-    async def execution_input(self, workflow_id: str, run_id: str) -> dict[str, Any]:
-        return self.histories[workflow_id][0]["input"]
+    async def execution_start(self, workflow_id: str, run_id: str) -> dict[str, Any]:
+        execution = self.executions.get((workflow_id, run_id)) or self.executions[workflow_id]
+        entry = self.histories[workflow_id][0]
+        return {
+            "input": entry["input"],
+            "first_run_id": execution.get("first_run_id", run_id),
+            "parent_workflow_id": execution.get("parent_workflow_id", ""),
+            "parent_run_id": execution.get("parent_run_id", ""),
+            "workflow": execution["workflow_type"],
+            "task_queue": execution.get("task_queue", "nautionette"),
+            "schedule_id": execution.get("schedule_id"),
+            "owner_user_id": execution.get("owner_user_id"),
+        }
+
+    async def schedule_uses_guard(self, schedule_id: str) -> bool:
+        await self.schedule(schedule_id.removeprefix("schedule-"), schedule_id=schedule_id)
+        return schedule_id in self.schedule_owners
 
     async def delete_schedule(self, workflow: str, *, schedule_id: str | None = None) -> None:
         key = schedule_id.removeprefix("schedule-") if schedule_id else workflow
         self.schedule_specs.pop(key, None)
         self.disabled_schedules.discard(key)
+        self.schedule_owners.pop(schedule_id or f"schedule-{workflow}", None)
 
     async def schedule(self, workflow: str, *, schedule_id: str | None = None) -> dict[str, Any]:
         from nautionette_backend.schedules import schedule_summary

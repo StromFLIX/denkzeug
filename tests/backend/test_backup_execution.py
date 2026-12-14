@@ -112,6 +112,7 @@ async def test_temporal_restores_only_its_pause_without_rewriting_schedule(monke
     handles = {
         "active": Handle(queue, note="prior note"),
         "system": Handle(f"{queue}.system"),
+        "guarded": Handle(f"{queue}.guarded"),
         "operator": Handle(queue, paused=True, note="operator pause"),
         "other": Handle("different-queue"),
     }
@@ -152,6 +153,7 @@ async def test_temporal_restores_only_its_pause_without_rewriting_schedule(monke
 
         async def list_workflows(self, query, **_):
             assert f"'{queue}.system'" in query
+            assert f"'{queue}.guarded'" in query
             for item in active_runs:
                 yield item
 
@@ -163,6 +165,7 @@ async def test_temporal_restores_only_its_pause_without_rewriting_schedule(monke
     await backup_temporal.release("different-backup")
     assert handles["active"].schedule.state.paused
     assert handles["system"].schedule.state.paused
+    assert handles["guarded"].schedule.state.paused
     assert not handles["other"].schedule.state.paused
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(backup_temporal.drain("backup", poll_seconds=0), 0.01)

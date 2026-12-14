@@ -13,6 +13,7 @@ import time
 from datetime import timedelta
 from uuid import uuid4
 
+from nautionette.workflow_authority import guarded_queue
 from temporalio.api.schedule.v1 import Schedule
 from temporalio.api.workflowservice.v1 import UpdateScheduleRequest
 from temporalio.client import Client, ScheduleActionStartWorkflow, ScheduleDescription
@@ -36,6 +37,7 @@ def _managed(description: ScheduleDescription) -> bool:
     return isinstance(action, ScheduleActionStartWorkflow) and action.task_queue in {
         settings.temporal_task_queue,
         f"{settings.temporal_task_queue}.system",
+        guarded_queue(settings.temporal_task_queue),
     }
 
 
@@ -100,7 +102,8 @@ async def drain(job_id: str, *, quiet_seconds: float = 5, poll_seconds: float = 
     marker = _prefix(job_id)
     client = await temporal.client()
     queue = settings.temporal_task_queue.replace("'", "''")
-    query = f"ExecutionStatus = 'Running' AND TaskQueue IN ('{queue}', '{queue}.system')"
+    queues = f"'{queue}', '{queue}.system', '{guarded_queue(queue)}'"
+    query = f"ExecutionStatus = 'Running' AND TaskQueue IN ({queues})"
     quiet_since = None
     while True:
         busy = False

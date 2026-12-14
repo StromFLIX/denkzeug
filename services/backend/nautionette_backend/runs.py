@@ -19,11 +19,12 @@ from typing import Any
 from fastapi import HTTPException
 from nautionette.ids import new_workflow_run_id
 from nautionette.telemetry import scoped_context
+from nautionette.workflow_authority import ADMISSION_DENIED, resource_fields
 from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
-from . import backup_runtime, provenance, run_delivery, self_healing, system_workflows, workflow_chats
+from . import access, backup_runtime, provenance, run_delivery, self_healing, system_workflows, workflow_chats
 from .background import run_blocking, spawn
 from .backup_write_fence import UNAVAILABLE, wait_to_write, write
 from .clients import authoring, broker, temporal
@@ -32,6 +33,7 @@ from .db import db
 from .events import bus
 from .runtime import runtime
 from .schedules import schedule_workflow_name
+from .workflow_admission import active_owner
 from .workflow_control import workflow_lock
 
 # Temporal ends a run at its own execution timeout, so watching only has to
@@ -76,14 +78,16 @@ async def _discover_scheduled_run(execution: ScheduledExecutionInfo) -> None:
     async with workflow_lock(name):
         row = db.one("SELECT status FROM runs WHERE workflow_id=?", (workflow_id,))
         if row is None:
-            payload = await temporal.execution_input(workflow_id, execution["run_id"])
+            start = await temporal.execution_start(workflow_id, execution["run_id"])
+            owner = active_owner(start["owner_user_id"])
             row = db.record_run(
                 name,
                 workflow_id,
                 execution["run_id"],
                 "schedule",
-                payload,
+                start["input"],
                 created_at=execution["start_time"],
+                owner_user_id=owner.user_id if owner else None,
             )
             bus.publish("run.started", {"workflow": name, "workflow_id": workflow_id, "trigger": "schedule"})
         if row["status"] != "running":
@@ -127,8 +131,16 @@ async def prepare_call_chat(origin: dict[str, Any]) -> str | None:
     async with workflow_lock(name):
         row = stored_run(workflow_id)
         if row is None and origin["trigger"] == "schedule":
-            payload = await temporal.execution_input(workflow_id, origin["run_id"])
-            row = db.record_run(name, workflow_id, origin["run_id"], "schedule", payload)
+            start = await temporal.execution_start(workflow_id, origin["run_id"])
+            owner = active_owner(start["owner_user_id"])
+            row = db.record_run(
+                name,
+                workflow_id,
+                origin["run_id"],
+                "schedule",
+                start["input"],
+                owner_user_id=owner.user_id if owner else None,
+            )
             bus.publish("run.started", {"workflow": name, "workflow_id": workflow_id, "trigger": "schedule"})
         if row is None or row["status"] != "running":
             return None
@@ -222,19 +234,29 @@ async def _start(
     owner_user_id: str | None = None,
     retry_of: str | None = None,
 ) -> dict[str, Any]:
-    from .access import require_execution
-
-    require_execution()
+    access.require_execution()
     if db.workflow_settings(name)["disabled"]:
         raise HTTPException(status_code=409, detail=f"{name} is disabled")
     workflow = await authoring.get_workflow(name)
     manifest = workflow.get("manifest") or {}
     from .workflow_inputs import validate_inputs
 
-    validate_inputs(name, manifest.get("inputs"), payload)
+    schema = manifest.get("inputs")
+    who = access.principal()
+    if retry_of and resource_fields(schema):
+        # A background retry may never borrow the healer's or service's identity.
+        who = active_owner(owner_user_id)
+        if who is None or not access.allowed("workflow", name, who):
+            raise HTTPException(403, "The original run owner no longer has workflow access.")
+    validate_inputs(name, schema, payload, who=who)
+    guarded_owner_id = who.user_id if resource_fields(schema) and who else None
     workflow_id = new_workflow_run_id(name)
     started = await temporal.start(
-        name, workflow_id, payload, timeout_minutes=manifest.get("timeout_minutes", 30)
+        name,
+        workflow_id,
+        payload,
+        timeout_minutes=manifest.get("timeout_minutes", 30),
+        owner_user_id=guarded_owner_id,
     )
     row = db.record_run(
         name,
@@ -242,7 +264,7 @@ async def _start(
         started.get("run_id"),
         trigger,
         payload,
-        owner_user_id=owner_user_id,
+        owner_user_id=guarded_owner_id or owner_user_id,
     )
     bus.publish("run.started", {"workflow": name, "workflow_id": workflow_id, "trigger": trigger})
     chat_id = None
@@ -268,6 +290,17 @@ def render_result(result: Any) -> str:
         if isinstance(only, str):
             return only
     return f"```json\n{json.dumps(result, indent=2, ensure_ascii=False)}\n```"
+
+
+def input_authorization_failed(error: WorkflowFailureError) -> bool:
+    cause = error.cause
+    seen: set[int] = set()
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, ApplicationError) and cause.type == ADMISSION_DENIED:
+            return True
+        seen.add(id(cause))
+        cause = getattr(cause, "cause", None)
+    return False
 
 
 def failure_summary(error: WorkflowFailureError) -> str:
@@ -319,6 +352,8 @@ async def deliver_to_chat(name: str, workflow_id: str, status: str, result: Any)
         else render_result(result)
     )
     if status != "completed":
+        if isinstance(result, dict) and result.get("failure_type") == ADMISSION_DENIED:
+            body = str(result.get("summary") or "")
         body = (
             f"**Run {status.replace('_', ' ')}**\n\n"
             + (body or "Failure details could not be retrieved. Open this run's history for diagnostics.")
@@ -398,7 +433,8 @@ async def complete_run(name: str, workflow_id: str, status: str, result: Any) ->
         return
     # Admit repair before delivering the failed attempt so the chat doesn't flip
     # to a terminal failure while automatic recovery is already about to run.
-    self_healing.maybe_trigger(name, workflow_id, sealed["status"])
+    if not (isinstance(sealed["result"], dict) and sealed["result"].get("failure_type") == ADMISSION_DENIED):
+        self_healing.maybe_trigger(name, workflow_id, sealed["status"])
     # Concurrent completion/termination observers share the first sealed result.
     await try_delivery(name, workflow_id, sealed["status"], sealed["result"])
     bus.publish(
@@ -434,7 +470,10 @@ async def _watch_run(name: str, workflow_id: str) -> None:
                 # handle.result() raises for unsuccessful executions. Their authored
                 # summaries and nested activity causes are output too, not a success.
                 summary = failure_summary(exc)
-                result = {"summary": summary} if summary else None
+                result = {"summary": summary} if summary else {}
+                if input_authorization_failed(exc):
+                    result["failure_type"] = ADMISSION_DENIED
+                result = result or None
             except Exception:  # noqa: BLE001 - an unavailable result is not the workflow's failure
                 log.warning("Could not retrieve output for closed run %s", workflow_id)
                 continue  # Do not seal a missing result as a successful silent run.

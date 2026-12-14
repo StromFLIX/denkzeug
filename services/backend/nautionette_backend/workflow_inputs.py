@@ -7,41 +7,27 @@ from typing import Any
 from fastapi import HTTPException
 from jsonschema import Draft202012Validator
 from nautionette import input_problems
+from nautionette.workflow_authority import resource_fields
 
 from . import access
 from .db import db
+from .security import Principal
 
 
-def resource_fields(schema: Any) -> dict[str, str]:
-    if not isinstance(schema, dict):
-        return {}
-    properties = schema.get("properties", {})
-    if not isinstance(properties, dict):
-        return {}
-    return {
-        key: field["x_resource"]["kind"]
-        for key, field in properties.items()
-        if isinstance(field, dict)
-        and isinstance(field.get("x_resource"), dict)
-        and field["x_resource"].get("kind") in {"agent", "chat"}
-    }
-
-
-def _available(kind: str, value: str) -> bool:
-    who = access.principal()
+def _available(kind: str, value: str, who: Principal | None) -> bool:
     if who is None or who.service:
         return False
     if kind == "chat":
         row = db.one("SELECT owner_user_id FROM chats WHERE id=?", (value,))
         return bool(row and row["owner_user_id"] == who.user_id)
     return bool(db.one("SELECT id FROM agent_profiles WHERE id=?", (value,))) and access.allowed(
-        "agent", value
+        "agent", value, who
     )
 
 
-def validate_inputs(name: str, schema: Any, payload: Any, *, scheduled: bool = False) -> None:
+def validate_inputs(name: str, schema: Any, payload: Any, *, who: Principal | None = None) -> None:
     references = resource_fields(schema)
-    who = access.principal()
+    who = who or access.principal()
     if references and (who is None or who.service):
         raise HTTPException(403, "Resource input workflows require an accountable user.")
     problems = input_problems(schema, payload)
@@ -58,19 +44,14 @@ def validate_inputs(name: str, schema: Any, payload: Any, *, scheduled: bool = F
             for parts in paths:
                 path = "/" + "/".join(str(part).replace("~", "~0").replace("/", "~1") for part in parts)
                 fields.append({"path": path, "message": error.message})
-    for key, kind in resource_fields(schema).items():
+    for key, kind in references.items():
         value = payload.get(key) if isinstance(payload, dict) else None
-        if value is not None and (not isinstance(value, str) or not _available(kind, value)):
+        if value is not None and (not isinstance(value, str) or not _available(kind, value, who)):
             message = "This selection is unavailable. Choose another."
             problems.append(f"{key}: {message}")
             fields.append({"path": "/" + key.replace("~", "~0").replace("/", "~1"), "message": message})
     if problems:
         raise HTTPException(400, {"workflow": name, "input": problems, "field_errors": fields})
-    if scheduled and resource_fields(schema):
-        # Temporal's schedule action bypasses the human start endpoint. Until it
-        # carries/revalidates the schedule owner's authority before effects, do
-        # not turn a currently valid reference into a permanent unattended grant.
-        raise HTTPException(400, "Resource input fields currently support manual runs only.")
 
 
 def input_options(
@@ -110,7 +91,7 @@ def input_options(
         items = [
             {"value": row["id"], "label": row["name"], "description": row["description"]} for row in rows
         ]
-        if selected and _available(kind, selected):
+        if selected and _available(kind, selected, who):
             row = db.one("SELECT id,name,description FROM agent_profiles WHERE id=?", (selected,))
             if row is not None:
                 exact = {"value": row["id"], "label": row["name"], "description": row["description"]}

@@ -7,13 +7,24 @@ import asyncio
 import os
 import time
 from datetime import timedelta
+from unittest.mock import patch
 
+import httpx
 import pytest
-from nautionette_backend import background, runs
+from nautionette.workflow_authority import ADMISSION_DENIED, guarded_queue
+from nautionette_backend import background, runs, workflow_admission
 from nautionette_backend.clients.temporal_server import TemporalGateway
 from nautionette_backend.config import settings
-from temporalio import workflow
-from temporalio.client import ScheduleIntervalSpec, ScheduleSpec
+from nautionette_backend.main import app
+from nautionette_worker import workflow_admission as worker_admission
+from temporalio import activity, workflow
+from temporalio.client import (
+    ScheduleActionExecutionStartWorkflow,
+    ScheduleIntervalSpec,
+    ScheduleSpec,
+    WorkflowFailureError,
+)
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
@@ -124,3 +135,134 @@ async def test_real_schedule_is_discovered_and_delivered(backend, monkeypatch):
             finally:
                 await handle.delete()
                 await background.drain()
+
+
+@workflow.defn(name="resource_probe")
+class ResourceProbe:
+    @workflow.run
+    async def run(self, payload: dict) -> str:
+        if payload.get("wait"):
+            await workflow.wait_condition(lambda: self._released)
+        return await workflow.execute_activity(
+            "resource_probe_effect", payload["agent"], start_to_close_timeout=timedelta(seconds=5)
+        )
+
+    _released = False
+
+    @workflow.signal
+    def release(self) -> None:
+        self._released = True
+
+
+@pytest.mark.skipif(os.environ.get("NAUTIONETTE_TEMPORAL_TEST") != "1", reason="opt-in local Temporal")
+async def test_real_schedule_checks_current_owner_before_effects(backend, monkeypatch):
+    monkeypatch.setenv("USER", os.environ.get("USER") or "temporal-test")
+    refs = {"agent": "agent"}
+    backend.authoring.add_workflow(
+        "resource_probe",
+        manifest={
+            "inputs": {
+                "type": "object",
+                "required": ["agent"],
+                "properties": {"agent": {"type": "string", "x_resource": {"kind": "agent"}}},
+            }
+        },
+    )
+    backend.db.execute(
+        "INSERT INTO agent_profiles(id,name,description,created_at,updated_at) VALUES('agent-a','A','',0,0)"
+    )
+    effects = []
+
+    @activity.defn(name="resource_probe_effect")
+    async def effect(agent: str) -> str:
+        effects.append(agent)
+        return agent
+
+    async with await WorkflowEnvironment.start_local() as env:
+        gateway = TemporalGateway()
+        gateway._client = env.client
+        monkeypatch.setattr(workflow_admission, "temporal", gateway)
+        monkeypatch.setattr(worker_admission, "BACKEND_URL", "http://backend")
+        monkeypatch.setattr(
+            worker_admission, "_headers", lambda: {"X-Internal-Token": settings.internal_token}
+        )
+        async_client = httpx.AsyncClient
+
+        def backend_client(**kwargs):
+            return async_client(transport=httpx.ASGITransport(app=app), **kwargs)
+
+        async with Worker(
+            env.client,
+            task_queue=guarded_queue(settings.temporal_task_queue),
+            workflows=[ResourceProbe],
+            activities=[worker_admission.authorize_inputs, effect],
+            interceptors=[worker_admission.InputAdmission({"resource_probe": refs}, guarded=True)],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            spec = ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(days=1))])
+            payload = {"agent": "agent-a"}
+            schedule_id = "schedule-resource_probe"
+            await gateway.set_schedule(
+                "resource_probe", spec, payload, paused=True, owner_user_id="test-admin"
+            )
+            schedule = env.client.get_schedule_handle(schedule_id)
+
+            async def fire():
+                await schedule.trigger()
+                async with asyncio.timeout(30):
+                    while True:
+                        actions = (await schedule.describe()).info.recent_actions
+                        action = actions[-1].action if actions else None
+                        if (
+                            isinstance(action, ScheduleActionExecutionStartWorkflow)
+                            and action.first_execution_run_id not in seen
+                        ):
+                            seen.add(action.first_execution_run_id)
+                            return env.client.get_workflow_handle(
+                                action.workflow_id, run_id=action.first_execution_run_id
+                            )
+                        await asyncio.sleep(0.05)
+
+            seen = set()
+            try:
+                with patch.object(worker_admission.httpx, "AsyncClient", side_effect=backend_client):
+                    first = await fire()
+                    assert await asyncio.wait_for(first.result(), 15) == "agent-a"
+                assert effects == ["agent-a"]
+                # Editing updates the action and exercises the SDK's raw-payload round trip.
+                await gateway.set_schedule(
+                    "resource_probe",
+                    spec,
+                    payload,
+                    schedule_id=schedule_id,
+                    update_only=True,
+                    owner_user_id="test-admin",
+                )
+                assert await gateway.schedule_uses_guard(schedule_id)
+                with patch.object(worker_admission.httpx, "AsyncClient", side_effect=backend_client):
+                    waiting = await gateway.start(
+                        "resource_probe",
+                        "waiting-probe",
+                        {**payload, "wait": True},
+                        owner_user_id="test-admin",
+                    )
+                    pending = env.client.get_workflow_handle(waiting["workflow_id"], run_id=waiting["run_id"])
+                    async with asyncio.timeout(15):
+                        while not any(
+                            event.HasField("activity_task_completed_event_attributes")
+                            for event in (await pending.fetch_history()).events
+                        ):
+                            await asyncio.sleep(0.05)
+                    backend.db.execute("DELETE FROM auth_users WHERE id='test-admin'")
+                    await pending.signal(ResourceProbe.release)
+                    with pytest.raises(WorkflowFailureError) as later:
+                        await asyncio.wait_for(pending.result(), 15)
+                    assert runs.input_authorization_failed(later.value)
+                    denied = await fire()
+                    with pytest.raises(WorkflowFailureError) as error:
+                        await asyncio.wait_for(denied.result(), 15)
+                assert isinstance(error.value.cause, ApplicationError)
+                assert error.value.cause.type == ADMISSION_DENIED
+                assert effects == ["agent-a"]
+            finally:
+                await schedule.delete()

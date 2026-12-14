@@ -24,7 +24,7 @@ from temporalio.service import RPCError, RPCStatusCode
 from .. import access, backup_runtime, local_apps, self_healing, system_workflows
 from ..clients import authoring, temporal
 from ..db import db
-from ..deployment import WorkflowSource, _deploy, deploy
+from ..deployment import WorkflowSource, _deploy, deploy, require_guarded_schedules
 from ..events import bus
 from ..runs import restart_worker
 from ..schedules import ScheduleRequest, schedule_workflow_name, temporal_spec
@@ -378,26 +378,22 @@ async def _save_schedule(
     async with workflow_lock(name):
         workflow = await authoring.get_workflow(name)
         manifest = workflow.get("manifest") or {}
-        validate_inputs(name, manifest.get("inputs"), payload.input, scheduled=True)
+        who = access.principal()
+        if who is None or who.service or who.role != "admin":
+            raise HTTPException(403, "A signed-in administrator is required to save a schedule.")
+        validate_inputs(name, manifest.get("inputs"), payload.input, who=who)
         if db.workflow_settings(name)["disabled"]:
             raise HTTPException(409, f"{name} is disabled; enable it before changing its schedules")
         try:
-            if schedule_id:
-                result = await temporal.set_schedule(
-                    name,
-                    temporal_spec(payload),
-                    payload.input,
-                    timeout_minutes=manifest.get("timeout_minutes", 30),
-                    schedule_id=schedule_id,
-                    update_only=update_only,
-                )
-            else:
-                result = await temporal.set_schedule(
-                    name,
-                    temporal_spec(payload),
-                    payload.input,
-                    timeout_minutes=manifest.get("timeout_minutes", 30),
-                )
+            result = await temporal.set_schedule(
+                name,
+                temporal_spec(payload),
+                payload.input,
+                timeout_minutes=manifest.get("timeout_minutes", 30),
+                schedule_id=schedule_id,
+                update_only=update_only,
+                owner_user_id=who.user_id,
+            )
         except RPCError as exc:
             if update_only and exc.status == RPCStatusCode.NOT_FOUND:
                 raise HTTPException(404, "Schedule not found") from exc
@@ -454,7 +450,11 @@ async def get_draft(name: str) -> DraftDetailResponse:
 @router.post("/api/drafts/{name}/approve")
 @backup_runtime.admitted
 async def approve_draft(name: str) -> DraftPublishResponse:
-    published = await authoring.publish(name)
+    _reject_system_mutation(name)
+    async with workflow_lock(name):
+        draft = await authoring.get_draft(name)
+        await require_guarded_schedules(name, draft.get("code", ""))
+        published = await authoring.publish(name)
     bus.publish("workflow.published", {"workflow": name})
     published["worker_restart"] = await restart_worker()
     return DraftPublishResponse.model_validate(published)

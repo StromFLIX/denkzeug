@@ -91,6 +91,17 @@ test('human typed inputs, enums and searchable names submit stable references', 
   await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Workflows', exact: true })).toHaveAttribute('aria-current', 'page')
 })
 
+test('resource inputs are available to scheduled runs with an owner notice', async ({ page }) => {
+  await workspace(page)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(page.getByText('When you save a schedule, it runs with your access.', { exact: false })).toBeVisible()
+  const add = page.getByRole('button', { name: 'Add schedule', exact: true })
+  await expect(add).toBeEnabled()
+  await add.click()
+  const form = page.getByRole('dialog', { name: 'Add schedule' })
+  await expect(form.getByLabel('Agent', { exact: true })).toBeVisible()
+})
+
 test('field errors preserve the draft and missing inputs do not start execution', async ({ page }) => {
   const state = await workspace(page)
   await page.getByRole('button', { name: 'Run workflow', exact: true }).click()

@@ -28,7 +28,8 @@ INSTRUCTIONS = (
     "Use the backend MCP tools for system diagnostics and configuration repairs. "
     "Make manual input forms human-readable with JSON Schema title, description, types and enum choices. "
     "Top-level string inputs may use x_resource: {kind: agent|chat} for searchable stable-ID references; "
-    "resource input workflows are manual-only and cannot retain a schedule. JSON Schema defaults do not "
+    "scheduled runs recheck the account that saved the schedule and its access to each selection. "
+    "Re-save older schedules before publishing new resource fields. JSON Schema defaults do not "
     "automatically populate runtime inputs."
 )
 

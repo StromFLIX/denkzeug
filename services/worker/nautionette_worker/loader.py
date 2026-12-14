@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from nautionette import parse_dependencies
+from nautionette.source import parse_manifest
+from nautionette.workflow_authority import resource_fields
 from nautionette.workflow_bundle import (
     bundle_revision,
     decode_source,
@@ -101,6 +103,7 @@ def load_workflows(
     *,
     runtime: Path | None = None,
     activities: list[Any] | None = None,
+    references: dict[str, dict[str, str]] | None = None,
 ) -> tuple[list[type], list[dict[str, Any]]]:
     path = Path(directory)
     path.mkdir(parents=True, exist_ok=True)
@@ -113,7 +116,7 @@ def load_workflows(
             report.append({"file": file.name, "workflows": [], "error": bad_headers[file.name]})
             log.error("skipping %s: %s", file.name, bad_headers[file.name])
             continue
-        found, error = _load_file(file, runtime, activities)
+        found, error = _load_file(file, runtime, activities, references)
         report.append(
             {
                 "file": file.name,
@@ -141,10 +144,14 @@ def load_workflows(
 
 
 def _load_file(
-    file: Path, runtime: Path | None, activities: list[Any] | None
+    file: Path,
+    runtime: Path | None,
+    activities: list[Any] | None,
+    references: dict[str, dict[str, str]] | None,
 ) -> tuple[list[type], str | None]:
     try:
         code, files = decode_source(file.read_bytes())
+        fields = resource_fields(parse_manifest(code).get("inputs")) if references is not None else {}
         module_name = f"nautionette_workflow_{file.stem}"
         entry = file
         if files:
@@ -171,6 +178,11 @@ def _load_file(
                     "A workflow bundle must define exactly one workflow matching its deployment name"
                 )
             activities.extend(registered_activities(module, file.stem))
+        if references is not None:
+            for cls in found:
+                definition = getattr(cls, "__temporal_workflow_definition", None)
+                name = getattr(definition, "name", None) or cls.__name__
+                references.setdefault(name, fields)
         return found, None
     except Exception as exc:  # noqa: BLE001 - a bad file is data, not a crash
         return [], f"{type(exc).__name__}: {exc}"

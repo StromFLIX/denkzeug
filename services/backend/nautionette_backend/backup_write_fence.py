@@ -160,6 +160,7 @@ _MUTATING_GET = frozenset(
 _READ_POST = frozenset(
     {
         "/api/chat-outputs/read",
+        "/internal/runs/authorize-inputs",
         "/api/cli/v1/sessions/{chat_id}/turns/{turn_id}/outputs/read",
     }
 )
