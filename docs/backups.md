@@ -1,52 +1,48 @@
-# Filesystem backups and restore
+# Backups & Recovery
 
-**Settings → Backups** is available to signed-in instance administrators. After a host operator enables the backup controller, an administrator can create a backup, verify a saved backup, set an automatic interval and retention count, and request an in-place restore. Changes require recent password confirmation. API keys, workflows and agents cannot access these controls.
+**Settings → Backups** gives instance administrators one-click encrypted full-instance backups, automatic daily or weekly schedules with retention, and safe in-UI restore — powered out-of-the-box by the dedicated Compose `backup` service with zero host setup.
 
-This is a **physical, same-instance recovery point**. It captures backend data (including encryption keys), the MaxIO object store, the gateway, PostgreSQL/Temporal, workflows, artifacts, projects, native chat sessions, and broker-managed extension and creative-app volumes. It does not capture Coolify, `.env`/external secrets, host or proxy configuration, application images, or Temporal maintenance controllers. Keep those recovery dependencies separately. The backup contains private data and credentials; there is no browser upload or download. Use an encrypted, root-only filesystem, and replicate complete recovery point directories to independently protected off-host storage. Do not copy `.partial-*` directories. Same-disk retention is not disaster recovery.
+## How it works
 
-## Enable once on the Docker host
+The `backup` service runs alongside your Denkzeug Compose stack (`docker-compose.yaml`), strictly scoped to its own `com.docker.compose.project` label so staging and production can safely share a Docker host:
 
-Use a Linux host with systemd, Python 3.11+, rsync at `/usr/bin/rsync`, and a rootful local Docker daemon using ordinary local named volumes (no volume plugins or user namespace remapping). Use a root-owned checkout of the deployed release at `/opt/denkzeug`; never execute a checkout writable by the application as root.
+1. **Client-side encryption (`age`):** On first setup, Denkzeug generates a native X25519 `age` keypair right in your browser (or accepts an existing `age1…` public key). Only the **public key** is stored on the server; save the downloaded `denkzeug-recovery-key.txt` in your password manager.
+2. **Consistent capture:** Before copying data, the backend pauses new mutations and waits for active chats and workflows to finish while keeping the UI readable. The `backup` service then cleanly stops writer services (`docker-broker`, `worker`, `agentgateway`, `workflow-mcp`, `temporal`, `maxio`, `postgres`), copies all 8 core volumes plus any broker-managed extension/creative-app volumes via an isolated `--network=none` helper container (using SQLite's online `.backup()` + `PRAGMA quick_check`), verifies PostgreSQL clean shutdown via `pg_controldata`, seals a format-2 `tree-v1` manifest, restarts services, and streams `tar.gz | age --encrypt` into the persistent `backup-archives` volume.
+3. **Automatic schedules & retention:** Configure daily or weekly backups with an IANA timezone and retention count (for example, keep the latest 7 snapshots). Older archives are pruned automatically after each new verified backup succeeds.
+4. **Off-server copies:** Download any encrypted `.tar.gz.age` archive directly from **Settings → Backups** and store it off-host (same-disk backups do not protect against host loss).
 
-1. Identify the **Compose project label** of this instance's running backend (`com.docker.compose.project`). For Coolify it is normally the application UUID; for standalone Compose it defaults to `nautionette`. Use a separate control directory, destination, and service configuration for each instance.
-2. Create the private directories. Example for one production instance on an encrypted disk mounted at `/mnt/backup`:
+### What is included
 
+Every snapshot captures all 8 core volumes (`backend-data`, `postgres-data`, `maxio-data`, `agentgateway-data`, `workflows`, `artifacts`, `projects`, `chat-sessions`) plus broker-managed extension and creative-app volumes. External `.env` secrets, reverse-proxy/Coolify configuration, and container images are not inside the archive — keep those separately.
+
+## Restore directly in Settings
+
+You can restore either a **saved backup** (`··· → Restore this backup…`) or an **uploaded `.tar.gz.age` file** (`Restore from file…`):
+
+1. Provide your `AGE-SECRET-KEY-1…` recovery key (paste or load `denkzeug-recovery-key.txt`). The key is passed in-memory over an anonymous pipe to `age --decrypt` and is never written to disk, database, or logs.
+2. **Online verification first:** While Denkzeug stays completely online, the `backup` service decrypts the archive, verifies every `tree-v1` SHA-256 checksum, checks PostgreSQL major version compatibility, and confirms enough free staging space for a safety snapshot. A wrong key or damaged archive fails immediately with zero downtime.
+3. **Safety snapshot & automatic rollback:** After you confirm with `RESTORE` (and recent password confirmation), the `backup` service stops the stack, captures an automatic pre-restore safety snapshot, restores and checksum-verifies every volume, and brings the stack back online. If any error occurs mid-copy, it automatically rolls back to the safety snapshot and restarts Denkzeug.
+4. **Schedule safety:** By default, *"Pause scheduled workflows after restore"* holds managed Temporal schedules until you review them.
+
+## Offline restore on a brand-new server (CLI)
+
+If you are recovering onto an empty host without a running Denkzeug UI:
+
+1. Decrypt and extract the archive into a private root-owned directory:
    ```sh
-   sudo install -d -m 0700 /etc/denkzeug /mnt/backup/denkzeug-production
-   sudo install -d -o root -g 10001 -m 0750 /var/lib/denkzeug-backup-control-production
+   sudo mkdir -m 0700 /var/lib/denkzeug-restore
+   age --decrypt -i denkzeug-recovery-key.txt denkzeug-<id>.tar.gz.age \
+     | sudo tar --extract --gzip --numeric-owner --same-owner --same-permissions \
+         --acls --xattrs --xattrs-include='*' --directory /var/lib/denkzeug-restore
    ```
-
-   Make sure `/mnt/backup` is mounted **before** creating the destination. The optional `--require-mount` guard prevents falling back to the root disk if the mount disappears. Use a filesystem that preserves numeric ownership, symlinks, hardlinks and extended attributes.
-3. Set `DENKZEUG_BACKUP_CONTROL=/var/lib/denkzeug-backup-control-production` in the stack's environment (in Coolify, set it for Compose interpolation), then redeploy. Only the backend should mount this directory, read-only. Without the variable the stack uses an unconnected named volume and Settings reports the controller unavailable.
-4. Set `/etc/denkzeug/backup.env` (root-owned, mode `0600`) to the following, substituting the real project label and environment. Install and start the unit:
-
-   ```ini
-   BACKUP_ARGS="--app nautionette --environment production --destination /mnt/backup/denkzeug-production --control /var/lib/denkzeug-backup-control-production --require-mount /mnt/backup"
-   ```
-
+2. Verify the snapshot and restore into an offline deployment:
    ```sh
-   sudo install -m 0644 /opt/denkzeug/infra/backups/denkzeug-backup.service /etc/systemd/system/
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now denkzeug-backup.service
+   sudo python3 -m scripts.backup_restore verify /var/lib/denkzeug-restore/<id>
+   sudo python3 -m scripts.backup_restore restore /var/lib/denkzeug-restore/<id> \
+     --project <compose-project> \
+     --environment <production|staging> \
+     --release <release-tag> \
+     --postgres-image <postgres-image> \
+     --confirm <id>
    ```
-
-5. In **Settings → Backups**, create a backup and wait for success. Automatic backups start disabled. An interval is measured in hours from when the policy is saved or the last capture starts, not at a fixed wall-clock time. Retention runs after a new capture succeeds; pre-restore safety backups are exempt and should be reviewed and removed by the host operator when no longer required. Do not delete a safety backup for an active restore.
-
-The **Create backup** dialog on an updated controller estimates the size of each dataset, compares the total plus a reserve with the free space at the destination, and warns before starting if it won’t fit. The estimate is approximate: live data can change, and filesystem overhead and allocation vary. The controller checks space again before taking the app offline and after the writers stop, including for scheduled backups.
-
-For each capture the controller briefly takes Denkzeug offline while it shuts down writers, copies the volumes, and checks copied bytes and metadata against the stopped sources. Downtime depends on data size and active work. Pick an interval that fits your maintenance window; backups fail safely if another container still owns a data volume. The controller shares the maintenance lock with the current Temporal and staging-refresh scripts. Do not manually redeploy, start containers, prune volumes, or rotate storage settings while a backup or restore is active.
-
-## Restore in place
-
-Use Settings to choose a recovery point and type `RESTORE`. The controller checks checksums, exact release and image identities, storage configuration, and volume mapping **before** stopping the app. It creates a fresh safety backup, applies the selected data, and leaves the instance stopped. A failure during the copy also leaves it stopped. A checksum check is not a restore test.
-
-On the host, run the following from the trusted checkout, with the **same arguments** as the service (shown here for the example above):
-
-```sh
-cd /opt/denkzeug
-sudo /usr/bin/python3 -m scripts.backup_host status --app nautionette --environment production --destination /mnt/backup/denkzeug-production --control /var/lib/denkzeug-backup-control-production --require-mount /mnt/backup
-```
-
-Check `journalctl -u denkzeug-backup.service` and the reported phase. For `restored`, reconcile scheduled/in-flight work, pending messages and webhook deliveries against what already happened outside Denkzeug. Keep ingress and outbound side effects blocked until ready; starting the backend and workers can resume or recreate automation. **Do not use `docker compose up` to bypass the restore fence.** Once ready, stop `denkzeug-backup.service`, repeat the command above with `resume` instead of `status`, and restart the service. If the phase is `applying` after a failure, use `rollback` with the service stopped to reload the pre-restore safety point, then review and `resume`. Do not start services individually. If `resume` fails, inspect the host before retrying it; automatic data rollback is no longer safe once services may have started.
-
-After recovery, verify sign-in, an existing native chat, an old Workspace revision and its download, a project worktree, and a harmless workflow and artifact. Use an isolated disposable deployment with test integrations for regular drills. For a **lost host**, the repository is not a one-click installer: you also need the original release/images, volume layout and labels, maintenance state, and external configuration. Keep a separate replacement-host runbook and off-host copies before relying on this feature for disaster recovery.
+3. Start the stack with `docker compose up -d` and verify sign-in, chats, Workspace files, projects, and workflows.

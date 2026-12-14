@@ -29,6 +29,7 @@ jobs:
       matrix:
         include:
           - { name: backend, context: ., file: services/backend/Dockerfile }
+          - { name: backup, context: ., file: services/backup/Dockerfile }
           - { name: app-sandbox, context: ., file: services/app-sandbox/Dockerfile }
           - { name: worker, context: ., file: services/worker/Dockerfile }
           - { name: workflow-mcp, context: ., file: services/workflow-mcp/Dockerfile }

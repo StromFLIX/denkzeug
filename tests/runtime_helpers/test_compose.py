@@ -46,6 +46,7 @@ def test_every_deployed_compose_service_has_a_healthcheck(repo_root):
         "app-sandbox",
         "agentgateway",
         "backend",
+        "backup",
         "docker-broker",
         "frontend-web",
         "maxio",

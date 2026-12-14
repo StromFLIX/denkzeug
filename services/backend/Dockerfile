@@ -43,7 +43,8 @@ RUN useradd --create-home --uid 10001 app \
     && mkdir -p /data /artifacts /workflows /projects /chat-sessions \
     && chown -R app:app /app /data /artifacts /workflows /projects /chat-sessions \
     && chmod 700 /chat-sessions \
-    && install -d -m 0700 -o app -g app /var/lib/denkzeug-backup/control /var/lib/denkzeug-backup/scratch
+    && install -d -m 0700 -o app -g app /var/lib/denkzeug-backup/control /var/lib/denkzeug-backup/scratch /var/lib/denkzeug-backup/archives \
+    && install -d -m 0750 -o root -g app /var/lib/denkzeug-backup/rpc
 USER app
 # Verify every cached artifact is usable offline by the actual runtime user.
 # Hub tree-cache files can otherwise retain root-only permissions from download.

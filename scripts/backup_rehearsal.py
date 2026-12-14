@@ -23,6 +23,7 @@ from scripts.smoke_auth import NoRedirect, authenticate
 
 COMPOSE_FILE = Path(__file__).resolve().parents[1] / "docker-compose.yaml"
 SERVICES = (
+    "backup",
     "postgres",
     "temporal",
     "maxio",
@@ -144,7 +145,6 @@ class Drill:
         # existing Compose namespaces, or production integrations are needed.
         self.values = {
             "STACK_NAMESPACE": self.project,
-            "DENKZEUG_LIVE_BACKUP_ROOT": str(self.live_root),
             "APP_VERSION": self.release,
             "APP_RELEASE_TAG": self.release,
             "APP_ENVIRONMENT": self.environment,
@@ -170,8 +170,6 @@ class Drill:
             "compose",
             "--file",
             str(COMPOSE_FILE),
-            "--file",
-            str(COMPOSE_FILE.parent / "infra/backups/compose.live.yaml"),
             "--env-file",
             str(self.env_file),
             "--project-name",
@@ -409,7 +407,61 @@ class Drill:
         )
         plaintext.unlink()
         point.chmod(0o700)
-        return point
+        return point, point_id
+
+    def rehearse_in_ui_restore(self, point_id: str, chat: str) -> None:
+        """Verify and execute in-UI restore after mutating live state, confirming rollback of the mutation."""
+        secret_key = self.identity.read_text(encoding="utf-8")
+        # Mutate live state after capture so we prove in-UI restore actually reverts it.
+        extra_chat = self.api("/api/chats", "POST", {"title": "Post-backup chat that should disappear"})["id"]
+        check(bool(extra_chat), "Could not create post-backup probe chat")
+
+        self.api("/api/auth/reauth", "POST", {"password": self.password})
+        preview = self.api(
+            BACKUPS + "/restore/verify",
+            "POST",
+            {"backup_id": point_id, "secret_key": secret_key},
+        )
+        check(preview["id"] == point_id, "In-UI restore verification returned wrong backup ID")
+
+        print("Rehearsal: starting in-UI restore via Compose backup service", flush=True)
+        started = self.api(
+            BACKUPS + "/restore/apply",
+            "POST",
+            {
+                "backup_id": point_id,
+                "secret_key": secret_key,
+                "confirmation": "RESTORE",
+                "pause_schedules": True,
+            },
+        )
+        check(started["status"] == "applying", "In-UI restore did not enter applying state")
+
+        # Wait for backend to go down (or finish restarting) and come back healthy with status=completed.
+        time.sleep(4)
+        until("backend readiness after in-UI restore", self.healthy, bool, timeout=480)
+        self.login()
+
+        def restore_done():
+            data = self.api(BACKUPS)
+            return data.get("restore") or {}
+
+        final = until(
+            "in-UI restore completion",
+            restore_done,
+            lambda st: st.get("status") in {"completed", "failed"},
+            timeout=300,
+        )
+        check(
+            final.get("status") == "completed",
+            f"In-UI restore failed: {final.get('message') or final.get('error')}",
+        )
+        # Verify the post-backup chat is gone and original seeded chat is back.
+        chats = self.api("/api/chats").get("chats", [])
+        chat_ids = {c["id"] for c in chats}
+        check(chat in chat_ids, "Seeded chat missing after in-UI restore")
+        check(extra_chat not in chat_ids, "Post-backup mutation was not reverted by in-UI restore")
+        print("In-UI restore verified: live mutation reverted and instance came back healthy", flush=True)
 
     def cleanup_volumes(self) -> None:
         self.compose("down", "--volumes", "--remove-orphans", "--timeout", "60")
@@ -501,9 +553,10 @@ class Drill:
         )
         commit = self.seed_project()
         dynamic = self.create_dynamic()
-        snapshot = self.capture()
+        snapshot, point_id = self.capture()
         workflow = self.api("/api/workflows/backup_rehearsal")
         check(not workflow["schedule"]["paused"], "Capture did not resume the source schedule")
+        self.rehearse_in_ui_restore(point_id, chat)
         manifest = backup_restore.verify(snapshot)
         check(set(manifest["dynamic"]) == set(dynamic), "Broker volumes not captured")
         image = f"{self.project}/postgres:dev"
@@ -600,36 +653,10 @@ def main() -> int:
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="denkzeug-backup-drill-", dir="/var/lib") as tmp:
         drill = Drill(Path(tmp), args.port)
-        # Use the same checkout and system Python as the host, without Docker
-        # access to the browser-facing backend or plaintext bind mounts.
-        source = COMPOSE_FILE.parent / "services/backend"
-        with subprocess.Popen(  # noqa: S603 -- fixed executable and generated local arguments
-            [
-                sys.executable,
-                "-m",
-                "scripts.backup_capture_server",
-                "--project",
-                drill.project,
-                "--environment",
-                drill.environment,
-                "--directory",
-                str(drill.live_root),
-            ],
-            env={**os.environ, "PYTHONPATH": str(source)},
-        ) as server:
-            try:
-                until(
-                    "host capture socket",
-                    lambda: server.poll() is None and (drill.live_root / "rpc/capture.sock").is_socket(),
-                    bool,
-                    timeout=15,
-                )
-                drill.rehearse()
-            finally:
-                try:
-                    drill.cleanup_volumes()
-                finally:
-                    server.terminate()
+        try:
+            drill.rehearse()
+        finally:
+            drill.cleanup_volumes()
     return 0
 
 

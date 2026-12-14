@@ -1,44 +1,104 @@
 """Private Unix transport; the backend never receives plaintext or Docker access."""
 
+from __future__ import annotations
+
 import json
 import socket
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import BinaryIO, Literal
+from typing import Any, BinaryIO, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .backup_archive import _new_private_file
 from .backup_storage import BackupStorageError, DatasetSize
 
+Operation = Literal[
+    "ping",
+    "inventory",
+    "capture",
+    "release",
+    "package",
+    "discard",
+    "verify_restore",
+    "start_restore",
+    "restore_status",
+]
+
+
+class RestorePreview(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    created_at: str
+    release: str
+    environment: str
+    bytes: int = Field(ge=0)
+    datasets: list[str] = Field(default_factory=list)
+    postgres_major: str = ""
+    same_environment: bool = True
+    same_release: bool = True
+
+
+class RestoreState(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str | None = None
+    backup_id: str | None = None
+    release: str | None = None
+    status: str = "idle"
+    stage: str = ""
+    message: str = ""
+    error: str = ""
+    started_at: float | None = None
+    finished_at: float | None = None
+    updated_at: float | None = None
+    pause_schedules: bool | None = None
+
 
 class Reply(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
     ok: bool
     datasets: list[DatasetSize] = Field(default_factory=list)
     available_bytes: int | None = Field(default=None, ge=0)
     staging_device: int | None = Field(default=None, ge=0)
     message: str = ""
+    size: int | None = Field(default=None, ge=0)
+    sha256: str = ""
+    release: str = ""
+    created_at: str = ""
+    dataset_bytes: int | None = Field(default=None, ge=0)
+    dataset_count: int | None = Field(default=None, ge=0)
+    environment: str = ""
+    project: str = ""
+    restore_preview: RestorePreview | None = None
+    restore: RestoreState | None = None
 
 
 class CaptureClient:
-    def __init__(self, socket_path: Path, job_id: str | None) -> None:
+    def __init__(self, socket_path: Path, job_id: str | None = None) -> None:
         self.socket_path = socket_path
         self.job_id = job_id
 
     @contextmanager
     def _request(
         self,
-        operation: Literal["inventory", "capture", "release", "package", "discard"],
+        operation: Operation,
         *,
         recipient: str | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> Generator[tuple[Reply, BinaryIO]]:
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-                connection.settimeout(180 if operation in {"inventory", "release", "discard"} else 10800)
+                short_ops = {"ping", "inventory", "release", "discard", "restore_status"}
+                connection.settimeout(180 if operation in short_ops else 10800)
                 connection.connect(str(self.socket_path))
-                payload = {"operation": operation, "job_id": self.job_id, "recipient": recipient}
+                payload: dict[str, Any] = {
+                    "operation": operation,
+                    "job_id": self.job_id,
+                    "recipient": recipient,
+                }
+                if extra:
+                    payload.update(extra)
                 connection.sendall(json.dumps(payload).encode() + b"\n")
                 with connection.makefile("rb") as stream:
                     header = stream.readline(512 * 1024 + 1)
@@ -48,8 +108,17 @@ class CaptureClient:
                     if not reply.ok:
                         raise BackupStorageError(reply.message or "The capture service rejected the request.")
                     yield reply, stream
+        except BackupStorageError:
+            raise
         except (OSError, ValueError) as exc:
-            raise BackupStorageError("Could not verify a response from the capture service.") from exc
+            raise BackupStorageError("Could not reach the backup capture service.") from exc
+
+    def ping(self) -> bool:
+        try:
+            with self._request("ping"):
+                return True
+        except BackupStorageError:
+            return False
 
     def inventory(self) -> Reply:
         with self._request("inventory") as (reply, _):
@@ -73,14 +142,14 @@ class CaptureClient:
         with self._request("discard"):
             pass
 
-    def package(self, destination: Path, *, recipient: str) -> None:
+    def package(self, destination: Path, *, recipient: str) -> Reply:
         with _new_private_file(destination) as output:
-            self._stream(output, recipient=recipient)
+            return self._stream(output, recipient=recipient)
 
-    def _stream(self, output: BinaryIO, *, recipient: str) -> None:
+    def _stream(self, output: BinaryIO, *, recipient: str) -> Reply:
         # The server uses an explicit length and only replies after encryption
         # succeeds; a dropped stream cannot publish a truncated archive.
-        with self._request("package", recipient=recipient) as (_, stream):
+        with self._request("package", recipient=recipient) as (reply, stream):
             length = stream.read(8)
             if len(length) != 8 or (remaining := int.from_bytes(length)) == 0:
                 raise BackupStorageError("Invalid encrypted archive size from the capture service.")
@@ -90,3 +159,46 @@ class CaptureClient:
                     raise BackupStorageError("The encrypted archive transfer was interrupted.")
                 output.write(chunk)
                 remaining -= len(chunk)
+            return reply
+
+    def verify_restore(
+        self,
+        *,
+        secret_key: str,
+        archive_id: str | None = None,
+        upload_name: str | None = None,
+    ) -> RestorePreview:
+        extra: dict[str, Any] = {"secret_key": secret_key}
+        if archive_id:
+            extra["archive_id"] = archive_id
+        if upload_name:
+            extra["upload_name"] = upload_name
+        with self._request("verify_restore", extra=extra) as (reply, _):
+            if reply.restore_preview is None:
+                raise BackupStorageError("Backup service returned an empty verification result.")
+            return reply.restore_preview
+
+    def start_restore(
+        self,
+        *,
+        secret_key: str,
+        archive_id: str | None = None,
+        upload_name: str | None = None,
+        pause_schedules: bool = True,
+    ) -> RestoreState:
+        extra: dict[str, Any] = {
+            "secret_key": secret_key,
+            "pause_schedules": pause_schedules,
+        }
+        if archive_id:
+            extra["archive_id"] = archive_id
+        if upload_name:
+            extra["upload_name"] = upload_name
+        with self._request("start_restore", extra=extra) as (reply, _):
+            if reply.restore is None:
+                raise BackupStorageError("Backup service did not confirm restore start.")
+            return reply.restore
+
+    def restore_status(self) -> RestoreState:
+        with self._request("restore_status") as (reply, _):
+            return reply.restore or RestoreState()

@@ -1,0 +1,207 @@
+"""Tests for the Compose-native backup service engine, volume helper, and RPC server."""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sqlite3
+import threading
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from scripts import backup_restore
+from services.backup import engine as backup_engine
+from services.backup import server as backup_server
+from services.backup import volume_helper
+
+
+def _seed_volumes(root: Path) -> dict[str, str]:
+    core_keys = sorted(backup_restore.CORE)
+    core_map: dict[str, str] = {}
+    for key in core_keys:
+        vol_dir = root / key
+        vol_dir.mkdir(parents=True)
+        core_map[key] = f"proj-{key}"
+        if key == "backend-data":
+            db_path = vol_dir / "nautionette.db"
+            conn = sqlite3.connect(db_path)
+            conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)")
+            conn.execute("INSERT INTO items (name) VALUES ('hello backup')")
+            conn.commit()
+            conn.close()
+            (vol_dir / "note.txt").write_text("backend note", encoding="utf-8")
+        elif key == "postgres-data":
+            (vol_dir / "PG_VERSION").write_text("17\n", encoding="ascii")
+            (vol_dir / "global").mkdir()
+            (vol_dir / "global" / "pg_control").write_bytes(b"pg-control-fixture")
+            (vol_dir / "pg_wal").mkdir()
+            (vol_dir / "pg_tblspc").mkdir()
+        else:
+            (vol_dir / f"{key}.txt").write_text(f"payload-{key}", encoding="utf-8")
+    return core_map
+
+
+def test_volume_helper_inventory_capture_and_apply_round_trip(tmp_path: Path) -> None:
+    volumes = tmp_path / "volumes"
+    volumes.mkdir()
+    core_map = _seed_volumes(volumes)
+
+    inv = volume_helper.cmd_inventory(volumes)
+    assert len(inv["datasets"]) == len(backup_restore.CORE)
+    assert all(d["bytes"] >= 0 and d["entries"] >= 1 for d in inv["datasets"])
+
+    snap_id = "a" * 32
+    snap_root = tmp_path / "staging" / snap_id
+    meta = {
+        "id": snap_id,
+        "app": "denkzeug-test",
+        "environment": "staging",
+        "release": "v1.34.1",
+        "created_at": "2026-04-15T03:00:00+00:00",
+        "core": core_map,
+        "dynamic": {},
+        "postgres_image": "sha256:" + "1" * 64,
+    }
+    meta_path = tmp_path / "meta.json"
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    # Skip rsync check if rsync is not installed in the sandbox container
+    if not Path("/usr/bin/rsync").exists():
+        pytest.skip("rsync binary not installed in sandbox container")
+
+    captured = volume_helper.cmd_capture(volumes, snap_root, meta_path)
+    manifest = captured["manifest"]
+    assert manifest["id"] == snap_id
+    assert manifest["format"] == 2
+    assert set(manifest["datasets"]) == backup_restore.CORE
+
+    # Mutate live volumes and verify cmd_apply restores original state + checksums
+    (volumes / "workflows" / "extra.txt").write_text("should disappear", encoding="utf-8")
+    (volumes / "workflows" / "workflows.txt").write_text("corrupted", encoding="utf-8")
+
+    applied = volume_helper.cmd_apply(volumes, snap_root)
+    assert set(applied["restored"]) == backup_restore.CORE
+    assert not (volumes / "workflows" / "extra.txt").exists()
+    assert (volumes / "workflows" / "workflows.txt").read_text(encoding="utf-8") == "payload-workflows"
+
+
+def test_extract_secret_key_accepts_full_keyfile_and_rejects_junk() -> None:
+    secret = "AGE-SECRET-KEY-1" + "Q" * 58
+    keyfile = f"# created: 2026-04-15T00:00:00Z\n# public key: age1{'q' * 58}\n{secret}\n"
+    assert backup_engine._extract_secret_key(keyfile) == secret
+    assert backup_engine._extract_secret_key(secret) == secret
+    with pytest.raises(backup_restore.Rejected, match="AGE-SECRET-KEY-1"):
+        backup_engine._extract_secret_key("age1" + "q" * 58)
+    with pytest.raises(backup_restore.Rejected):
+        backup_engine._extract_secret_key("")
+
+
+def test_engine_strictly_scopes_topology_to_own_compose_project(tmp_path: Path, monkeypatch) -> None:
+    base, control, archives = tmp_path / "staging", tmp_path / "control", tmp_path / "archives"
+    eng = backup_engine.ComposeBackupEngine(
+        base_dir=base, control_dir=control, archives_dir=archives, project_override="proj-stage"
+    )
+    eng._self_cache = backup_engine.SelfIdentity(
+        container_id="0" * 64,
+        image="sha256:" + "9" * 64,
+        project="proj-stage",
+        staging_volume="proj-stage_backup-staging",
+        archives_volume="proj-stage_backup-archives",
+        control_volume="proj-stage_backup-control",
+    )
+
+    def make_row(project: str, svc: str, cid_char: str) -> dict:
+        mounts = []
+        for key, (ms, dest) in backup_engine.storage.DATASETS.items():
+            if ms == svc:
+                mounts.append({"Type": "volume", "Name": f"{project}-{key}", "Destination": dest, "RW": True})
+        return {
+            "Id": cid_char * 64,
+            "Name": f"/{project}-{svc}-1",
+            "Image": "sha256:" + cid_char * 64,
+            "Config": {
+                "Labels": {"com.docker.compose.project": project, "com.docker.compose.service": svc},
+                "Env": [
+                    f"APP_ENVIRONMENT={'staging' if project == 'proj-stage' else 'production'}",
+                    "APP_RELEASE_TAG=v1.34.1",
+                ],
+                "StopTimeout": 30,
+            },
+            "State": {"Status": "running", "Running": True, "Paused": False},
+            "HostConfig": {"RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0}},
+            "NetworkSettings": {"Networks": {f"{project}-data": {}}},
+            "Mounts": mounts,
+        }
+
+    # Include BOTH staging and production stacks on the same shared Docker host!
+    svcs = sorted(backup_engine.CAPTURE_SERVICES)
+    stage_rows = [make_row("proj-stage", s, hex(i + 1)[2:]) for i, s in enumerate(svcs)]
+    prod_rows = [make_row("proj-prod", s, hex(i + 1)[2:]) for i, s in enumerate(svcs)]
+    # Give prod distinct container IDs
+    for idx, row in enumerate(prod_rows):
+        row["Id"] = f"f{idx:063d}"
+
+    monkeypatch.setattr(backup_engine, "_rows", lambda: stage_rows + prod_rows)
+    monkeypatch.setattr(backup_engine, "_docker", lambda *args, **kwargs: "")
+
+    top, rows = eng._topology()
+    assert top.project == "proj-stage"
+    assert top.environment == "staging"
+    assert all(v.startswith("proj-stage-") for v in top.core_volumes.values())
+    assert len(top.members) == len(backup_engine.CAPTURE_SERVICES)
+    # Must NOT fail foreign-writer check because prod stack uses its own volumes!
+    eng._assert_no_foreign_writers(top, rows)
+
+
+def test_rpc_server_ping_and_restore_verbs(tmp_path: Path, monkeypatch) -> None:
+    sock_path = tmp_path / "rpc" / "capture.sock"
+    fake_engine = MagicMock(spec=backup_engine.ComposeBackupEngine)
+    fake_engine.archives_dir = tmp_path / "archives"
+    fake_engine.archives_dir.mkdir()
+    archive_id = "b" * 32
+    (fake_engine.archives_dir / f"denkzeug-{archive_id}.tar.gz.age").write_bytes(b"ciphertext")
+    fake_engine.verify_archive.return_value = {
+        "id": archive_id,
+        "created_at": "2026-04-15T03:00:00+00:00",
+        "release": "v1.34.1",
+        "environment": "staging",
+        "bytes": 1024,
+        "datasets": ["backend-data"],
+        "postgres_major": "17",
+        "same_environment": True,
+        "same_release": True,
+    }
+    fake_engine.restore_status.return_value = {"status": "idle"}
+
+    # Allow current test UID to connect
+    monkeypatch.setattr(backup_server, "APP_UID", os.geteuid())
+    monkeypatch.setattr(os, "chown", lambda *a, **kw: None)
+
+    srv = backup_server.BackupRPCServer(sock_path, fake_engine)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert backup_server._healthcheck(sock_path) == 0
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.connect(str(sock_path))
+            conn.sendall(
+                json.dumps(
+                    {
+                        "operation": "verify_restore",
+                        "archive_id": archive_id,
+                        "secret_key": "AGE-SECRET-KEY-1" + "Q" * 58,
+                    }
+                ).encode()
+                + b"\n"
+            )
+            reply = json.loads(conn.makefile("rb").readline())
+            assert reply["ok"] is True
+            assert reply["restore_preview"]["id"] == archive_id
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join(timeout=3)

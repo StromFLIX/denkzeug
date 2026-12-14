@@ -13,6 +13,7 @@ ZERO_SHA = "0" * 40
 
 ALL_IMAGES: list[dict[str, str]] = [
     {"name": "backend", "context": ".", "file": "services/backend/Dockerfile"},
+    {"name": "backup", "context": ".", "file": "services/backup/Dockerfile"},
     {"name": "app-sandbox", "context": ".", "file": "services/app-sandbox/Dockerfile"},
     {"name": "worker", "context": ".", "file": "services/worker/Dockerfile"},
     {"name": "workflow-mcp", "context": ".", "file": "services/workflow-mcp/Dockerfile"},
@@ -50,6 +51,12 @@ ALL_IMAGES: list[dict[str, str]] = [
 
 IMAGE_TRIGGERS: dict[str, tuple[str, ...]] = {
     "backend": ("services/backend/", "services/cli/", "libs/nautionette/", "pyproject.toml", "uv.lock"),
+    "backup": (
+        "services/backup/",
+        "scripts/backup_restore.py",
+        "scripts/staging_refresh_host.py",
+        "services/backend/nautionette_backend/backup_archive.py",
+    ),
     "app-sandbox": ("services/app-sandbox/", "services/backend/nautionette_backend/app_sandbox.py"),
     "worker": ("services/worker/", "libs/nautionette/", "pyproject.toml", "uv.lock"),
     "workflow-mcp": ("services/workflow-mcp/", "libs/nautionette/", "pyproject.toml", "uv.lock"),
@@ -99,6 +106,7 @@ def classify(paths: list[str] | None, *, force_full: bool = False) -> dict[str, 
         (
             "libs/",
             "services/backend/",
+            "services/backup/",
             "services/worker/",
             "services/workflow-mcp/",
             "services/agentgateway/",

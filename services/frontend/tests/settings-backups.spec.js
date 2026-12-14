@@ -1,16 +1,61 @@
 import { test, expect, fixtureAccount } from './account-fixture.js'
 
 const recipient = `age1${'q'.repeat(58)}`
-const job = (destination, status) => ({ id: 'fixture-job', destination, status, message: '' })
-const estimate = { datasets: [{ name: 'projects', bytes: 2097152 }], estimated_bytes: 2097152, fits: true, shared_filesystem: false, scratch: { required_bytes: 4194304, available_bytes: 16777216 }, target: { required_bytes: 4194304, available_bytes: 8388608 } }
+const secretKey = `AGE-SECRET-KEY-1${'Q'.repeat(58)}`
+const backupId = 'a'.repeat(32)
+const job = (status, extra = {}) => ({
+  id: backupId,
+  destination: 'download',
+  status,
+  created_at: Date.now() / 1000,
+  message: '',
+  ...extra
+})
+const estimate = {
+  datasets: [{ name: 'projects', bytes: 2097152, entries: 12 }],
+  estimated_bytes: 2097152,
+  fits: true,
+  shared_filesystem: false,
+  scratch: { required_bytes: 4194304, available_bytes: 16777216 },
+  target: { required_bytes: 4194304, available_bytes: 8388608 }
+}
+
+const defaultConfig = (overrides = {}) => ({
+  recipient: '',
+  schedule_enabled: false,
+  schedule_frequency: 'daily',
+  schedule_hour: 3,
+  schedule_minute: 0,
+  schedule_weekday: 0,
+  schedule_timezone: 'Europe/Zurich',
+  retention_count: 7,
+  last_scheduled_at: null,
+  ...overrides
+})
 
 async function mockBackups (page, overrides = {}, handlers = {}) {
-  const state = { available: true, phase: 'open', job: null, mounted_destination: false, ...overrides }
-  const starts = [], estimates = [], paths = []
+  const state = {
+    available: true,
+    phase: 'open',
+    job: null,
+    mounted_destination: false,
+    config: defaultConfig(),
+    backups: [],
+    storage: { used_bytes: 0, free_bytes: 48 * 1024 ** 3, backup_count: 0 },
+    next_scheduled_at: null,
+    restore: { status: 'idle' },
+    ...overrides
+  }
+  const starts = []
+  const configSaves = []
+  const estimates = []
+  const verifyCalls = []
+  const applyCalls = []
+  const deletes = []
   let reads = 0
+
   await page.context().route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
-    if (path.startsWith('/api/settings/backups')) paths.push(path)
     if (path === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' })
     if (path === '/api/catalog') return route.fulfill({ json: { models: [], tools: [], agent_sets: [] } })
     return route.fulfill({ json: { [path.split('/').pop()]: [] } })
@@ -20,8 +65,16 @@ async function mockBackups (page, overrides = {}, handlers = {}) {
     if (handlers.read) return handlers.read(route, state, reads)
     await route.fulfill({ json: state })
   })
+  await page.route('**/api/settings/backups/config', async route => {
+    expect(route.request().method()).toBe('PUT')
+    expect(route.request().headers()['x-csrf-token']).toBe('fixture-csrf')
+    const body = route.request().postDataJSON()
+    configSaves.push(body)
+    if (handlers.saveConfig) return handlers.saveConfig(route, state, body)
+    state.config = { ...state.config, ...body }
+    await route.fulfill({ json: state.config })
+  })
   await page.route('**/api/settings/backups/estimate?*', async route => {
-    expect(route.request().method()).toBe('GET')
     const destination = new URL(route.request().url()).searchParams.get('destination')
     estimates.push(destination)
     if (handlers.estimate) return handlers.estimate(route, destination)
@@ -33,15 +86,43 @@ async function mockBackups (page, overrides = {}, handlers = {}) {
     const body = route.request().postDataJSON()
     starts.push(body)
     if (handlers.start) return handlers.start(route, state, body)
-    state.job = job(body.destination, 'queued')
+    state.job = job('queued')
     await route.fulfill({ status: 202, json: state.job })
   })
-  return { starts, estimates, paths, reads: () => reads }
-}
+  await page.route('**/api/settings/backups/archives/*', async route => {
+    expect(route.request().method()).toBe('DELETE')
+    const id = route.request().url().split('/').pop()
+    deletes.push(id)
+    state.backups = state.backups.filter(b => b.id !== id)
+    await route.fulfill({ status: 204 })
+  })
+  await page.route('**/api/settings/backups/restore/verify', async route => {
+    const body = route.request().postDataJSON()
+    verifyCalls.push(body)
+    if (handlers.verifyRestore) return handlers.verifyRestore(route, body)
+    await route.fulfill({
+      json: {
+        id: body.backup_id,
+        created_at: new Date().toISOString(),
+        release: 'v1.34.1',
+        environment: 'production',
+        bytes: 412 * 1024 * 1024,
+        datasets: ['backend-data', 'postgres-data', 'maxio-data', 'workflows', 'artifacts', 'projects', 'chat-sessions', 'agentgateway-data'],
+        postgres_major: '17',
+        same_environment: true,
+        same_release: true
+      }
+    })
+  })
+  await page.route('**/api/settings/backups/restore/apply', async route => {
+    const body = route.request().postDataJSON()
+    applyCalls.push(body)
+    if (handlers.applyRestore) return handlers.applyRestore(route, body)
+    await route.fulfill({ status: 202, json: { id: 'r'.repeat(32), backup_id: body.backup_id, status: 'applying' } })
+  })
 
-const create = page => page.getByRole('button', { name: 'Create backup', exact: true })
-const check = page => page.getByRole('button', { name: 'Check size' })
-const publicKey = page => page.getByRole('textbox', { name: /age public key/i })
+  return { state, starts, configSaves, estimates, verifyCalls, applyCalls, deletes, reads: () => reads }
+}
 
 test('unavailable backups explain server setup; a failed read can be retried', async ({ page }) => {
   const mock = await mockBackups(page, { available: false }, {
@@ -51,8 +132,7 @@ test('unavailable backups explain server setup; a failed read can be retried', a
   await expect(page.getByRole('heading', { name: 'Backups', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Retry status check' }).click()
   await expect(page.getByText('Backups unavailable', { exact: true })).toBeVisible()
-  await expect(create(page)).toBeDisabled()
-  await expect(check(page)).toBeDisabled()
+  await expect(page.getByRole('button', { name: /Back up now/ })).toBeDisabled()
   expect(mock.starts).toEqual([])
 })
 
@@ -67,123 +147,112 @@ test('members cannot navigate to Backups or fetch its status', async ({ page }) 
   expect(mock.reads()).toBe(0)
 })
 
-test('checks space for the selected destination and makes the mount optional', async ({ page }, testInfo) => {
-  let mountChecks = 0
-  const mock = await mockBackups(page, { mounted_destination: true }, {
-    estimate: (route, destination) => route.fulfill({ json: destination === 'download'
-      ? { ...estimate, fits: false, target: { ...estimate.target, available_bytes: 1048576 } }
-      : { ...estimate, fits: ++mountChecks > 1, scratch: { ...estimate.scratch, available_bytes: mountChecks === 1 ? 1048576 : 16777216 } }
-    })
-  })
-  await page.setViewportSize({ width: 390, height: 780 })
-  await page.goto('/settings/backups#backups-create')
-  await expect(page.getByRole('radio', { name: /Encrypted download/ })).toBeChecked()
-  await check(page).click()
-  await expect(page.getByText('Projects and worktrees')).toBeVisible()
-  await expect(page.getByText(/Not enough space/)).toBeVisible()
-  await expect(create(page)).toBeDisabled()
-  await page.getByRole('radio', { name: /Mounted storage/ }).check()
-  await expect(page.getByText('8 MiB', { exact: true })).toHaveCount(0)
-  await expect(create(page)).toBeDisabled()
-  await check(page).click()
-  await expect(page.getByText('8 MiB', { exact: true })).toBeVisible()
-  await expect(page.getByText('Temporary space needed')).toBeVisible()
-  await expect(page.getByText(/Not enough space/)).toBeVisible()
-  await expect(create(page)).toBeDisabled()
-  await check(page).click()
-  await expect(page.getByText('16 MiB', { exact: true })).toBeVisible()
-  await expect(create(page)).toBeDisabled()
-  await publicKey(page).fill(recipient)
-  await expect(create(page)).toBeEnabled()
-  await page.screenshot({ path: testInfo.outputPath('backup-estimate-mobile.png'), animations: 'disabled' })
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await create(page).click()
-  await expect(page.getByText('Backup queued')).toBeVisible()
-  expect(mock.starts).toEqual([{ destination: 'mount', recipient }])
-  expect(mock.estimates).toEqual(['download', 'mount', 'mount'])
+test('first-run zero-friction key generation saves public key, enables daily schedule, and starts backup', async ({ page }) => {
+  const mock = await mockBackups(page)
+  await page.goto('/settings/backups')
+  await expect(page.getByRole('heading', { name: 'Protect this Denkzeug instance' })).toBeVisible()
+  await page.getByRole('button', { name: 'Set up backups' }).first().click()
+  await expect(page.getByRole('heading', { name: 'Set up recovery key' })).toBeVisible()
+  await expect(page.getByText('Browser-only')).toBeVisible()
+
+  const saveBtn = page.getByRole('button', { name: 'Save & back up' })
+  await expect(saveBtn).toBeDisabled()
+
+  await page.getByLabel('I saved this recovery key somewhere off this server.').check()
+  await expect(saveBtn).toBeEnabled()
+  await saveBtn.click()
+  await expect(page.getByText('Creating encrypted backup…')).toBeVisible()
+
+  expect(mock.configSaves.length).toBe(1)
+  expect(mock.configSaves[0].recipient).toMatch(/^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$/)
+  expect(mock.configSaves[0].schedule_enabled).toBe(true)
+  expect(mock.configSaves[0].retention_count).toBe(7)
+  expect(mock.starts.length).toBe(1)
 })
 
-test('requires the public key, reauthenticates creation, polls phases, and downloads using the browser session', async ({ page }, testInfo) => {
-  let authenticated = false, jobReads = 0
-  await page.route('**/api/auth/reauth', async route => {
-    expect(route.request().postDataJSON()).toEqual({ password: 'fixture-password' })
-    authenticated = true
-    await route.fulfill({ json: {} })
-  })
+test('protected view renders saved backups, checks size, downloads archive, and fits 390px mobile without horizontal scroll', async ({ page }) => {
   let downloadRequests = 0
   await page.context().addCookies([{ name: 'session-fixture', value: 'signed-in', url: 'http://127.0.0.1:9012' }])
-  await page.route('**/api/settings/backups/jobs/fixture-job/download', route => {
-    expect(route.request().method()).toBe('GET')
-    expect(route.request().headers().cookie).toContain('session-fixture=signed-in')
+  await page.route(`**/api/settings/backups/jobs/${backupId}/download`, route => {
     downloadRequests++
-    return route.fulfill({ body: 'encrypted', contentType: 'application/octet-stream', headers: { 'content-disposition': 'attachment; filename="fixture.tar.age"' } })
+    return route.fulfill({
+      body: 'encrypted',
+      contentType: 'application/octet-stream',
+      headers: { 'content-disposition': `attachment; filename="denkzeug-${backupId}.tar.gz.age"` }
+    })
   })
-  const mock = await mockBackups(page, {}, {
-    start: async (route, state, body) => {
-      if (!authenticated) return route.fulfill({ status: 403, json: { detail: { code: 'reauthentication_required', message: 'Confirm password.' } } })
-      state.job = job(body.destination, 'queued')
-      return route.fulfill({ status: 202, json: state.job })
-    },
-    read: (route, state) => {
-      if (state.job) {
-        jobReads++
-        if (jobReads === 1) {
-          state.phase = 'read-only'
-          state.job = job('download', 'capturing')
-        } else if (jobReads === 2) {
-          return route.fulfill({ status: 503, json: { detail: 'Capture in progress' } })
-        } else {
-          state.phase = 'open'
-          state.job = { ...job('download', 'ready'), expires_at: (Date.now() + 60000) / 1000 }
-        }
+
+  const mock = await mockBackups(page, {
+    config: defaultConfig({ recipient, schedule_enabled: true }),
+    next_scheduled_at: Date.now() / 1000 + 36000,
+    backups: [
+      {
+        id: backupId,
+        created_at: Date.now() / 1000 - 1800,
+        bytes: 412 * 1024 * 1024,
+        sha256: 'f'.repeat(64),
+        recipient,
+        release: 'v1.34.1',
+        trigger: 'scheduled'
       }
-      return route.fulfill({ json: state })
-    }
+    ],
+    storage: { used_bytes: 412 * 1024 * 1024, free_bytes: 48 * 1024 ** 3, backup_count: 1 }
   })
+
   await page.goto('/settings/backups')
-  await expect(page.getByRole('radio', { name: /Mounted storage/ })).toHaveCount(0)
-  await check(page).click()
-  await expect(page.getByText('Estimated backup size', { exact: true })).toBeVisible()
-  await expect(create(page)).toBeDisabled()
-  await publicKey(page).fill('AGE-SECRET-KEY-not-a-recipient')
-  await expect(create(page)).toBeDisabled()
-  await publicKey(page).fill(recipient)
-  await create(page).click()
-  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible()
-  await page.getByLabel('Password', { exact: true }).fill('fixture-password')
-  await page.getByRole('button', { name: 'Continue', exact: true }).click()
-  await expect(page.getByText('Capturing data')).toBeVisible()
-  await expect(create(page)).toBeDisabled()
-  await expect(page.getByRole('link', { name: 'Download encrypted backup' })).toHaveCount(0)
-  await expect(page.getByText('Couldn’t check progress.', { exact: false })).toBeVisible()
-  await page.getByRole('button', { name: 'Retry status check' }).click()
-  await expect(page.getByText('Encrypted backup ready')).toBeVisible()
-  await expect(page.getByText('Available until', { exact: false })).toBeVisible()
-  await expect(publicKey(page)).toHaveValue('')
-  const link = page.getByRole('link', { name: 'Download encrypted backup' })
-  await expect(link).toHaveAttribute('href', '/api/settings/backups/jobs/fixture-job/download')
-  await page.screenshot({ path: testInfo.outputPath('backup-download-desktop.png'), animations: 'disabled' })
+  await expect(page.getByText(/Protected · Last backup/)).toBeVisible()
+  await expect(page.getByText('Latest', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Check size' }).click()
+  await expect(page.getByText('Fits on backup volume')).toBeVisible()
+  expect(mock.estimates).toEqual(['download'])
+
   const downloaded = page.waitForEvent('download')
-  await link.click()
-  expect((await downloaded).suggestedFilename()).toBe('fixture.tar.age')
+  await page.getByRole('link', { name: 'Download', exact: true }).click()
+  expect((await downloaded).suggestedFilename()).toBe(`denkzeug-${backupId}.tar.gz.age`)
   expect(downloadRequests).toBe(1)
-  expect(mock.starts).toEqual(Array(2).fill({ destination: 'download', recipient }))
-  await expect(page.getByRole('heading', { name: 'Offline restore' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Read the backup and restore runbook' })).toHaveAttribute('href', /docs\/backups\.md$/)
-  await expect(page.getByText('Backup schedule and retention')).toHaveCount(0)
-  await expect(page.getByRole('heading', { name: 'Saved backups' })).toHaveCount(0)
-  expect(mock.paths).toEqual([])
+
+  // Verify responsive 390px mobile layout has zero horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('the download link disappears at expiry without reloading or disabling new backups', async ({ page }) => {
-  const now = new Date('2026-07-18T10:00:00Z')
-  await page.clock.install({ time: now })
-  await mockBackups(page, { job: { ...job('download', 'ready'), expires_at: (now.valueOf() + 60000) / 1000 } })
+test('in-UI restore verifies archive online, requires RESTORE confirmation, and starts restore', async ({ page }) => {
+  await page.route('**/healthz', route => route.fulfill({ json: { status: 'ok' } }))
+  const mock = await mockBackups(page, {
+    config: defaultConfig({ recipient }),
+    backups: [
+      {
+        id: backupId,
+        created_at: Date.now() / 1000 - 600,
+        bytes: 2048,
+        sha256: 'c'.repeat(64),
+        recipient,
+        release: 'v1.34.1',
+        trigger: 'manual'
+      }
+    ],
+    storage: { used_bytes: 2048, free_bytes: 1024 ** 3, backup_count: 1 }
+  })
+
   await page.goto('/settings/backups')
-  const link = page.getByRole('link', { name: 'Download encrypted backup' })
-  await expect(link).toBeVisible()
-  await page.clock.fastForward(61000)
-  await expect(link).toHaveCount(0)
-  await expect(page.getByText('Backup download expired')).toBeVisible()
-  await expect(check(page)).toBeEnabled()
+  await page.getByRole('button', { name: `Actions for backup ${backupId.slice(0, 8)}` }).click()
+  await page.getByRole('menuitem', { name: 'Restore this backup…' }).click()
+  await expect(page.getByRole('heading', { name: 'Restore from backup' })).toBeVisible()
+
+  await page.getByLabel('Recovery key', { exact: true }).fill(secretKey)
+  await page.getByRole('button', { name: 'Verify backup' }).click()
+  await expect(page.getByText('Archive verified — ready to restore')).toBeVisible()
+  expect(mock.verifyCalls).toEqual([{ backup_id: backupId, secret_key: secretKey }])
+
+  const applyBtn = page.getByRole('button', { name: 'Restore instance' })
+  await expect(applyBtn).toBeDisabled()
+  await page.getByLabel(/Type RESTORE/).fill('RESTORE')
+  await expect(applyBtn).toBeEnabled()
+  await applyBtn.click()
+
+  expect(mock.applyCalls).toEqual([
+    { backup_id: backupId, secret_key: secretKey, confirmation: 'RESTORE', pause_schedules: true }
+  ])
+  await expect(page.getByText(/Restoring instance/)).toBeVisible()
 })

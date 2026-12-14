@@ -1,4 +1,6 @@
-"""Process wiring for the instance backup coordinator."""
+"""Process wiring for the instance backup coordinator, scheduler, and post-restore hook."""
+
+from __future__ import annotations
 
 import asyncio
 import logging
@@ -11,10 +13,17 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from . import backup_runtime, backup_temporal
-from .background import run_blocking
+from .background import run_blocking, spawn
 from .backup_admission import BackupDrainTimeout, BackupRecoveryRequired
 from .backup_capture_client import CaptureClient
-from .backup_jobs import BackupJobs, CaptureAdapter, PhaseStatus
+from .backup_jobs import (
+    BackupJobBusy,
+    BackupJobRequest,
+    BackupJobs,
+    CaptureAdapter,
+    PhaseStatus,
+    schedule_is_due,
+)
 from .backup_storage import BackupStorageError, DatasetSize
 
 log = logging.getLogger(__name__)
@@ -37,16 +46,25 @@ def _configured_jobs() -> BackupJobs | None:
     seconds = int(os.environ.get("BACKUP_DRAIN_SECONDS", "900"))
     if not 1 <= seconds <= 3600:
         raise ValueError("BACKUP_DRAIN_SECONDS must be between 1 and 3600")
+    persistent = os.environ.get("BACKUP_PERSISTENT_STORE", "true").lower() in {"1", "true", "yes"}
     for directory in (Path(control), Path(scratch)):
         info = directory.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise ValueError("Backup control and scratch must be private app-owned directories")
+    control_path = Path(control)
+    if not (control_path / "phase").exists():
+        # Wait briefly if the Compose backup service is still provisioning control on first boot.
+        for _ in range(10):
+            if (control_path / "phase").exists():
+                break
+            time.sleep(0.25)
     return BackupJobs(
         Path(control),
         Path(scratch),
         Path(mount) if mount else None,
         drain_seconds=seconds,
         mount_identity=identity,
+        persistent_store=persistent,
     )
 
 
@@ -59,7 +77,7 @@ class SnapshotService(Protocol):
     def capture(self) -> None:
         """Acquire and verify service/volume fences, then seal the recovery point."""
 
-    def package(self, destination: Path, *, recipient: str) -> None: ...
+    def package(self, destination: Path, *, recipient: str) -> object: ...
 
     def discard(self) -> None: ...
 
@@ -127,8 +145,8 @@ class ExecutionAdapter:
         self._capture_attempted = True
         self.service.capture()
 
-    def package(self, destination: Path, *, recipient: str) -> None:
-        self.service.package(destination, recipient=recipient)
+    def package(self, destination: Path, *, recipient: str) -> object:
+        return self.service.package(destination, recipient=recipient)
 
     def discard(self) -> None:
         if self._capture_attempted:
@@ -174,13 +192,47 @@ def phase() -> PhaseStatus:
     return jobs.phase() if jobs is not None else "open"
 
 
+async def _handle_post_restore_schedule_pause(controller: BackupJobs) -> None:
+    """Pause managed Temporal schedules once after an in-UI restore requested schedule hold."""
+    marker = controller.control / "post-restore-pause-schedules"
+    if not marker.is_file():
+        return
+    try:
+        restore_id = marker.read_text(encoding="ascii").strip() or "restore"
+        await backup_temporal.pause(f"restore-{restore_id}")
+        marker.unlink(missing_ok=True)
+        log.info("Paused managed workflow schedules after restore %s", restore_id)
+    except Exception:  # noqa: BLE001 -- Temporal may still be starting; retry on next tick
+        log.warning("Post-restore schedule pause deferred; will retry shortly")
+
+
+async def _maybe_run_scheduled(controller: BackupJobs) -> None:
+    config = controller.get_config()
+    if not schedule_is_due(config):
+        return
+    try:
+        recipient = controller.resolve_recipient(None)
+        req = BackupJobRequest(destination="download", recipient=recipient, trigger="scheduled")
+        job = controller.reserve(req)
+        controller.mark_scheduled_run(time.time())
+        spawn(
+            run_blocking(controller.run, job, recipient, adapter_factory()),
+            name=f"backup-scheduled-{job.id}",
+        )
+        log.info("Started scheduled instance backup %s", job.id)
+    except (BackupJobBusy, BackupStorageError, ValueError, OSError):
+        pass
+
+
 async def maintain() -> None:
     controller = jobs
     if controller is None:
         return
     while True:
         try:
+            await _handle_post_restore_schedule_pause(controller)
             await run_blocking(controller.reconcile_job)
+            await _maybe_run_scheduled(controller)
         except (OSError, ValueError, BackupRecoveryRequired):
             log.exception("Could not reconcile the instance backup")
         await asyncio.sleep(60)

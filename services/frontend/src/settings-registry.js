@@ -177,8 +177,9 @@ const sections = [
     key: 'backups', label: 'Backups', icon: 'backup', group: 'Run & manage', scope: 'Instance',
     load: () => import('./components/settings/BackupsPane.vue'),
     entries: [
-      entry('backups-create', 'Create a backup', 'Check backup size and create an encrypted download or save to a configured mount.', 'recovery snapshot archive encryption age'),
-      entry('backups-restore', 'Offline restore', 'Recover an instance from its backup using the host runbook.', 'host operator decrypt recovery')
+      entry('backups-saved', 'Saved backups', 'View, download, delete, or restore encrypted full-instance snapshots.', 'recovery snapshot archive encryption age download'),
+      entry('backups-schedule', 'Schedule & encryption', 'Configure automatic daily or weekly backups, retention count, and your recovery key.', 'automatic retention keygen age1 schedule'),
+      entry('backups-restore', 'Restore from a backup', 'Verify and restore a saved backup or uploaded archive right from Settings, or offline via CLI.', 'host operator decrypt recovery restore upload')
     ]
   },
   {

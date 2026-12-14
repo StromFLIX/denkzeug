@@ -1,58 +1,4 @@
 {
-  "GET /install.sh": {"scope": "cli:connect", "authentication": "public", "resource": null},
-  "HEAD /install.sh": {"scope": "cli:connect", "authentication": "public", "resource": null},
-  "GET /install.ps1": {"scope": "cli:connect", "authentication": "public", "resource": null},
-  "HEAD /install.ps1": {"scope": "cli:connect", "authentication": "public", "resource": null},
-  "POST /api/cli/v1/device/start": {"scope": "cli:connect", "authentication": "protocol", "resource": null},
-  "POST /api/cli/v1/device/token": {"scope": "cli:connect", "authentication": "protocol", "resource": null},
-  "POST /api/cli/v1/device/review": {"scope": "cli:connect", "authentication": "session", "resource": null},
-  "POST /api/cli/v1/device/decide": {"scope": "cli:connect", "authentication": "session", "resource": null},
-  "GET /api/cli/v1/targets": {"scope": "cli:connect", "authentication": "session", "resource": null},
-  "POST /api/cli/v1/launches/{device_id}": {"scope": "cli:connect", "authentication": "session", "resource": null},
-  "GET /api/cli/v1/launches/{launch_id}": {"scope": "cli:connect", "authentication": "session", "resource": null},
-  "POST /api/cli/v1/listener/poll": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "DELETE /api/cli/v1/listener": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "POST /api/cli/v1/listener/launches/{launch_id}": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "GET /api/cli/v1/agents": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "POST /api/cli/v1/sessions": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "POST /api/cli/v1/sessions/{chat_id}/poll": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "DELETE /api/cli/v1/sessions/{chat_id}": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "POST /api/cli/v1/sessions/{chat_id}/turns": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/events": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/tools": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/outputs": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/outputs/read": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "POST /api/cli/v1/sessions/{chat_id}/v1/messages": {"scope": "cli:connect", "authentication": "api_key", "resource": null},
-  "GET /api/apps": {
-    "scope": "apps:read",
-    "authentication": "account",
-    "resource": null
-  },
-  "POST /api/apps": {
-    "scope": "apps:write",
-    "authentication": "account",
-    "resource": null
-  },
-  "GET /api/apps/{app_id}": {
-    "scope": "apps:read",
-    "authentication": "account",
-    "resource": null
-  },
-  "GET /api/apps/{app_id}/revisions/{revision}": {
-    "scope": "apps:read",
-    "authentication": "account",
-    "resource": null
-  },
-  "PATCH /api/apps/{app_id}": {
-    "scope": "apps:write",
-    "authentication": "account",
-    "resource": null
-  },
-  "GET /api/chats/{chat_id}/apps/{instance_id}": {
-    "scope": "chats:read",
-    "authentication": "account",
-    "resource": "chat:chat_id"
-  },
   "DELETE /api/access/grants": {
     "scope": "access:manage",
     "authentication": "session",
@@ -88,6 +34,16 @@
     "authentication": "account",
     "resource": "chat:chat_id"
   },
+  "DELETE /api/cli/v1/listener": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "DELETE /api/cli/v1/sessions/{chat_id}": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
   "DELETE /api/drafts/{name}": {
     "scope": "workflows:delete",
     "authentication": "account",
@@ -108,35 +64,35 @@
     "authentication": "account",
     "resource": null
   },
+  "DELETE /api/model-integrations/{instance}": {
+    "scope": "integrations:manage",
+    "authentication": "account",
+    "resource": null
+  },
   "DELETE /api/model-integrations/{provider}/oauth/{identifier}": {
     "scope": "integrations:manage",
     "authentication": "session",
     "resource": null
   },
-  "GET /api/model-integrations/{provider}/oauth/{identifier}": {
+  "DELETE /api/model-tiers/benchmark": {
     "scope": "integrations:manage",
     "authentication": "session",
     "resource": null
   },
-  "POST /api/model-integrations/{provider}/oauth/start": {
+  "DELETE /api/model-tiers/feed": {
     "scope": "integrations:manage",
     "authentication": "session",
-    "resource": null
-  },
-  "POST /api/model-integrations/{provider}/oauth/{identifier}/input": {
-    "scope": "integrations:manage",
-    "authentication": "session",
-    "resource": null
-  },
-  "DELETE /api/model-integrations/{instance}": {
-    "scope": "integrations:manage",
-    "authentication": "account",
     "resource": null
   },
   "DELETE /api/projects/{project_id}": {
     "scope": "projects:write",
     "authentication": "account",
     "resource": "project:project_id"
+  },
+  "DELETE /api/settings/backups/archives/{backup_id}": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
   },
   "DELETE /api/settings/backups/jobs/{job_id}/download": {
     "scope": "system:control",
@@ -197,6 +153,21 @@
     "scope": "agents:read",
     "authentication": "session",
     "resource": "agent:agent_id"
+  },
+  "GET /api/apps": {
+    "scope": "apps:read",
+    "authentication": "account",
+    "resource": null
+  },
+  "GET /api/apps/{app_id}": {
+    "scope": "apps:read",
+    "authentication": "account",
+    "resource": null
+  },
+  "GET /api/apps/{app_id}/revisions/{revision}": {
+    "scope": "apps:read",
+    "authentication": "account",
+    "resource": null
   },
   "GET /api/artcraft/apps": {
     "scope": "artcraft:read",
@@ -303,6 +274,11 @@
     "authentication": "account",
     "resource": "chat:chat_id"
   },
+  "GET /api/chats/{chat_id}/apps/{instance_id}": {
+    "scope": "chats:read",
+    "authentication": "account",
+    "resource": "chat:chat_id"
+  },
   "GET /api/chats/{chat_id}/attachments/{image_id}": {
     "scope": "chats:read",
     "authentication": "account",
@@ -348,6 +324,21 @@
     "authentication": "account",
     "resource": "chat:chat_id"
   },
+  "GET /api/cli/v1/agents": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "GET /api/cli/v1/launches/{launch_id}": {
+    "scope": "cli:connect",
+    "authentication": "session",
+    "resource": null
+  },
+  "GET /api/cli/v1/targets": {
+    "scope": "cli:connect",
+    "authentication": "session",
+    "resource": null
+  },
   "GET /api/docs": {
     "scope": null,
     "authentication": "session",
@@ -378,22 +369,19 @@
     "authentication": "delegated",
     "resource": null
   },
-  "GET /api/mcp-oauth/client-metadata": {
-    "authentication": "public",
-    "scope": "mcp:read"
-  },
-  "GET /api/mcp-oauth/web-callback": {
-    "authentication": "public",
-    "scope": "mcp:manage"
-  },
-  "POST /api/mcp-oauth/web-callback": {
-    "authentication": "public",
-    "scope": "mcp:manage"
+  "GET /api/mcp-apps/runtime": {
+    "scope": "apps:read",
+    "authentication": "account",
+    "resource": null
   },
   "GET /api/mcp-oauth/capabilities": {
     "scope": "mcp:read",
     "authentication": "account",
     "resource": null
+  },
+  "GET /api/mcp-oauth/client-metadata": {
+    "authentication": "public",
+    "scope": "mcp:read"
   },
   "GET /api/mcp-oauth/login/{identifier}": {
     "scope": "mcp:read",
@@ -405,10 +393,9 @@
     "authentication": "account",
     "resource": null
   },
-  "GET /api/mcp-apps/runtime": {
-    "scope": "apps:read",
-    "authentication": "account",
-    "resource": null
+  "GET /api/mcp-oauth/web-callback": {
+    "authentication": "public",
+    "scope": "mcp:manage"
   },
   "GET /api/mcp-servers": {
     "scope": "mcp:read",
@@ -418,6 +405,11 @@
   "GET /api/model-integrations": {
     "scope": "integrations:read",
     "authentication": "account",
+    "resource": null
+  },
+  "GET /api/model-integrations/{provider}/oauth/{identifier}": {
+    "scope": "integrations:manage",
+    "authentication": "session",
     "resource": null
   },
   "GET /api/model-tiers": {
@@ -565,14 +557,14 @@
     "authentication": "session",
     "resource": null
   },
-  "GET /api/system/backup-phase": {
-    "scope": "system:read",
-    "authentication": "session",
-    "resource": null
-  },
   "GET /api/system": {
     "scope": "system:read",
     "authentication": "account",
+    "resource": null
+  },
+  "GET /api/system/backup-phase": {
+    "scope": "system:read",
+    "authentication": "session",
     "resource": null
   },
   "GET /api/tokens": {
@@ -622,6 +614,16 @@
   },
   "GET /healthz": {
     "scope": "system:read",
+    "authentication": "public",
+    "resource": null
+  },
+  "GET /install.ps1": {
+    "scope": "cli:connect",
+    "authentication": "public",
+    "resource": null
+  },
+  "GET /install.sh": {
+    "scope": "cli:connect",
     "authentication": "public",
     "resource": null
   },
@@ -690,6 +692,16 @@
     "authentication": "session",
     "resource": null
   },
+  "HEAD /install.ps1": {
+    "scope": "cli:connect",
+    "authentication": "public",
+    "resource": null
+  },
+  "HEAD /install.sh": {
+    "scope": "cli:connect",
+    "authentication": "public",
+    "resource": null
+  },
   "HEAD /mcp/": {
     "scope": "mcp:execute",
     "authentication": "mcp",
@@ -709,6 +721,11 @@
     "scope": "agents:write",
     "authentication": "account",
     "resource": "agent:agent_id"
+  },
+  "PATCH /api/apps/{app_id}": {
+    "scope": "apps:write",
+    "authentication": "account",
+    "resource": null
   },
   "PATCH /api/auth/policy": {
     "scope": "accounts:manage",
@@ -754,6 +771,11 @@
     "scope": "agents:write",
     "authentication": "session",
     "resource": "agent:agent_id"
+  },
+  "POST /api/apps": {
+    "scope": "apps:write",
+    "authentication": "account",
+    "resource": null
   },
   "POST /api/artcraft/cleanup": {
     "scope": "artcraft:manage",
@@ -910,6 +932,81 @@
     "authentication": "account",
     "resource": "chat:chat_id"
   },
+  "POST /api/cli/v1/device/decide": {
+    "scope": "cli:connect",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/cli/v1/device/review": {
+    "scope": "cli:connect",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/cli/v1/device/start": {
+    "scope": "cli:connect",
+    "authentication": "protocol",
+    "resource": null
+  },
+  "POST /api/cli/v1/device/token": {
+    "scope": "cli:connect",
+    "authentication": "protocol",
+    "resource": null
+  },
+  "POST /api/cli/v1/launches/{device_id}": {
+    "scope": "cli:connect",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/cli/v1/listener/launches/{launch_id}": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "POST /api/cli/v1/listener/poll": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "POST /api/cli/v1/sessions": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "POST /api/cli/v1/sessions/{chat_id}/poll": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "POST /api/cli/v1/sessions/{chat_id}/turns": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/events": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/outputs": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/outputs/read": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "POST /api/cli/v1/sessions/{chat_id}/turns/{turn_id}/tools": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
+  "POST /api/cli/v1/sessions/{chat_id}/v1/messages": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
   "POST /api/drafts/{name}/approve": {
     "scope": "workflows:write",
     "authentication": "account",
@@ -955,6 +1052,10 @@
     "authentication": "capability",
     "resource": null
   },
+  "POST /api/mcp-oauth/web-callback": {
+    "authentication": "public",
+    "scope": "mcp:manage"
+  },
   "POST /api/mcp-servers/{name}/test": {
     "scope": "mcp:manage",
     "authentication": "account",
@@ -975,32 +1076,17 @@
     "authentication": "account",
     "resource": null
   },
+  "POST /api/model-integrations/{provider}/oauth/start": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/model-integrations/{provider}/oauth/{identifier}/input": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
   "POST /api/model-tiers/refresh": {
-    "scope": "integrations:manage",
-    "authentication": "account",
-    "resource": null
-  },
-  "PUT /api/model-tiers/manual-groups": {
-    "scope": "integrations:manage",
-    "authentication": "session",
-    "resource": null
-  },
-  "DELETE /api/model-tiers/feed": {
-    "scope": "integrations:manage",
-    "authentication": "session",
-    "resource": null
-  },
-  "PUT /api/model-tiers/benchmark": {
-    "scope": "integrations:manage",
-    "authentication": "session",
-    "resource": null
-  },
-  "DELETE /api/model-tiers/benchmark": {
-    "scope": "integrations:manage",
-    "authentication": "session",
-    "resource": null
-  },
-  "PUT /api/model-tiers/settings": {
     "scope": "integrations:manage",
     "authentication": "account",
     "resource": null
@@ -1041,6 +1127,26 @@
     "resource": "run:workflow_id"
   },
   "POST /api/settings/backups/jobs": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/settings/backups/restore/apply": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/settings/backups/restore/upload/apply": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/settings/backups/restore/upload/verify": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/settings/backups/restore/verify": {
     "scope": "system:control",
     "authentication": "session",
     "resource": null
@@ -1135,14 +1241,14 @@
     "authentication": "account",
     "resource": "workflow:name"
   },
-  "POST /api/workflows/{name}/workspace": {
-    "scope": "workflows:write",
-    "authentication": "account",
-    "resource": "workflow:name"
-  },
   "POST /api/workflows/{name}/webhook-token": {
     "scope": "workflows:trigger",
     "authentication": "session",
+    "resource": "workflow:name"
+  },
+  "POST /api/workflows/{name}/workspace": {
+    "scope": "workflows:write",
+    "authentication": "account",
     "resource": "workflow:name"
   },
   "POST /internal/agent/call": {
@@ -1250,6 +1356,21 @@
     "authentication": "account",
     "resource": null
   },
+  "PUT /api/model-tiers/benchmark": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
+  "PUT /api/model-tiers/manual-groups": {
+    "scope": "integrations:manage",
+    "authentication": "session",
+    "resource": null
+  },
+  "PUT /api/model-tiers/settings": {
+    "scope": "integrations:manage",
+    "authentication": "account",
+    "resource": null
+  },
   "PUT /api/projects/github-app": {
     "scope": "integrations:manage",
     "authentication": "account",
@@ -1268,6 +1389,11 @@
   "PUT /api/settings": {
     "scope": "settings:write",
     "authentication": "account",
+    "resource": null
+  },
+  "PUT /api/settings/backups/config": {
+    "scope": "system:control",
+    "authentication": "session",
     "resource": null
   },
   "PUT /api/settings/storage": {
