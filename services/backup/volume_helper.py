@@ -17,6 +17,7 @@ import sqlite3
 import stat
 import subprocess  # noqa: S404 -- fixed system tools; no shell
 import sys
+import tempfile
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -42,18 +43,40 @@ def _run(*args: str, timeout: int = 7200) -> str:
 
 
 def _sqlite_copy(source: Path, target: Path) -> None:
+    """Create a standalone, integrity-checked copy of a quiescent SQLite WAL database.
+
+    When the source volume is mounted read-only (as in our `--network=none` helper),
+    SQLite cannot create a `-shm` index file next to a closed or uncheckpointed WAL
+    database (`unable to open database file` / `attempt to write a readonly database`).
+    Because all writers are already fenced (during live backup) or stopped (during
+    pre-restore safety capture), staging `db` + `-wal` + `-journal` into a private
+    writable directory before running `origin.backup(copy)` recovers every committed
+    WAL frame cleanly without ever needing write access to the source volume.
+    """
     if not source.is_file() or source.is_symlink():
         raise backup_restore.Rejected("Backend SQLite database is missing or redirected")
     info = source.stat()
     if info.st_nlink != 1:
         raise backup_restore.Rejected("Backend SQLite database has unexpected hardlinks")
-    with (
-        closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as origin,
-        closing(sqlite3.connect(target)) as copy,
-    ):
-        origin.backup(copy)
-        if copy.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-            raise backup_restore.Rejected("SQLite integrity check failed")
+
+    parent = source.parent
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".sqlite-stage-") as stage_raw:
+        stage = Path(stage_raw)
+        for suffix in ("", "-wal", "-journal"):
+            candidate = parent / f"{source.name}{suffix}"
+            if not os.path.lexists(candidate):
+                continue
+            if not candidate.is_file() or candidate.is_symlink():
+                raise backup_restore.Rejected(f"SQLite file is invalid: {candidate.name}")
+            shutil.copyfile(candidate, stage / candidate.name)
+        with (
+            closing(sqlite3.connect(stage / source.name)) as origin,
+            closing(sqlite3.connect(target)) as copy,
+        ):
+            origin.backup(copy)
+            if copy.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise backup_restore.Rejected("SQLite integrity check failed")
+
     os.chown(target, info.st_uid, info.st_gid)
     shutil.copystat(source, target)
 

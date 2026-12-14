@@ -88,6 +88,42 @@ def test_volume_helper_inventory_capture_and_apply_round_trip(tmp_path: Path) ->
     assert (volumes / "workflows" / "workflows.txt").read_text(encoding="utf-8") == "payload-workflows"
 
 
+def test_sqlite_copy_handles_readonly_dir_with_uncheckpointed_wal(tmp_path: Path) -> None:
+    """Reproduces stopped-backend WAL DB on a read-only mount (no -shm file)."""
+    src = tmp_path / "src"
+    src.mkdir()
+    db_file = src / "nautionette.db"
+    conn = sqlite3.connect(db_file)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)")
+    conn.execute("INSERT INTO items (val) VALUES ('from-main')")
+    conn.commit()
+    conn.execute("INSERT INTO items (val) VALUES ('from-wal')")
+    conn.commit()
+
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    (ro / "nautionette.db").write_bytes(db_file.read_bytes())
+    wal = src / "nautionette.db-wal"
+    if wal.exists():
+        (ro / "nautionette.db-wal").write_bytes(wal.read_bytes())
+    conn.close()
+
+    os.chmod(ro, 0o500)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    target = out_dir / "nautionette.db"
+    try:
+        volume_helper._sqlite_copy(ro / "nautionette.db", target)
+    finally:
+        os.chmod(ro, 0o700)
+
+    with sqlite3.connect(target) as verify:
+        rows = [r[0] for r in verify.execute("SELECT val FROM items ORDER BY id").fetchall()]
+    assert rows == ["from-main", "from-wal"]
+    assert not list(out_dir.glob(".sqlite-stage-*"))
+
+
 def test_extract_secret_key_accepts_full_keyfile_and_rejects_junk() -> None:
     secret = "AGE-SECRET-KEY-1" + "Q" * 58
     keyfile = f"# created: 2026-04-15T00:00:00Z\n# public key: age1{'q' * 58}\n{secret}\n"
