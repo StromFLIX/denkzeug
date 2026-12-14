@@ -123,6 +123,10 @@ class RequestHandler(socketserver.StreamRequestHandler):
                 if not isinstance(job_id, str) or not isinstance(recipient, str):
                     raise restore.Rejected("Missing job ID or recipient")
                 self.request.settimeout(10800)
+                if req.get("direct"):
+                    reply = engine.package_direct(job_id, recipient)
+                    self._reply(reply)
+                    return
                 started_stream = True
                 engine.package_to_stream(job_id, recipient, self.wfile)
                 return
@@ -137,17 +141,35 @@ class RequestHandler(socketserver.StreamRequestHandler):
                 secret_key = req.get("secret_key")
                 if not isinstance(secret_key, str) or not secret_key.strip():
                     raise restore.Rejected("Enter your recovery key to verify this backup.")
-                archive_path, _ = self._resolve_archive(req)
+                archive_path, is_upload = self._resolve_archive(req)
+                if req.get("async"):
+                    status = engine.start_verify_async(
+                        archive_path,
+                        secret_key,
+                        source_upload=archive_path.name if is_upload else None,
+                    )
+                    self._reply({"ok": True, "restore": status})
+                    return
                 self.request.settimeout(3600)
                 details = engine.verify_archive(archive_path, secret_key)
                 self._reply({"ok": True, "restore_preview": details})
                 return
 
             if operation == "start_restore":
+                pause_schedules = bool(req.get("pause_schedules", True))
+                skip_safety = bool(req.get("skip_safety_snapshot", False))
+                verify_token = req.get("verify_token")
+                if isinstance(verify_token, str) and verify_token:
+                    result = engine.start_restore_from_verified(
+                        verify_token,
+                        pause_schedules=pause_schedules,
+                        skip_safety_snapshot=skip_safety,
+                    )
+                    self._reply({"ok": True, "restore": result})
+                    return
                 secret_key = req.get("secret_key")
                 if not isinstance(secret_key, str) or not secret_key.strip():
                     raise restore.Rejected("Enter your recovery key to restore this backup.")
-                pause_schedules = bool(req.get("pause_schedules", True))
                 archive_path, is_upload = self._resolve_archive(req)
                 self.request.settimeout(3600)
                 result = engine.start_restore(
@@ -155,6 +177,7 @@ class RequestHandler(socketserver.StreamRequestHandler):
                     secret_key,
                     pause_schedules=pause_schedules,
                     cleanup_archive=is_upload,
+                    skip_safety_snapshot=skip_safety,
                 )
                 self._reply({"ok": True, "restore": result})
                 return

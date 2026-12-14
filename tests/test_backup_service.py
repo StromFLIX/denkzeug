@@ -343,6 +343,58 @@ def test_stop_services_recovers_all_started_services_on_partial_stop_failure(
     assert not (eng.state_dir / backup_engine.JOURNAL).exists()
 
 
+def test_package_direct_writes_into_archives_dir_without_duplicate_copy(tmp_path: Path, monkeypatch) -> None:
+    base, control, archives = tmp_path / "staging", tmp_path / "control", tmp_path / "archives"
+    eng = backup_engine.ComposeBackupEngine(
+        base_dir=base, control_dir=control, archives_dir=archives, project_override="proj-stage"
+    )
+    job_id = "d" * 32
+    snap = eng.snapshots_dir / job_id
+    snap.mkdir(parents=True)
+    (snap / "manifest.json").write_text(
+        json.dumps(
+            {
+                "id": job_id,
+                "release": "v1.34.1",
+                "created_at": "2026-04-15T03:00:00+00:00",
+                "bytes": 2048,
+                "datasets": {"backend-data": {}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def fake_package(snapshot: Path, dest: Path, *, recipient: str) -> str:
+        assert snapshot == snap
+        assert dest.parent == archives
+        dest.write_bytes(b"encrypted-direct-payload")
+        return "a" * 64
+
+    monkeypatch.setattr(backup_engine.backup_archive, "package_snapshot", fake_package)
+    monkeypatch.setattr(os, "chown", lambda *a, **kw: None)
+
+    reply = eng.package_direct(job_id, "age1" + "q" * 58)
+    assert reply["published_direct"] is True
+    assert reply["sha256"] == "a" * 64
+    assert reply["size"] == len(b"encrypted-direct-payload")
+    assert (archives / f"denkzeug-{job_id}.tar.gz.age").read_bytes() == b"encrypted-direct-payload"
+    # Zero temporary archive created inside snapshots_dir!
+    assert not (eng.snapshots_dir / f"{job_id}.tar.gz.age").exists()
+
+
+def test_direct_publish_estimate_storage_reduces_required_scratch(tmp_path: Path) -> None:
+    from nautionette_backend.backup_storage import DatasetSize, estimate_storage
+
+    target = tmp_path / "archives"
+    target.mkdir()
+    datasets = [DatasetSize(name="maxio-data", bytes=20 * 1024**3, entries=100)]
+    dev = target.stat().st_dev
+    legacy = estimate_storage(datasets, 50 * 1024**3, dev, target, direct_publish=False)
+    direct = estimate_storage(datasets, 50 * 1024**3, dev, target, direct_publish=True)
+    # Direct publish avoids the duplicate encrypted copy in staging (~21 GiB saved on a 20 GiB backup)
+    assert direct.scratch.required_bytes < legacy.scratch.required_bytes - 19 * 1024**3
+
+
 def test_rpc_server_ping_and_restore_verbs(tmp_path: Path, monkeypatch) -> None:
     sock_path = tmp_path / "rpc" / "capture.sock"
     fake_engine = MagicMock(spec=backup_engine.ComposeBackupEngine)

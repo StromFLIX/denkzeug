@@ -471,7 +471,7 @@ class BackupJobs:
 
     def estimate(self, adapter: DatasetInventory, destination: Destination) -> BackupEstimate:
         with self._target(destination) as target:
-            return estimate_storage(*adapter.capacity(), target)
+            return estimate_storage(*adapter.capacity(), target, direct_publish=self.persistent_store)
 
     def resolve_recipient(self, requested: str | None) -> str:
         recipient = (requested or "").strip() or self.get_config().recipient.strip()
@@ -522,7 +522,9 @@ class BackupJobs:
                 validate_recipient(recipient)
                 adapter = adapter_factory(job.id)
                 with self._target(job.destination) as target:
-                    capacity = estimate_storage(*adapter.capacity(), target)
+                    capacity = estimate_storage(
+                        *adapter.capacity(), target, direct_publish=self.persistent_store
+                    )
                     if not capacity.fits:
                         raise BackupStorageError("There is not enough space for this backup")
                     self._update(job, "draining")
@@ -534,7 +536,9 @@ class BackupJobs:
                             before_reopen=adapter.release,
                         ):
                             self._update(job, "capturing")
-                            if not estimate_storage(*adapter.capacity(), target).fits:
+                            if not estimate_storage(
+                                *adapter.capacity(), target, direct_publish=self.persistent_store
+                            ).fits:
                                 raise BackupStorageError("Free space changed during the drain")
                             adapter.capture()
                     finally:

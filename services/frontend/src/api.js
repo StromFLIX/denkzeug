@@ -61,11 +61,13 @@ export async function request (path, options = {}, retried = 0) {
   const origin = endpoint('')
   const method = options.method || 'GET'
   const csrf = !isNative && !['GET', 'HEAD', 'OPTIONS'].includes(method) ? { 'X-CSRF-Token': account.csrf } : {}
-  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
+  const isRawBody = (typeof FormData !== 'undefined' && options.body instanceof FormData) ||
+    (typeof Blob !== 'undefined' && options.body instanceof Blob) ||
+    (typeof ArrayBuffer !== 'undefined' && (options.body instanceof ArrayBuffer || ArrayBuffer.isView(options.body)))
   const response = await fetch(endpoint(path), {
     credentials: isNative ? 'omit' : 'same-origin',
     ...options,
-    headers: headers({ ...(options.body && !isFormData ? { 'Content-Type': 'application/json' } : {}), ...csrf, ...options.headers })
+    headers: headers({ ...(options.body && !isRawBody ? { 'Content-Type': 'application/json' } : {}), ...csrf, ...options.headers })
   })
   if (epoch !== account.epoch || origin !== endpoint('')) throw new ApiError('Account changed. Please try again.', 409)
   const responseAccount = response.headers.get('x-denkzeug-account')
@@ -137,6 +139,13 @@ export const api = {
   downloadBackup: (id, signal) => request(backupDownloadPath(id), { responseType: 'blob', signal }),
   deleteBackupDownload: (id, signal) => request(backupDownloadPath(id), { method: 'DELETE', signal }),
   deleteBackupArchive: (id, signal) => request(`/api/settings/backups/archives/${encodeURIComponent(id)}`, { method: 'DELETE', signal }),
+  initRestoreUpload: signal => request('/api/settings/backups/restore/uploads', { method: 'POST', signal }),
+  appendRestoreUploadChunk: (uploadId, offset, blob, signal) => request(
+    `/api/settings/backups/restore/uploads/${encodeURIComponent(uploadId)}?${new URLSearchParams({ offset: String(offset) })}`,
+    { method: 'PUT', body: blob, headers: { 'Content-Type': 'application/octet-stream' }, signal }
+  ),
+  discardRestoreUpload: (uploadId, signal) => request(`/api/settings/backups/restore/uploads/${encodeURIComponent(uploadId)}`, { method: 'DELETE', signal }),
+  startVerifyBackupRestore: (payload, signal) => request('/api/settings/backups/restore/verify-async', { method: 'POST', ...json(payload), signal }),
   verifyBackupRestore: (payload, signal) => request('/api/settings/backups/restore/verify', { method: 'POST', ...json(payload), signal }),
   applyBackupRestore: (payload, signal) => request('/api/settings/backups/restore/apply', { method: 'POST', ...json(payload), signal }),
   verifyUploadedBackupRestore: (formData, signal) => request('/api/settings/backups/restore/upload/verify', { method: 'POST', body: formData, signal }),

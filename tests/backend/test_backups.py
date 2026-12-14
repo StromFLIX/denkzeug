@@ -146,10 +146,12 @@ def test_backup_config_saved_archives_retention_and_restore_endpoints(
         def start_restore(
             self,
             *,
-            secret_key: str,
+            secret_key: str | None = None,
+            verify_token: str | None = None,
             archive_id: str | None = None,
             upload_name: str | None = None,
             pause_schedules: bool = True,
+            skip_safety_snapshot: bool = False,
         ):
             return RestoreState(id="c" * 32, backup_id=archive_id or id_a, status="applying")
 
@@ -177,3 +179,113 @@ def test_backup_config_saved_archives_retention_and_restore_endpoints(
     # Delete archive
     assert client.delete(PATH + f"/archives/{id_b}").status_code == 204
     assert {item["id"] for item in client.get(PATH).json()["backups"]} == {id_a}
+
+
+def test_chunked_restore_upload_and_async_verify_flow(client, db, controller: BackupJobs, monkeypatch):
+    from nautionette_backend.backup_capture_client import RestorePreview, RestoreState
+
+    controller.persistent_store = True
+    db.execute("UPDATE auth_sessions SET reauth_at=unixepoch() WHERE id='test-session'")
+
+    # 1. Start chunked upload session
+    init = client.post(PATH + "/restore/uploads")
+    assert init.status_code == 201
+    upload_id = init.json()["upload_id"]
+    assert init.json()["chunk_size"] == 16 * 1024 * 1024
+
+    # 2. Append two raw binary chunks at exact offsets
+    c1 = client.put(
+        PATH + f"/restore/uploads/{upload_id}?offset=0",
+        content=b"hello-",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert c1.status_code == 200
+    assert c1.json()["received_bytes"] == 6
+
+    # Wrong offset rejected cleanly with 409
+    bad_off = client.put(
+        PATH + f"/restore/uploads/{upload_id}?offset=0",
+        content=b"dup",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert bad_off.status_code == 409
+
+    c2 = client.put(
+        PATH + f"/restore/uploads/{upload_id}?offset=6",
+        content=b"world",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert c2.status_code == 200
+    assert c2.json()["received_bytes"] == 11
+    staged = controller.scratch / f".restore-upload-{upload_id}.tar.gz.age"
+    assert staged.read_bytes() == b"hello-world"
+
+    # 3. Trigger async verify + apply using verify_token (zero re-upload)
+    seen: list[dict] = []
+    token = "f" * 32
+
+    class FakeClient:
+        def start_verify_restore(self, *, secret_key, archive_id=None, upload_name=None):
+            seen.append({"op": "verify", "upload_name": upload_name})
+            return RestoreState(
+                id=token,
+                status="verified",
+                stage="verified",
+                preview=RestorePreview(
+                    id="a" * 32,
+                    created_at="2026-04-15T03:00:00+00:00",
+                    release="v1.34.1",
+                    environment="production",
+                    bytes=1024,
+                    datasets=["backend-data"],
+                    postgres_major="17",
+                    verify_token=token,
+                    safety_snapshot_fits=False,
+                ),
+            )
+
+        def start_restore(
+            self,
+            *,
+            secret_key=None,
+            verify_token=None,
+            archive_id=None,
+            upload_name=None,
+            pause_schedules=True,
+            skip_safety_snapshot=False,
+        ):
+            seen.append(
+                {
+                    "op": "apply",
+                    "verify_token": verify_token,
+                    "skip_safety_snapshot": skip_safety_snapshot,
+                }
+            )
+            return RestoreState(id="e" * 32, backup_id="a" * 32, status="applying")
+
+    monkeypatch.setattr(backup_controller, "capture_client", lambda job_id=None: FakeClient())
+    secret = "AGE-SECRET-KEY-1" + "Q" * 58
+
+    v = client.post(PATH + "/restore/verify-async", json={"upload_id": upload_id, "secret_key": secret})
+    assert v.status_code == 202
+    assert v.json()["preview"]["verify_token"] == token
+    assert v.json()["preview"]["safety_snapshot_fits"] is False
+
+    a = client.post(
+        PATH + "/restore/apply",
+        json={
+            "verify_token": token,
+            "confirmation": "RESTORE",
+            "pause_schedules": True,
+            "skip_safety_snapshot": True,
+        },
+    )
+    assert a.status_code == 202
+    assert seen == [
+        {"op": "verify", "upload_name": f".restore-upload-{upload_id}.tar.gz.age"},
+        {"op": "apply", "verify_token": token, "skip_safety_snapshot": True},
+    ]
+
+    # Cleanup endpoint removes staged upload
+    assert client.delete(PATH + f"/restore/uploads/{upload_id}").status_code == 204
+    assert not staged.exists()

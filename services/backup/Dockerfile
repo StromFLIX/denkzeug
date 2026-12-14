@@ -3,7 +3,7 @@ FROM python:3.13.18-slim-bookworm
 
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends age rsync tar gzip ca-certificates tzdata \
+    && apt-get install -y --no-install-recommends age pigz rsync tar gzip ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=docker /usr/local/bin/docker /usr/bin/docker

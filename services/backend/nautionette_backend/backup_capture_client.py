@@ -38,6 +38,10 @@ class RestorePreview(BaseModel):
     postgres_major: str = ""
     same_environment: bool = True
     same_release: bool = True
+    verify_token: str = ""
+    safety_snapshot_fits: bool = True
+    staging_free_bytes: int | None = None
+    safety_needed_bytes: int | None = None
 
 
 class RestoreState(BaseModel):
@@ -53,11 +57,13 @@ class RestoreState(BaseModel):
     finished_at: float | None = None
     updated_at: float | None = None
     pause_schedules: bool | None = None
+    preview: RestorePreview | None = None
 
 
 class Reply(BaseModel):
     model_config = ConfigDict(extra="ignore")
     ok: bool
+    published_direct: bool = False
     datasets: list[DatasetSize] = Field(default_factory=list)
     available_bytes: int | None = Field(default=None, ge=0)
     staging_device: int | None = Field(default=None, ge=0)
@@ -75,9 +81,10 @@ class Reply(BaseModel):
 
 
 class CaptureClient:
-    def __init__(self, socket_path: Path, job_id: str | None = None) -> None:
+    def __init__(self, socket_path: Path, job_id: str | None = None, *, direct_publish: bool = False) -> None:
         self.socket_path = socket_path
         self.job_id = job_id
+        self.direct_publish = direct_publish
 
     @contextmanager
     def _request(
@@ -148,6 +155,16 @@ class CaptureClient:
             pass
 
     def package(self, destination: Path, *, recipient: str) -> Reply:
+        if self.direct_publish:
+            # Backup service writes directly to `backup-archives` with zero duplicate copy!
+            with self._request("package", recipient=recipient, extra={"direct": True}) as (reply, _):
+                if not reply.published_direct:
+                    raise BackupStorageError("Backup service did not confirm direct archive publication.")
+                if not destination.is_file() or (
+                    reply.size is not None and destination.stat().st_size != reply.size
+                ):
+                    raise BackupStorageError("Published backup archive could not be verified on disk.")
+                return reply
         with _new_private_file(destination) as output:
             return self._stream(output, recipient=recipient)
 
@@ -183,18 +200,41 @@ class CaptureClient:
                 raise BackupStorageError("Backup service returned an empty verification result.")
             return reply.restore_preview
 
-    def start_restore(
+    def start_verify_restore(
         self,
         *,
         secret_key: str,
         archive_id: str | None = None,
         upload_name: str | None = None,
+    ) -> RestoreState:
+        extra: dict[str, Any] = {"secret_key": secret_key, "async": True}
+        if archive_id:
+            extra["archive_id"] = archive_id
+        if upload_name:
+            extra["upload_name"] = upload_name
+        with self._request("verify_restore", extra=extra) as (reply, _):
+            if reply.restore is None:
+                raise BackupStorageError("Backup service did not start restore verification.")
+            return reply.restore
+
+    def start_restore(
+        self,
+        *,
+        secret_key: str | None = None,
+        verify_token: str | None = None,
+        archive_id: str | None = None,
+        upload_name: str | None = None,
         pause_schedules: bool = True,
+        skip_safety_snapshot: bool = False,
     ) -> RestoreState:
         extra: dict[str, Any] = {
-            "secret_key": secret_key,
             "pause_schedules": pause_schedules,
+            "skip_safety_snapshot": skip_safety_snapshot,
         }
+        if verify_token:
+            extra["verify_token"] = verify_token
+        if secret_key:
+            extra["secret_key"] = secret_key
         if archive_id:
             extra["archive_id"] = archive_id
         if upload_name:

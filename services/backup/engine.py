@@ -736,6 +736,31 @@ class ComposeBackupEngine:
                 return
             self._start_services(journal.get("services") or [], START_AFTER_CAPTURE, wait_healthy=True)
 
+    def package_direct(self, job_id: str, recipient: str) -> dict[str, Any]:
+        """Encrypt sealed snapshot directly into `archives_dir` (zero duplicate copies or socket I/O)."""
+        if not BACKUP_ID.fullmatch(job_id):
+            raise restore.Rejected("Invalid backup job ID")
+        snapshot = self.snapshots_dir / job_id
+        if not snapshot.is_dir():
+            raise restore.Rejected("Sealed snapshot not found")
+        manifest = _read_json(snapshot / "manifest.json") or {}
+        destination = self.archives_dir / f"denkzeug-{job_id}.tar.gz.age"
+        destination.unlink(missing_ok=True)
+        sha256 = backup_archive.package_snapshot(snapshot, destination, recipient=recipient)
+        os.chown(destination, APP_UID, APP_UID)
+        os.chmod(destination, 0o600)
+        size = destination.stat().st_size
+        return {
+            "ok": True,
+            "published_direct": True,
+            "size": size,
+            "sha256": sha256,
+            "release": manifest.get("release", ""),
+            "created_at": manifest.get("created_at", ""),
+            "dataset_bytes": manifest.get("bytes", 0),
+            "dataset_count": len(manifest.get("datasets", {})),
+        }
+
     def package_to_stream(self, job_id: str, recipient: str, output: BinaryIO) -> dict[str, Any]:
         """Encrypt sealed snapshot and stream length-prefixed ciphertext to caller."""
         if not BACKUP_ID.fullmatch(job_id):
@@ -747,8 +772,7 @@ class ComposeBackupEngine:
         archive = self.snapshots_dir / f"{job_id}.tar.gz.age"
         archive.unlink(missing_ok=True)
         try:
-            backup_archive.package_snapshot(snapshot, archive, recipient=recipient)
-            sha256 = _sha256_file(archive)
+            sha256 = backup_archive.package_snapshot(snapshot, archive, recipient=recipient)
             size = archive.stat().st_size
             reply = {
                 "ok": True,
@@ -801,65 +825,77 @@ class ComposeBackupEngine:
     def _decrypt_and_verify(
         self, archive_path: Path, secret_key: str, *, work_dir: Path
     ) -> tuple[Path, dict[str, Any]]:
-        """Decrypt `.tar.gz.age` using in-memory secret key (via stdin/pipe, never persisted) and verify."""
+        """Stream `age --decrypt | tar --extract` (no intermediate .tar.gz on disk) and verify."""
         key = _extract_secret_key(secret_key)
-        tarball = work_dir / "snapshot.tar.gz"
         extract_dir = work_dir / "extracted"
         extract_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-        # Pass key via an anonymous pipe FD (/dev/fd/N) — never touches disk!
+        # Stream ciphertext -> age --decrypt -> tar --extract (zero intermediate tarball!).
+        # Secret key is passed via an anonymous pipe FD (/dev/fd/N) — never touches disk.
         r_fd, w_fd = os.pipe()
+        tar_cmd = [
+            _TAR,
+            "--extract",
+            *backup_archive._tar_compress_flag(),
+            "--xattrs",
+            "--xattrs-include=*",
+            "--acls",
+            "--numeric-owner",
+            "--same-owner",
+            "--same-permissions",
+            "--sparse",
+            "--file=-",
+            "--directory",
+            str(extract_dir),
+        ]
         try:
             os.write(w_fd, (key + "\n").encode("ascii"))
             os.close(w_fd)
             w_fd = -1
-            with archive_path.open("rb") as src, tarball.open("wb") as dst:
-                proc = subprocess.run(  # noqa: S603
+            with (
+                archive_path.open("rb") as src,
+                subprocess.Popen(  # noqa: S603
                     [_AGE, "--decrypt", "--identity", f"/dev/fd/{r_fd}"],
                     stdin=src,
-                    stdout=dst,
+                    stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     pass_fds=(r_fd,),
                     env=_TOOL_ENV,
-                    timeout=3600,
-                    check=False,
-                )
-            if proc.returncode != 0:
-                raise restore.Rejected(
-                    "Could not decrypt archive. Check that your recovery key matches this backup."
-                )
+                ) as age,
+            ):
+                assert age.stdout is not None
+                try:
+                    with (
+                        age.stdout,
+                        subprocess.Popen(  # noqa: S603
+                            tar_cmd,
+                            stdin=age.stdout,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE,
+                            env=_TOOL_ENV,
+                        ) as tar,
+                    ):
+                        _, tar_err = tar.communicate(timeout=7200)
+                        tar_rc = tar.returncode
+                except BaseException:
+                    age.kill()
+                    raise
+                age_rc = age.wait(timeout=120)
+                if age_rc != 0:
+                    raise restore.Rejected(
+                        "Could not decrypt archive. Check that your recovery key matches this backup."
+                    )
+                if tar_rc != 0:
+                    detail = (tar_err or b"").decode("utf-8", "replace").strip().splitlines()
+                    hint = detail[-1][:160] if detail else ""
+                    raise restore.Rejected(
+                        "Encrypted archive did not contain a valid tar.gz snapshot"
+                        + (f": {hint}" if hint else "")
+                    )
         finally:
             os.close(r_fd)
             if w_fd >= 0:
                 os.close(w_fd)
-
-        # Extract tar safely (preserving numeric ownership, xattrs, ACLs, hardlinks, sparse files)
-        proc = subprocess.run(  # noqa: S603
-            [
-                _TAR,
-                "--extract",
-                "--gzip",
-                "--xattrs",
-                "--xattrs-include=*",
-                "--acls",
-                "--numeric-owner",
-                "--same-owner",
-                "--same-permissions",
-                "--sparse",
-                "--file",
-                str(tarball),
-                "--directory",
-                str(extract_dir),
-            ],
-            capture_output=True,
-            text=True,
-            env=_TOOL_ENV,
-            timeout=3600,
-            check=False,
-        )
-        tarball.unlink(missing_ok=True)
-        if proc.returncode != 0:
-            raise restore.Rejected("Encrypted archive did not contain a valid tar.gz snapshot")
 
         # Resolve manifest root (either extract_dir itself or single child <32-hex>)
         manifest_file = extract_dir / "manifest.json"
@@ -881,7 +917,14 @@ class ComposeBackupEngine:
         manifest = restore.verify(snap_root)
         return snap_root, manifest
 
-    def _preflight_restore(self, snap_root: Path, manifest: dict[str, Any], top: StackTopology) -> None:
+    def _preflight_restore(
+        self,
+        snap_root: Path,
+        manifest: dict[str, Any],
+        top: StackTopology,
+        *,
+        require_safety_headroom: bool = True,
+    ) -> dict[str, Any]:
         # Check PostgreSQL major version compatibility (physical PG data must match major version).
         pg_major = manifest["postgres"]["major"]
         pg_out = _docker(
@@ -909,39 +952,160 @@ class ComposeBackupEngine:
         rel = snap_root.relative_to(self.base_dir)
         self._check_postgres_shutdown_in_volume(f"{rel}/datasets/postgres-data", top.postgres_image)
 
-        # Verify free disk headroom for a pre-restore safety snapshot
+        # Check free disk headroom for an automatic pre-restore safety snapshot.
         space = os.statvfs(self.snapshots_dir)
         free = space.f_bavail * space.f_frsize
         needed = int(manifest["bytes"]) + 256 * 1024 * 1024
-        if free < needed:
+        safety_fits = free >= needed
+        if require_safety_headroom and not safety_fits:
             raise restore.Rejected(
-                "Not enough free space on the backup staging volume to hold a pre-restore safety snapshot"
+                "Not enough free space on the backup staging volume for a pre-restore safety snapshot "
+                f"(need {needed // (1024 * 1024)} MiB, have {free // (1024 * 1024)} MiB). "
+                "Free disk space or choose to skip the safety snapshot."
             )
+        return {
+            "safety_snapshot_fits": safety_fits,
+            "staging_free_bytes": free,
+            "safety_needed_bytes": needed,
+        }
+
+    def _cleanup_prepared_verify(self, keep_token: str | None = None) -> None:
+        """Remove stale prepared restore directories (only one verified restore stays staged at a time)."""
+        for entry in self.snapshots_dir.iterdir():
+            if not entry.name.startswith("prepared-"):
+                continue
+            token = entry.name.removeprefix("prepared-")
+            if token == keep_token:
+                continue
+            shutil.rmtree(entry, ignore_errors=True)
+
+    def _prepare_restore_preview(
+        self,
+        archive_path: Path,
+        secret_key: str,
+        *,
+        work_dir: Path,
+        token: str,
+        source_upload: str | None = None,
+    ) -> dict[str, Any]:
+        top, rows = self._topology()
+        self._assert_no_foreign_writers(top, rows)
+        snap_root, manifest = self._decrypt_and_verify(archive_path, secret_key, work_dir=work_dir)
+        space_info = self._preflight_restore(snap_root, manifest, top, require_safety_headroom=False)
+        preview = {
+            "id": manifest["id"],
+            "created_at": manifest["created_at"],
+            "release": manifest["release"],
+            "environment": manifest["environment"],
+            "bytes": manifest["bytes"],
+            "datasets": sorted(manifest["datasets"].keys()),
+            "postgres_major": manifest["postgres"]["major"],
+            "same_environment": manifest["environment"] == top.environment,
+            "same_release": manifest["release"] == top.release,
+            "verify_token": token,
+            **space_info,
+        }
+        _write_json(
+            work_dir / "prepared.json",
+            {
+                "token": token,
+                "snap_root": str(snap_root),
+                "manifest": manifest,
+                "preview": preview,
+                "source_upload": source_upload,
+                "created_at": time.time(),
+            },
+        )
+        return preview
 
     def verify_archive(self, archive_path: Path, secret_key: str) -> dict[str, Any]:
-        """Verify key + archive integrity + compatibility completely online (zero downtime)."""
+        """Synchronous verification helper (kept for unit tests / small archives)."""
         if not archive_path.is_file():
             raise restore.Rejected("Backup archive file not found")
         with self._exclusive_lock():
-            top, rows = self._topology()
-            self._assert_no_foreign_writers(top, rows)
-            work = Path(tempfile.mkdtemp(prefix="verify-", dir=self.snapshots_dir))
+            self._cleanup_prepared_verify()
+            token = hashlib.sha256(f"{archive_path.name}-{time.time_ns()}".encode()).hexdigest()[:32]
+            work = self.snapshots_dir / f"prepared-{token}"
+            work.mkdir(mode=0o700, parents=True, exist_ok=True)
             try:
-                snap_root, manifest = self._decrypt_and_verify(archive_path, secret_key, work_dir=work)
-                self._preflight_restore(snap_root, manifest, top)
-                return {
-                    "id": manifest["id"],
-                    "created_at": manifest["created_at"],
-                    "release": manifest["release"],
-                    "environment": manifest["environment"],
-                    "bytes": manifest["bytes"],
-                    "datasets": sorted(manifest["datasets"].keys()),
-                    "postgres_major": manifest["postgres"]["major"],
-                    "same_environment": manifest["environment"] == top.environment,
-                    "same_release": manifest["release"] == top.release,
-                }
-            finally:
+                return self._prepare_restore_preview(archive_path, secret_key, work_dir=work, token=token)
+            except BaseException:
                 shutil.rmtree(work, ignore_errors=True)
+                raise
+
+    def start_verify_async(
+        self,
+        archive_path: Path,
+        secret_key: str,
+        *,
+        source_upload: str | None = None,
+    ) -> dict[str, Any]:
+        """Start non-blocking background decrypt + verify (proxy-safe for 20 GB+ archives)."""
+        if not archive_path.is_file():
+            raise restore.Rejected("Backup archive file not found")
+        # Validate key syntax synchronously so obvious typos fail immediately (422).
+        key = _extract_secret_key(secret_key)
+        with self._exclusive_lock():
+            if (self.state_dir / JOURNAL).exists():
+                raise restore.Rejected("Another backup or restore needs recovery first")
+            current = _read_json(self.state_dir / RESTORE_STATUS) or {}
+            if current.get("status") in {"verifying", "applying"}:
+                raise restore.Rejected("A restore verification or restore is already in progress")
+            self._cleanup_prepared_verify()
+            token = hashlib.sha256(f"{archive_path.name}-{time.time_ns()}".encode()).hexdigest()[:32]
+            self._set_restore_status(
+                id=token,
+                backup_id=None,
+                release=None,
+                status="verifying",
+                stage="decrypting",
+                message="Decrypting and verifying archive checksums…",
+                started_at=time.time(),
+                finished_at=None,
+                error="",
+                preview=None,
+            )
+
+        def _worker() -> None:
+            work = self.snapshots_dir / f"prepared-{token}"
+            try:
+                with self._exclusive_lock():
+                    work.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    preview = self._prepare_restore_preview(
+                        archive_path,
+                        key,
+                        work_dir=work,
+                        token=token,
+                        source_upload=source_upload,
+                    )
+                    self._set_restore_status(
+                        id=token,
+                        backup_id=preview["id"],
+                        release=preview["release"],
+                        status="verified",
+                        stage="verified",
+                        message="Archive verified — ready to restore.",
+                        finished_at=time.time(),
+                        error="",
+                        preview=preview,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                shutil.rmtree(work, ignore_errors=True)
+                LOG.warning("Async restore verification failed: %s", exc)
+                self._set_restore_status(
+                    id=token,
+                    status="verify_failed",
+                    stage="verify_failed",
+                    message=str(exc),
+                    error=str(exc),
+                    finished_at=time.time(),
+                    preview=None,
+                )
+
+        thread = threading.Thread(target=_worker, name=f"verify-{token}", daemon=False)
+        self._restore_thread = thread
+        thread.start()
+        return self.restore_status()
 
     def restore_status(self) -> dict[str, Any]:
         data = _read_json(self.state_dir / RESTORE_STATUS)
@@ -955,6 +1119,75 @@ class ComposeBackupEngine:
         current["updated_at"] = time.time()
         _write_json(self.state_dir / RESTORE_STATUS, current)
 
+    def start_restore_from_verified(
+        self,
+        verify_token: str,
+        *,
+        pause_schedules: bool = True,
+        skip_safety_snapshot: bool = False,
+    ) -> dict[str, Any]:
+        """Apply an already-decrypted, verified snapshot staged by `start_verify_async` (zero re-decrypt!)."""
+        if not BACKUP_ID.fullmatch(verify_token):
+            raise restore.Rejected("Invalid verification token")
+        work = self.snapshots_dir / f"prepared-{verify_token}"
+        meta = _read_json(work / "prepared.json")
+        if not meta or meta.get("token") != verify_token:
+            raise restore.Rejected("Verified restore session expired. Please verify the backup again.")
+        snap_root = Path(meta["snap_root"])
+        manifest = meta["manifest"]
+        source_upload = meta.get("source_upload")
+        temp_archive = (
+            (self.archives_dir / source_upload) if isinstance(source_upload, str) and source_upload else None
+        )
+
+        with self._exclusive_lock():
+            if (self.state_dir / JOURNAL).exists():
+                raise restore.Rejected("Another backup or restore needs recovery first")
+            top, rows = self._topology()
+            self._assert_no_foreign_writers(top, rows)
+            if not snap_root.is_dir():
+                raise restore.Rejected("Verified snapshot data is no longer staged. Please verify again.")
+            self._preflight_restore(
+                snap_root, manifest, top, require_safety_headroom=not skip_safety_snapshot
+            )
+            restore_id = hashlib.sha256(f"{manifest['id']}-{time.time_ns()}".encode()).hexdigest()[:32]
+            self._set_restore_status(
+                id=restore_id,
+                backup_id=manifest["id"],
+                release=manifest["release"],
+                status="applying",
+                stage="stopping",
+                message="Stopping services and preparing restore…",
+                started_at=time.time(),
+                finished_at=None,
+                error="",
+                pause_schedules=pause_schedules,
+            )
+
+        thread = threading.Thread(
+            target=self._run_restore_worker,
+            args=(
+                restore_id,
+                snap_root,
+                manifest,
+                work,
+                pause_schedules,
+                temp_archive,
+                skip_safety_snapshot,
+            ),
+            name=f"restore-{restore_id}",
+            daemon=False,
+        )
+        self._restore_thread = thread
+        thread.start()
+        return {
+            "id": restore_id,
+            "backup_id": manifest["id"],
+            "release": manifest["release"],
+            "bytes": manifest["bytes"],
+            "status": "applying",
+        }
+
     def start_restore(
         self,
         archive_path: Path,
@@ -962,11 +1195,11 @@ class ComposeBackupEngine:
         *,
         pause_schedules: bool = True,
         cleanup_archive: bool = False,
+        skip_safety_snapshot: bool = False,
     ) -> dict[str, Any]:
-        """Verify online first, then spawn detached background thread to stop, swap, and restart stack."""
+        """Direct decrypt + verify + apply path (kept for API backwards compatibility / CLI rehearsal)."""
         if not archive_path.is_file():
             raise restore.Rejected("Backup archive file not found")
-        # Synchronous online decrypt + verify BEFORE returning 202 so wrong key / bad file fails fast!
         work = Path(tempfile.mkdtemp(prefix="restore-", dir=self.snapshots_dir))
         try:
             with self._exclusive_lock():
@@ -975,7 +1208,9 @@ class ComposeBackupEngine:
                 top, rows = self._topology()
                 self._assert_no_foreign_writers(top, rows)
                 snap_root, manifest = self._decrypt_and_verify(archive_path, secret_key, work_dir=work)
-                self._preflight_restore(snap_root, manifest, top)
+                self._preflight_restore(
+                    snap_root, manifest, top, require_safety_headroom=not skip_safety_snapshot
+                )
                 restore_id = hashlib.sha256(f"{manifest['id']}-{time.time_ns()}".encode()).hexdigest()[:32]
                 self._set_restore_status(
                     id=restore_id,
@@ -983,7 +1218,7 @@ class ComposeBackupEngine:
                     release=manifest["release"],
                     status="applying",
                     stage="stopping",
-                    message="Archive verified. Stopping services and creating safety snapshot…",
+                    message="Archive verified. Stopping services and preparing restore…",
                     started_at=time.time(),
                     finished_at=None,
                     error="",
@@ -995,8 +1230,6 @@ class ComposeBackupEngine:
                 archive_path.unlink(missing_ok=True)
             raise
 
-        # Secret key is no longer needed; drop reference and run apply in background thread
-        # so backend can respond 202 before it is cleanly stopped.
         thread = threading.Thread(
             target=self._run_restore_worker,
             args=(
@@ -1006,6 +1239,7 @@ class ComposeBackupEngine:
                 work,
                 pause_schedules,
                 archive_path if cleanup_archive else None,
+                skip_safety_snapshot,
             ),
             name=f"restore-{restore_id}",
             daemon=False,
@@ -1041,12 +1275,13 @@ class ComposeBackupEngine:
         work_dir: Path,
         pause_schedules: bool,
         temp_archive: Path | None,
+        skip_safety_snapshot: bool = False,
     ) -> None:
         # Small grace window so the HTTP 202 response flushes to the user's browser before backend stops.
         time.sleep(1.0)
-        # 1. Capture automatic pre-restore safety snapshot while everything is cleanly stopped.
         safety_id = hashlib.sha256(f"safety-{restore_id}".encode()).hexdigest()[:32]
         safety_dir = self.snapshots_dir / safety_id
+        has_safety = False
         recorded: list[dict[str, Any]] = []
         rolled_back = False
         try:
@@ -1060,40 +1295,42 @@ class ComposeBackupEngine:
                 restore_stop_order = ("backend", *STOP_FOR_CAPTURE)
                 recorded = self._stop_services(top, restore_stop_order)
 
-                # 1. Capture automatic pre-restore safety snapshot while everything is cleanly stopped.
-                self._set_restore_status(
-                    stage="safety_snapshot",
-                    message="Creating pre-restore safety snapshot…",
-                )
-                safety_meta = self.snapshots_dir / f".safety-meta-{restore_id}.json"
-                _write_json(
-                    safety_meta,
-                    {
-                        "id": safety_id,
-                        "app": top.project,
-                        "environment": top.environment,
-                        "release": top.release,
-                        "created_at": datetime.now(UTC).isoformat(),
-                        "core": top.core_volumes,
-                        "dynamic": top.dynamic_volumes,
-                        "postgres_image": top.postgres_image,
-                    },
-                )
-                try:
-                    safety_volumes = {**top.core_volumes, **{n: n for n in top.dynamic_volumes}}
-                    self._run_helper(
-                        "capture",
-                        volume_map=safety_volumes,
-                        readonly=True,
-                        extra_args=[
-                            "--target",
-                            f"/staging/snapshots/{safety_dir.name}",
-                            "--meta",
-                            f"/staging/snapshots/{safety_meta.name}",
-                        ],
+                # 1. Capture automatic pre-restore safety snapshot unless explicitly skipped for tight disk.
+                if not skip_safety_snapshot:
+                    self._set_restore_status(
+                        stage="safety_snapshot",
+                        message="Creating pre-restore safety snapshot…",
                     )
-                finally:
-                    safety_meta.unlink(missing_ok=True)
+                    safety_meta = self.snapshots_dir / f".safety-meta-{restore_id}.json"
+                    _write_json(
+                        safety_meta,
+                        {
+                            "id": safety_id,
+                            "app": top.project,
+                            "environment": top.environment,
+                            "release": top.release,
+                            "created_at": datetime.now(UTC).isoformat(),
+                            "core": top.core_volumes,
+                            "dynamic": top.dynamic_volumes,
+                            "postgres_image": top.postgres_image,
+                        },
+                    )
+                    try:
+                        safety_volumes = {**top.core_volumes, **{n: n for n in top.dynamic_volumes}}
+                        self._run_helper(
+                            "capture",
+                            volume_map=safety_volumes,
+                            readonly=True,
+                            extra_args=[
+                                "--target",
+                                f"/staging/snapshots/{safety_dir.name}",
+                                "--meta",
+                                f"/staging/snapshots/{safety_meta.name}",
+                            ],
+                        )
+                        has_safety = True
+                    finally:
+                        safety_meta.unlink(missing_ok=True)
 
                 # 2. Apply verified backup datasets into target volumes.
                 self._set_restore_status(
@@ -1110,21 +1347,25 @@ class ComposeBackupEngine:
                         extra_args=["--snapshot", f"/staging/{snap_rel}"],
                     )
                 except Exception as apply_exc:
-                    LOG.exception("Restore apply failed; rolling back to pre-restore safety snapshot")
-                    self._set_restore_status(
-                        stage="rolling_back",
-                        message="Restore copy failed; rolling back to pre-restore safety snapshot…",
-                    )
-                    safety_volumes = {**top.core_volumes, **{n: n for n in top.dynamic_volumes}}
-                    self._run_helper(
-                        "apply",
-                        volume_map=safety_volumes,
-                        readonly=False,
-                        extra_args=["--snapshot", f"/staging/snapshots/{safety_dir.name}"],
-                    )
-                    rolled_back = True
+                    if has_safety:
+                        LOG.exception("Restore apply failed; rolling back to pre-restore safety snapshot")
+                        self._set_restore_status(
+                            stage="rolling_back",
+                            message="Restore copy failed; rolling back to pre-restore safety snapshot…",
+                        )
+                        safety_volumes = {**top.core_volumes, **{n: n for n in top.dynamic_volumes}}
+                        self._run_helper(
+                            "apply",
+                            volume_map=safety_volumes,
+                            readonly=False,
+                            extra_args=["--snapshot", f"/staging/snapshots/{safety_dir.name}"],
+                        )
+                        rolled_back = True
+                        raise restore.Rejected(
+                            f"Restore failed and was safely rolled back to the previous state: {apply_exc}"
+                        ) from apply_exc
                     raise restore.Rejected(
-                        f"Restore failed and was safely rolled back to the previous state: {apply_exc}"
+                        f"Restore failed (safety snapshot was skipped): {apply_exc}"
                     ) from apply_exc
 
                 # Optional marker file so backend pauses managed schedules once it starts up.

@@ -96,32 +96,53 @@ async function mockBackups (page, overrides = {}, handlers = {}) {
     state.backups = state.backups.filter(b => b.id !== id)
     await route.fulfill({ status: 204 })
   })
+  const verifyToken = 'v'.repeat(32)
+  const samplePreview = {
+    id: backupId,
+    created_at: new Date().toISOString(),
+    release: 'v1.34.1',
+    environment: 'production',
+    bytes: 412 * 1024 * 1024,
+    datasets: ['backend-data', 'postgres-data', 'maxio-data', 'workflows', 'artifacts', 'projects', 'chat-sessions', 'agentgateway-data'],
+    postgres_major: '17',
+    same_environment: true,
+    same_release: true,
+    verify_token: verifyToken,
+    safety_snapshot_fits: true
+  }
+  const uploadChunks = []
+  await page.route('**/api/settings/backups/restore/uploads', async route => {
+    await route.fulfill({ status: 201, json: { upload_id: 'u'.repeat(32), chunk_size: 4 } })
+  })
+  await page.route('**/api/settings/backups/restore/uploads/*', async route => {
+    if (route.request().method() === 'DELETE') return route.fulfill({ status: 204 })
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset') || 0)
+    const buf = route.request().postDataBuffer() || Buffer.alloc(0)
+    uploadChunks.push({ offset, len: buf.length })
+    await route.fulfill({ json: { upload_id: 'u'.repeat(32), received_bytes: offset + buf.length } })
+  })
+  await page.route('**/api/settings/backups/restore/verify-async', async route => {
+    const body = route.request().postDataJSON()
+    verifyCalls.push(body)
+    if (handlers.verifyRestore) return handlers.verifyRestore(route, body)
+    const preview = { ...samplePreview, id: body.backup_id || backupId }
+    state.restore = { id: verifyToken, status: 'verified', stage: 'verified', preview }
+    await route.fulfill({ status: 202, json: state.restore })
+  })
   await page.route('**/api/settings/backups/restore/verify', async route => {
     const body = route.request().postDataJSON()
     verifyCalls.push(body)
     if (handlers.verifyRestore) return handlers.verifyRestore(route, body)
-    await route.fulfill({
-      json: {
-        id: body.backup_id,
-        created_at: new Date().toISOString(),
-        release: 'v1.34.1',
-        environment: 'production',
-        bytes: 412 * 1024 * 1024,
-        datasets: ['backend-data', 'postgres-data', 'maxio-data', 'workflows', 'artifacts', 'projects', 'chat-sessions', 'agentgateway-data'],
-        postgres_major: '17',
-        same_environment: true,
-        same_release: true
-      }
-    })
+    await route.fulfill({ json: { ...samplePreview, id: body.backup_id || backupId } })
   })
   await page.route('**/api/settings/backups/restore/apply', async route => {
     const body = route.request().postDataJSON()
     applyCalls.push(body)
     if (handlers.applyRestore) return handlers.applyRestore(route, body)
-    await route.fulfill({ status: 202, json: { id: 'r'.repeat(32), backup_id: body.backup_id, status: 'applying' } })
+    await route.fulfill({ status: 202, json: { id: 'r'.repeat(32), backup_id: backupId, status: 'applying' } })
   })
 
-  return { state, starts, configSaves, estimates, verifyCalls, applyCalls, deletes, reads: () => reads }
+  return { state, starts, configSaves, estimates, verifyCalls, applyCalls, deletes, uploadChunks, verifyToken, reads: () => reads }
 }
 
 test('unavailable backups explain server setup; a failed read can be retried', async ({ page }) => {
@@ -252,7 +273,49 @@ test('in-UI restore verifies archive online, requires RESTORE confirmation, and 
   await applyBtn.click()
 
   expect(mock.applyCalls).toEqual([
-    { backup_id: backupId, secret_key: secretKey, confirmation: 'RESTORE', pause_schedules: true }
+    {
+      verify_token: mock.verifyToken,
+      confirmation: 'RESTORE',
+      pause_schedules: true,
+      skip_safety_snapshot: false
+    }
   ])
   await expect(page.getByText(/Restoring instance/)).toBeVisible()
+})
+
+test('restore from uploaded file streams chunks once and reuses verify token on apply', async ({ page }) => {
+  await page.route('**/healthz', route => route.fulfill({ json: { status: 'ok' } }))
+  const mock = await mockBackups(page, { config: defaultConfig({ recipient }) })
+
+  await page.goto('/settings/backups')
+  await page.getByRole('button', { name: 'Restore from file…' }).click()
+  await page.locator('#restore-archive-file').setInputFiles({
+    name: 'denkzeug-fixture.tar.gz.age',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from('0123456789')
+  })
+  await page.getByLabel('Recovery key', { exact: true }).fill(secretKey)
+  await page.getByRole('button', { name: 'Verify backup' }).click()
+  await expect(page.getByText('Archive verified — ready to restore')).toBeVisible()
+
+  // 10-byte file uploaded in 4-byte chunks -> 3 chunks (4, 4, 2)
+  expect(mock.uploadChunks).toEqual([
+    { offset: 0, len: 4 },
+    { offset: 4, len: 4 },
+    { offset: 8, len: 2 }
+  ])
+  expect(mock.verifyCalls).toEqual([{ upload_id: 'u'.repeat(32), secret_key: secretKey }])
+
+  await page.getByLabel(/Type RESTORE/).fill('RESTORE')
+  await page.getByRole('button', { name: 'Restore instance' }).click()
+  // Applying uses verify_token — no second upload!
+  expect(mock.uploadChunks.length).toBe(3)
+  expect(mock.applyCalls).toEqual([
+    {
+      verify_token: mock.verifyToken,
+      confirmation: 'RESTORE',
+      pause_schedules: true,
+      skip_safety_snapshot: false
+    }
+  ])
 })

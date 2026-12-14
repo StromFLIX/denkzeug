@@ -4,6 +4,7 @@ The caller owns snapshot consistency, expiry and access control. The archive
 uses standard age and GNU tar; offline verification does not need Denkzeug.
 """
 
+import hashlib
 import os
 import re
 import subprocess  # noqa: S404 -- fixed tools; no shell or user-controlled flags
@@ -15,6 +16,7 @@ from typing import BinaryIO
 
 _AGE = "/usr/bin/age"
 _TAR = "/usr/bin/tar"
+_PIGZ = "/usr/bin/pigz"
 # Native X25519 is a 32-byte Bech32 payload with a six-character checksum.
 # Excluding a second separator also rules out Bech32 plugin recipients.
 _NATIVE_RECIPIENT = re.compile(r"age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}")
@@ -66,9 +68,17 @@ def validate_recipient(recipient: str) -> None:
         raise ValueError("The age recipient is invalid")
 
 
-def package_snapshot(snapshot: Path, destination: Path, *, recipient: str) -> None:
+def _tar_compress_flag() -> list[str]:
+    """Use parallel pigz when available (still standard .tar.gz), falling back to gzip."""
+    if os.path.isfile(_PIGZ) and os.access(_PIGZ, os.X_OK):
+        return [f"--use-compress-program={_PIGZ}"]
+    return ["--gzip"]
+
+
+def package_snapshot(snapshot: Path, destination: Path, *, recipient: str) -> str:
     """Publish a private .tar.gz.age file, streaming with no plaintext tar on disk.
 
+    Returns the SHA-256 hex digest computed on the fly while writing ciphertext.
     The snapshot and destination parent must be private, trusted directories.
     Only native age X25519 recipients are accepted, not plugins or SSH keys.
     """
@@ -80,13 +90,14 @@ def package_snapshot(snapshot: Path, destination: Path, *, recipient: str) -> No
     if _NATIVE_RECIPIENT.fullmatch(recipient) is None:
         raise ValueError("A native age recipient is required")
 
+    digest = hashlib.sha256()
     with (
         _new_private_file(destination) as output,
         subprocess.Popen(  # noqa: S603 -- fixed args; path passed as option value
             [
                 _TAR,
                 "--create",
-                "--gzip",
+                *_tar_compress_flag(),
                 "--xattrs",
                 "--xattrs-include=*",
                 "--acls",
@@ -103,20 +114,28 @@ def package_snapshot(snapshot: Path, destination: Path, *, recipient: str) -> No
     ):
         assert tar.stdout is not None
         try:
-            with tar.stdout:
-                encrypted = subprocess.run(  # noqa: S603 -- fixed args; validated native recipient
+            with (
+                tar.stdout,
+                subprocess.Popen(  # noqa: S603 -- fixed args; validated native recipient
                     [_AGE, "--encrypt", "--recipient", recipient],
                     stdin=tar.stdout,
-                    stdout=output,
+                    stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     env=_TOOL_ENV,
-                    check=False,
-                )
+                ) as age,
+            ):
+                assert age.stdout is not None
+                with age.stdout:
+                    while chunk := age.stdout.read(1024 * 1024):
+                        digest.update(chunk)
+                        output.write(chunk)
+                age_rc = age.wait()
         except BaseException:
             tar.kill()
             raise
-        if tar.wait() != 0 or encrypted.returncode != 0:
+        if tar.wait() != 0 or age_rc != 0:
             raise BackupArchiveError("Snapshot packaging or age encryption failed")
+    return digest.hexdigest()
 
 
 def decrypt_archive(archive: Path, destination: Path, *, identity_file: Path) -> None:

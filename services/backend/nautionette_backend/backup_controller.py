@@ -180,7 +180,8 @@ def capture_client(job_id: str | None = None) -> CaptureClient:
     path = os.environ.get("BACKUP_CAPTURE_SOCKET")
     if not path:
         raise BackupStorageError("The capture service is unavailable.")
-    return CaptureClient(Path(path), job_id)
+    direct = bool(jobs is not None and jobs.persistent_store)
+    return CaptureClient(Path(path), job_id, direct_publish=direct)
 
 
 def adapter_factory() -> Callable[[str], CaptureAdapter]:

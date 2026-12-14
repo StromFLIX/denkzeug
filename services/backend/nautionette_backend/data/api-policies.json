@@ -99,6 +99,11 @@
     "authentication": "session",
     "resource": null
   },
+  "DELETE /api/settings/backups/restore/uploads/{upload_id}": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
   "DELETE /api/tokens/{token_id}": {
     "scope": "tokens:manage",
     "authentication": "session",
@@ -1146,7 +1151,17 @@
     "authentication": "session",
     "resource": null
   },
+  "POST /api/settings/backups/restore/uploads": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
   "POST /api/settings/backups/restore/verify": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
+  "POST /api/settings/backups/restore/verify-async": {
     "scope": "system:control",
     "authentication": "session",
     "resource": null
@@ -1392,6 +1407,11 @@
     "resource": null
   },
   "PUT /api/settings/backups/config": {
+    "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
+  "PUT /api/settings/backups/restore/uploads/{upload_id}": {
     "scope": "system:control",
     "authentication": "session",
     "resource": null

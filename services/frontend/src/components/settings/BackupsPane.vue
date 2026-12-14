@@ -613,6 +613,25 @@ sudo python3 -m scripts.backup_restore verify ./&lt;id&gt;</pre>
             </p>
           </div>
 
+          <!-- Upload / verification progress (proxy-safe for multi-GB archives) -->
+          <div v-if="restoreStageText" class="backup-verify-progress" role="status" aria-live="polite">
+            <div class="backup-verify-progress__head">
+              <span class="backup-dot backup-dot--pulse" aria-hidden="true" />
+              <span class="caption">{{ restoreStageText }}</span>
+              <span v-if="restoreUploadTotal > 0" class="caption mono muted">
+                {{ Math.round((restoreUploadSent / restoreUploadTotal) * 100) }}%
+              </span>
+            </div>
+            <div class="backup-progress-track" aria-hidden="true">
+              <div
+                v-if="restoreUploadTotal > 0"
+                class="backup-progress-track__bar"
+                :style="{ width: `${Math.min(100, (restoreUploadSent / restoreUploadTotal) * 100)}%` }"
+              />
+              <div v-else class="backup-progress-track__bar backup-progress-track__bar--indeterminate" />
+            </div>
+          </div>
+
           <!-- Step 1: Online verification result -->
           <div v-if="restorePreview" class="backup-verify-card">
             <div class="backup-verify-card__head">
@@ -628,6 +647,13 @@ sudo python3 -m scripts.backup_restore verify ./&lt;id&gt;</pre>
             <p v-if="!restorePreview.same_environment" class="caption text-danger">
               Note: Backup is from environment <strong>{{ restorePreview.environment }}</strong>.
             </p>
+            <p v-if="restorePreview.safety_snapshot_fits === false" class="caption text-danger">
+              Low disk space for a pre-restore safety snapshot
+              <template v-if="restorePreview.staging_free_bytes != null && restorePreview.safety_needed_bytes != null">
+                ({{ formatBytes(restorePreview.staging_free_bytes) }} free, need {{ formatBytes(restorePreview.safety_needed_bytes) }})
+              </template>.
+              Free disk space or allow skipping the safety snapshot below.
+            </p>
           </div>
 
           <!-- Step 2: Explicit confirmation once verified -->
@@ -635,6 +661,11 @@ sudo python3 -m scripts.backup_restore verify ./&lt;id&gt;</pre>
             <label class="backup-check">
               <input v-model="restorePauseSchedules" type="checkbox" :disabled="restoreBusy" />
               <span>Pause scheduled workflows after restore until I review them</span>
+            </label>
+
+            <label v-if="restorePreview.safety_snapshot_fits === false" class="backup-check">
+              <input v-model="restoreSkipSafety" type="checkbox" :disabled="restoreBusy" />
+              <span>Skip pre-restore safety snapshot (required when disk headroom is low)</span>
             </label>
 
             <div class="backup-field">
@@ -649,7 +680,11 @@ sudo python3 -m scripts.backup_restore verify ./&lt;id&gt;</pre>
                 :disabled="restoreBusy"
               />
               <p class="caption muted">
-                An automatic safety snapshot is taken before copying. Denkzeug restarts for ~30–60 seconds.
+                {{
+                  restoreSkipSafety
+                    ? 'Safety snapshot skipped — make sure you have a copy of your archive. Denkzeug restarts for ~30–60 seconds.'
+                    : 'An automatic safety snapshot is taken before copying. Denkzeug restarts for ~30–60 seconds.'
+                }}
               </p>
             </div>
           </template>
@@ -672,7 +707,7 @@ sudo python3 -m scripts.backup_restore verify ./&lt;id&gt;</pre>
             v-else
             type="button"
             class="btn btn--danger"
-            :disabled="restoreConfirmation !== 'RESTORE' || restoreBusy"
+            :disabled="restoreConfirmation !== 'RESTORE' || restoreBusy || (restorePreview.safety_snapshot_fits === false && !restoreSkipSafety)"
             @click="applyRestore"
           >
             {{ restoreBusy ? 'Starting restore…' : 'Restore instance' }}
@@ -800,10 +835,15 @@ const schedTime = ref('03:00')
 const restoreDialogOpen = ref(false)
 const restoreTarget = ref(null) // SavedBackup or null (file upload)
 const restoreFile = ref(null)
+const restoreUploadId = ref('')
+const restoreUploadSent = ref(0)
+const restoreUploadTotal = ref(0)
+const restoreStageText = ref('')
 const restoreSecretKey = ref('')
 const restorePreview = ref(null)
 const restoreConfirmation = ref('')
 const restorePauseSchedules = ref(true)
+const restoreSkipSafety = ref(false)
 const restoreBusy = ref(false)
 const restoreError = ref('')
 const restoring = ref(false)
@@ -1153,12 +1193,20 @@ async function saveSchedule () {
 
 // --- Restore dialog ---
 
-function resetRestoreState () {
+function resetRestoreState ({ keepUpload = false } = {}) {
+  if (!keepUpload && restoreUploadId.value) {
+    api.discardRestoreUpload(restoreUploadId.value).catch(() => {})
+  }
   restoreFile.value = null
+  if (!keepUpload) restoreUploadId.value = ''
+  restoreUploadSent.value = 0
+  restoreUploadTotal.value = 0
+  restoreStageText.value = ''
   restoreSecretKey.value = ''
   restorePreview.value = null
   restoreConfirmation.value = ''
   restorePauseSchedules.value = true
+  restoreSkipSafety.value = false
   restoreError.value = ''
   restoreBusy.value = false
 }
@@ -1175,13 +1223,17 @@ function openRestoreUploadDialog () {
   restoreDialogOpen.value = true
 }
 
-function closeRestoreDialog () {
+function closeRestoreDialog ({ keepUpload = false } = {}) {
   restoreDialogOpen.value = false
-  resetRestoreState()
+  resetRestoreState({ keepUpload })
   restoreTarget.value = null
 }
 
 function onRestoreArchivePicked (event) {
+  if (restoreUploadId.value) {
+    api.discardRestoreUpload(restoreUploadId.value).catch(() => {})
+    restoreUploadId.value = ''
+  }
   restoreFile.value = event.target?.files?.[0] ?? null
   restorePreview.value = null
   restoreError.value = ''
@@ -1205,27 +1257,83 @@ async function onRestoreKeyFilePicked (event) {
   }
 }
 
+async function uploadArchiveInChunks (file) {
+  const session = await api.initRestoreUpload(lifetime.signal)
+  const chunkSize = session.chunk_size || 16 * 1024 * 1024
+  restoreUploadId.value = session.upload_id
+  restoreUploadSent.value = 0
+  restoreUploadTotal.value = file.size
+  restoreStageText.value = `Uploading archive (0 / ${formatBytes(file.size)})…`
+
+  let offset = 0
+  while (offset < file.size) {
+    const slice = file.slice(offset, Math.min(offset + chunkSize, file.size))
+    let attempts = 0
+    while (true) {
+      try {
+        const res = await api.appendRestoreUploadChunk(session.upload_id, offset, slice, lifetime.signal)
+        offset = res.received_bytes
+        restoreUploadSent.value = offset
+        restoreStageText.value = `Uploading archive (${formatBytes(offset)} / ${formatBytes(file.size)})…`
+        break
+      } catch (err) {
+        attempts++
+        if (attempts >= 3 || lifetime.signal.aborted || (err.status && err.status >= 400 && err.status < 500 && err.status !== 408)) {
+          throw err
+        }
+        await new Promise(resolve => setTimeout(resolve, 1500 * attempts))
+      }
+    }
+  }
+  restoreUploadTotal.value = 0
+  return session.upload_id
+}
+
+async function pollVerification (verifyId) {
+  restoreStageText.value = 'Decrypting and verifying archive checksums…'
+  while (!lifetime.signal.aborted) {
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    const data = await api.backups(AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)]))
+    overview.value = data
+    const st = data?.restore
+    if (!st || (verifyId && st.id && st.id !== verifyId)) continue
+    if (st.message) restoreStageText.value = st.message
+    if (st.status === 'verified' && st.preview) {
+      return st.preview
+    }
+    if (st.status === 'verify_failed' || st.status === 'failed') {
+      throw new Error(st.error || st.message || 'Archive verification failed.')
+    }
+  }
+  throw new Error('Verification cancelled.')
+}
+
 async function verifyRestore () {
   if (!canVerifyRestore.value || restoreBusy.value) return
   restoreBusy.value = true
   restoreError.value = ''
+  restoreSkipSafety.value = false
   const secretKey = extractAgeSecretKey(restoreSecretKey.value)
   try {
+    let payload
     if (restoreTarget.value) {
-      restorePreview.value = await api.verifyBackupRestore({
-        backup_id: restoreTarget.value.id,
-        secret_key: secretKey
-      }, lifetime.signal)
+      payload = { backup_id: restoreTarget.value.id, secret_key: secretKey }
     } else {
-      const form = new FormData()
-      form.append('file', restoreFile.value)
-      form.append('secret_key', secretKey)
-      restorePreview.value = await api.verifyUploadedBackupRestore(form, lifetime.signal)
+      const uploadId = restoreUploadId.value || await uploadArchiveInChunks(restoreFile.value)
+      payload = { upload_id: uploadId, secret_key: secretKey }
+    }
+    const started = await api.startVerifyBackupRestore(payload, lifetime.signal)
+    if (started?.status === 'verified' && started.preview) {
+      restorePreview.value = started.preview
+    } else {
+      restorePreview.value = await pollVerification(started?.id)
     }
   } catch (err) {
     restoreError.value = err.message || 'Could not verify backup archive.'
   } finally {
     restoreBusy.value = false
+    restoreStageText.value = ''
+    restoreUploadTotal.value = 0
   }
 }
 
@@ -1235,22 +1343,24 @@ async function applyRestore () {
   restoreError.value = ''
   const secretKey = extractAgeSecretKey(restoreSecretKey.value)
   try {
-    if (restoreTarget.value) {
-      await api.applyBackupRestore({
-        backup_id: restoreTarget.value.id,
-        secret_key: secretKey,
-        confirmation: 'RESTORE',
-        pause_schedules: restorePauseSchedules.value
-      }, lifetime.signal)
-    } else {
-      const form = new FormData()
-      form.append('file', restoreFile.value)
-      form.append('secret_key', secretKey)
-      form.append('confirmation', 'RESTORE')
-      form.append('pause_schedules', String(restorePauseSchedules.value))
-      await api.applyUploadedBackupRestore(form, lifetime.signal)
-    }
-    closeRestoreDialog()
+    const verifyToken = restorePreview.value?.verify_token || ''
+    const payload = verifyToken
+      ? {
+          verify_token: verifyToken,
+          confirmation: 'RESTORE',
+          pause_schedules: restorePauseSchedules.value,
+          skip_safety_snapshot: restoreSkipSafety.value
+        }
+      : {
+          ...(restoreTarget.value ? { backup_id: restoreTarget.value.id } : { upload_id: restoreUploadId.value }),
+          secret_key: secretKey,
+          confirmation: 'RESTORE',
+          pause_schedules: restorePauseSchedules.value,
+          skip_safety_snapshot: restoreSkipSafety.value
+        }
+    await api.applyBackupRestore(payload, lifetime.signal)
+    // Keep uploaded file on server — the backup worker cleans it up once restore finishes.
+    closeRestoreDialog({ keepUpload: true })
     beginRestoreReconnect(Date.now() / 1000)
   } catch (err) {
     restoreError.value = err.message || 'Could not start restore.'
@@ -1653,6 +1763,18 @@ onBeforeUnmount(() => {
 .backup-field label { font-size: .82rem; font-weight: 600; }
 .backup-field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 .backup-file-link { color: var(--accent); font-weight: 600; cursor: pointer; }
+
+.backup-verify-progress {
+  display: flex;
+  flex-direction: column;
+  gap: .45rem;
+  padding: var(--space-3);
+  background: var(--surface-app);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.backup-verify-progress__head { display: flex; align-items: center; gap: .5rem; }
+.backup-verify-progress__head > :nth-child(2) { flex: 1; }
 
 .backup-verify-card {
   padding: var(--space-3);

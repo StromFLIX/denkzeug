@@ -107,15 +107,24 @@ def require_target_space(target: Path, required: int) -> None:
 
 
 def estimate_storage(
-    datasets: list[DatasetSize], scratch_free: int, scratch_device: int, target: Path
+    datasets: list[DatasetSize],
+    scratch_free: int,
+    scratch_device: int,
+    target: Path,
+    *,
+    direct_publish: bool = False,
 ) -> BackupEstimate:
     # Allow for filesystem blocks, metadata, tar/PAX framing, plus gzip and age
     # expansion. Estimates are advisory; all copy/packaging errors are fatal.
+    # When `direct_publish=True` (Compose backup service), `tar | pigz | age`
+    # writes directly into `backup-archives` so there is no second encrypted copy
+    # inside `backup-staging` (cuts peak disk from ~3x to ~2x worst-case, ~1.5x compressed).
     size = sum(row.bytes for row in datasets)
     entries = sum(row.entries for row in datasets)
     scratch_required = size + entries * 8192 + _RESERVE
     target_required = size + size // 20 + entries * 8192 + _RESERVE
-    scratch_required += target_required  # private host seals then encrypts before sending ciphertext
+    if not direct_publish:
+        scratch_required += target_required
     same = scratch_device == target.stat().st_dev
     target_free = _available(target)
     fits = (
