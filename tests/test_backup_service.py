@@ -190,6 +190,39 @@ def test_rows_raises_when_inspect_fails_for_existing_container(monkeypatch) -> N
         backup_engine._rows()
 
 
+def test_check_postgres_shutdown_in_volume_uses_read_only_dac_read_search(
+    tmp_path: Path, monkeypatch
+) -> None:
+    eng = backup_engine.ComposeBackupEngine(
+        base_dir=tmp_path / "staging",
+        control_dir=tmp_path / "control",
+        archives_dir=tmp_path / "archives",
+        project_override="proj-stage",
+    )
+    eng._self_cache = backup_engine.SelfIdentity(
+        container_id="0" * 64,
+        image="sha256:" + "9" * 64,
+        project="proj-stage",
+        staging_volume="proj-stage_backup-staging",
+        archives_volume="proj-stage_backup-archives",
+        control_volume="proj-stage_backup-control",
+    )
+    captured: list[tuple[str, ...]] = []
+
+    def fake_docker(*args: str, timeout: int = 180) -> str:
+        captured.append(args)
+        return "Database cluster state:               shut down\n"
+
+    monkeypatch.setattr(backup_engine, "_docker", fake_docker)
+    eng._check_postgres_shutdown_in_volume("snapshots/abc/datasets/postgres-data", "sha256:" + "1" * 64)
+    assert len(captured) == 1
+    args = captured[0]
+    assert "--read-only" in args
+    assert "--cap-drop=ALL" in args
+    assert "--cap-add=DAC_READ_SEARCH" in args
+    assert "--entrypoint" in args and "pg_controldata" in args
+
+
 def test_rpc_server_ping_and_restore_verbs(tmp_path: Path, monkeypatch) -> None:
     sock_path = tmp_path / "rpc" / "capture.sock"
     fake_engine = MagicMock(spec=backup_engine.ComposeBackupEngine)

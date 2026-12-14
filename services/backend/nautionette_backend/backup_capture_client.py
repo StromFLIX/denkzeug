@@ -89,8 +89,13 @@ class CaptureClient:
     ) -> Generator[tuple[Reply, BinaryIO]]:
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-                short_ops = {"ping", "inventory", "release", "discard", "restore_status"}
-                connection.settimeout(180 if operation in short_ops else 10800)
+                short_ops = {"ping", "inventory", "discard", "restore_status"}
+                if operation in short_ops:
+                    connection.settimeout(180)
+                elif operation == "release":
+                    connection.settimeout(600)
+                else:
+                    connection.settimeout(10800)
                 connection.connect(str(self.socket_path))
                 payload: dict[str, Any] = {
                     "operation": operation,
