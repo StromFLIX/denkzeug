@@ -156,6 +156,40 @@ def test_engine_strictly_scopes_topology_to_own_compose_project(tmp_path: Path, 
     eng._assert_no_foreign_writers(top, rows)
 
 
+def test_rows_retries_when_ephemeral_container_vanishes_mid_inspect(monkeypatch) -> None:
+    calls: list[tuple[str, ...]] = []
+    alive = "a" * 64
+    ephemeral = "b" * 64
+
+    def fake_docker(*args: str, timeout: int = 180) -> str:
+        calls.append(args)
+        if args == ("ps", "-aq", "--no-trunc"):
+            # First ps sees the ephemeral container; subsequent ps calls do not.
+            return f"{alive}\n{ephemeral}" if len(calls) == 1 else alive
+        if args == ("inspect", alive, ephemeral):
+            raise backup_restore.Rejected(f"Docker inspect failed: error: no such object: {ephemeral}")
+        if args == ("inspect", alive):
+            return json.dumps([{"Id": alive}])
+        raise AssertionError(f"Unexpected docker call: {args}")
+
+    monkeypatch.setattr(backup_engine, "_docker", fake_docker)
+    rows = backup_engine._rows()
+    assert rows == [{"Id": alive}]
+
+
+def test_rows_raises_when_inspect_fails_for_existing_container(monkeypatch) -> None:
+    alive = "a" * 64
+
+    def fake_docker(*args: str, timeout: int = 180) -> str:
+        if args == ("ps", "-aq", "--no-trunc"):
+            return alive
+        raise backup_restore.Rejected("Docker inspect failed: permission denied")
+
+    monkeypatch.setattr(backup_engine, "_docker", fake_docker)
+    with pytest.raises(backup_restore.Rejected, match="permission denied"):
+        backup_engine._rows()
+
+
 def test_rpc_server_ping_and_restore_verbs(tmp_path: Path, monkeypatch) -> None:
     sock_path = tmp_path / "rpc" / "capture.sock"
     fake_engine = MagicMock(spec=backup_engine.ComposeBackupEngine)

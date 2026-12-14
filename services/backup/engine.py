@@ -173,11 +173,20 @@ def _mount(row: dict[str, Any], target: str) -> dict[str, Any]:
 
 
 def _rows() -> list[dict[str, Any]]:
-    for _ in range(3):
+    """Snapshot Docker container inventory, tolerating short-lived containers that vanish mid-inspect."""
+    for _ in range(5):
         ids = _docker("ps", "-aq", "--no-trunc").split()
-        rows = json.loads(_docker("inspect", *ids)) if ids else []
-        if set(ids) == {r["Id"] for r in rows} == set(_docker("ps", "-aq", "--no-trunc").split()):
-            return rows
+        if not ids:
+            return []
+        try:
+            return json.loads(_docker("inspect", *ids))
+        except restore.Rejected:
+            # An ephemeral container (e.g. an agent sandbox or healthcheck helper on a
+            # shared Docker host) can be removed between `ps` and `inspect`.
+            current = _docker("ps", "-aq", "--no-trunc").split()
+            if set(ids).issubset(current):
+                raise
+            time.sleep(0.1)
     raise restore.Rejected("Docker container inventory did not stabilize")
 
 
@@ -399,6 +408,11 @@ class ComposeBackupEngine:
             if row["State"]["Status"] == "exited" and _restart_policy(row) == NO_RESTART:
                 continue
             labels = storage.labels(row)
+            if (
+                labels.get("denkzeug.backup.helper") == "true"
+                and labels.get(restore.PROJECT_LABEL) == top.project
+            ):
+                continue
             if labels.get(restore.DEPLOYMENT) == workflow_ns:
                 raise restore.Rejected("An agent container for this instance is still running")
             if labels.get(restore.PROJECT_LABEL) == top.project and storage.service(row) == "temporal-schema":
@@ -1001,7 +1015,9 @@ class ComposeBackupEngine:
     ) -> None:
         # Small grace window so the HTTP 202 response flushes to the user's browser before backend stops.
         time.sleep(1.0)
-        safety_dir = self.snapshots_dir / f"safety-{restore_id}"
+        # 1. Capture automatic pre-restore safety snapshot while everything is cleanly stopped.
+        safety_id = hashlib.sha256(f"safety-{restore_id}".encode()).hexdigest()[:32]
+        safety_dir = self.snapshots_dir / safety_id
         recorded: list[dict[str, Any]] = []
         rolled_back = False
         try:
@@ -1021,7 +1037,7 @@ class ComposeBackupEngine:
                 _write_json(
                     safety_meta,
                     {
-                        "id": restore_id,
+                        "id": safety_id,
                         "app": top.project,
                         "environment": top.environment,
                         "release": top.release,
