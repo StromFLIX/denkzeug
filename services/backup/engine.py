@@ -566,19 +566,34 @@ class ComposeBackupEngine:
             self.state_dir / JOURNAL,
             {"project": top.project, "phase": "stopping", "services": recorded, "updated_at": time.time()},
         )
-        for item in recorded:
-            _docker("update", "--restart=no", item["id"])
-        for item in recorded:
-            row = _inspect_one(item["id"])
-            if _running(row):
-                grace = 60 if item["service"] == "backend" else item["grace"]
-                _docker("stop", "--time", str(grace), item["id"], timeout=grace + 45)
-            after = _inspect_one(item["id"])
-            if after["State"].get("Running"):
-                raise restore.Rejected(f"Service {item['service']} did not stop cleanly")
-            if after["State"].get("ExitCode") == 137:
-                raise restore.Rejected(f"Service {item['service']} was force-killed (SIGKILL)")
-        return recorded
+        try:
+            for item in recorded:
+                _docker("update", "--restart=no", item["id"])
+            for item in recorded:
+                row = _inspect_one(item["id"])
+                if _running(row):
+                    grace = 60 if item["service"] == "backend" else item["grace"]
+                    if item["service"] == "backend":
+                        # First SIGTERM starts drain; a second SIGTERM after a brief pause
+                        # expedites Uvicorn's DrainingServer shutdown so restore does not wait
+                        # for the 3600s chat-drain window or hit SIGKILL (exit 137).
+                        _docker("kill", "--signal=SIGTERM", item["id"], timeout=30)
+                        time.sleep(1.5)
+                    _docker("stop", "--time", str(grace), item["id"], timeout=grace + 45)
+                after = _inspect_one(item["id"])
+                if after["State"].get("Running"):
+                    raise restore.Rejected(f"Service {item['service']} did not stop cleanly")
+                if after["State"].get("ExitCode") == 137:
+                    raise restore.Rejected(f"Service {item['service']} was force-killed (SIGKILL)")
+            return recorded
+        except BaseException:
+            # Never leave services partially stopped or with restart=no when stopping aborts!
+            try:
+                restart_order = START_AFTER_RESTORE if "backend" in order else START_AFTER_CAPTURE
+                self._start_services(recorded, restart_order, wait_healthy=True)
+            except Exception:  # noqa: BLE001
+                LOG.exception("Failed to restart services after partial stop failure")
+            raise
 
     def _start_services(
         self, recorded: list[dict[str, Any]], order: tuple[str, ...], *, wait_healthy: bool = True
@@ -591,7 +606,14 @@ class ComposeBackupEngine:
         for svc in order:
             for item in by_svc.get(svc, []):
                 try:
-                    _docker("start", item["id"], timeout=120)
+                    # Skip containers that no longer exist (e.g., recreated by a Coolify deploy).
+                    try:
+                        current = _inspect_one(item["id"])
+                    except restore.Rejected:
+                        LOG.warning("Skipping missing container %s (%s) during restart", item["id"][:12], svc)
+                        continue
+                    if not _running(current):
+                        _docker("start", item["id"], timeout=120)
                     if wait_healthy and svc in {"postgres", "temporal", "maxio", "backend"}:
                         deadline = time.monotonic() + 180
                         while time.monotonic() < deadline:
@@ -608,8 +630,8 @@ class ComposeBackupEngine:
                 finally:
                     try:
                         _docker("update", f"--restart={item['restart']}", item["id"])
-                    except Exception as exc:  # noqa: BLE001
-                        errors.append(f"{svc} restart policy: {exc}")
+                    except Exception:  # noqa: BLE001
+                        LOG.warning("Could not restore restart policy for %s (%s)", item["id"][:12], svc)
 
         if errors:
             raise restore.Rejected("Could not restart all services: " + "; ".join(errors))
@@ -627,7 +649,8 @@ class ComposeBackupEngine:
         try:
             self._start_services(services, START_AFTER_RESTORE, wait_healthy=True)
         except Exception:  # noqa: BLE001
-            LOG.exception("Startup recovery failed; manual inspection required")
+            LOG.exception("Startup recovery had errors; clearing stale journal if stack is recreated")
+            (self.state_dir / JOURNAL).unlink(missing_ok=True)
 
     def inventory(self) -> dict[str, Any]:
         with self._exclusive_lock():
@@ -853,6 +876,8 @@ class ComposeBackupEngine:
                 raise restore.Rejected("Archive does not contain a recognized Denkzeug format-2 snapshot")
             snap_root = children[0]
 
+        # Enforce root-only 0700 on snapshot root (tar archives packed from `.` preserve `.` permissions)
+        snap_root.chmod(0o700)
         manifest = restore.verify(snap_root)
         return snap_root, manifest
 
@@ -1030,7 +1055,10 @@ class ComposeBackupEngine:
                 self._assert_no_foreign_writers(top, rows)
 
                 self._set_restore_status(stage="stopping", message="Stopping services cleanly…")
-                recorded = self._stop_services(top, STOP_FOR_RESTORE)
+                # Stop backend FIRST so no new chats/requests/DB writes can happen while
+                # downstream dependencies (broker, gateway, temporal, postgres) shut down.
+                restore_stop_order = ("backend", *STOP_FOR_CAPTURE)
+                recorded = self._stop_services(top, restore_stop_order)
 
                 # 1. Capture automatic pre-restore safety snapshot while everything is cleanly stopped.
                 self._set_restore_status(

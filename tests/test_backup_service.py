@@ -259,6 +259,90 @@ def test_check_postgres_shutdown_in_volume_uses_read_only_dac_read_search(
     assert "--entrypoint" in args and "pg_controldata" in args
 
 
+def test_stop_services_recovers_all_started_services_on_partial_stop_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    eng = backup_engine.ComposeBackupEngine(
+        base_dir=tmp_path / "staging",
+        control_dir=tmp_path / "control",
+        archives_dir=tmp_path / "archives",
+        project_override="proj-stage",
+    )
+    top = backup_engine.StackTopology(
+        project="proj-stage",
+        environment="staging",
+        release="v1.34.1",
+        postgres_image="sha256:" + "1" * 64,
+        members={
+            "1" * 64: {
+                "Id": "1" * 64,
+                "Config": {
+                    "Labels": {"com.docker.compose.service": "docker-broker"},
+                    "StopTimeout": 30,
+                },
+                "HostConfig": {"RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0}},
+                "State": {"Status": "running", "Running": True, "Paused": False, "ExitCode": 0},
+            },
+            "2" * 64: {
+                "Id": "2" * 64,
+                "Config": {
+                    "Labels": {"com.docker.compose.service": "backend"},
+                    "StopTimeout": 60,
+                },
+                "HostConfig": {"RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0}},
+                "State": {"Status": "running", "Running": True, "Paused": False, "ExitCode": 0},
+            },
+        },
+        core_volumes={},
+        dynamic_volumes={},
+        protected_networks=set(),
+    )
+    events: list[tuple[str, ...]] = []
+    states: dict[str, dict] = {
+        "1" * 64: {"Status": "running", "Running": True, "Paused": False, "ExitCode": 0},
+        "2" * 64: {"Status": "running", "Running": True, "Paused": False, "ExitCode": 0},
+    }
+
+    def fake_docker(*args: str, timeout: int = 180) -> str:
+        events.append(args)
+        if args[0] == "stop":
+            cid = args[-1]
+            # Simulate backend getting SIGKILL (137) after docker-broker stopped cleanly
+            states[cid] = {
+                "Status": "exited",
+                "Running": False,
+                "Paused": False,
+                "ExitCode": 137 if cid == "2" * 64 else 0,
+            }
+        elif args[0] == "start":
+            cid = args[-1]
+            states[cid] = {
+                "Status": "running",
+                "Running": True,
+                "Paused": False,
+                "ExitCode": 0,
+                "Health": {"Status": "healthy"},
+            }
+        return ""
+
+    def fake_inspect(cid: str) -> dict:
+        return {"Id": cid, "State": states[cid]}
+
+    monkeypatch.setattr(backup_engine, "_docker", fake_docker)
+    monkeypatch.setattr(backup_engine, "_inspect_one", fake_inspect)
+    monkeypatch.setattr(backup_engine.time, "sleep", lambda _: None)
+
+    with pytest.raises(backup_restore.Rejected, match="SIGKILL"):
+        eng._stop_services(top, ("docker-broker", "backend"))
+
+    # Both services must have been restarted and had their restart policies restored!
+    assert ("start", "1" * 64) in events
+    assert ("start", "2" * 64) in events
+    assert ("update", "--restart=unless-stopped", "1" * 64) in events
+    assert ("update", "--restart=unless-stopped", "2" * 64) in events
+    assert not (eng.state_dir / backup_engine.JOURNAL).exists()
+
+
 def test_rpc_server_ping_and_restore_verbs(tmp_path: Path, monkeypatch) -> None:
     sock_path = tmp_path / "rpc" / "capture.sock"
     fake_engine = MagicMock(spec=backup_engine.ComposeBackupEngine)
