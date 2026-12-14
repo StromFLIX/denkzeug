@@ -414,7 +414,7 @@ def inspect_chat_messages(
 def inspect_chat_session_events(
     session_id: str,
     after_seq: int = Query(0, ge=0),
-    event_types: str = Query("tool,tool_done,error,result,recovery,done", max_length=200),
+    event_types: str = Query("tool,tool_done,error,result,recovery,model_diagnostic,done", max_length=200),
     tool: str | None = None,
     include_data: bool = False,
     data_offset: int = Query(0, ge=0),
@@ -423,9 +423,10 @@ def inspect_chat_session_events(
 ) -> ChatSessionEventsResponse:
     """Inspect a session's events by sequence cursor, event types and tool name.
 
-    Default: compact tool/failure summaries. Set include_data=true for bounded JSON
-    payload excerpts (arguments, results, provider errors); event_types='all' includes
-    streaming events. next_after_seq composes with this tool's after_seq argument.
+    Default: compact tool/failure summaries, including model_diagnostic records for
+    CLI model failures. A copied diagnostic ID is the session_id. Set include_data=true
+    for bounded JSON payload excerpts; event_types='all' includes streaming events.
+    next_after_seq composes with this tool's after_seq argument.
     """
     turn = db.one("SELECT id, chat_id, state FROM chat_turns WHERE id = ?", (session_id,))
     if not turn:
@@ -454,6 +455,8 @@ def inspect_chat_session_events(
             for key in ("type", "id", "name", "ok", "error", "reason", "exit_code", "signal", "attempt")
             if key in payload
         }
+        if payload.get("type") == "model_diagnostic":
+            summary["model_diagnostic"] = payload["model_diagnostic"]
         if payload.get("type") == "done":
             error = payload.get("message", {}).get("meta", {}).get("error")
             if error:

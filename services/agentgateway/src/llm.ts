@@ -33,7 +33,7 @@ import { isContentFiltered, responsesPresentation, responsesSse } from "./openai
 import { createModelNotes } from "./model-notes.js";
 import type { GatewayStore } from "./store.js";
 import { EnvVarMissingError, resolveEnvRef, type LlmModelValue } from "./types.js";
-import type { UpstreamTelemetry } from "./upstream-telemetry.js";
+import { providerErrorFields, type UpstreamTelemetry } from "./upstream-telemetry.js";
 
 function streamForModel(
   modelsRegistry: MutableModels,
@@ -602,6 +602,15 @@ export async function handlePiMessages(
   let upstreamError: string | undefined;
   const adaptPayload = makeOnPayload(resolved, effort);
   const notes = isResponsesApi(resolved.model.api) ? createModelNotes() : undefined;
+  let upstreamStatus: number | undefined;
+  let wireThinking: string | undefined;
+  const diagnostic = (message?: string) => ({
+    provider: resolved.providerKey,
+    api: resolved.model.api,
+    upstream_status: upstreamStatus,
+    effective_thinking: wireThinking,
+    ...providerErrorFields(message),
+  });
   try {
     const stream = streamForModel(modelsRegistry, resolved.model, body.context, {
       ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
@@ -615,12 +624,27 @@ export async function handlePiMessages(
       maxRetries: 0, // Pi and the chat supervisor own recovery for this route.
       onProviderStreamEvent: notes?.observe,
       fetch: span?.fetch,
-      onResponse: span?.response,
-      onPayload: span ? (payload, model) => {
+      onResponse: (response) => {
+        upstreamStatus = response.status;
+        span?.response(response);
+      },
+      onPayload: (payload, model) => {
         const adapted = adaptPayload(payload, model);
-        span.payload(adapted);
+        if (isObject(adapted)) {
+          const reasoning = isObject(adapted.reasoning) ? adapted.reasoning.effort : adapted.reasoning_effort;
+          // Report only a recognized effort observed in the adapted payload. Do
+          // not guess from the UI selection or from provider-managed defaults.
+          if (typeof reasoning === "string" && /^(none|minimal|low|medium|high|xhigh|max|off)$/.test(reasoning)) {
+            wireThinking = reasoning;
+          } else if (isObject(adapted.thinking) && /^(enabled|disabled|adaptive)$/.test(String(adapted.thinking.type))) {
+            wireThinking = String(adapted.thinking.type);
+          } else {
+            wireThinking = undefined;
+          }
+        }
+        span?.payload(adapted);
         return adapted;
-      } : adaptPayload,
+      },
     });
     for await (const event of stream) {
       if (event.type === "done") failed = false;
@@ -630,7 +654,10 @@ export async function handlePiMessages(
         // Pi forwards assistant message updates (including extra wire fields)
         // through RPC, without adding the metadata to native model history.
         const updates = wire.type === "thinking_delta" || wire.type === "thinking_end" ? notes?.drain() : undefined;
-        res.write(`data: ${JSON.stringify(updates?.length ? { ...wire, modelNotes: updates } : wire)}\n\n`);
+        const data = wire.type === "error" && wire.reason === "error"
+          ? { ...wire, modelDiagnostic: diagnostic(upstreamError) }
+          : updates?.length ? { ...wire, modelNotes: updates } : wire;
+        res.write(`data: ${JSON.stringify(data)}\n\n`);
       }
     }
   } catch (error) {
@@ -650,7 +677,10 @@ export async function handlePiMessages(
     };
     failed = true;
     upstreamError = errorEvent.errorMessage;
-    res.write(`data: ${JSON.stringify(errorEvent)}\n\n`);
+    const data = errorEvent.reason === "error"
+      ? { ...errorEvent, modelDiagnostic: diagnostic(upstreamError) }
+      : errorEvent;
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
   } finally {
     span?.end(failed, upstreamError);
     res.end();

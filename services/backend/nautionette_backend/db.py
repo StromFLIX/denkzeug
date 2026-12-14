@@ -1003,6 +1003,20 @@ class Database:
                 ).rowcount
             )
 
+    def record_chat_model_diagnostic(self, turn_id: str, diagnostic: Mapping[str, object]) -> None:
+        """Record an attempt independently of traces and without overwriting live steps."""
+        with self._write("chat_model_diagnostic"):
+            self._conn.execute(
+                "INSERT INTO chat_turn_events (turn_id, payload) SELECT id, ? FROM chat_turns "
+                "WHERE id = ? AND state = 'running'",
+                (
+                    json.dumps(
+                        {"type": "model_diagnostic", "source": "cli-model", "model_diagnostic": diagnostic}
+                    ),
+                    turn_id,
+                ),
+            )
+
     def finish_chat_turn(
         self, turn_id: str, content: str, meta: dict[str, Any], *, cli_sequence: int | None = None
     ) -> None:

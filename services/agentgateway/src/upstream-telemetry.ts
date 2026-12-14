@@ -32,17 +32,26 @@ function imageStats(payload: unknown): { count: number; bytes: number } {
 }
 
 // pi-ai's public stream currently exposes the provider error as display text.
-// Extract only the machine code from its JSON suffix, never the message/body.
-function errorCode(message: string | undefined): string | undefined {
-  if (!message || message.length > 8192) return;
+// Project only machine fields from its JSON suffix, never the message/body.
+// Field paths are restricted to protocol keys, not user-defined schema properties.
+const providerField = /^(?:reasoning_effort|reasoning(?:\.effort)?|thinking(?:\.type|\.budget_tokens)?|generationConfig(?:\.thinkingConfig(?:\.(?:thinkingLevel|thinkingBudget))?)?|(?:messages|input|contents|tools)(?:\[\d{1,6}\]|\.\d{1,6})?(?:\.(?:content|role|parts|function|parameters|type|name|strict|tool_calls|tool_call_id|functionCall|functionResponse|input_schema|functionDeclarations)(?:\[\d{1,6}\]|\.\d{1,6})?)*|model|temperature|max_tokens|max_completion_tokens|max_output_tokens|tool_choice|response_format)$/;
+
+export function providerErrorFields(message: string | undefined): { code?: string; field?: string } {
+  if (!message || message.length > 8192) return {};
   const start = message.indexOf("{");
   const end = message.lastIndexOf("}");
-  if (start < 0 || end <= start) return;
+  if (start < 0 || end <= start) return {};
   try {
     const data = JSON.parse(message.slice(start, end + 1));
-    const code: unknown = data?.error?.code ?? data?.code;
-    if (typeof code === "string" && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(code) && code.length <= 64) return code;
-  } catch { /* plain or truncated provider errors have no machine code */ }
+    const error = data?.error ?? data;
+    const code: unknown = error?.code;
+    // Bound paths before parsing them; do not capture messages or arbitrary names.
+    const field: unknown = error?.param ?? error?.field;
+    return {
+      ...(typeof code === "string" && code.length <= 64 && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(code) ? { code } : {}),
+      ...(typeof field === "string" && field.length <= 128 && providerField.test(field) ? { field } : {}),
+    };
+  } catch { return {}; }
 }
 
 type Attributes = Record<string, string | number>;
@@ -133,8 +142,9 @@ export function createUpstreamTelemetry(env = process.env, send = globalThis.fet
           }
         },
         end(failed: boolean, message?: string) {
-          const code = failed ? errorCode(message) : undefined;
+          const { code, field } = failed ? providerErrorFields(message) : {};
           if (code) attrs["denkzeug.upstream.error_code"] = code;
+          if (field) attrs["denkzeug.upstream.error_field"] = field;
           if (queue.length >= 256) queue.shift();
           queue.push({
             traceId: parent[1], parentSpanId: parent[2], spanId: randomBytes(8).toString("hex"), flags,

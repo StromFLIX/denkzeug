@@ -6,7 +6,7 @@ import asyncio
 import json
 import sqlite3
 import time
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -19,6 +19,7 @@ from .background import is_draining
 from .backup_write_fence import background_writer
 from .db import db
 from .events import bus
+from .model_diagnostics import ModelDiagnostic, failure_text
 from .runtime import runtime
 from .security import Principal
 
@@ -323,11 +324,27 @@ def finish(
 ) -> None:
     story = timeline(turn_id)
     story.stop_tools()
+    diagnostic = None
+    if error and not (interrupted or disconnected):
+        # A later successful model response invalidates any earlier failure in
+        # the same turn (e.g. if Pi retried before sending its final event).
+        row = db.one(
+            "SELECT payload FROM chat_turn_events WHERE turn_id=? "
+            "AND json_extract(payload, '$.source')='cli-model' "
+            "AND json_extract(payload, '$.type') IN ('model_diagnostic', 'usage') ORDER BY seq DESC LIMIT 1",
+            (turn_id,),
+        )
+        if row:
+            diagnostic = cast("ModelDiagnostic | None", json.loads(row["payload"]).get("model_diagnostic"))
+        if diagnostic is not None:
+            diagnostic["tools_started"] = diagnostic["tools_started"] or bool(story.tools)
     failure = (
         "The CLI disconnected before completion was confirmed. No commands were replayed."
         if disconnected
         else "Stopped before the CLI turn completed."
         if interrupted
+        else failure_text(diagnostic)
+        if diagnostic is not None
         else "The CLI reported a failed turn."
         if error
         else None
@@ -341,6 +358,7 @@ def finish(
             "chat_activity": True,
             "error": failure,
             "interrupted": interrupted,
+            **({"model_diagnostic": diagnostic} if diagnostic is not None else {}),
         },
         cli_sequence=seq,
     )

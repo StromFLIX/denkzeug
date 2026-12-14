@@ -260,6 +260,100 @@ def test_model_proxy_keeps_gateway_identity_private(client, available, monkeypat
     assert not ({"authorization", "x-denkzeug-turn", "x-denkzeug-runner"} & set(seen[0].headers))
 
 
+@pytest.mark.parametrize("mode", ["provider", "gateway", "stream", "recovered", "stopped"])
+def test_cli_model_diagnostics_survive_sync_without_raw_provider_data(client, available, monkeypatch, mode):
+    calls = 0
+
+    async def upstream(request):
+        nonlocal calls
+        calls += 1
+        if mode == "gateway":
+            return httpx.Response(503, text="PRIVATE_GATEWAY_BODY")
+        if mode == "stream":
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=": opened\n\n")
+        event = (
+            {"type": "done", "usage": {"input": 10}}
+            if calls > 1
+            else {
+                "type": "error",
+                "reason": "error",
+                "usage": {"input": 0},
+                "errorMessage": "PRIVATE_PROVIDER_BODY",
+                "modelDiagnostic": {
+                    "provider": "copilot",
+                    "api": "openai-completions",
+                    "upstream_status": 400,
+                    "code": "invalid_request_body",
+                    "field": "tools[0].function.parameters",
+                    "effective_thinking": "medium",
+                    "raw_body": "PRIVATE_PROVIDER_BODY",
+                },
+            }
+        )
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=f"data: {json.dumps(event)}\n\n"
+        )
+
+    transport = httpx.MockTransport(upstream)
+    monkeypatch.setattr(cli, "shared", lambda: httpx.AsyncClient(transport=transport))
+    http = external(create(client, ("cli:connect",))["secret"])
+    chat_id, runner, _ = connect(http)
+    path = f"{BASE}/sessions/{chat_id}"
+    headers = {"X-Denkzeug-Runner": runner}
+    turn_id = http.post(f"{path}/turns", headers=headers, json={"id": str(uuid4()), "text": "hello"}).json()[
+        "turn_id"
+    ]
+    events_url = f"{path}/turns/{turn_id}/events"
+    seq = 1
+    if mode == "provider":
+        for event_type in ("tool", "tool_done"):
+            event = {"seq": seq, "type": event_type, "name": "write", "call_id": "local"}
+            assert http.post(events_url, headers=headers, json={"events": [event]}).status_code == 200
+            seq += 1
+    model_headers = {**headers, "X-Denkzeug-Turn": turn_id}
+    body = {"model": MODEL, "context": {"messages": []}, "options": {"reasoning": "high"}}
+    response = http.post(f"{path}/v1/messages", headers=model_headers, json=body)
+    assert response.status_code == (502 if mode == "gateway" else 200)
+    assert "PRIVATE_" not in response.text
+    if mode == "recovered":
+        assert http.post(f"{path}/v1/messages", headers=model_headers, json=body).status_code == 200
+    finished = {"seq": seq, "type": "finish", "error": mode != "recovered", "interrupted": mode == "stopped"}
+    assert http.post(events_url, headers=headers, json={"events": [finished]}).status_code == 200
+
+    inspected = client.get(f"/api/chat-inspection/sessions/{turn_id}/events", params={"include_data": True})
+    assert inspected.status_code == 200, inspected.text
+    assert "PRIVATE_" not in inspected.text
+    records = [e["model_diagnostic"] for e in inspected.json()["events"] if e["type"] == "model_diagnostic"]
+    assert len(records) == 1
+    record = records[0]
+    assert record["id"] == turn_id
+    assert record["model"] == MODEL
+    assert record["requested_thinking"] == "high"
+    assert record["tools_started"] == (mode == "provider")
+    if mode == "gateway":
+        assert record["stage"] == "gateway" and record["gateway_status"] == 503
+        assert "upstream_status" not in record
+    elif mode == "stream":
+        assert record["stage"] == "stream"
+    else:
+        assert record["stage"] == "provider"
+        assert record["provider"] == "copilot" and record["upstream_status"] == 400
+        assert record["code"] == "invalid_request_body" and record["effective_thinking"] == "medium"
+        assert record["field"] == "tools[0].function.parameters"
+
+    snapshot = client.get(f"/api/chats/{chat_id}")
+    assert "PRIVATE_" not in snapshot.text
+    answer = snapshot.json()["messages"][-1]
+    if mode in {"recovered", "stopped"}:
+        assert "model_diagnostic" not in answer["meta"]
+    else:
+        assert answer["meta"]["model_diagnostic"] == record
+        assert answer["meta"]["error"] == answer["content"]
+        if mode == "provider":
+            assert "HTTP 400 invalid_request_body" in answer["content"]
+            assert "check completed work before retrying" in answer["content"]
+
+
 def test_saved_agent_delegates_with_no_hosted_local_tools(client, db, available, monkeypatch):
     from nautionette_backend.routers import chats
 

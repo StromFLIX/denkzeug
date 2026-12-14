@@ -44,9 +44,12 @@
       <McpAppView v-for="app in meta.apps || []" :key="app.id" :instance="app" :chat-id="chatId" :fallback-text="workflowAppResult ? content : ''" />
       <OutputRow v-for="output in meta.outputs || []" :key="`${output.id}:${output.revision}`" :chat-id="chatId" :output="output" @open="$emit('open-output', $event)" />
       <div v-if="error" class="bubble__error caption">{{ error }}</div>
-      <div v-if="role === 'assistant' && responseText.trim() && !meta.workflow_activity" class="bubble__actions">
-        <button type="button" class="btn btn--icon btn--sm" aria-label="Copy response" @click="copy(responseText, 'Response')">
+      <div v-if="role === 'assistant' && !meta.workflow_activity && (responseText.trim() || meta.model_diagnostic?.id)" class="bubble__actions">
+        <button v-if="responseText.trim()" type="button" class="btn btn--icon btn--sm" aria-label="Copy response" @click="copy(responseText, 'Response')">
           <span class="material-icons" aria-hidden="true">content_copy</span><q-tooltip>Copy response</q-tooltip>
+        </button>
+        <button v-if="meta.model_diagnostic?.id" type="button" class="btn btn--sm bubble__diagnostic" @click="copy(meta.model_diagnostic.id, 'Diagnostic ID')">
+          Copy diagnostic ID
         </button>
       </div>
       <div class="bubble__copy-status caption" aria-live="polite" aria-atomic="true">{{ copyStatus }}</div>
@@ -278,8 +281,12 @@ const time = computed(() => shortTime(props.createdAt))
 
 .bubble__actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-top: 8px;
 }
+
+.bubble__diagnostic { min-height: 32px; }
 
 .bubble__actions .material-icons {
   font-size: 0.9375rem;

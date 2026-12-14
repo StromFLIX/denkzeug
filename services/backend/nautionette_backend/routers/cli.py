@@ -23,6 +23,7 @@ from ..clients.http import shared
 from ..config import settings
 from ..db import db
 from ..events import bus
+from ..model_diagnostics import Stage, diagnostic, failure_text
 from ..runtime import runtime
 from ..security import Principal, require_user
 from .chat_outputs import _limiter, _payload
@@ -298,17 +299,37 @@ async def messages(
         json={"model": body.model, "context": body.context, "options": options},
         timeout=120,
     )
+    requested = options.get("reasoning")
+    if requested is None and headers.get("X-Denkzeug-Explicit-Off") == "1":
+        requested = "none"
+
+    def record_failure(stage: Stage, *, provider: object = None, gateway_status: int | None = None) -> str:
+        record = diagnostic(
+            turn,
+            body.model,
+            requested,
+            stage,
+            bool(cli_sessions.timeline(turn).tools),
+            provider=provider,
+            gateway_status=gateway_status,
+        )
+        db.record_chat_model_diagnostic(turn, record)
+        return failure_text(record)
+
     try:
         upstream = await client.send(outbound, stream=True, follow_redirects=False)
     except httpx.HTTPError as exc:
+        record_failure("gateway")
         raise HTTPException(502, "The model gateway is unavailable") from exc
     if upstream.status_code != 200 or not upstream.headers.get("content-type", "").startswith(
         "text/event-stream"
     ):
         await upstream.aclose()
+        record_failure("gateway", gateway_status=upstream.status_code)
         raise HTTPException(502, "The model gateway could not open a stream")
 
     async def stream() -> AsyncIterator[bytes]:
+        terminal = False
         try:
             async for line in account_streams.guarded(upstream.aiter_lines(), who):
                 if not line.startswith("data: "):
@@ -316,12 +337,17 @@ async def messages(
                 try:
                     cli_sessions.active(who, chat_id, str(runner), turn)
                     event = json.loads(line[6:])
-                except (HTTPException, ValueError):
+                except HTTPException:
+                    return
+                except ValueError:
                     break
                 if not isinstance(event, dict):
                     break
-                # Provider diagnostics can contain internal addresses or secrets.
+                # Only project validated fields; raw provider diagnostics can
+                # contain private context, internal addresses or credentials.
                 event.pop("modelNotes", None)
+                provider = event.pop("modelDiagnostic", None)
+                terminal = terminal or event.get("type") in {"done", "error"}
                 if event.get("type") in {"done", "error"} and isinstance(event.get("usage"), dict):
                     # Only the gateway can report provider usage; transcript writers
                     # cannot submit synthetic usage into the account's metrics.
@@ -349,8 +375,18 @@ async def messages(
                         "",
                     )
                 if event.get("type") == "error":
-                    event["errorMessage"] = "The configured provider could not complete the request."
+                    event["errorMessage"] = (
+                        record_failure("provider", provider=provider)
+                        if event.get("reason") != "aborted"
+                        else "The model request was stopped."
+                    )
                 yield b"data: " + json.dumps(event).encode() + b"\n\n"
+            if not terminal:
+                record_failure("stream")
+        except httpx.HTTPError:
+            if not terminal:
+                record_failure("stream")
+            raise
         finally:
             await upstream.aclose()
 

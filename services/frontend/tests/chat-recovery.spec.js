@@ -16,10 +16,10 @@ async function mockRecovery (context) {
   const data = { messages: [{ id: 'turn', role: 'user', content: 'Do the work', meta: {} }],
     active_turn: { id: 'turn', steps: initialSteps(), status: 'Recovering automatically in 2s (1/2); keeping completed work' } }
   const posts = []
-  const finish = (error = null) => {
+  const finish = (error = null, modelDiagnostic = null) => {
     data.messages.push({ id: 'answer', role: 'assistant', content: data.active_turn.steps
       .filter(step => step.kind === 'text').map(step => step.text).join(''),
-    meta: { steps: structuredClone(data.active_turn.steps), error } })
+    meta: { steps: structuredClone(data.active_turn.steps), error, model_diagnostic: modelDiagnostic } })
     data.active_turn = null
   }
   await context.route('**/api/**', async route => {
@@ -75,6 +75,25 @@ for (const width of [1440, 320]) test(`recovery is visible live and after reload
   await expect(page.locator('.msg--user')).toHaveCount(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   expect(pageErrors).toEqual([])
+})
+
+test('failed turns expose a copyable diagnostic ID after reload on mobile', async ({ page, context }) => {
+  const { data, finish } = await mockRecovery(context)
+  const error = 'The provider rejected the request for copilot/gemini-4-neon (HTTP 400 invalid_request_body). Tools ran in this turn; check completed work before retrying. Try a different model.'
+  const id = 'trn_0123456789abcdef0123456789abcdef'
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.setViewportSize({ width: 390, height: 900 })
+  await page.goto('/chats/recover')
+  await expect(page.locator('.turn-status')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy diagnostic ID' })).toHaveCount(0)
+  data.active_turn.status = ''
+  finish(error, { id })
+  await expect(page.getByText(error, { exact: true })).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: 'Copy diagnostic ID' }).click()
+  await expect(page.getByText('Diagnostic ID copied', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
 test('Stop remains available during recovery and targets the original turn', async ({ page, context }) => {

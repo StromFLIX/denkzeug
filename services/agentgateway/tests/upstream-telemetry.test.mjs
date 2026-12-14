@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { streamSimple } from "@earendil-works/pi-ai/api/pi-messages";
 import { startGateway } from "../dist/index.js";
-import { createUpstreamTelemetry } from "../dist/upstream-telemetry.js";
+import { createUpstreamTelemetry, providerErrorFields } from "../dist/upstream-telemetry.js";
 
 const traceId = "a".repeat(32);
 const parentSpanId = "b".repeat(16);
@@ -38,7 +38,7 @@ for (const [api, upstreamModel] of [
       for await (const part of req) parts.push(part);
       upstreamBodies.push(Buffer.concat(parts));
       res.writeHead(408, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: { code: "user_request_timeout", message: "DISTINCT_ERROR_BODY" } }));
+      res.end(JSON.stringify({ error: { code: "user_request_timeout", param: "reasoning_effort", message: "DISTINCT_ERROR_BODY" } }));
     });
     const collector = await listen(async (req, res) => {
       assert.equal(req.url, "/v1/traces");
@@ -72,6 +72,19 @@ for (const [api, upstreamModel] of [
       ] }] }, { apiKey: "gateway", headers: { traceparent } }).result();
       assert.equal(message.stopReason, "error");
       assert.match(message.errorMessage, /DISTINCT_ERROR_BODY/);
+      // The diagnostic must also travel when the turn isn't sampled. Only the
+      // first request should produce a trace, so leave traceparent off here.
+      const unsampled = await fetch(`${baseUrl}/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: model.id, context: { messages: [{ role: "user", timestamp: Date.now(), content: "Check" }] } }),
+      });
+      const lines = (await unsampled.text()).split("\n").filter(line => line.startsWith("data: "));
+      const event = JSON.parse(lines.at(-1).slice(6));
+      assert.deepEqual(event.modelDiagnostic, {
+        provider: "copilot", api, upstream_status: 408, code: "user_request_timeout", field: "reasoning_effort",
+        ...(api === "anthropic-messages" ? { effective_thinking: "disabled" } : {}),
+      });
     } finally {
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[key];
@@ -81,7 +94,7 @@ for (const [api, upstreamModel] of [
       await Promise.all([upstream.close(), collector.close()]);
       rmSync(dir, { recursive: true, force: true });
     }
-    assert.equal(upstreamBodies.length, 1);
+    assert.equal(upstreamBodies.length, 2);
     assert.match(upstreamBodies[0].toString(), /DISTINCT_PROMPT/);
     assert.equal(exports.length, 1);
     for (const privateValue of ["DISTINCT_PROMPT", image, "DISTINCT_ERROR_BODY", "DISTINCT_CREDENTIAL"]) {
@@ -97,6 +110,7 @@ for (const [api, upstreamModel] of [
     assert.equal(attrs["http.response.status_code"], "408");
     assert.match(attrs["denkzeug.upstream.response_headers_ms"], /^\d+$/);
     assert.equal(attrs["denkzeug.upstream.error_code"], "user_request_timeout");
+    assert.equal(attrs["denkzeug.upstream.error_field"], "reasoning_effort");
     assert.equal(attrs["denkzeug.upstream.provider"], "copilot");
     assert.equal(attrs["gen_ai.request.model"], upstreamModel);
     assert.equal(attrs["denkzeug.upstream.api"], api);
@@ -104,6 +118,14 @@ for (const [api, upstreamModel] of [
     assert.equal(attrs["denkzeug.upstream.request.image_bytes"], String(api === "anthropic-messages" ? image.length : imageUrl.length));
   });
 }
+
+test("provider diagnostic extracts only bounded code and protocol field names", () => {
+  assert.deepEqual(providerErrorFields('400 {"error":{"code":"invalid_request_body","param":"tools[0].function.parameters","message":"private"}}'), {
+    code: "invalid_request_body", field: "tools[0].function.parameters",
+  });
+  assert.deepEqual(providerErrorFields('400 {"error":{"code":"Bearer secret","param":"tools[0].function.parameters.properties.private_name"}}'), {});
+  assert.deepEqual(providerErrorFields('400 malformed'), {});
+});
 
 test("gateway does not export spans for disabled, missing or unsampled trace contexts", async () => {
   let sends = 0;
