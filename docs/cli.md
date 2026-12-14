@@ -20,9 +20,7 @@ Use your self-hosted **app** URL. The instance serves the CLI built from its own
 denkzeug
 ```
 
-If you prefer, download and inspect either script before running it. The installer uses your existing Node.js (22.19 or newer) and npm, or downloads a checksum-verified official Node.js build for x64 or ARM64. It installs in your home directory without `sudo` or administrator rights. Rerun the install command to update; paired credentials and local sessions are kept.
-
-For a manual install, download the `stromflix-denkzeug-cli-*.tgz` from a [Denkzeug release](https://github.com/StromFLIX/denkzeug/releases) or the [CLI build](https://github.com/StromFLIX/denkzeug/actions/workflows/cli.yml) that matches your instance, then run `npm install --global --ignore-scripts ./stromflix-denkzeug-cli-<version>.tgz` (with the actual filename). The package is not published to the public npm registry.
+You can download and inspect either script first. The installer uses Node.js 22.19+ and npm or downloads a checksum-verified Node.js build for x64 or ARM64. It installs without administrator rights and keeps credentials and sessions on update. For a manual install, download the matching package from a [Denkzeug release](https://github.com/StromFLIX/denkzeug/releases) or [CLI build](https://github.com/StromFLIX/denkzeug/actions/workflows/cli.yml), then run `npm install --global --ignore-scripts ./stromflix-denkzeug-cli-<version>.tgz` with the actual filename. The package is not on the public npm registry.
 
 ## Connect
 
@@ -45,11 +43,7 @@ New and resumed terminal sessions accept browser prompts from the **same signed-
 
 Keep Pi open to continue in that process. If it disconnects, reopen the local session with the original device key, or use **Continue in hosted branch**. The branch copies the saved transcript, not the native Pi session, local files, or unpublished changes. Existing Workspace outputs remain accessible in the original chat. Interrupted commands aren't replayed.
 
-## Troubleshoot a failed model turn
-
-In the browser chat, use **Copy diagnostic ID** on a model failure. The ID is the turn ID: use it with `backend_inspect_chat_session_events` and look for `model_diagnostic`. The record distinguishes a gateway connection failure, an interrupted model stream, and a provider failure. It includes the selected model, the thinking option sent by the CLI, the observed upstream thinking mode and HTTP error details where available, and whether tools had started. If the record has a trace ID, use it to inspect the gateway request in SigNoz. The event is saved even if the trace was not sampled.
-
-For a provider `400` rejection, switch models to continue rather than resending the same request unchanged. If tools had started, check completed work before retrying. The diagnostic does not store prompts, tool arguments, or raw provider errors; it may not identify a rejected field if the provider didn't send one.
+**Model failure?** Use **Copy diagnostic ID** in the browser chat and pass it to `backend_inspect_chat_session_events` as `session_id`. The `model_diagnostic` event records where the request failed, the model and thinking settings, provider error details when available, and whether tools started. It never includes prompts, tool arguments, or raw provider errors. For a `400`, try a different model; check completed work before retrying if tools had started.
 
 ## What is shared
 
