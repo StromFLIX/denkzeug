@@ -38,6 +38,31 @@ async def test_run_history_is_advertised_read_only():
     )
 
 
+async def test_schedule_tools_advertise_structured_recurrence():
+    from mcp.server.mcpserver import MCPServer
+
+    server = MCPServer("workflow-test")
+    tools._register(server)
+    catalog = {tool.name: tool for tool in await server.list_tools()}
+    assert {"schedule_workflow", "unschedule_workflow"}.isdisjoint(catalog)
+    assert catalog["list_workflow_schedules"].annotations.read_only_hint is True
+    assert catalog["create_workflow_schedule"].annotations.idempotent_hint is False
+    for name in ("create_workflow_schedule", "update_workflow_schedule"):
+        schema = catalog[name].input_schema
+        body = schema["properties"]["body"]
+        assert body["discriminator"]["propertyName"] == "frequency"
+        assert {item["$ref"].split("/")[-1] for item in body["oneOf"]} == {
+            "HourlySchedule",
+            "DailySchedule",
+            "WeeklySchedule",
+            "MonthlySchedule",
+        }
+        daily = schema["$defs"]["DailySchedule"]
+        assert {"frequency", "at", "timezone"} <= set(daily["required"])
+        assert "cron" not in daily["properties"]
+    assert set(catalog["delete_workflow_schedule"].input_schema["required"]) == {"name", "schedule_id"}
+
+
 async def test_write_deploys_through_backend_without_creating_a_draft(registered, workflows, monkeypatch):
     calls = []
 

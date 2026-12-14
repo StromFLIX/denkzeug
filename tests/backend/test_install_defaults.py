@@ -29,7 +29,14 @@ def test_fresh_chat_has_no_model_and_only_reviewed_tools(client, db, monkeypatch
     chat = client.post("/api/chats", json={}).json()
     assert chat["model"] is None
     assert chat["tools"] == sorted(runtime.FIRST_PARTY_CHAT_TOOLS)
-    assert "workflows_write_workflow" in chat["tools"]
+    assert {
+        "workflows_write_workflow",
+        "workflows_list_workflow_schedules",
+        "workflows_create_workflow_schedule",
+        "workflows_update_workflow_schedule",
+    } <= set(chat["tools"])
+    assert "workflows_delete_workflow_schedule" not in chat["tools"]
+    assert not any(name.startswith("backend_") and "schedule" in name for name in chat["tools"])
     response = client.post(f"/api/chats/{chat['id']}/messages", json={"text": "Hello"})
     assert response.status_code == 409
     assert "Choose a model" in response.json()["detail"]

@@ -87,38 +87,24 @@ async def test_saved_agents_use_the_same_config_semantics_through_mcp(backend):
     assert decoded(await main.backend_mcp.call("list_agents", {}))["default_agent_id"] is None
 
 
-async def test_schedule_tool_exposes_and_accepts_a_human_recurrence(backend):
-    backend.authoring.add_workflow("demo", manifest={"timeout_minutes": 12})
-    tools = await main.backend_mcp.list_tools(None, None)
-    tool = next(item for item in tools.tools if item.name == "schedule_workflow")
-    body = tool.input_schema["properties"]["body"]
-    alternatives = {item["$ref"].rsplit("/", 1)[-1] for item in body["oneOf"]}
-    assert alternatives == {
-        "HourlySchedule",
-        "DailySchedule",
-        "WeeklySchedule",
-        "MonthlySchedule",
-    }
-    assert set(body["discriminator"]["mapping"].values()) == {f"#/$defs/{name}" for name in alternatives}
-    daily = tool.input_schema["$defs"]["DailySchedule"]
-    assert {"frequency", "at", "timezone"} <= set(daily["required"])
-    assert "cron" not in daily["properties"]
-
-    result = await main.backend_mcp.call(
+@pytest.mark.parametrize(
+    "name",
+    [
         "schedule_workflow",
-        {
-            "name": "demo",
-            "body": {
-                "frequency": "weekly",
-                "at": "07:15",
-                "days": ["tuesday", "thursday"],
-                "timezone": "Europe/Berlin",
-            },
-        },
-    )
-    assert result.is_error is False
-    assert decoded(result)["description"] == "Tue, Thu at 07:15"
-    assert backend.temporal.schedule_specs["demo"]["input"] == {}
+        "unschedule_workflow",
+        "list_workflow_schedules",
+        "create_workflow_schedule",
+        "update_workflow_schedule",
+        "delete_workflow_schedule",
+    ],
+)
+async def test_schedule_management_cannot_be_listed_or_called_through_backend_mcp(backend, name):
+    listed = await main.backend_mcp.list_tools(None, None)
+    assert name not in {tool.name for tool in listed.tools}
+    result = await main.backend_mcp.call(name, {"name": "demo", "body": {"frequency": "hourly"}})
+    assert result.is_error
+    assert decoded(result)["error"] == "Unknown backend operation"
+    assert not backend.temporal.schedule_specs
 
 
 async def test_agent_can_run_and_read_results_without_an_approval(backend):

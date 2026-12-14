@@ -16,7 +16,7 @@ from ..conftest import INTERNAL_TOKEN
 @contextmanager
 def actor(db, tools=None):
     chat = db.create_chat("Scoped authoring", "default")
-    message, _ = db.accept_chat_message(chat["id"], "Manage my workflows", "authoring-turn")
+    message, _ = db.accept_chat_message(chat["id"], "Manage my workflows", f"{chat['id']}-authoring-turn")
     db.execute("UPDATE chat_turns SET job=? WHERE id=?", (json.dumps({"tools": tools}), message["id"]))
     with chat_outputs.publication_grant(chat["id"], message["id"]) as grant:
         yield grant["grant"]

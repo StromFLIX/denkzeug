@@ -615,6 +615,11 @@
     "authentication": "session",
     "resource": "workflow:name"
   },
+  "GET /api/workflows/{name}/schedules": {
+    "scope": "workflows:read",
+    "authentication": "account",
+    "resource": "workflow:name"
+  },
   "GET /healthz": {
     "scope": "system:read",
     "authentication": "public",

@@ -34,6 +34,10 @@ class WorkflowTool(BaseModel):
         "delete_workflow",
         "list_runs",
         "read_run",
+        "list_workflow_schedules",
+        "create_workflow_schedule",
+        "update_workflow_schedule",
+        "delete_workflow_schedule",
     ]
     arguments: dict[str, Any] = Field(default_factory=dict)
     grant: str = Field(min_length=1, max_length=128)
@@ -97,6 +101,7 @@ async def activity_grant(body: ActivityGrant) -> ActivityGrantResponse:
             "workflows_read_workflow",
             "workflows_list_runs",
             "workflows_read_run",
+            "workflows_list_workflow_schedules",
         }
     return ActivityGrantResponse(grant=token, read_only=read_only)
 
@@ -126,6 +131,10 @@ async def workflow_call(body: WorkflowTool) -> dict[str, Any]:
         "delete_workflow": {"name"},
         "list_runs": {"workflow", "limit", "compact", "cursor"},
         "read_run": {"workflow_id", "limit", "compact"},
+        "list_workflow_schedules": {"name"},
+        "create_workflow_schedule": {"name", "body"},
+        "update_workflow_schedule": {"name", "schedule_id", "body"},
+        "delete_workflow_schedule": {"name", "schedule_id"},
     }
     args = body.arguments
     if args.keys() - fields[body.tool]:
@@ -163,7 +172,7 @@ async def workflow_call(body: WorkflowTool) -> dict[str, Any]:
     elif body.tool == "list_runs":
         operation, mapped = "list_runs", {"limit": 20, **args}
     else:
-        operation, mapped = "read_run", args
+        operation, mapped = body.tool, args
     result = await backend_mcp.call(
         operation, {**mapped, "__denkzeug_actor": body.grant}, selection_tool=f"workflows_{body.tool}"
     )

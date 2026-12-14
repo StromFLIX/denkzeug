@@ -3,22 +3,12 @@
 from __future__ import annotations
 
 import re
-from datetime import time
-from typing import Annotated, Any, Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from nautionette.schedule_request import DailySchedule as DailySchedule
+from nautionette.schedule_request import HourlySchedule, MonthlySchedule, WeeklySchedule
+from nautionette.schedule_request import ScheduleRequest as ScheduleRequest
 from temporalio.client import ScheduleCalendarSpec, ScheduleRange, ScheduleSpec
-
-Weekday = Literal[
-    "monday",
-    "tuesday",
-    "wednesday",
-    "thursday",
-    "friday",
-    "saturday",
-    "sunday",
-]
 
 _DAY_INDEX = {
     "sunday": 0,
@@ -37,53 +27,6 @@ def schedule_workflow_name(schedule_id: str) -> str | None:
     """Recognize legacy IDs and independently managed schedules, not external IDs."""
     match = re.fullmatch(r"(?:schedule-|sch_)([a-z][a-z0-9_]{2,63})(?:--[0-9a-f]{32})?", schedule_id)
     return str(match.group(1)) if match else None
-
-
-class _ScheduleBase(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    timezone: str = Field(description="IANA timezone used for local clock times, for example Europe/Berlin.")
-    input: dict[str, Any] = Field(
-        default_factory=dict, description="Workflow input saved with every scheduled run."
-    )
-
-    @field_validator("timezone")
-    @classmethod
-    def valid_timezone(cls, value: str) -> str:
-        value = value.strip()
-        try:
-            ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise ValueError("timezone must be a valid IANA timezone, such as Europe/Berlin") from exc
-        return value
-
-
-class HourlySchedule(_ScheduleBase):
-    frequency: Literal["hourly"]
-    minute: int = Field(default=0, ge=0, le=59, description="Minute after each hour when the workflow runs.")
-
-
-class DailySchedule(_ScheduleBase):
-    frequency: Literal["daily"]
-    at: time = Field(description="Local time of day in HH:MM format.")
-
-
-class WeeklySchedule(_ScheduleBase):
-    frequency: Literal["weekly"]
-    at: time = Field(description="Local time of day in HH:MM format.")
-    days: list[Weekday] = Field(min_length=1, description="Days of the week when the workflow runs.")
-
-
-class MonthlySchedule(_ScheduleBase):
-    frequency: Literal["monthly"]
-    at: time = Field(description="Local time of day in HH:MM format.")
-    day: int = Field(ge=1, le=31, description="Day of the month when the workflow runs.")
-
-
-ScheduleRequest = Annotated[
-    HourlySchedule | DailySchedule | WeeklySchedule | MonthlySchedule,
-    Field(discriminator="frequency"),
-]
 
 
 def temporal_spec(schedule: ScheduleRequest) -> ScheduleSpec:

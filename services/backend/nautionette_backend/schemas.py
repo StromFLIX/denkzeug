@@ -917,6 +917,10 @@ class WorkflowDeployResponse(BaseModel):
     worker_restart: dict[str, Any] | None = None
 
 
+class ScheduleListResponse(BaseModel):
+    schedules: list[dict[str, Any]]
+
+
 class ScheduleSaveResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
 

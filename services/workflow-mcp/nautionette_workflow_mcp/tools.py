@@ -12,6 +12,7 @@ from typing import Annotated, Any
 
 import httpx
 from nautionette.brand import NAME
+from nautionette.schedule_request import ScheduleRequest
 from pydantic import Field
 
 from . import backend, store
@@ -29,6 +30,7 @@ INSTRUCTIONS = (
     "Make manual input forms human-readable with JSON Schema title, description, types and enum choices. "
     "Top-level string inputs may use x_resource: {kind: agent|chat} for searchable stable-ID references; "
     "scheduled runs recheck the account that saved the schedule and its access to each selection. "
+    "List existing schedules before creating one; update an existing ID instead of replacing it. "
     "Re-save older schedules before publishing new resource fields. JSON Schema defaults do not "
     "automatically populate runtime inputs."
 )
@@ -102,8 +104,42 @@ def _register(server: Any) -> None:
         except httpx.HTTPError as exc:
             return _backend_error(exc)
 
+    # ScopedWorkflowMCP handles all live calls with a checked account capability.
+    # These signatures are only for discovery; the SDK itself must fail closed.
     @server.tool(
-        description="Delete a workflow and schedule, clean up settings and reload workers. Run history stays."
+        description="List a deployed workflow's schedules, including saved inputs and any legacy default ID.",
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    def list_workflow_schedules(name: str) -> str:
+        return _require_account()
+
+    @server.tool(
+        description=(
+            "Create an independent schedule for a deployed workflow. List schedules first; update an "
+            "existing ID to change it. Use structured recurrence and the user's IANA timezone. "
+            "If the outcome is uncertain, list schedules before retrying."
+        ),
+        annotations=ToolAnnotations(idempotent_hint=False),
+    )
+    def create_workflow_schedule(name: str, body: ScheduleRequest) -> str:
+        return _require_account()
+
+    @server.tool(
+        description=(
+            "Update recurrence and saved inputs by schedule ID (including legacy IDs). "
+            "This replaces the saved inputs; pass the existing inputs to keep them."
+        ),
+    )
+    def update_workflow_schedule(name: str, schedule_id: str, body: ScheduleRequest) -> str:
+        return _require_account()
+
+    @server.tool(description="Delete only the specified schedule, including a legacy default by its ID.")
+    def delete_workflow_schedule(name: str, schedule_id: str) -> str:
+        return _require_account()
+
+    @server.tool(
+        description="Delete a workflow and all its schedules, clean up settings and reload workers. "
+        "Run history stays."
     )
     async def delete_workflow(name: str) -> str:
         try:
@@ -158,6 +194,10 @@ def _register(server: Any) -> None:
             return json.dumps({"error": f"could not read run {workflow_id}: {exc}"})
         except httpx.HTTPError as exc:
             return json.dumps({"error": f"could not read run {workflow_id}: {exc}"})
+
+
+def _require_account() -> str:
+    raise PermissionError("A live account-scoped agent capability is required")
 
 
 def _backend_error(error: httpx.HTTPError) -> str:

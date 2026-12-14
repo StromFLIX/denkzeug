@@ -34,6 +34,7 @@ from ..schemas import (
     DraftPublishResponse,
     DraftsListResponse,
     OkResponse,
+    ScheduleListResponse,
     ScheduleSaveResponse,
     WorkflowDeleteResponse,
     WorkflowDeployResponse,
@@ -142,13 +143,7 @@ async def get_workflow(
     workflow["schedule_status"] = "hidden"
     if who is not None and who.role == "admin":
         try:
-            schedules = []
-            for schedule_id in await temporal.workflow_schedule_ids(name):
-                try:
-                    schedules.append(await temporal.schedule(name, schedule_id=schedule_id))
-                except RPCError as exc:
-                    if exc.status != RPCStatusCode.NOT_FOUND:
-                        raise
+            schedules = await _workflow_schedules(name)
             workflow["schedules"] = schedules
             workflow["schedule"] = _legacy_schedule(name, schedules)
             workflow["schedule_status"] = "available"
@@ -330,8 +325,31 @@ async def validate_workflow(payload: WorkflowValidateRequest = Body(...)) -> Wor
     return WorkflowValidateResponse.model_validate(report)
 
 
+async def _workflow_schedules(name: str) -> list[dict[str, Any]]:
+    schedules = []
+    for schedule_id in await temporal.workflow_schedule_ids(name):
+        try:
+            schedules.append(await temporal.schedule(name, schedule_id=schedule_id))
+        except RPCError as exc:
+            if exc.status != RPCStatusCode.NOT_FOUND:
+                raise
+    return schedules
+
+
+@router.get("/api/workflows/{name}/schedules")
+async def list_workflow_schedules(name: str) -> ScheduleListResponse:
+    """List saved schedules and their inputs, including any legacy default ID."""
+    _reject_system_mutation(name)
+    await authoring.get_workflow(name)
+    try:
+        return ScheduleListResponse(schedules=await _workflow_schedules(name))
+    except Exception as exc:
+        raise HTTPException(503, "Schedules are unavailable. Retry when Temporal is ready.") from exc
+
+
 @router.post(
     "/api/workflows/{name}/schedule",
+    deprecated=True,
     response_model=ScheduleSaveResponse,
     response_model_exclude_unset=True,
 )
@@ -405,7 +423,7 @@ async def _save_schedule(
     return result
 
 
-@router.delete("/api/workflows/{name}/schedule")
+@router.delete("/api/workflows/{name}/schedule", deprecated=True)
 async def unschedule_workflow(name: str) -> OkResponse:
     """Remove the legacy default schedule only."""
     return await _remove_schedule(name)
@@ -413,6 +431,7 @@ async def unschedule_workflow(name: str) -> OkResponse:
 
 @router.delete("/api/workflows/{name}/schedules/{schedule_id}")
 async def delete_workflow_schedule(name: str, schedule_id: str) -> OkResponse:
+    """Delete only the named schedule, without deleting the workflow or its runs."""
     _check_schedule_id(name, schedule_id)
     return await _remove_schedule(name, schedule_id=schedule_id)
 

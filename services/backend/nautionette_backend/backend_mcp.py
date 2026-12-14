@@ -53,6 +53,13 @@ _EXACT = {
     "/api/chat-outputs/read",
 }
 
+# Only the account-scoped workflows adapter may dispatch these HTTP operations.
+_WORKFLOW_SCHEDULE_PATHS = {
+    "/api/workflows/{name}/schedules",
+    "/api/workflows/{name}/schedules/{schedule_id}",
+}
+_LEGACY_SCHEDULE_PATH = "/api/workflows/{name}/schedule"
+
 # Keep browser/HTTP defaults stable; model-facing reads opt into the smaller representation.
 _COMPACT_GET_PATHS = frozenset(
     {
@@ -120,6 +127,7 @@ class BackendMCP:
     def __init__(self, app: FastAPI, routers: tuple[APIRouter, ...]) -> None:
         self.app = app
         self.operations: dict[str, dict[str, Any]] = {}
+        self.workflow_schedule_operations: dict[str, dict[str, Any]] = {}
         self.tools: list[types.Tool] = []
         document = app.openapi()
         definitions = _schema(document.get("components", {}).get("schemas", {}))
@@ -127,6 +135,7 @@ class BackendMCP:
             if (
                 not isinstance(route, APIRoute)
                 or not route.include_in_schema
+                or route.path == _LEGACY_SCHEDULE_PATH
                 or not (
                     route.path in _EXACT
                     or any(
@@ -167,15 +176,19 @@ class BackendMCP:
                     "$defs": _definitions_for(properties, definitions),
                 }
                 name = route.name
-                if name in self.operations:
-                    raise ValueError(f"Duplicate backend MCP tool: {name}")
-                self.operations[name] = {
+                if name in self.operations or name in self.workflow_schedule_operations:
+                    raise ValueError(f"Duplicate HTTP-backed MCP operation: {name}")
+                workflow_only = route.path in _WORKFLOW_SCHEDULE_PATHS
+                operations = self.workflow_schedule_operations if workflow_only else self.operations
+                operations[name] = {
                     "method": method,
                     "path": route.path,
                     "parameters": parameters,
                     "schema": schema,
                     "compact": compact,
                 }
+                if workflow_only:
+                    continue
                 self.tools.append(
                     types.Tool(
                         name=name,
@@ -316,6 +329,8 @@ class BackendMCP:
         self, name: str, arguments: dict[str, Any], *, selection_tool: str | None = None
     ) -> types.CallToolResult:
         operation = self.operations.get(name)
+        if selection_tool == f"workflows_{name}" and isinstance(arguments.get("__denkzeug_actor"), str):
+            operation = self.workflow_schedule_operations.get(name, operation)
         if operation is None:
             return self.result({"error": "Unknown backend operation"}, error=True)
         arguments = dict(arguments)
