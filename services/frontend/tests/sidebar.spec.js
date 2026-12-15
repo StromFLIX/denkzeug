@@ -18,9 +18,7 @@ test('desktop header keeps workspace search and New chat without a sidebar toggl
   await expect(nav.getByRole('button', { name: 'New chat', exact: true })).toBeVisible()
   await expect(nav.getByRole('link', { name: 'Settings', exact: true })).toBeVisible()
   const barBox = await nav.boundingBox()
-  const searchBox = await nav.getByRole('button', { name: 'Search workspace', exact: true }).boundingBox()
-  const mainBox = await page.locator('.shell__main').boundingBox()
-  expect(searchBox.x + searchBox.width / 2).toBeCloseTo(mainBox.x + mainBox.width / 2, 0)
+  await expect(nav.getByRole('button', { name: 'Search workspace', exact: true })).toBeVisible()
   expect(barBox.y + barBox.height).toBeCloseTo((await sidebar.boundingBox()).y, 0)
   const agents = sidebar.getByRole('navigation', { name: 'Chats by agent' })
   await expect(agents).toBeVisible()
@@ -76,13 +74,13 @@ for (const [section, start, heading, destination] of [
   })
 }
 
-for (const interfaceSize of [125, 150]) {
-  test(`top-bar actions fit at 901px and ${interfaceSize}% interface size`, async ({ page, context }) => {
+for (const [width, interfaceSize] of [[901, 125], [901, 150], [1201, 150], [1920, 125]]) {
+  test(`top-bar actions fit in one row at ${width}px and ${interfaceSize}% interface size`, async ({ page, context }, info) => {
     await mockDesign(context)
     await context.addInitScript(({ key, interfaceSize }) => {
       localStorage.setItem(key, JSON.stringify({ sideWidth: 260, interfaceSize }))
     }, { key: PREFERENCES_KEY, interfaceSize })
-    await page.setViewportSize({ width: 901, height: 800 })
+    await page.setViewportSize({ width, height: 800 })
     await page.goto('/chats/alpha')
     const nav = page.getByRole('navigation', { name: 'Main navigation' })
     const title = page.locator('.side__head').getByRole('heading')
@@ -90,11 +88,23 @@ for (const interfaceSize of [125, 150]) {
       await nav.getByRole('link', { name: section, exact: true }).click()
       await expect(title).toHaveText(section)
       await expect(title).toHaveCSS('text-overflow', 'ellipsis')
-      for (const action of await nav.getByRole('link').or(nav.getByRole('button')).all()) {
+      await page.evaluate(() => document.fonts.ready)
+      const actions = await nav.getByRole('link').or(nav.getByRole('button')).all()
+      const boxes = []
+      for (const action of actions) {
         await expect(action).toBeInViewport({ ratio: 1 })
+        boxes.push(await action.boundingBox())
+      }
+      const center = boxes[0].y + boxes[0].height / 2
+      for (const [index, box] of boxes.entries()) {
+        expect(box.y + box.height / 2).toBeCloseTo(center, 0)
+        if (index) expect(box.x).toBeGreaterThanOrEqual(boxes[index - 1].x + boxes[index - 1].width)
       }
       expect(await nav.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     }
+    await page.goto('/chats')
+    await expect(nav.getByRole('button', { name: 'Search workspace', exact: true })).toBeVisible()
+    await page.screenshot({ path: info.outputPath('chats.png') })
   })
 }
 

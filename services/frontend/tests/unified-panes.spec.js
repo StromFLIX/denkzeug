@@ -43,6 +43,9 @@ for (const { width, scale, theme } of [
     })
     const search = page.getByRole('button', { name: 'Search workspace', exact: true })
     const checkSearch = async article => {
+      await expect(search).toBeVisible()
+      // On wide screens the header has enough room to follow both article gutters.
+      if (width < 3440) return
       const [bar, content] = await Promise.all([bounds(search), bounds(article)])
       expect(bar.left).toBeCloseTo(content.left, 0)
       expect(bar.right).toBeCloseTo(content.right, 0)

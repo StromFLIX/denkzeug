@@ -69,10 +69,15 @@ const items = computed(() => {
 <style scoped>
 .rail {
   display: grid;
-  /* Reserve the same space as the pane's sidebar and article gutters below. */
+  /* Follow the article gutters where possible, but give navigation and actions
+     room to grow without pushing search onto a second row. */
+  --rail-search-min: 13rem;
   --rail-offset: var(--article-offset, 0px);
   --rail-article-margin: calc((100% - var(--rail-offset) - var(--article-width)) / 2);
-  grid-template-columns: calc(var(--rail-offset) + max(var(--pane-min-start), var(--rail-article-margin))) minmax(0, 1fr) max(var(--pane-min-end), var(--rail-article-margin));
+  grid-template-columns:
+    minmax(max-content, calc(var(--rail-offset) + max(var(--pane-min-start), var(--rail-article-margin))))
+    minmax(var(--rail-search-min), 1fr)
+    minmax(max-content, max(var(--pane-min-end), var(--rail-article-margin)));
   align-items: center;
   min-width: 0;
   padding-block: 8px;
@@ -80,17 +85,8 @@ const items = computed(() => {
   border-bottom: 1px solid var(--border);
 }
 .rail__start, .rail__nav { display: flex; align-items: center; gap: 4px; }
-.rail__start { gap: 10px; margin-inline-start: var(--pane-min-start); }
-.rail__search { grid-column: 2; }
-.rail__new { justify-self: end; gap: 6px; white-space: nowrap; margin-inline-end: var(--pane-min-end); }
-
-/* Give search its own row when the gutters can't also hold the navigation. */
-@media (900px < width <= 2400px) {
-  .rail { row-gap: var(--space-2); }
-  .rail__start { grid-column: 1 / -1; grid-row: 1; justify-self: start; }
-  .rail__new { grid-column: 1 / -1; grid-row: 1; }
-  .rail__search { grid-row: 2; }
-}
+.rail__start { gap: 10px; margin-inline: var(--pane-min-start) var(--space-3); }
+.rail__new { justify-self: end; gap: 6px; white-space: nowrap; margin-inline: var(--space-3) var(--pane-min-end); }
 .rail__brand { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--radius-md); }
 .rail__brand :deep(.brand-mark) { width: 30px; height: 30px; }
 
@@ -129,10 +125,11 @@ const items = computed(() => {
   line-height: 1rem;
 }
 
-@media (900px < width <= 1040px) {
+@media (900px < width <= 1200px) {
+  .rail { --rail-search-min: 10rem; }
   .rail__start { gap: 6px; }
   .rail__item { padding-inline: 7px; }
-  .rail__item > .material-icons { display: none; }
+  .rail__item > .material-icons, .rail__search :deep(kbd) { display: none; }
 }
 @media (max-width: 900px) {
   .rail {
@@ -146,7 +143,7 @@ const items = computed(() => {
     border-radius: var(--radius-pill);
     box-shadow: var(--shadow-md);
   }
-  .rail__start { flex: 1; min-width: 0; align-items: stretch; gap: 0; margin-inline-start: 0; }
+  .rail__start { flex: 1; min-width: 0; align-items: stretch; gap: 0; margin-inline: 0; }
   /* Connection feedback must not reserve a fourth, empty tab while healthy. */
   .rail__start > :deep(.connection-slot) {
     position: absolute;
