@@ -103,7 +103,7 @@ async function mockNativeDownloads (context, { available = true, legacy = false 
   }, { available, legacy })
 }
 
-const outputsTab = page => page.getByRole('tab', { name: /Workspace/ })
+const outputsTab = page => page.getByRole('tab', { name: /Workspace/ }).or(page.getByRole('button', { name: 'Open Workspace', exact: true }))
 const outputPanel = page => page.getByRole('tabpanel', { name: /Workspace/ })
 const outputDetails = page => page.getByRole('dialog', { name: 'Output details', exact: true })
 const fileDialog = page => page.getByRole('dialog').filter({ hasNot: page.getByRole('button', { name: 'All outputs', exact: true }) })
@@ -152,7 +152,7 @@ for (const width of [1440, 390]) {
     await panel.getByRole('button', { name: 'All outputs', exact: true }).click()
     await expect(panel).toHaveCount(0)
     await expect(outputPanel(page).getByRole('button', { name: 'Open Mounting bracket', exact: true })).toBeFocused()
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click()
+    await page.getByRole('tab', { name: 'Chat', exact: true }).or(page.getByRole('button', { name: 'Return to chat', exact: true })).click()
     await expect(composer).toHaveValue('Keep this draft')
     expect(errors).toEqual([])
   })

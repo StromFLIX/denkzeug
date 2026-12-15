@@ -7,55 +7,54 @@
   <ChatWelcome v-else-if="!chatId" :key="route.query.welcome === '1'" :busy="starting" :start-label="startLabel" :start-error="startError" @start="start" />
 
   <div v-else class="thread stack grow">
-    <header class="pane-head pane-head--unified" data-skin-part="header">
+    <header class="pane-head thread__header" data-skin-part="header">
       <button class="btn btn--icon pane-head__back" :aria-label="route.query.archive === '1' ? 'Back to archived chats' : 'Back to chats'" @click="backTo(chatLocation())">
         <span class="material-icons" aria-hidden="true">arrow_back</span>
-        <span>{{ route.query.archive === '1' ? 'Archived chats' : 'Chats' }}</span>
         <span v-if="draftCount" class="pane-head__badge">{{ draftCount }}</span>
       </button>
-      <div class="pane-head__identity">
-        <h1 class="pane-head__title">{{ chat?.title || 'Chat' }}</h1>
-        <p class="pane-head__meta">
+      <ChatHeading :key="chatId" :title="chat?.title || 'Chat'" :meter="meter" :can-compact="canInsertCompact" @insert-compact="insertCompact">
+        <p class="caption dim pane-head__meta">
           {{ chat?.workflow_run ? `Workflow · ${workflowStatus}` : `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}${chat?.agent_name ? ` · ${chat.agent_name}` : ''}` }}
           <span v-if="chat?.cli"> · CLI{{ chat.cli.device_name ? ` · ${chat.cli.device_name}` : '' }} · {{ chat.cli.connected ? 'Connected' : 'Offline' }}</span>
-          <span v-else-if="chat && !chat.workflow_run"> · Denkzeug</span>
-          <span v-if="chat?.timeout_exempt" title="Agent timeout disabled for newly sent messages in this chat"> · No agent timeout</span>
+          <span v-if="chat?.timeout_exempt"> · No agent timeout</span>
         </p>
+        <p v-if="chat?.parent_chat_id" class="caption dim">
+          Branched from <RouterLink :to="chatLocation(chat.parent_chat_id)">{{ chat.parent_chat_title || 'original chat' }}</RouterLink>.
+          Messages and project work are independent. Earlier outputs remain in the original chat.
+        </p>
+        <RouterLink v-if="chat?.promoted_to" class="caption" :to="`/workflows/${chat.promoted_to}`">
+          Open workflow {{ chat.promoted_to }}
+        </RouterLink>
+      </ChatHeading>
+      <div class="thread__tabs" role="tablist" aria-label="Chat views" @keydown="navigateTabs">
+        <button id="chat-conversation-tab" class="tab" :class="{ 'tab--active': activeTab === 'chat' }" type="button" role="tab" :aria-selected="activeTab === 'chat'" :tabindex="activeTab === 'chat' ? 0 : -1" aria-controls="chat-conversation-panel" @click="activeTab = 'chat'">Chat</button>
+        <button id="chat-outputs-tab" class="tab" :class="{ 'tab--active': activeTab === 'outputs' }" type="button" role="tab" :aria-selected="activeTab === 'outputs'" :tabindex="activeTab === 'outputs' ? 0 : -1" aria-controls="chat-outputs-panel" @click="activeTab = 'outputs'">Workspace<span v-if="outputs.length" class="thread__output-count">{{ outputs.length }}</span></button>
       </div>
-      <div class="pane-head__actions thread__actions">
-      <RouterLink v-if="chat?.promoted_to" class="btn btn--outline btn--sm" :aria-label="`Open workflow ${chat.promoted_to}`" :to="`/workflows/${chat.promoted_to}`">
-        <span class="material-icons" style="font-size: 0.9375rem">account_tree</span>
-        {{ chat.promoted_to }}
-      </RouterLink>
-      <ConnectionStatus :status="connectionError ? 'failed' : reconnecting ? 'reconnecting' : 'connected'" :error="connectionError" @retry="retryConnection" />
-      <ContextRing v-if="!chat?.workflow_run || context" :context="context" :model="chat?.model || store.catalog.default_model" />
-      <button v-if="chatId" class="btn btn--icon" aria-label="Chat options">
-        <span class="material-icons">more_vert</span>
-        <q-menu anchor="bottom right" self="top right" class="pick-menu">
-          <ChatMenuItems :chat="chat && { ...chat, answering: streaming, queued_count: queuedMessages.length }" :title-busy="titleBusy" :has-messages="Boolean(savedMessages.length)" :settings-busy="settingsPending > 0"
-            :branch-busy="branchBusy" @branch="branch"
-            @toggle-unread="markUnread" @rename="rename" @regenerate-title="regenerateTitle"
-            @toggle-timeout="patch({ timeout_exempt: $event })" @delete="remove" />
-        </q-menu>
-      </button>
+      <div class="thread__actions">
+        <ConnectionStatus compact :status="connectionError ? 'failed' : reconnecting ? 'reconnecting' : 'connected'" :error="connectionError" @retry="retryConnection" />
+        <button class="btn btn--icon thread__view-toggle" type="button" :aria-label="activeTab === 'chat' ? 'Open Workspace' : 'Return to chat'"
+          :aria-description="activeTab === 'chat' && outputs.length ? `${outputs.length} ${outputs.length === 1 ? 'output' : 'outputs'}` : undefined"
+          :aria-controls="activeTab === 'outputs' ? 'chat-outputs-panel' : 'chat-conversation-panel'" @click="activeTab = activeTab === 'chat' ? 'outputs' : 'chat'">
+          <span class="material-icons" aria-hidden="true">{{ activeTab === 'chat' ? 'folder_open' : 'chat_bubble_outline' }}</span>
+          <span v-if="activeTab === 'chat' && outputs.length" class="thread__view-count" aria-hidden="true">{{ outputs.length > 99 ? '99+' : outputs.length }}</span>
+        </button>
+        <button class="btn btn--icon" type="button" aria-label="Chat options">
+          <span class="material-icons" aria-hidden="true">more_vert</span>
+          <q-menu anchor="bottom right" self="top right" class="pick-menu">
+            <ChatMenuItems :chat="chat && { ...chat, answering: streaming, queued_count: queuedMessages.length }" :title-busy="titleBusy" :has-messages="Boolean(savedMessages.length)" :settings-busy="settingsPending > 0"
+              :branch-busy="branchBusy" @branch="branch"
+              @toggle-unread="markUnread" @rename="rename" @regenerate-title="regenerateTitle"
+              @toggle-timeout="patch({ timeout_exempt: $event })" @delete="remove" />
+          </q-menu>
+        </button>
       </div>
     </header>
 
-    <p v-if="chat?.parent_chat_id" class="caption dim thread__branch" role="note">
-      Branched from <RouterLink :to="chatLocation(chat.parent_chat_id)">{{ chat.parent_chat_title || 'original chat' }}</RouterLink>.
-      Messages and project work are independent. Earlier outputs remain in the original chat.
-    </p>
-
-    <div v-if="chatId" class="tabs tabs--unified thread__tabs" role="tablist" aria-label="Chat views" @keydown="navigateTabs">
-      <button id="chat-conversation-tab" class="tab" :class="{ 'tab--active': activeTab === 'chat' }" type="button" role="tab" :aria-selected="activeTab === 'chat'" :tabindex="activeTab === 'chat' ? 0 : -1" aria-controls="chat-conversation-panel" @click="activeTab = 'chat'">Chat</button>
-      <button id="chat-outputs-tab" class="tab" :class="{ 'tab--active': activeTab === 'outputs' }" type="button" role="tab" :aria-selected="activeTab === 'outputs'" :tabindex="activeTab === 'outputs' ? 0 : -1" aria-controls="chat-outputs-panel" @click="activeTab = 'outputs'">Workspace<span v-if="outputs.length" class="thread__output-count">{{ outputs.length }}</span></button>
-    </div>
-
-    <ChatOutputs v-if="chatId && activeTab === 'outputs'" id="chat-outputs-panel" :key="chatId" role="tabpanel" aria-labelledby="chat-outputs-tab"
+    <ChatOutputs v-if="chatId && activeTab === 'outputs'" id="chat-outputs-panel" :key="chatId" role="tabpanel" aria-label="Workspace"
       v-model:selected-id="selectedOutputId" v-model:selected-revision="selectedOutputRevision" :chat-id="chatId" :outputs="outputs" />
 
     <div v-show="activeTab === 'chat'" class="thread__conversation grow">
-    <div id="chat-conversation-panel" ref="scroller" :role="chatId ? 'tabpanel' : undefined" :aria-labelledby="chatId ? 'chat-conversation-tab' : undefined" data-skin-part="conversation" class="thread__body scroll-y grow" @scroll.passive="conversationScrolled">
+    <div id="chat-conversation-panel" ref="scroller" role="tabpanel" aria-label="Chat" data-skin-part="conversation" class="thread__body scroll-y grow" @scroll.passive="conversationScrolled">
       <div class="thread__inner">
         <p v-if="!conversation.messages.length && !conversation.activeTurn" class="caption dim" role="status">
           {{ connectionError ? 'Live updates unavailable.' : reconnecting ? 'Waiting for connection. No saved messages on this device.' : 'No messages yet.' }}
@@ -177,7 +176,7 @@ import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 
 import ChatWelcome from '../components/ChatWelcome.vue'
 import ChatMenuItems from '../components/ChatMenuItems.vue'
 import Composer from '../components/Composer.vue'
-import ContextRing from '../components/ContextRing.vue'
+import ChatHeading from '../components/ChatHeading.vue'
 import ProjectChanges from '../components/ProjectChanges.vue'
 import MessageBubble from '../components/MessageBubble.vue'
 import WorkflowRunEntry from '../components/WorkflowRunEntry.vue'
@@ -191,7 +190,7 @@ import { actions, chatSettings, draftCount, onLiveEvent, store } from '../store'
 import { api, chatStream } from '../api'
 import { account, clearAccount } from '../auth-session.js'
 import { delivery, onDelivery, pendingMessages } from '../delivery'
-import { latestContext } from '../context'
+import { contextMeter, latestContext, modelContextWindow } from '../context'
 import { cacheError, chatCache, chatCacheScope } from '../chat-cache'
 import { useChatSession } from '../chat-session.js'
 import { reducedMotion } from '../preferences'
@@ -269,6 +268,13 @@ const scroller = ref(null)
 const newMessages = ref(false)
 const composer = ref(null)
 const composerKey = ref(0)
+const canInsertCompact = computed(() => Boolean(chat.value && !chat.value.cli && activeTab.value === 'chat' &&
+  !workflowRunning.value && !streaming.value && !sendingDraft.value && !draft.value && !attachments.value.length))
+function insertCompact () {
+  if (!canInsertCompact.value) return
+  draft.value = '/compact '
+  nextTick(() => composer.value?.focus())
+}
 
 const chatId = computed(() => route.name === 'chats' ? route.params.id || '' : '')
 const queuedMessages = computed(() => savedMessages.value.filter((message) => message.meta?.queued))
@@ -290,6 +296,8 @@ const threadEntries = computed(() => workflowChatEntries(conversation.value.mess
 const context = computed(() => latestContext(
   savedMessages.value, activeTurn.value, chat.value?.model || store.catalog.default_model, store.catalog
 ))
+const meter = computed(() => contextMeter(context.value,
+  modelContextWindow(store.catalog, context.value?.model || chat.value?.model)))
 
 let creation = null
 let generation = 0
@@ -672,8 +680,6 @@ onUnmounted(() => {
 .archive-overview h2 { margin: 12px 0 8px; color: var(--text); font-size: 1.25rem; font-weight: 600; }
 .archive-overview p { margin: 0; }
 .workflow-chat-note { margin: 0 4px 6px; }
-.thread__branch { margin: 0; padding: var(--space-2) var(--pane-end) var(--space-2) var(--pane-start); }
-.thread__branch a { color: inherit; text-decoration: underline; }
 .thread__cli-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; }
 .thread__cli-note p { flex: 1 1 22rem; margin: 0; font-size: .875rem; }
 .msg--search-match { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-sm); scroll-margin: 24px; }
@@ -742,12 +748,30 @@ onUnmounted(() => {
 .thread__foot:has(.composer--configuration) .thread__notices { max-height: 48px; }
 .thread__notices > p:last-child { margin-bottom: 10px; }
 
-.thread .pane-head__actions { min-width: 0; }
-.thread .pane-head__back { padding-inline: 0 var(--space-2); }
-
-.pane-head__back {
-  display: none;
-  position: relative;
+.thread .thread__header {
+  --chat-toolbar-height: 52px;
+  gap: var(--space-2);
+  min-height: var(--chat-toolbar-height);
+  padding: 0 var(--pane-end) 0 var(--pane-start);
+}
+.thread__tabs { display: flex; flex: none; align-self: stretch; gap: var(--space-3); }
+.thread__tabs .tab { display: inline-flex; gap: var(--space-1); align-items: center; padding: 0; white-space: nowrap; }
+.thread__tabs .tab--active::after { inset-inline: 0; bottom: 0; }
+.thread__tabs .tab:focus-visible { outline-offset: -2px; }
+.thread__actions { display: flex; align-items: center; flex: none; }
+.thread__header .btn--icon { flex: none; width: 44px; height: 44px; }
+.thread__header :is(.thread__view-toggle, .pane-head__back) { display: none; position: relative; }
+.thread__view-count {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 15px;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: .5rem;
+  line-height: max(15px, 1em);
 }
 
 /* Something is waiting back on the lists, without a nav bar to say so. */
@@ -767,10 +791,20 @@ onUnmounted(() => {
   text-align: center;
 }
 
+/* A wide sidebar can leave the chat pane narrow even on desktop. */
+@container chat (width < 620px) {
+  .thread__tabs { display: none; }
+  .thread__header .thread__view-toggle { display: inline-flex; }
+}
 @media (max-width: 900px) {
-  .pane-head__back {
-    display: inline-flex;
+  .thread .thread__header {
+    --chat-toolbar-height: 48px;
+    min-height: calc(var(--chat-toolbar-height) + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+    gap: var(--space-1);
   }
+  .thread__tabs { display: none; }
+  .thread__header :is(.thread__view-toggle, .pane-head__back) { display: inline-flex; }
 
   .thread__conversation,
   .thread__body { min-height: min(72px, 16%); }
@@ -786,27 +820,9 @@ onUnmounted(() => {
 @container chat (max-height: 480px) {
   .thread__conversation:has(+ .thread__foot .composer--configuration) { min-height: 0; }
   .thread__body { padding-block: 0; }
-  .thread .pane-head.pane-head--unified {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: 'back identity actions';
-    gap: var(--space-2);
-    padding-block: max(0px, env(safe-area-inset-top)) 0;
-    align-items: center;
-  }
-  .pane-head__back > span:nth-child(2), .pane-head__meta { display: none; }
-  .thread .pane-head__title {
-    font: var(--type-label);
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    /* Keep the composer budget even when WebKit uses the intrinsic title height. */
-    max-block-size: max(44px, 2lh);
-    overflow: hidden;
-  }
 }
 @container chat (max-height: 360px) {
   .thread__foot { --attachment-preview-size: 32px; --attachment-strip-top: 0px; --attachment-editor-budget: 44px; --attachment-bar-padding: 0px; padding-block: 2px max(2px, env(safe-area-inset-bottom)); }
-  .thread__tabs > button { padding-block: var(--space-1); }
 }
 @container chat (min-height: 300px) and (max-height: 360px) {
   /* A wrapping notice should scroll before it displaces attachment previews.
@@ -816,17 +832,4 @@ onUnmounted(() => {
   .thread__foot > :deep(.composer--docked:not(.composer--configuration):has(.composer__attachments)) { flex-shrink: 0; }
 }
 
-@media (max-width: 420px) {
-  /* A changing message count must not move the conversation's scrollport. */
-  .thread .pane-head__meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-  .pane-head__actions > .btn--outline {
-    width: 36px;
-    padding: 0;
-    overflow: hidden;
-    font-size: 0;
-  }
-
-  .pane-head__actions > .btn--outline .material-icons { font-size: 1.0625rem; }
-}
 </style>

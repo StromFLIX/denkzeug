@@ -56,7 +56,6 @@ for (const { width, scale, theme } of [
     await check('Morning digest', 'workflow')
     const sidebar = page.locator('.shell__side')
     const workflowInset = await inset(heading('Morning digest'))
-    const workflowTitle = await heading('Morning digest').boundingBox()
     const sidebarBackground = width > 900 ? await sidebar.evaluate(el => getComputedStyle(el).backgroundColor) : ''
     const navigationSize = `${14 * scale / 100}px`
     if (width > 900) await expect(sidebar.locator('.row-item__title').first()).toHaveCSS('font-size', navigationSize)
@@ -70,29 +69,28 @@ for (const { width, scale, theme } of [
     await check('Morning digest run', 'run')
     if (width > 900) await checkSearch(page.getByRole('navigation', { name: 'Run views' }))
     await page.getByRole('link', { name: 'Open workflow chat' }).click()
-    await check('Design review', 'chat')
+    await expect(heading('Design review')).toHaveCSS('font-size', `${14 * scale / 100}px`)
+    await expect(heading('Design review')).toBeVisible()
+    await page.screenshot({ path: info.outputPath('chat.png') })
     const chatRailTitle = width > 900 ? await page.locator('.side__title').boundingBox() : null
     if (width > 900) {
       await expect(sidebar.locator('.row-item__title').first()).toHaveCSS('font-size', navigationSize)
       const chatTitle = await heading('Design review').boundingBox()
-      expect(chatTitle.x).toBeCloseTo(workflowTitle.x, 0)
-      expect(chatTitle.y).toBeCloseTo(workflowTitle.y, 0)
+      expect(chatTitle.x).toBeCloseTo(workflowInset, 0)
     }
     const chatPane = page.locator('.thread')
-    const [tabs, transcript, composer, outgoing, prose] = await chatPane.evaluate(el => [
-      '.thread__tabs', '.thread__inner', '.thread__foot .composer', '.msg--user .bubble', '.msg--assistant .bubble__body p'
+    const [transcript, composer, outgoing, prose] = await chatPane.evaluate(el => [
+      '.thread__inner', '.thread__foot .composer', '.msg--user .bubble', '.msg--assistant .bubble__body p'
     ].map(selector => {
       const { left, right, width } = el.querySelector(selector).getBoundingClientRect()
       return { left, right, width }
     }))
     if (width > 900) await checkSearch(chatPane.locator('.thread__foot .composer'))
-    expect(transcript.left).toBeCloseTo(tabs.left, 0)
-    expect(composer.left).toBeCloseTo(tabs.left, 0)
-    expect(composer.right).toBeCloseTo(tabs.right, 0)
+    expect(transcript.left).toBeCloseTo(composer.left, 0)
     // Native scrollbars may reserve a few pixels in the transcript only.
     expect(Math.abs(outgoing.right - composer.right)).toBeLessThanOrEqual(10)
     if (width > 1280) expect(prose.width).toBeLessThan(transcript.width);
-    await page.getByRole('tab', { name: 'Workspace', exact: true }).click()
+    await page.getByRole('tab', { name: 'Workspace', exact: true }).or(page.getByRole('button', { name: 'Open Workspace', exact: true })).click()
     await expect(page.getByRole('heading', { name: 'No outputs yet' })).toBeVisible()
 
     await page.goto('/settings/workspace')

@@ -15,7 +15,7 @@ for (const theme of THEMES) {
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.id)
     await expect(page.getByRole('button', { name: 'Select model', exact: true })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Dictate message', exact: true })).toBeVisible()
-    await expect(page.locator('.pane-head .context-ring')).toBeVisible()
+    await expect(page.locator('.pane-head .chat-heading__gauge')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Reasoning effort', exact: true })).toBeHidden()
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep this draft')
     const toggle = page.getByRole('button', { name: 'Chat configuration', exact: true })

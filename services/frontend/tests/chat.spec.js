@@ -576,16 +576,22 @@ test('agent timeout exemption is saved only for the selected chat and can be res
   const toggle = page.getByRole('menuitemcheckbox', { name: 'Disable agent timeout' })
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
   await toggle.click()
-  await expect(page.locator('.pane-head')).toContainText('No agent timeout')
+  await page.locator('.chat-heading__trigger').click()
+  await expect(page.getByRole('dialog', { name: 'Chat details' })).toContainText('No agent timeout')
+  await page.getByRole('button', { name: 'Close chat details' }).click()
   expect(state.chats.alpha.chat.timeout_exempt).toBe(true)
   expect(state.chats.beta.chat.timeout_exempt).toBeFalsy()
 
   await page.reload()
-  await expect(page.locator('.pane-head')).toContainText('No agent timeout')
+  await page.locator('.chat-heading__trigger').click()
+  await expect(page.getByRole('dialog', { name: 'Chat details' })).toContainText('No agent timeout')
+  await page.getByRole('button', { name: 'Close chat details' }).click()
   await page.getByRole('button', { name: 'Chat options', exact: true }).click()
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await toggle.click()
-  await expect(page.locator('.pane-head')).not.toContainText('No agent timeout')
+  await page.locator('.chat-heading__trigger').click()
+  await expect(page.getByRole('dialog', { name: 'Chat details' })).not.toContainText('No agent timeout')
+  await page.getByRole('button', { name: 'Close chat details' }).click()
   expect(state.chats.alpha.chat.timeout_exempt).toBe(false)
 })
 
@@ -597,7 +603,9 @@ test('agent timeout exemption reports failed saves without showing it as enabled
   await page.getByRole('button', { name: 'Chat options', exact: true }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Disable agent timeout' }).click()
   await expect(page.getByText('Settings unavailable', { exact: true })).toBeVisible()
-  await expect(page.locator('.pane-head')).not.toContainText('No agent timeout')
+  await page.locator('.chat-heading__trigger').click()
+  await expect(page.getByRole('dialog', { name: 'Chat details' })).not.toContainText('No agent timeout')
+  await page.getByRole('button', { name: 'Close chat details' }).click()
   expect(state.chats.alpha.chat.timeout_exempt).toBeFalsy()
 })
 
@@ -1290,22 +1298,74 @@ test('context meter uses live provider tokens, persists on reload and rejects a 
   data.active_turn = { id: 'user-1', steps: [], context: null }
   await mockChats(context, state)
   await page.goto('/chats/alpha')
-  const meter = page.locator('.pane-head .context-ring')
-  await expect(meter).toHaveAccessibleName(/^Context unknown\./)
+  const meter = page.locator('.chat-heading__trigger')
+  await expect(meter).toHaveAccessibleDescription('Context unknown')
   const usage = { model: 'test/model', tokens: 4600, source: 'provider' }
   data.active_turn.context = usage
-  await expect(meter).toHaveAccessibleName(/^46% context\./)
-  await expect(meter).toHaveAttribute('title', /4,600 of 10,000 tokens/)
+  await expect(meter).toHaveAccessibleDescription('46% context')
+  await meter.click()
+  await expect(page.getByRole('dialog', { name: 'Chat details' })).toContainText('4,600 of 10,000 tokens')
+  await page.keyboard.press('Escape')
   data.active_turn.context = { ...usage, tokens: 1000 }
-  await expect(meter).toHaveAccessibleName(/^10% context\./)
+  await expect(meter).toHaveAccessibleDescription('10% context')
   data.messages.push({ id: 'answer-1', role: 'assistant', content: 'done', meta: { context: data.active_turn.context } })
   data.active_turn = null
   await page.reload()
-  await expect(meter).toHaveAccessibleName(/^10% context\./)
+  await expect(meter).toHaveAccessibleDescription('10% context')
   await page.locator('textarea').fill('This draft must not count as reported usage')
-  await expect(meter).toHaveAccessibleName(/^10% context\./)
+  await expect(meter).toHaveAccessibleDescription('10% context')
   data.chat.model = 'another/model'
-  await expect(meter).toHaveAccessibleName(/^Context unknown\./)
+  await expect(meter).toHaveAccessibleDescription('Context unknown')
+})
+
+for (const width of [320, 390, 1440]) test(`context gauge changes color without moving the layout at ${width}px`, async ({ page, context }, info) => {
+  const state = initial()
+  state.models = [{ id: 'test/model', context_length: 10000 }]
+  const data = state.chats.alpha
+  data.chat.title = 'A chat with a long title that must stay on one line'
+  const usage = { model: 'test/model', tokens: 2400, source: 'provider' }
+  data.messages = [{ id: 'answer-1', role: 'assistant', content: 'A saved reply', meta: { context: usage } }]
+  await mockChats(context, state)
+  await page.setViewportSize({ width, height: 800 })
+  await page.goto('/chats/alpha')
+  const title = page.getByRole('heading', { name: data.chat.title, exact: true })
+  const trigger = title.getByRole('button')
+  const gauge = trigger.locator('.chat-heading__gauge')
+  const fill = gauge.locator('.chat-heading__fill')
+  await expect(trigger).toHaveAccessibleDescription('24% context')
+  const blue = await fill.evaluate(el => getComputedStyle(el).fill)
+  const before = await connectionGeometry(page)
+  const toolbar = page.locator('.thread__header')
+  expect(before['.pane-head'].height).toBe(width <= 900 ? 48 : 52)
+  await expect(title).toHaveText(data.chat.title)
+  const gaugeBounds = await gauge.boundingBox()
+  expect(gaugeBounds.width).toBe(88)
+  if (width <= 900) {
+    await expect(page.getByRole('tablist', { name: 'Chat views' })).toBeHidden()
+    await expect(toolbar.getByRole('button', { name: 'Open Workspace' })).toBeInViewport({ ratio: 1 })
+  }
+  data.messages[0].meta.context = { ...usage, tokens: 8900 }
+  await expect(trigger).toHaveAccessibleDescription('89% context')
+  await expect(fill).not.toHaveCSS('fill', blue)
+  expect(await gauge.boundingBox()).toEqual(gaugeBounds)
+  expect(await connectionGeometry(page)).toEqual(before)
+  await expect(title).toHaveText(data.chat.title)
+  await page.screenshot({ path: info.outputPath('compact-header.png') })
+  await trigger.click()
+  const details = page.getByRole('dialog', { name: 'Chat details' })
+  await expect(details).toContainText('8,900 of 10,000 tokens')
+  await page.screenshot({ path: info.outputPath('context-details.png') })
+  await details.getByRole('button', { name: 'Insert /compact', exact: true }).click()
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true })
+  await expect(draft).toHaveValue('/compact ')
+  await expect(draft).toBeFocused()
+  await expect(details).toBeHidden()
+  expect(state.attempts).toHaveLength(0)
+  await draft.fill('Keep this draft')
+  await trigger.click()
+  await expect(details.getByRole('button', { name: 'Insert /compact', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(draft).toHaveValue('Keep this draft')
 })
 
 test('context meter works with model tiers and failover windows', async ({ page, context }) => {
@@ -1336,13 +1396,15 @@ test('context meter works with model tiers and failover windows', async ({ page,
   data.active_turn = { id: 'user-1', steps: [], context: null, model_tier: { selection: 'tier:copilot:genius' } }
   await mockChats(context, state)
   await page.goto('/chats/alpha')
-  const meter = page.locator('.pane-head .context-ring')
-  await expect(meter).toHaveAccessibleName(/^Context unknown\./)
-  await expect(meter).toHaveAttribute('title', /Model window: 100,000 tokens\./)
+  const meter = page.locator('.chat-heading__trigger')
+  await expect(meter).toHaveAccessibleDescription('Context unknown')
+  await meter.click()
+  const details = page.getByRole('dialog', { name: 'Chat details' })
+  await expect(details).toContainText('Model window: 100,000 tokens.')
   // Failover uses the responding fallback model's actual context window (50,000, not 100,000)
   data.active_turn.context = { model: 'copilot/fallback', tokens: 25000, source: 'provider' }
-  await expect(meter).toHaveAccessibleName(/^50% context\./)
-  await expect(meter).toHaveAttribute('title', /25,000 of 50,000 tokens/)
+  await expect(meter).toHaveAccessibleDescription('50% context')
+  await expect(details).toContainText('25,000 of 50,000 tokens')
   data.messages.push({
     id: 'answer-1',
     role: 'assistant',
@@ -1351,9 +1413,9 @@ test('context meter works with model tiers and failover windows', async ({ page,
   })
   data.active_turn = null
   await page.reload()
-  await expect(meter).toHaveAccessibleName(/^50% context\./)
+  await expect(meter).toHaveAccessibleDescription('50% context')
   data.chat.model = 'tier:copilot:general'
-  await expect(meter).toHaveAccessibleName(/^Context unknown\./)
+  await expect(meter).toHaveAccessibleDescription('Context unknown')
 })
 
 test('offline messages show Sending, survive reload, and retry with the original ID', async ({ page, context }) => {
