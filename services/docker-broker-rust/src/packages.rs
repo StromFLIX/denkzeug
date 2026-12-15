@@ -468,6 +468,12 @@ pub(super) async fn install(
     Json(body): Json<Value>,
 ) -> Response {
     let failure = |status, message| (status, Json(json!({"detail":message}))).into_response();
+    if broker.maintenance_active() {
+        return failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Backup or restore maintenance is in progress; retry shortly",
+        );
+    }
     let Some(id) = body["installation_id"]
         .as_str()
         .filter(|v| valid_revision(v))

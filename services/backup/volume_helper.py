@@ -1,9 +1,20 @@
-"""Helper operations executed inside short-lived volume-mounted containers.
+"""Helper operations executed inside short-lived, socketless, networkless containers.
 
-This module runs inside the `backup` image itself when spawned as a private
-helper container (`--network=none`, `--rm`, mounting stack volumes and the
-private backup staging volume). It never requires Docker socket access or host
-`/var/lib/docker` path assumptions.
+This module runs inside the `backup-tools` image when spawned by `docker-broker`
+with `--network=none` and explicit volume mounts. It never mounts or accesses
+`/var/run/docker.sock`, never requires host `/var/lib/docker` paths, and handles
+all data-plane work:
+  - `inventory`: measure dataset sizes/entry counts + staging free capacity
+  - `capture`: copy stack volumes into `/staging/snapshots/<job_id>`, run SQLite
+    `.backup()` + `PRAGMA quick_check`, compute `tree-v1` fingerprints, write manifest
+  - `package`: stream `tar | pigz | age --encrypt` from `/staging/snapshots/<job_id>`
+    directly into `/archives/denkzeug-<job_id>.tar.gz.age`, returning SHA-256 + size
+  - `discard`: remove `/staging/snapshots/<job_id>` and prune stale >6h staging dirs
+  - `verify-restore`: read `AGE-SECRET-KEY-1…` from stdin (never CLI/env/disk!),
+    stream `age --decrypt | tar --extract` into `/staging/snapshots/prepared-<token>`,
+    run full `tree-v1` verification, return manifest + staging free space
+  - `apply`: clear target volumes, copy verified snapshot datasets, and re-verify
+    every dataset's `tree-v1` fingerprint
 """
 
 from __future__ import annotations
@@ -12,21 +23,33 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
 import subprocess  # noqa: S404 -- fixed system tools; no shell
 import sys
 import tempfile
+import time
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from scripts import backup_restore
 
+try:
+    from services.backup import backup_archive
+except ImportError:  # pragma: no cover -- local dev / test import fallback
+    from nautionette_backend import backup_archive  # type: ignore[no-redef]
+
+APP_UID = 10001
+BACKUP_ID = re.compile(r"^[0-9a-f]{32}$")
+AGE_SECRET_LINE = re.compile(r"^AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}$")
 _RSYNC = "/usr/bin/rsync"
 _DU = "/usr/bin/du"
 _FIND = "/usr/bin/find"
+_AGE = "/usr/bin/age"
+_TAR = "/usr/bin/tar"
 _ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
 
 
@@ -40,6 +63,17 @@ def _run(*args: str, timeout: int = 7200) -> str:
         env=_ENV,
     )
     return result.stdout
+
+
+def extract_secret_key(raw: str) -> str:
+    """Extract and validate a single native age secret key line (supports full key files)."""
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if AGE_SECRET_LINE.fullmatch(stripped):
+            return stripped
+    raise backup_restore.Rejected("Enter a valid AGE-SECRET-KEY-1… recovery key.")
 
 
 def _sqlite_copy(source: Path, target: Path) -> None:
@@ -100,7 +134,14 @@ def _clear_directory(target: Path) -> None:
             child.unlink()
 
 
-def cmd_inventory(volumes_dir: Path) -> dict[str, Any]:
+def _staging_space(staging_dir: Path) -> tuple[int, int]:
+    snapshots = staging_dir / "snapshots"
+    snapshots.mkdir(mode=0o700, parents=True, exist_ok=True)
+    space = os.statvfs(snapshots)
+    return space.f_bavail * space.f_frsize, snapshots.stat().st_dev
+
+
+def cmd_inventory(volumes_dir: Path, staging_dir: Path | None = None) -> dict[str, Any]:
     datasets: list[dict[str, Any]] = []
     for entry in sorted(volumes_dir.iterdir()):
         if not entry.is_dir():
@@ -109,7 +150,12 @@ def cmd_inventory(volumes_dir: Path) -> dict[str, Any]:
         size = int(size_out.split()[0])
         entries = len(_run(_FIND, str(entry), "-xdev", "-printf", ".", timeout=600))
         datasets.append({"name": entry.name, "bytes": size, "entries": entries})
-    return {"datasets": datasets}
+    result: dict[str, Any] = {"datasets": datasets}
+    if staging_dir is not None:
+        avail, dev = _staging_space(staging_dir)
+        result["available_bytes"] = avail
+        result["staging_device"] = dev
+    return result
 
 
 def _backend_stamp(base: Path) -> tuple[str, dict[str, tuple[int, ...]]]:
@@ -148,9 +194,10 @@ def _backend_stamp(base: Path) -> tuple[str, dict[str, tuple[int, ...]]]:
     return signature.hexdigest(), sqlite_meta
 
 
-def cmd_capture(volumes_dir: Path, target_root: Path, meta_path: Path) -> dict[str, Any]:
+def cmd_capture(volumes_dir: Path, target_root: Path, meta: dict[str, Any]) -> dict[str, Any]:
     """Copy every mounted volume into target_root/datasets/<key> and verify tree-v1 fingerprints."""
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if target_root.exists():
+        shutil.rmtree(target_root)
     target_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     datasets_dir = target_root / "datasets"
     datasets_dir.mkdir(mode=0o700, exist_ok=True)
@@ -226,6 +273,241 @@ def cmd_capture(volumes_dir: Path, target_root: Path, meta_path: Path) -> dict[s
     return {"manifest": verified}
 
 
+def cmd_package(staging_dir: Path, archives_dir: Path, job_id: str, recipient: str) -> dict[str, Any]:
+    """Stream `tar | pigz | age --encrypt` from sealed snapshot straight into archives_dir."""
+    if not BACKUP_ID.fullmatch(job_id):
+        raise backup_restore.Rejected("Invalid backup job ID")
+    snapshot = staging_dir / "snapshots" / job_id
+    if not snapshot.is_dir():
+        raise backup_restore.Rejected("Sealed snapshot not found")
+    manifest = json.loads((snapshot / "manifest.json").read_text(encoding="utf-8"))
+    archives_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    destination = archives_dir / f"denkzeug-{job_id}.tar.gz.age"
+    destination.unlink(missing_ok=True)
+    sha256 = backup_archive.package_snapshot(snapshot, destination, recipient=recipient)
+    if os.geteuid() == 0:
+        os.chown(destination, APP_UID, APP_UID)
+        os.chown(archives_dir, APP_UID, APP_UID)
+    os.chmod(destination, 0o600)
+    size = destination.stat().st_size
+    return {
+        "published_direct": True,
+        "size": size,
+        "sha256": sha256,
+        "release": manifest.get("release", ""),
+        "created_at": manifest.get("created_at", ""),
+        "dataset_bytes": manifest.get("bytes", 0),
+        "dataset_count": len(manifest.get("datasets", {})),
+    }
+
+
+def _safe_child(parent: Path, name: str) -> Path:
+    if not name or "/" in name or "\\" in name or name in {".", ".."}:
+        raise backup_restore.Rejected(f"Invalid staging path component: {name}")
+    target = (parent / name).resolve()
+    if target.parent != parent.resolve():
+        raise backup_restore.Rejected(f"Path escapes staging directory: {name}")
+    return target
+
+
+def cmd_discard(
+    staging_dir: Path,
+    *,
+    job_id: str | None = None,
+    names: list[str] | None = None,
+    prune_stale: bool = True,
+    archives_dir: Path | None = None,
+    unlink_upload: str | None = None,
+) -> dict[str, Any]:
+    """Clean up staged snapshot/prepared directories and optionally remove a temporary uploaded archive."""
+    snapshots = staging_dir / "snapshots"
+    snapshots.mkdir(mode=0o700, parents=True, exist_ok=True)
+    removed: list[str] = []
+
+    if job_id and BACKUP_ID.fullmatch(job_id):
+        snap = snapshots / job_id
+        if snap.is_dir() and not snap.is_symlink():
+            shutil.rmtree(snap, ignore_errors=True)
+            removed.append(job_id)
+        (snapshots / f"{job_id}.tar.gz.age").unlink(missing_ok=True)
+
+    for raw in names or []:
+        if not (raw.startswith(("prepared-", "safety-", "restore-")) or BACKUP_ID.fullmatch(raw)):
+            continue
+        target = _safe_child(snapshots, raw)
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target, ignore_errors=True)
+            removed.append(raw)
+        elif target.is_file() or target.is_symlink():
+            target.unlink(missing_ok=True)
+            removed.append(raw)
+
+    if prune_stale:
+        cutoff = time.time() - 3600 * 6
+        for entry in snapshots.iterdir():
+            if entry.is_symlink():
+                continue
+            try:
+                if entry.stat().st_mtime >= cutoff:
+                    continue
+            except OSError:
+                continue
+            if entry.is_dir():
+                shutil.rmtree(entry, ignore_errors=True)
+            elif entry.is_file():
+                entry.unlink(missing_ok=True)
+
+    if archives_dir is not None and unlink_upload:
+        if (
+            "/" not in unlink_upload
+            and "\\" not in unlink_upload
+            and unlink_upload.startswith(".restore-upload-")
+            and unlink_upload.endswith(".tar.gz.age")
+        ):
+            target = (archives_dir / unlink_upload).resolve()
+            if target.parent == archives_dir.resolve():
+                target.unlink(missing_ok=True)
+
+    return {"removed": removed}
+
+
+def cmd_verify_restore(
+    staging_dir: Path,
+    archive_path: Path,
+    token: str,
+    secret_key_raw: str,
+) -> dict[str, Any]:
+    """Stream `age -d | tar -x` into `/staging/snapshots/prepared-<token>` and verify tree-v1."""
+    if not BACKUP_ID.fullmatch(token):
+        raise backup_restore.Rejected("Invalid verification token")
+    if not archive_path.is_file():
+        raise backup_restore.Rejected("Backup archive file not found")
+    key = extract_secret_key(secret_key_raw)
+
+    snapshots = staging_dir / "snapshots"
+    snapshots.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    # Remove older prepared restore directories so only one verified restore stays staged.
+    for entry in snapshots.iterdir():
+        if entry.name.startswith("prepared-") and entry.name != f"prepared-{token}":
+            shutil.rmtree(entry, ignore_errors=True)
+
+    work_dir = snapshots / f"prepared-{token}"
+    if work_dir.exists():
+        shutil.rmtree(work_dir)
+    work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    extract_dir = work_dir / "extracted"
+    extract_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    try:
+        # Secret key is passed via an anonymous pipe FD (/dev/fd/N) — never touches disk.
+        r_fd, w_fd = os.pipe()
+        tar_cmd = [
+            _TAR,
+            "--extract",
+            *backup_archive._tar_compress_flag(),
+            "--xattrs",
+            "--xattrs-include=*",
+            "--acls",
+            "--numeric-owner",
+            "--same-owner",
+            "--same-permissions",
+            "--sparse",
+            "--file=-",
+            "--directory",
+            str(extract_dir),
+        ]
+        try:
+            os.write(w_fd, (key + "\n").encode("ascii"))
+            os.close(w_fd)
+            w_fd = -1
+            with (
+                archive_path.open("rb") as src,
+                subprocess.Popen(  # noqa: S603
+                    [_AGE, "--decrypt", "--identity", f"/dev/fd/{r_fd}"],
+                    stdin=src,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    pass_fds=(r_fd,),
+                    env=_ENV,
+                ) as age,
+            ):
+                assert age.stdout is not None
+                try:
+                    with (
+                        age.stdout,
+                        subprocess.Popen(  # noqa: S603
+                            tar_cmd,
+                            stdin=age.stdout,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE,
+                            env=_ENV,
+                        ) as tar,
+                    ):
+                        _, tar_err = tar.communicate(timeout=7200)
+                        tar_rc = tar.returncode
+                except BaseException:
+                    age.kill()
+                    raise
+                age_rc = age.wait(timeout=120)
+                if age_rc != 0:
+                    raise backup_restore.Rejected(
+                        "Could not decrypt archive. Check that your recovery key matches this backup."
+                    )
+                if tar_rc != 0:
+                    detail = (tar_err or b"").decode("utf-8", "replace").strip().splitlines()
+                    hint = detail[-1][:160] if detail else ""
+                    raise backup_restore.Rejected(
+                        "Encrypted archive did not contain a valid tar.gz snapshot"
+                        + (f": {hint}" if hint else "")
+                    )
+        finally:
+            os.close(r_fd)
+            if w_fd >= 0:
+                os.close(w_fd)
+
+        manifest_file = extract_dir / "manifest.json"
+        if manifest_file.is_file():
+            raw_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            snap_id = raw_manifest.get("id", "")
+            if not BACKUP_ID.fullmatch(str(snap_id)):
+                raise backup_restore.Rejected("Snapshot manifest has an invalid backup ID")
+            snap_root = work_dir / snap_id
+            extract_dir.rename(snap_root)
+        else:
+            children = [c for c in extract_dir.iterdir() if c.is_dir() and BACKUP_ID.fullmatch(c.name)]
+            if len(children) != 1:
+                raise backup_restore.Rejected(
+                    "Archive does not contain a recognized Denkzeug format-2 snapshot"
+                )
+            snap_root = children[0]
+
+        snap_root.chmod(0o700)
+        manifest = backup_restore.verify(snap_root)
+        free_bytes, _ = _staging_space(staging_dir)
+        rel_path = str(snap_root.relative_to(staging_dir))
+        return {
+            "manifest": manifest,
+            "snapshot_rel": rel_path,
+            "staging_free_bytes": free_bytes,
+        }
+    except BaseException:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise
+
+
+def cmd_staging_check(staging_dir: Path, snapshot_rel: str | None = None) -> dict[str, Any]:
+    """Return current staging free space and optionally verify a staged snapshot directory exists."""
+    free_bytes, dev = _staging_space(staging_dir)
+    out: dict[str, Any] = {"staging_free_bytes": free_bytes, "staging_device": dev}
+    if snapshot_rel:
+        candidate = (staging_dir / snapshot_rel).resolve()
+        if not candidate.is_relative_to(staging_dir.resolve()):
+            raise backup_restore.Rejected("Invalid staged snapshot path")
+        out["exists"] = candidate.is_dir() and (candidate / "manifest.json").is_file()
+    return out
+
+
 def cmd_apply(volumes_dir: Path, snapshot_root: Path) -> dict[str, Any]:
     """Replace mounted target volumes with verified snapshot datasets and re-verify fingerprints."""
     manifest = backup_restore.verify(snapshot_root)
@@ -250,11 +532,37 @@ def main(argv: list[str] | None = None) -> int:
 
     inv = sub.add_parser("inventory")
     inv.add_argument("--volumes", type=Path, required=True)
+    inv.add_argument("--staging", type=Path, default=None)
 
     cap = sub.add_parser("capture")
     cap.add_argument("--volumes", type=Path, required=True)
     cap.add_argument("--target", type=Path, required=True)
-    cap.add_argument("--meta", type=Path, required=True)
+    cap.add_argument("--meta", type=Path, default=None)
+    cap.add_argument("--meta-json", default=None)
+
+    pkg = sub.add_parser("package")
+    pkg.add_argument("--staging", type=Path, required=True)
+    pkg.add_argument("--archives", type=Path, required=True)
+    pkg.add_argument("--job-id", required=True)
+    pkg.add_argument("--recipient", required=True)
+
+    dsc = sub.add_parser("discard")
+    dsc.add_argument("--staging", type=Path, required=True)
+    dsc.add_argument("--job-id", default=None)
+    dsc.add_argument("--name", action="append", default=[])
+    dsc.add_argument("--no-prune", action="store_true")
+    dsc.add_argument("--archives", type=Path, default=None)
+    dsc.add_argument("--unlink-upload", default=None)
+
+    ver = sub.add_parser("verify-restore")
+    ver.add_argument("--staging", type=Path, required=True)
+    ver.add_argument("--archive", type=Path, required=True)
+    ver.add_argument("--token", required=True)
+    ver.add_argument("--key-file", type=Path, default=None)
+
+    chk = sub.add_parser("staging-check")
+    chk.add_argument("--staging", type=Path, required=True)
+    chk.add_argument("--snapshot-rel", default=None)
 
     app = sub.add_parser("apply")
     app.add_argument("--volumes", type=Path, required=True)
@@ -263,9 +571,37 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.cmd == "inventory":
-            out = cmd_inventory(args.volumes)
+            out = cmd_inventory(args.volumes, args.staging)
         elif args.cmd == "capture":
-            out = cmd_capture(args.volumes, args.target, args.meta)
+            if args.meta_json is not None:
+                meta = json.loads(args.meta_json)
+            elif args.meta is not None:
+                meta = json.loads(args.meta.read_text(encoding="utf-8"))
+            else:
+                meta = json.loads(sys.stdin.read())
+            out = cmd_capture(args.volumes, args.target, meta)
+        elif args.cmd == "package":
+            out = cmd_package(args.staging, args.archives, args.job_id, args.recipient)
+        elif args.cmd == "discard":
+            out = cmd_discard(
+                args.staging,
+                job_id=args.job_id,
+                names=args.name,
+                prune_stale=not args.no_prune,
+                archives_dir=args.archives,
+                unlink_upload=args.unlink_upload,
+            )
+        elif args.cmd == "verify-restore":
+            if args.key_file is not None:
+                try:
+                    secret_raw = args.key_file.read_text(encoding="utf-8")
+                finally:
+                    args.key_file.unlink(missing_ok=True)
+            else:
+                secret_raw = sys.stdin.read()
+            out = cmd_verify_restore(args.staging, args.archive, args.token, secret_raw)
+        elif args.cmd == "staging-check":
+            out = cmd_staging_check(args.staging, args.snapshot_rel)
         else:
             out = cmd_apply(args.volumes, args.snapshot)
     except Exception as exc:  # noqa: BLE001 -- structured helper error reporting

@@ -46,7 +46,6 @@ def test_every_deployed_compose_service_has_a_healthcheck(repo_root):
         "app-sandbox",
         "agentgateway",
         "backend",
-        "backup",
         "docker-broker",
         "frontend-web",
         "maxio",
@@ -59,6 +58,13 @@ def test_every_deployed_compose_service_has_a_healthcheck(repo_root):
         "workflow-mcp",
     }
     assert all(compose["services"][name].get("healthcheck", {}).get("test") for name in deployed)
+    # Only docker-broker may mount the Docker daemon socket.
+    socket_holders = {
+        name
+        for name, service in compose["services"].items()
+        if any("docker.sock" in str(vol) for vol in service.get("volumes", []))
+    }
+    assert socket_holders == {"docker-broker"}
 
 
 def test_deployed_compose_uses_coolify_compatible_substitutions(repo_root):

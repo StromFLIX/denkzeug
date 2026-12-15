@@ -891,6 +891,12 @@ pub(super) async fn install(
     Json(body): Json<Value>,
 ) -> Response {
     let fail = |status, message| (status, Json(json!({"detail":message}))).into_response();
+    if broker.maintenance_active() {
+        return fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Backup or restore maintenance is in progress; retry shortly",
+        );
+    }
     if !body.as_object().is_some_and(|v| {
         v.len() == 2 && v.contains_key("installation_id") && v.contains_key("release")
     }) {
@@ -940,6 +946,12 @@ pub(super) async fn cleanup(
     Json(body): Json<Value>,
 ) -> Response {
     let fail = |status, message| (status, Json(json!({"detail":message}))).into_response();
+    if broker.maintenance_active() {
+        return fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Backup or restore maintenance is in progress; retry shortly",
+        );
+    }
     if !body
         .as_object()
         .is_some_and(|v| v.len() == 1 && v.contains_key("keep_installation_ids"))

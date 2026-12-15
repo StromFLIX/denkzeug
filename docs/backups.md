@@ -1,13 +1,13 @@
 # Backups & Recovery
 
-**Settings → Backups** gives instance administrators one-click encrypted full-instance backups, automatic daily or weekly schedules with retention, and safe in-UI restore — powered out-of-the-box by the dedicated Compose `backup` service with zero host setup.
+**Settings → Backups** gives instance administrators one-click encrypted full-instance backups, automatic daily or weekly schedules with retention, and safe in-UI restore — orchestrated out-of-the-box by `docker-broker` with zero host setup and **only one container (`docker-broker`) mounting `/var/run/docker.sock`**.
 
 ## How it works
 
-The `backup` service runs alongside your Denkzeug Compose stack (`docker-compose.yaml`), strictly scoped to its own `com.docker.compose.project` label so staging and production can safely share a Docker host:
+Backup and restore orchestration lives inside the `FROM scratch` Rust `docker-broker` (strictly scoped to its own `com.docker.compose.project` label so staging and production can safely share a Docker host), while all data-plane work (`rsync`, SQLite `.backup()`, `tar | pigz | age --encrypt`, `age --decrypt | tar --extract`, `tree-v1` verification) executes inside short-lived, **socketless, networkless (`--network=none`) `backup-tools` helper containers**:
 
 1. **Client-side encryption (`age`):** On first setup, Denkzeug generates a native X25519 `age` keypair right in your browser (or accepts an existing `age1…` public key). Only the **public key** is stored on the server; save the downloaded `denkzeug-recovery-key.txt` in your password manager.
-2. **Consistent capture:** Before copying data, the backend pauses new mutations and waits for active chats and workflows to finish while keeping the UI readable. The `backup` service then cleanly stops writer services (`docker-broker`, `worker`, `agentgateway`, `workflow-mcp`, `temporal`, `maxio`, `postgres`), copies all 8 core volumes plus any broker-managed extension/creative-app volumes via an isolated `--network=none` helper container (using SQLite's online `.backup()` + `PRAGMA quick_check`), verifies PostgreSQL clean shutdown via `pg_controldata`, seals a format-2 `tree-v1` manifest, restarts services, and streams `tar.gz | age --encrypt` into the persistent `backup-archives` volume.
+2. **Consistent capture:** Before copying data, the backend pauses new mutations and waits for active chats and workflows to finish while keeping the UI readable. `docker-broker` then engages its internal maintenance fence (rejecting new agent runs, worker restarts, and package installs with `503`), cleanly stops writer services (`worker`, `agentgateway`, `workflow-mcp`, `temporal`, `maxio`, `postgres`), spawns a `--network=none`, socketless `backup-tools` container to copy all 8 core volumes plus any broker-managed extension/creative-app volumes (using SQLite's online `.backup()` + `PRAGMA quick_check`), verifies PostgreSQL clean shutdown via read-only `pg_controldata`, seals a format-2 `tree-v1` manifest, restarts services, lifts its maintenance fence, and runs a socketless `backup-tools` container to stream `tar | pigz | age --encrypt` directly into the persistent `backup-archives` volume.
 3. **Automatic schedules & retention:** Configure daily or weekly backups with an IANA timezone and retention count (for example, keep the latest 7 snapshots). Older archives are pruned automatically after each new verified backup succeeds.
 4. **Off-server copies:** Download any encrypted `.tar.gz.age` archive directly from **Settings → Backups** and store it off-host (same-disk backups do not protect against host loss).
 
@@ -17,11 +17,11 @@ Every snapshot captures all 8 core volumes (`backend-data`, `postgres-data`, `ma
 
 ## Restore directly in Settings
 
-You can restore either a **saved backup** (`··· → Restore this backup…`) or an **uploaded `.tar.gz.age` file** (`Restore from file…`):
+You can restore either a **saved backup** (`··· → Restore this backup…`) or an **uploaded `.tar.gz.age` file** (`Restore from file…`, using proxy-safe 16 MiB chunked uploads):
 
-1. Provide your `AGE-SECRET-KEY-1…` recovery key (paste or load `denkzeug-recovery-key.txt`). The key is passed in-memory over an anonymous pipe to `age --decrypt` and is never written to disk, database, or logs.
-2. **Online verification first:** While Denkzeug stays completely online, the `backup` service decrypts the archive, verifies every `tree-v1` SHA-256 checksum, checks PostgreSQL major version compatibility, and confirms enough free staging space for a safety snapshot. A wrong key or damaged archive fails immediately with zero downtime.
-3. **Safety snapshot & automatic rollback:** After you confirm with `RESTORE` (and recent password confirmation), the `backup` service stops the stack, captures an automatic pre-restore safety snapshot, restores and checksum-verifies every volume, and brings the stack back online. If any error occurs mid-copy, it automatically rolls back to the safety snapshot and restarts Denkzeug.
+1. Provide your `AGE-SECRET-KEY-1…` recovery key (paste or load `denkzeug-recovery-key.txt`). The key is delivered into the `--network=none` `backup-tools` container over an ephemeral root-only tmpfs file unlinked immediately upon read, and piped via `/dev/fd/N` to `age --decrypt` — never passed in env vars, CLI args, logs, or persistent volumes.
+2. **Online verification first:** While Denkzeug stays completely online, `docker-broker` spawns a socketless `backup-tools` helper to stream-decrypt (`age -d | tar -xz`), verify every `tree-v1` SHA-256 checksum, check PostgreSQL major version compatibility, and check free staging space for a safety snapshot. A wrong key or damaged archive fails immediately with zero downtime.
+3. **Safety snapshot & automatic rollback:** After you confirm with `RESTORE` (and recent password confirmation), `docker-broker` engages its internal maintenance fence, stops `backend` first (using double-`SIGTERM` to expedite drain cleanly) followed by all downstream writer services, optionally captures an automatic pre-restore safety snapshot, restores and checksum-verifies every volume via `backup-tools`, and brings the stack back online. If any error occurs mid-copy, it automatically rolls back to the safety snapshot and restarts Denkzeug.
 4. **Schedule safety:** By default, *"Pause scheduled workflows after restore"* holds managed Temporal schedules until you review them.
 
 ## Offline restore on a brand-new server (CLI)

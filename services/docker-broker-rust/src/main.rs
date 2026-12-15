@@ -7,8 +7,8 @@ use std::{
 };
 
 use denkzeug_docker_broker_spike::{
-    Config, DockerEndpoint, effective_fingerprints, fingerprints, image_build::ImageConfig,
-    managed_broker, runtime::RuntimeConfig, workers::WorkerConfig,
+    Config, DockerEndpoint, backup::BackupConfig, effective_fingerprints, fingerprints,
+    image_build::ImageConfig, managed_broker, runtime::RuntimeConfig, workers::WorkerConfig,
 };
 
 fn setting(key: &str, default: &str) -> String {
@@ -116,12 +116,13 @@ fn local_runtime(config: Config, token: &str) -> Result<Config, Box<dyn std::err
     .map(|(key, value)| (key.to_owned(), value))
     .chain(telemetry)
     .collect();
+    let project_override = env::var("COMPOSE_PROJECT")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
     let workers = WorkerConfig {
-        docker_self: self_name,
-        project_override: env::var("COMPOSE_PROJECT")
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty()),
+        docker_self: self_name.clone(),
+        project_override: project_override.clone(),
         service_label: setting("WORKER_SERVICE_LABEL", "com.docker.compose.service=worker"),
         image: setting("WORKER_IMAGE", "nautionette/worker:dev"),
         network: target,
@@ -133,10 +134,35 @@ fn local_runtime(config: Config, token: &str) -> Result<Config, Box<dyn std::err
         app_version: setting("APP_VERSION", ""),
     };
     let interval = Duration::from_secs(integer("CONTAINER_RECONCILE_SECONDS", 30)?.max(1));
-    Ok(config
+    let mut config = config
         .with_local_runtime(runtime)
         .with_local_image_build(image)
-        .with_local_workers(workers, Some(interval)))
+        .with_local_workers(workers, Some(interval));
+    if let Ok(control_dir) = env::var("BACKUP_CONTROL_DIR")
+        && !control_dir.trim().is_empty()
+    {
+        let backup = BackupConfig {
+            docker_self: self_name,
+            project_override,
+            control_dir: PathBuf::from(control_dir),
+            tools_context: PathBuf::from(setting("BACKUP_TOOLS_CONTEXT", "/backup-tools-context")),
+            tools_image_prefix: setting("BACKUP_TOOLS_IMAGE_PREFIX", "nautionette/backup-tools"),
+            tools_image_override: env::var("BACKUP_TOOLS_IMAGE")
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty()),
+            staging_volume_override: env::var("BACKUP_STAGING_VOLUME")
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty()),
+            archives_volume_override: env::var("BACKUP_ARCHIVES_VOLUME")
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty()),
+        };
+        config = config.with_local_backup(backup);
+    }
+    Ok(config)
 }
 
 #[tokio::main]

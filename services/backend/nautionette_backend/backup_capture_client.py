@@ -1,4 +1,9 @@
-"""Private Unix transport; the backend never receives plaintext or Docker access."""
+"""Private backup orchestration transport (Rust docker-broker HTTP or legacy Unix socket).
+
+The backend never receives plaintext snapshots or direct Docker access — it calls
+only fixed backup/restore verbs on `docker-broker` (authenticated with `X-Internal-Token`
+over the internal `control` network) or, in legacy/unit-test mode, over a Unix socket.
+"""
 
 from __future__ import annotations
 
@@ -9,10 +14,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from .backup_archive import _new_private_file
 from .backup_storage import BackupStorageError, DatasetSize
+from .config import settings
 
 Operation = Literal[
     "ping",
@@ -80,11 +87,92 @@ class Reply(BaseModel):
     restore: RestoreState | None = None
 
 
+_HTTP_ROUTES: dict[Operation, tuple[str, str]] = {
+    "ping": ("GET", "/backup/status"),
+    "restore_status": ("GET", "/backup/status"),
+    "inventory": ("GET", "/backup/inventory"),
+    "capture": ("POST", "/backup/capture"),
+    "release": ("POST", "/backup/release"),
+    "package": ("POST", "/backup/package"),
+    "discard": ("POST", "/backup/discard"),
+    "verify_restore": ("POST", "/backup/restore/verify"),
+    "start_restore": ("POST", "/backup/restore/start"),
+}
+
+
+def _timeout_for(operation: Operation) -> float:
+    if operation in {"ping", "inventory", "discard", "restore_status"}:
+        return 180.0
+    if operation == "release":
+        return 600.0
+    return 10800.0
+
+
 class CaptureClient:
-    def __init__(self, socket_path: Path, job_id: str | None = None, *, direct_publish: bool = False) -> None:
+    def __init__(
+        self,
+        socket_path: Path | None = None,
+        job_id: str | None = None,
+        *,
+        broker_url: str | None = None,
+        internal_token: str | None = None,
+        direct_publish: bool = False,
+    ) -> None:
+        if socket_path is None and not broker_url:
+            raise ValueError("CaptureClient requires either socket_path or broker_url")
         self.socket_path = socket_path
+        self.broker_url = broker_url.rstrip("/") if broker_url else None
+        self.internal_token = internal_token if internal_token is not None else settings.internal_token
         self.job_id = job_id
         self.direct_publish = direct_publish
+
+    def _http_request(
+        self,
+        operation: Operation,
+        *,
+        recipient: str | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> Reply:
+        assert self.broker_url is not None
+        method, path = _HTTP_ROUTES[operation]
+        url = f"{self.broker_url}{path}"
+        headers: dict[str, str] = {}
+        if self.internal_token:
+            headers["X-Internal-Token"] = self.internal_token
+        payload: dict[str, Any] = {}
+        if self.job_id is not None:
+            payload["job_id"] = self.job_id
+        if recipient is not None:
+            payload["recipient"] = recipient
+        if extra:
+            payload.update(extra)
+
+        timeout = httpx.Timeout(_timeout_for(operation), connect=15.0)
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                if method == "GET":
+                    response = client.get(url, headers=headers)
+                else:
+                    response = client.post(url, headers=headers, json=payload)
+        except httpx.HTTPError as exc:
+            raise BackupStorageError("Could not reach the backup capture service.") from exc
+
+        if response.status_code >= 400:
+            detail = ""
+            try:
+                body = response.json()
+                if isinstance(body, dict):
+                    detail = str(body.get("message") or body.get("detail") or "")
+            except ValueError:
+                detail = ""
+            raise BackupStorageError(detail or "The capture service rejected the request.")
+        try:
+            reply = Reply.model_validate_json(response.content)
+        except ValueError as exc:
+            raise BackupStorageError("Invalid response from the backup capture service.") from exc
+        if not reply.ok:
+            raise BackupStorageError(reply.message or "The capture service rejected the request.")
+        return reply
 
     @contextmanager
     def _request(
@@ -93,16 +181,15 @@ class CaptureClient:
         *,
         recipient: str | None = None,
         extra: dict[str, Any] | None = None,
-    ) -> Generator[tuple[Reply, BinaryIO]]:
+    ) -> Generator[tuple[Reply, BinaryIO | None]]:
+        if self.broker_url is not None:
+            yield self._http_request(operation, recipient=recipient, extra=extra), None
+            return
+
+        assert self.socket_path is not None
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-                short_ops = {"ping", "inventory", "discard", "restore_status"}
-                if operation in short_ops:
-                    connection.settimeout(180)
-                elif operation == "release":
-                    connection.settimeout(600)
-                else:
-                    connection.settimeout(10800)
+                connection.settimeout(_timeout_for(operation))
                 connection.connect(str(self.socket_path))
                 payload: dict[str, Any] = {
                     "operation": operation,
@@ -155,8 +242,8 @@ class CaptureClient:
             pass
 
     def package(self, destination: Path, *, recipient: str) -> Reply:
-        if self.direct_publish:
-            # Backup service writes directly to `backup-archives` with zero duplicate copy!
+        if self.direct_publish or self.broker_url is not None:
+            # Socketless `backup-tools` helper writes directly to `backup-archives` with zero duplicate copy!
             with self._request("package", recipient=recipient, extra={"direct": True}) as (reply, _):
                 if not reply.published_direct:
                     raise BackupStorageError("Backup service did not confirm direct archive publication.")
@@ -169,9 +256,11 @@ class CaptureClient:
             return self._stream(output, recipient=recipient)
 
     def _stream(self, output: BinaryIO, *, recipient: str) -> Reply:
-        # The server uses an explicit length and only replies after encryption
+        # Legacy Unix-socket transport uses an explicit length and only replies after encryption
         # succeeds; a dropped stream cannot publish a truncated archive.
         with self._request("package", recipient=recipient) as (reply, stream):
+            if stream is None:
+                raise BackupStorageError("Encrypted stream transfer requires Unix socket transport.")
             length = stream.read(8)
             if len(length) != 8 or (remaining := int.from_bytes(length)) == 0:
                 raise BackupStorageError("Invalid encrypted archive size from the capture service.")

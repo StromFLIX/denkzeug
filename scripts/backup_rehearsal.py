@@ -23,7 +23,6 @@ from scripts.smoke_auth import NoRedirect, authenticate
 
 COMPOSE_FILE = Path(__file__).resolve().parents[1] / "docker-compose.yaml"
 SERVICES = (
-    "backup",
     "postgres",
     "temporal",
     "maxio",

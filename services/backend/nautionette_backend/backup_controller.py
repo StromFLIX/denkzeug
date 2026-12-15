@@ -29,14 +29,26 @@ from .backup_storage import BackupStorageError, DatasetSize
 log = logging.getLogger(__name__)
 
 
+def _capture_endpoint() -> tuple[str | None, str | None]:
+    """Return `(broker_url, socket_path)` for backup orchestration."""
+    capture_url = os.environ.get("BACKUP_CAPTURE_URL", "").strip()
+    if capture_url:
+        return capture_url, None
+    socket_path = os.environ.get("BACKUP_CAPTURE_SOCKET", "").strip()
+    if socket_path:
+        return None, socket_path
+    return None, None
+
+
 def _configured_jobs() -> BackupJobs | None:
     control = os.environ.get("BACKUP_CONTROL_DIR", "")
     scratch = os.environ.get("BACKUP_SCRATCH_DIR", "")
-    socket = os.environ.get("BACKUP_CAPTURE_SOCKET", "")
-    if not control and not scratch and not socket:
+    broker_url, socket_path = _capture_endpoint()
+    has_transport = bool(broker_url or socket_path)
+    if not control and not scratch and not has_transport:
         return None
-    if not control or not scratch or not socket:
-        raise ValueError("Backup control, scratch and capture socket must be configured together")
+    if not control or not scratch or not has_transport:
+        raise ValueError("Backup control, scratch and capture transport must be configured together")
     mount = os.environ.get("BACKUP_DESTINATION_DIR", "")
     identity = os.environ.get("BACKUP_DESTINATION_ID", "")
     if bool(mount) != bool(identity) or (
@@ -53,7 +65,7 @@ def _configured_jobs() -> BackupJobs | None:
             raise ValueError("Backup control and scratch must be private app-owned directories")
     control_path = Path(control)
     if not (control_path / "phase").exists():
-        # Wait briefly if the Compose backup service is still provisioning control on first boot.
+        # Wait briefly if docker-broker is still provisioning control on first boot.
         for _ in range(10):
             if (control_path / "phase").exists():
                 break
@@ -177,11 +189,18 @@ class ExecutionAdapter:
 
 
 def capture_client(job_id: str | None = None) -> CaptureClient:
-    path = os.environ.get("BACKUP_CAPTURE_SOCKET")
-    if not path:
-        raise BackupStorageError("The capture service is unavailable.")
+    broker_url, socket_path = _capture_endpoint()
     direct = bool(jobs is not None and jobs.persistent_store)
-    return CaptureClient(Path(path), job_id, direct_publish=direct)
+    if broker_url:
+        return CaptureClient(job_id=job_id, broker_url=broker_url, direct_publish=True)
+    if socket_path:
+        return CaptureClient(Path(socket_path), job_id, direct_publish=direct)
+    raise BackupStorageError("The capture service is unavailable.")
+
+
+def has_capture_transport() -> bool:
+    broker_url, socket_path = _capture_endpoint()
+    return bool(broker_url or socket_path)
 
 
 def adapter_factory() -> Callable[[str], CaptureAdapter]:

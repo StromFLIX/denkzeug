@@ -335,6 +335,13 @@ pub(crate) fn image_messages_succeeded(body: &[u8]) -> bool {
         == Some(true)
 }
 
+pub(crate) fn context_tar_and_hash(root: &Path) -> io::Result<(Vec<u8>, String)> {
+    use sha2::{Digest, Sha256};
+    let tar = context_tar(root)?;
+    let hash = hex::encode(Sha256::digest(&tar))[..12].to_owned();
+    Ok((tar, hash))
+}
+
 fn context_tar(root: &Path) -> io::Result<Vec<u8>> {
     fn append(builder: &mut tar::Builder<Vec<u8>>, dir: &Path, root: &Path) -> io::Result<()> {
         let mut entries = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
@@ -382,6 +389,13 @@ pub(super) async fn agent_sets(State(broker): State<Arc<Broker>>) -> Json<Value>
 }
 
 pub(super) async fn rebuild(State(broker): State<Arc<Broker>>) -> Response {
+    if broker.maintenance_active() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail":"Backup or restore maintenance is in progress; retry shortly"})),
+        )
+            .into_response();
+    }
     if !broker.image_build_configured() {
         return (
             StatusCode::SERVICE_UNAVAILABLE,

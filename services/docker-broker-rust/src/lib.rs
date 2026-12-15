@@ -1,6 +1,7 @@
 //! Local broker migration spike. Mutations are disabled by default.
 
 mod artcraft;
+pub mod backup;
 pub mod credentials;
 mod engine;
 #[cfg(test)]
@@ -56,6 +57,7 @@ pub struct Config {
     workers: Option<workers::WorkerConfig>,
     reconcile_interval: Option<Duration>,
     image_build: Option<image_build::ImageConfig>,
+    backup: Option<backup::BackupConfig>,
     negotiate_api: bool,
     docker_config: Option<PathBuf>,
     telemetry: Option<Arc<telemetry::Otlp>>,
@@ -100,6 +102,7 @@ impl Config {
             workers: None,
             reconcile_interval: None,
             image_build: None,
+            backup: None,
             negotiate_api: false,
             docker_config: None,
             telemetry: None,
@@ -147,6 +150,11 @@ impl Config {
         self
     }
 
+    pub fn with_local_backup(mut self, backup: backup::BackupConfig) -> Self {
+        self.backup = Some(backup);
+        self
+    }
+
     /// Local tests only. Not a permission to attach to a live deployment.
     pub fn with_experimental_cleanup(mut self) -> Self {
         self.experimental_cleanup = true;
@@ -167,6 +175,7 @@ struct Broker {
     installing_artcraft: std::sync::Mutex<BTreeSet<String>>,
     verified_artcraft: std::sync::Mutex<BTreeSet<String>>,
     build_state: std::sync::Mutex<image_build::BuildState>,
+    backup: backup::BackupState,
     retired_complete: std::sync::atomic::AtomicBool,
     daemon_api: tokio::sync::OnceCell<(u16, u16)>,
     #[cfg(test)]
@@ -424,6 +433,7 @@ fn new_state(config: Config) -> Arc<Broker> {
         installing_artcraft: std::sync::Mutex::new(BTreeSet::new()),
         verified_artcraft: std::sync::Mutex::new(BTreeSet::new()),
         build_state: std::sync::Mutex::new(image_build::BuildState::default()),
+        backup: backup::BackupState::default(),
         retired_complete: std::sync::atomic::AtomicBool::new(false),
         daemon_api: tokio::sync::OnceCell::new(),
         #[cfg(test)]
@@ -461,6 +471,13 @@ pub fn managed_broker(mut config: Config) -> (Router, BrokerShutdown) {
     let interval = config.reconcile_interval.take();
     let telemetry = config.telemetry.clone();
     let state = new_state(config);
+    state.provision_backup_control();
+    if state.backup_configured() {
+        let recovery_broker = state.clone();
+        tokio::spawn(async move {
+            recovery_broker.recover_backup_on_startup().await;
+        });
+    }
     let monitor = interval.map(|interval| {
         let weak = Arc::downgrade(&state);
         let (stopping, mut stopped) = tokio::sync::watch::channel(false);
@@ -492,6 +509,9 @@ pub fn managed_broker(mut config: Config) -> (Router, BrokerShutdown) {
 
 impl Broker {
     async fn reconcile_pass(self: &Arc<Self>) {
+        if self.maintenance_active() {
+            return;
+        }
         self.reconcile_retired().await;
         if self.image_build_configured()
             && !matches!(
@@ -513,6 +533,7 @@ fn router_for_state(state: Arc<Broker>) -> Router {
     let experimental_cleanup = state.config.experimental_cleanup;
     let local_runtime = state.config.runtime.is_some();
     let local_workers = state.config.workers.is_some();
+    let local_backup = state.config.backup.is_some();
     if let Some(interval) = state.config.reconcile_interval {
         let weak = Arc::downgrade(&state);
         tokio::spawn(async move {
@@ -551,6 +572,17 @@ fn router_for_state(state: Arc<Broker>) -> Router {
                 "/agent/project-credentials",
                 post(runtime::refresh_credentials),
             );
+    }
+    if local_backup {
+        routes = routes
+            .route("/backup/status", get(backup::status))
+            .route("/backup/inventory", get(backup::inventory))
+            .route("/backup/capture", post(backup::capture))
+            .route("/backup/release", post(backup::release))
+            .route("/backup/package", post(backup::package))
+            .route("/backup/discard", post(backup::discard))
+            .route("/backup/restore/verify", post(backup::verify_restore))
+            .route("/backup/restore/start", post(backup::start_restore));
     }
     routes
         .layer(middleware::from_fn_with_state(state.clone(), authenticate))

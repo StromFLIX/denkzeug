@@ -349,6 +349,13 @@ pub(crate) fn parse_receipt(bytes: &[u8]) -> Result<Value, ()> {
 }
 
 pub(super) async fn restart(State(state): State<Arc<Broker>>) -> Response {
+    if state.maintenance_active() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail":"Backup or restore maintenance is in progress; retry shortly"})),
+        )
+            .into_response();
+    }
     // Detach from the HTTP consumer: a timed-out caller cannot drop the drain lock.
     let result = tokio::spawn(async move {
         let _lock = state.worker_ops.lock().await;

@@ -54,14 +54,25 @@ IMAGE_TRIGGERS: dict[str, tuple[str, ...]] = {
     "backup": (
         "services/backup/",
         "scripts/backup_restore.py",
-        "scripts/staging_refresh_host.py",
         "services/backend/nautionette_backend/backup_archive.py",
     ),
     "app-sandbox": ("services/app-sandbox/", "services/backend/nautionette_backend/app_sandbox.py"),
     "worker": ("services/worker/", "libs/nautionette/", "pyproject.toml", "uv.lock"),
     "workflow-mcp": ("services/workflow-mcp/", "libs/nautionette/", "pyproject.toml", "uv.lock"),
-    "docker-broker-rust-staging": ("services/docker-broker-rust/", "images/source-fingerprints.json"),
-    "docker-broker-rust-scratch": ("services/docker-broker-rust/", "images/source-fingerprints.json"),
+    "docker-broker-rust-staging": (
+        "services/docker-broker-rust/",
+        "services/backup/",
+        "scripts/backup_restore.py",
+        "services/backend/nautionette_backend/backup_archive.py",
+        "images/source-fingerprints.json",
+    ),
+    "docker-broker-rust-scratch": (
+        "services/docker-broker-rust/",
+        "services/backup/",
+        "scripts/backup_restore.py",
+        "services/backend/nautionette_backend/backup_archive.py",
+        "images/source-fingerprints.json",
+    ),
     "frontend": ("services/frontend/",),
     "website": ("services/website/",),
     "agentgateway": ("services/agentgateway/",),
@@ -125,7 +136,12 @@ def classify(paths: list[str] | None, *, force_full: bool = False) -> dict[str, 
     )
     rust_broker = ci_touched or _matches_any(
         paths,
-        ("services/docker-broker-rust/", "docker-compose", "images/source-fingerprints.json"),
+        (
+            "services/docker-broker-rust/",
+            "services/backup/",
+            "docker-compose",
+            "images/source-fingerprints.json",
+        ),
     )
     frontend = ci_touched or _matches_any(
         paths,

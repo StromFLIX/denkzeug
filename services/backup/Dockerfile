@@ -1,4 +1,6 @@
-FROM docker:29-cli AS docker
+# Socketless, networkless backup data-plane helper image.
+# Never mounts /var/run/docker.sock and contains no Docker CLI.
+# Spawned on demand by the Rust docker-broker with --network=none and explicit mounts.
 FROM python:3.13.18-slim-bookworm
 
 RUN apt-get update \
@@ -6,20 +8,13 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends age pigz rsync tar gzip ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=docker /usr/local/bin/docker /usr/bin/docker
-
 ENV PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app
 
 WORKDIR /app
-COPY scripts/ /app/scripts/
+COPY scripts/backup_restore.py /app/scripts/backup_restore.py
 COPY services/backend/nautionette_backend/backup_archive.py /app/services/backup/backup_archive.py
-COPY services/backup/ /app/services/backup/
+COPY services/backup/volume_helper.py /app/services/backup/volume_helper.py
+RUN printf '' > /app/scripts/__init__.py && printf '' > /app/services/__init__.py && printf '' > /app/services/backup/__init__.py
 
-RUN install -d -m 0700 /var/lib/denkzeug-backup /var/lib/denkzeug-backup/staging /var/lib/denkzeug-backup/control /var/lib/denkzeug-backup/archives \
-    && install -d -m 0750 /var/lib/denkzeug-backup/rpc
-
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD python -m services.backup.server --healthcheck
-
-CMD ["python", "-m", "services.backup.server"]
+ENTRYPOINT ["python", "-m", "services.backup.volume_helper"]

@@ -2,6 +2,7 @@
 //! Each mutation is exercised by the real Rust Engine adapter, not mocked methods.
 mod admission_cases;
 mod artifact_cases;
+mod backup_cases;
 mod credential_cases;
 mod fixture_artcraft_cases;
 mod image_cases;
@@ -36,6 +37,7 @@ struct Daemon {
     helper_exits: std::collections::VecDeque<i64>,
     wait_gate: Option<Arc<tokio::sync::Barrier>>,
     helper_output: Option<Value>,
+    helper_outputs: std::collections::VecDeque<String>,
     worker_health: Option<&'static str>,
     pulls: usize,
     builds: usize,
@@ -349,10 +351,12 @@ async fn daemon(State(state): State<Arc<Mutex<Daemon>>>, request: Request<Body>)
         }
         if method == "POST" && action == "stop" {
             d.containers.get_mut(&id).unwrap()["State"]["Status"] = json!("exited");
+            d.containers.get_mut(&id).unwrap()["State"]["Running"] = json!(false);
             return empty(204);
         }
         if method == "POST" && action == "kill" {
             d.containers.get_mut(&id).unwrap()["State"]["Status"] = json!("exited");
+            d.containers.get_mut(&id).unwrap()["State"]["Running"] = json!(false);
             return empty(204);
         }
         if method == "POST" && action == "wait" {
@@ -360,6 +364,9 @@ async fn daemon(State(state): State<Arc<Mutex<Daemon>>>, request: Request<Body>)
             return reply(200, json!({"StatusCode":exit}));
         }
         if method == "GET" && action == "logs" {
+            if let Some(raw) = d.helper_outputs.pop_front() {
+                return (StatusCode::OK, framed(raw.as_bytes())).into_response();
+            }
             let output = if let Some(value) = &d.helper_output {
                 value.clone()
             } else {

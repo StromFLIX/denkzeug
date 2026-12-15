@@ -19,15 +19,22 @@ RUN set -eu; \
     cp "target/$target/release/denkzeug-docker-broker-spike" /broker; \
     install -d -m 1777 /runtime/root-owned/tmp; \
     install -d -m 0755 /runtime/shared/projects; \
-    install -d -m 0700 /runtime/shared/chat-sessions
+    install -d -m 0700 /runtime/shared/chat-sessions; \
+    install -d -m 0700 /runtime/shared/var/lib/denkzeug-backup/control; \
+    install -d -m 0755 /backup-tools-context/scripts /backup-tools-context/services/backup /backup-tools-context/services/backend/nautionette_backend
+COPY services/backup/Dockerfile /backup-tools-context/Dockerfile
+COPY scripts/backup_restore.py /backup-tools-context/scripts/backup_restore.py
+COPY services/backend/nautionette_backend/backup_archive.py /backup-tools-context/services/backend/nautionette_backend/backup_archive.py
+COPY services/backup/volume_helper.py /backup-tools-context/services/backup/volume_helper.py
 
 FROM scratch AS candidate
 COPY --from=compile /broker /broker
 COPY --from=compile /runtime/root-owned/ /
 COPY --from=compile --chown=10001:10001 /runtime/shared/ /
+COPY --from=compile /backup-tools-context/ /backup-tools-context/
 COPY images/ /agent-images/
 COPY images/source-fingerprints.json /etc/nautionette/image-fingerprints.json
-ENV AGENT_IMAGES_DIR=/agent-images BROKER_PORT=9100 BROKER_DOCKER_SOCKET=/var/run/docker.sock
+ENV AGENT_IMAGES_DIR=/agent-images BACKUP_TOOLS_CONTEXT=/backup-tools-context BROKER_PORT=9100 BROKER_DOCKER_SOCKET=/var/run/docker.sock
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=5 CMD ["/broker", "healthcheck"]
 ENTRYPOINT ["/broker"]
 CMD ["--local-runtime"]

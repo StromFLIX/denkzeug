@@ -84,7 +84,7 @@ services:
       MODEL_KEY_PRESENT: ${MODEL_KEY_PRESENT:-}
       BACKUP_CONTROL_DIR: /var/lib/denkzeug-backup/control
       BACKUP_SCRATCH_DIR: /var/lib/denkzeug-backup/archives
-      BACKUP_CAPTURE_SOCKET: /var/lib/denkzeug-backup/rpc/capture.sock
+      BACKUP_CAPTURE_URL: http://docker-broker:9100
       BACKUP_DRAIN_SECONDS: ${BACKUP_DRAIN_SECONDS:-900}
     volumes:
       - workflows:/workflows
@@ -92,18 +92,15 @@ services:
       - backend-data:/data
       - projects:/projects
       - chat-sessions:/chat-sessions
-      # Private Compose backup service boundary. The backend only sees its own
-      # admission files, the fixed-verb Unix socket, and encrypted archives —
-      # never the Docker socket, plaintext snapshots, or recovery keys.
+      # Backup boundary: the backend only sees its own admission files and
+      # encrypted archives — never the Docker socket, plaintext snapshots, or
+      # recovery keys. Fixed backup verbs run via docker-broker on `control`.
       - backup-control:/var/lib/denkzeug-backup/control
-      - backup-rpc:/var/lib/denkzeug-backup/rpc:ro
       - backup-archives:/var/lib/denkzeug-backup/archives
       # Measure the actual MaxIO backing filesystem without write access to it.
       - maxio-data:/output-storage:ro
     networks: [edge, internal, control, outputs]
     depends_on:
-      backup:
-        condition: service_healthy
       temporal:
         condition: service_started
       agentgateway:
@@ -187,11 +184,12 @@ services:
     image: ${STACK_NAMESPACE:-nautionette}/docker-broker:dev
     restart: unless-stopped
     # Trust boundary. Only container with the Docker socket, so it exposes fixed
-    # verbs (run_agent / restart_worker) and never a generic run call.
+    # verbs (run_agent / restart_worker / backup & restore) and never a generic run call.
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - projects:/projects:ro
       - chat-sessions:/chat-sessions
+      - backup-control:/var/lib/denkzeug-backup/control
     environment:
       <<: *telemetry
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
@@ -202,6 +200,8 @@ services:
       IMAGE_PREFIX: ${STACK_NAMESPACE:-nautionette}/pi-
       BASE_IMAGE: ${STACK_NAMESPACE:-nautionette}/pi-base:dev
       AGENT_IMAGE_REGISTRY_PREFIX: ${AGENT_IMAGE_REGISTRY_PREFIX:-}
+      BACKUP_CONTROL_DIR: /var/lib/denkzeug-backup/control
+      BACKUP_TOOLS_IMAGE_PREFIX: ${STACK_NAMESPACE:-nautionette}/backup-tools
       WORKER_SERVICE_LABEL: com.docker.compose.service=worker
       WORKER_IMAGE: ${STACK_NAMESPACE:-nautionette}/worker:dev
       WORKER_REPLICAS: ${WORKER_REPLICAS:-1}
@@ -506,34 +506,6 @@ services:
       retries: 10
     <<: *logging
 
-  # Isolated backup & restore controller scoped strictly to this Compose project.
-  # Never exposes a network port; speaks fixed verbs over a private Unix socket.
-  backup:
-    build:
-      context: .
-      dockerfile: services/backup/Dockerfile
-    image: ${STACK_NAMESPACE:-nautionette}/backup:dev
-    restart: unless-stopped
-    environment:
-      BACKUP_SERVICE_DIR: /var/lib/denkzeug-backup/staging
-      BACKUP_CONTROL_DIR: /var/lib/denkzeug-backup/control
-      BACKUP_ARCHIVES_DIR: /var/lib/denkzeug-backup/archives
-      BACKUP_CAPTURE_SOCKET: /var/lib/denkzeug-backup/rpc/capture.sock
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - backup-control:/var/lib/denkzeug-backup/control
-      - backup-rpc:/var/lib/denkzeug-backup/rpc
-      - backup-staging:/var/lib/denkzeug-backup/staging
-      - backup-archives:/var/lib/denkzeug-backup/archives
-    networks: [control]
-    healthcheck:
-      test: ["CMD", "python", "-m", "services.backup.server", "--healthcheck"]
-      interval: 30s
-      timeout: 5s
-      start_period: 15s
-      retries: 3
-    <<: *logging
-
   # ------------------------------------------------------------------ frontend
 
   # One Quasar (Vue 3) codebase; this is its web target. Not published: the
@@ -669,7 +641,6 @@ volumes:
   artifacts:
   backend-data:
   backup-control:
-  backup-rpc:
   backup-staging:
   backup-archives:
   maxio-data:

@@ -135,7 +135,7 @@ async def overview(response: Response) -> BackupOverview:
     def _collect() -> BackupOverview:
         service_ok = True
         restore_state: RestoreState | None = None
-        if os.environ.get("BACKUP_CAPTURE_SOCKET"):
+        if backup_controller.has_capture_transport():
             try:
                 client = backup_controller.capture_client()
                 restore_state = client.restore_status()

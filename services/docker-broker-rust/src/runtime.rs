@@ -98,6 +98,12 @@ pub(super) async fn run(
     let Some(settings) = &broker.config.runtime else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if broker.maintenance_active() {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Backup or restore maintenance is in progress; retry shortly",
+        );
+    }
     if !job.is_object() {
         return reject("agent job must be an object");
     }
