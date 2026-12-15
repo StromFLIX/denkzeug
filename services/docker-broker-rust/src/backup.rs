@@ -11,10 +11,10 @@
 //!   and write the tiny broker-owned journal/restore-status + post-restore
 //!   schedule-pause marker).
 //! - Recovery keys (`AGE-SECRET-KEY-1…`) are validated in memory and passed into
-//!   the networkless helper container via an ephemeral root-only tmpfs file
-//!   copied via `PUT /containers/{id}/archive` (and unlinked immediately after
-//!   read by `volume_helper.py`) — never in env vars, CLI args, or persistent
-//!   volumes.
+//!   the networkless helper container via a root-only `0700` `/tmp/helper-in`
+//!   archive uploaded via `PUT /containers/{id}/archive?path=%2Ftmp` (unlinked
+//!   immediately after read by `volume_helper.py`, and container force-removed
+//!   on exit) — never in env vars, CLI args, or persistent volumes.
 //! - Strictly scoped to this broker's own `com.docker.compose.project` label so
 //!   staging and production can safely share one Docker host.
 //! - Uses an internal maintenance fence (`Broker::maintenance_active()`) instead
@@ -457,17 +457,28 @@ fn read_json_file(path: &Path) -> Option<Value> {
     serde_json::from_slice(&raw).ok()
 }
 
-fn make_single_file_tar(filename: &str, contents: &[u8], mode: u32) -> BResult<Vec<u8>> {
+fn make_helper_input_tar(files: &[(&str, &[u8])]) -> BResult<Vec<u8>> {
     let mut builder = tar::Builder::new(Vec::new());
-    let mut header = tar::Header::new_ustar();
-    header.set_size(contents.len() as u64);
-    header.set_mode(mode);
-    header.set_uid(0);
-    header.set_gid(0);
-    header.set_cksum();
+    let mut dir = tar::Header::new_ustar();
+    dir.set_entry_type(tar::EntryType::Directory);
+    dir.set_mode(0o700);
+    dir.set_uid(0);
+    dir.set_gid(0);
+    dir.set_size(0);
     builder
-        .append_data(&mut header, filename, contents)
+        .append_data(&mut dir, "helper-in", std::io::empty())
         .map_err(|_| BackupError::new("Could not package helper payload"))?;
+    for (filename, contents) in files {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_size(contents.len() as u64);
+        header.set_mode(0o600);
+        header.set_uid(0);
+        header.set_gid(0);
+        builder
+            .append_data(&mut header, format!("helper-in/{filename}"), *contents)
+            .map_err(|_| BackupError::new("Could not package helper payload"))?;
+    }
     builder
         .into_inner()
         .map_err(|_| BackupError::new("Could not finalize helper payload"))
@@ -1170,16 +1181,12 @@ impl Broker {
             }));
         }
 
-        let mut host_config = json!({
+        let host_config = json!({
             "Mounts": mounts,
             "NetworkMode": "none",
             "SecurityOpt": ["no-new-privileges:true"],
             "LogConfig": {"Type": "json-file", "Config": {"max-size": "4m", "max-file": "1"}},
         });
-        if !ephemeral_files.is_empty() {
-            host_config["Tmpfs"] =
-                json!({"/run/helper-in": "rw,nosuid,nodev,noexec,size=4m,mode=0700"});
-        }
 
         let body = json!({
             "Image": image,
@@ -1199,25 +1206,30 @@ impl Broker {
 
         let result = async {
             if !ephemeral_files.is_empty() {
-                for (name, bytes) in ephemeral_files {
-                    let tar_data = make_single_file_tar(name, bytes, 0o600)?;
-                    let query = form_urlencoded::Serializer::new(String::new())
-                        .append_pair("path", "/run/helper-in")
-                        .finish();
-                    let (status, _) = self
-                        .docker_payload(
-                            Method::PUT,
-                            &format!("{API}/containers/{id}/archive?{query}"),
-                            tar_data.into(),
-                            Some("application/x-tar"),
-                            1024,
-                            self.config.deadline,
-                        )
-                        .await
-                        .map_err(|_| BackupError::new("Could not deliver helper input"))?;
-                    if status != StatusCode::OK {
-                        return Err(BackupError::new("Docker rejected helper input delivery"));
-                    }
+                // Upload into `/tmp` (which always exists in the image rootfs and is NOT
+                // shadowed by a runtime-only tmpfs mount) as a root-only 0700 `helper-in/`
+                // directory; the container is force-removed immediately on exit and
+                // `volume_helper.py` unlinks secret files right after reading them.
+                let tar_data = make_helper_input_tar(ephemeral_files)?;
+                let query = form_urlencoded::Serializer::new(String::new())
+                    .append_pair("path", "/tmp")
+                    .finish();
+                let (status, _) = self
+                    .docker_payload(
+                        Method::PUT,
+                        &format!("{API}/containers/{id}/archive?{query}"),
+                        tar_data.into(),
+                        Some("application/x-tar"),
+                        1024,
+                        self.config.deadline,
+                    )
+                    .await
+                    .map_err(|_| BackupError::new("Could not deliver helper input"))?;
+                if status != StatusCode::OK {
+                    return Err(BackupError::new(format!(
+                        "Docker rejected helper input delivery (HTTP {})",
+                        status.as_u16()
+                    )));
                 }
             }
             self.start_container(&id).await?;
@@ -1658,7 +1670,7 @@ impl Broker {
                         "--target".into(),
                         format!("/staging/{snap_rel}"),
                         "--meta".into(),
-                        "/run/helper-in/meta.json".into(),
+                        "/tmp/helper-in/meta.json".into(),
                     ],
                     &[("meta.json", &meta_bytes)],
                     7200,
@@ -1858,7 +1870,7 @@ impl Broker {
                     "--token".into(),
                     token.to_owned(),
                     "--key-file".into(),
-                    "/run/helper-in/age.key".into(),
+                    "/tmp/helper-in/age.key".into(),
                 ],
                 &[("age.key", key_payload.as_bytes())],
                 7200,
@@ -2242,7 +2254,7 @@ impl Broker {
                         "--target".into(),
                         format!("/staging/snapshots/{safety_id}"),
                         "--meta".into(),
-                        "/run/helper-in/meta.json".into(),
+                        "/tmp/helper-in/meta.json".into(),
                     ],
                     &[("meta.json", &meta_bytes)],
                     7200,

@@ -444,7 +444,8 @@ async fn restore_verify_delivers_secret_key_only_via_ephemeral_tmpfs_archive_not
     assert_eq!(body["restore_preview"]["postgres_major"], "17");
     assert_eq!(body["restore_preview"]["safety_snapshot_fits"], true);
 
-    // Ensure the secret key NEVER appeared in container Cmd or Env, only in the tmpfs archive upload!
+    // Ensure the secret key NEVER appeared in container Cmd or Env, only in the
+    // root-only `/tmp/helper-in` archive upload (never shadowed by a Tmpfs mount)!
     let d = f.daemon.lock().unwrap();
     let create = d
         .calls
@@ -460,8 +461,15 @@ async fn restore_verify_delivers_secret_key_only_via_ephemeral_tmpfs_archive_not
     let create_str = create.2.to_string();
     assert!(!create_str.contains(&secret_key));
     assert_eq!(create.2["HostConfig"]["NetworkMode"], "none");
-    assert!(create.2["HostConfig"]["Tmpfs"]["/run/helper-in"].is_string());
+    assert!(create.2["HostConfig"].get("Tmpfs").is_none());
     assert!(!d.archives.is_empty());
+    let mut entries = tar::Archive::new(d.archives[0].as_slice());
+    let paths: Vec<String> = entries
+        .entries()
+        .unwrap()
+        .map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(paths, vec!["helper-in", "helper-in/age.key"]);
 }
 
 #[tokio::test]
