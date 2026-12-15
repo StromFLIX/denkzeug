@@ -18,7 +18,7 @@
           <span v-if="chat?.cli"> · CLI{{ chat.cli.device_name ? ` · ${chat.cli.device_name}` : '' }} · {{ chat.cli.connected ? 'Connected' : 'Offline' }}</span>
           <span v-if="chat?.timeout_exempt"> · No agent timeout</span>
         </p>
-        <p v-if="chat?.parent_chat_id" class="caption dim">
+        <p v-if="chat?.parent_chat_id" class="caption dim" role="note">
           Branched from <RouterLink :to="chatLocation(chat.parent_chat_id)">{{ chat.parent_chat_title || 'original chat' }}</RouterLink>.
           Messages and project work are independent. Earlier outputs remain in the original chat.
         </p>

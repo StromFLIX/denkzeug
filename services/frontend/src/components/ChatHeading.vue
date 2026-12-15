@@ -3,7 +3,7 @@
     <span :id="usageId" class="sr-only">{{ meter.label }}</span>
     <h1 class="pane-head__title" :aria-labelledby="titleId">
     <button class="chat-heading__trigger" type="button" aria-haspopup="dialog" :aria-expanded="open" :aria-controls="open ? detailsId : undefined"
-      :aria-labelledby="titleId" :aria-describedby="usageId">
+      :aria-label="`${title} — chat details`" :aria-describedby="usageId">
       <span class="chat-heading__title-row">
         <span :id="titleId" class="chat-heading__title">{{ title }}</span>
         <svg class="chat-heading__caret" viewBox="0 0 16 16" aria-hidden="true">
