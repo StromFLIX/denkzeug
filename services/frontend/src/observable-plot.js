@@ -16,10 +16,13 @@ export const MAX_PLOT_CODE_CHARS = 250_000
 export const MIN_PLOT_HEIGHT = 120
 export const MAX_PLOT_HEIGHT = 1600
 
-export function clampPlotHeight (value) {
+const MAX_FULLSCREEN_PLOT_HEIGHT = 8000
+
+export function clampPlotHeight (value, { fullscreen = false } = {}) {
   const n = Number(value)
   if (!Number.isFinite(n)) return 320
-  return Math.min(MAX_PLOT_HEIGHT, Math.max(MIN_PLOT_HEIGHT, Math.ceil(n)))
+  const maxHeight = fullscreen ? MAX_FULLSCREEN_PLOT_HEIGHT : MAX_PLOT_HEIGHT
+  return Math.min(maxHeight, Math.max(MIN_PLOT_HEIGHT, Math.ceil(n)))
 }
 
 export function detectObservableMode (raw) {
@@ -340,6 +343,11 @@ export function buildObservableSandboxDocument ({ d3Source, plotSource, instance
       post('error', { message: err && err.message ? String(err.message) : String(err) });
     }
   }
+
+  // A focused iframe does not bubble key events to the host dialog.
+  window.addEventListener('keydown', (event) => {
+    if (event.isTrusted && event.key === 'Escape' && !event.defaultPrevented) post('escape', {});
+  });
 
   window.addEventListener('message', (event) => {
     const msg = event.data;

@@ -27,6 +27,8 @@ test('validates code size and clamps iframe height bounds', () => {
   assert.equal(clampPlotHeight(20), 120)
   assert.equal(clampPlotHeight(420.2), 421)
   assert.equal(clampPlotHeight(9999), 1600)
+  assert.equal(clampPlotHeight(2000, { fullscreen: true }), 2000)
+  assert.equal(clampPlotHeight(9999, { fullscreen: true }), 8000)
 })
 
 test('builds an isolated CSP-locked sandbox document and escapes script tags and CSS', () => {

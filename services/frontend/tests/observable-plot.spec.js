@@ -84,6 +84,93 @@ test('renders full JavaScript Observable Plot with custom accessors inside an is
   await expect(plot.locator('.observable-plot__source')).toHaveCount(0)
 })
 
+test('expands, zooms and restores an inline plot without remounting its sandbox', async ({ page, context }) => {
+  await mockPlotChat(context, [
+    '```observable',
+    `const label = document.createElement('button');
+    label.textContent = 'Available width: ' + width;
+    return label;`,
+    '```'
+  ].join('\n'))
+  await page.goto('/chats/plot-chat')
+
+  const plot = page.locator('.observable-plot')
+  const iframe = plot.locator('iframe')
+  const frame = plot.frameLocator('iframe')
+  const widthLabel = frame.getByRole('button')
+  const expand = plot.getByRole('button', { name: 'Expand plot' })
+  await expect(widthLabel).toHaveText(/^Available width: \d+$/)
+  const inlineWidth = await widthLabel.textContent()
+  await frame.locator('html').evaluate(el => { el.dataset.mounted = 'original' })
+  await plot.getByRole('button', { name: 'View code' }).click()
+  await expand.click()
+
+  const fullscreen = page.getByRole('dialog', { name: 'Observable Plot fullscreen' })
+  const close = fullscreen.getByRole('button', { name: 'Close fullscreen plot' })
+  await expect(fullscreen).toBeVisible()
+  await expect(close).toBeFocused()
+  await expect.poll(async () => (await fullscreen.boundingBox()).width).toBe(1440)
+  const widthFrom = text => Number(text.split(': ')[1])
+  await expect.poll(async () => widthFrom(await widthLabel.textContent())).toBeGreaterThan(widthFrom(inlineWidth))
+  await expect(plot.locator('.observable-plot__source')).toHaveCount(0)
+
+  const fullscreenFrameWidth = (await iframe.boundingBox()).width
+  await fullscreen.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(fullscreen.getByLabel('Plot zoom')).toHaveText('150%')
+  await expect.poll(async () => (await iframe.boundingBox()).width).toBeGreaterThan(fullscreenFrameWidth)
+  const area = fullscreen.getByLabel('Plot area')
+  await area.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => area.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+  await expect(frame.locator('html')).toHaveAttribute('data-mounted', 'original')
+  await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts')
+
+  await fullscreen.getByRole('button', { name: 'Zoom out' }).click()
+  await expect(fullscreen.getByLabel('Plot zoom')).toHaveText('100%')
+  // Escape works even after the user focuses the contents of the sandbox.
+  await widthLabel.focus()
+  await expect(widthLabel).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(fullscreen).toHaveCount(0)
+  await expect(expand).toBeFocused()
+  await expect(widthLabel).toHaveText(inlineWidth)
+  await expect(plot.locator('.observable-plot__source')).toBeVisible()
+
+  await expand.click()
+  await expect(fullscreen.getByLabel('Plot zoom')).toHaveText('100%')
+  await close.click()
+  await expect(fullscreen).toHaveCount(0)
+  await expect(expand).toBeFocused()
+})
+
+test.describe('fullscreen plot on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  test('keeps the toolbar reachable while scrolling a tall diagram', async ({ page, context }) => {
+    await mockPlotChat(context, [
+      '```observable',
+      `const diagram = d3.create('svg').attr('width', width).attr('height', 2100);
+      diagram.append('text').attr('x', 4).attr('y', 2080).text('Bottom of diagram');
+      return diagram.node();`,
+      '```'
+    ].join('\n'))
+    await page.goto('/chats/plot-chat')
+
+    const plot = page.locator('.observable-plot')
+    await plot.getByRole('button', { name: 'Expand plot' }).tap()
+    const fullscreen = page.getByRole('dialog', { name: 'Observable Plot fullscreen' })
+    const close = fullscreen.getByRole('button', { name: 'Close fullscreen plot' })
+    await expect.poll(async () => (await fullscreen.boundingBox()).width).toBe(390)
+    const area = fullscreen.getByLabel('Plot area')
+    await expect.poll(() => area.evaluate(el => el.scrollHeight)).toBeGreaterThan(2100)
+    await area.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await expect(plot.frameLocator('iframe').getByText('Bottom of diagram')).toBeInViewport()
+    await expect(close).toBeInViewport()
+    await close.tap()
+    await expect(fullscreen).toHaveCount(0)
+  })
+})
+
 test('renders custom D3 donut chart using d3.pie() and d3.arc() and blocks parent/network access', async ({ page, context }) => {
   let externalHit = false
   await context.route('https://blocked.example/**', (route) => {
