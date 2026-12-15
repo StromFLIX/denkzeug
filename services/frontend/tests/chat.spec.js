@@ -1353,8 +1353,20 @@ for (const width of [320, 390, 1440]) test(`context gauge changes color without 
   await page.screenshot({ path: info.outputPath('compact-header.png') })
   await trigger.click()
   const details = page.getByRole('dialog', { name: 'Chat details' })
-  await expect(details).toContainText('8,900 of 10,000 tokens')
+  await expect(details).toBeInViewport({ ratio: 1 })
+  const bounds = await details.boundingBox()
+  expect(bounds.x).toBeGreaterThanOrEqual(0)
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(width)
+  expect(await details.evaluate(el => el.scrollWidth)).toBe(await details.evaluate(el => el.clientWidth))
+  await expect(details.getByRole('button', { name: 'Close chat details' })).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: info.outputPath('context-details.png') })
+  const usagePanel = details.getByRole('region', { name: 'Context window' })
+  await expect(usagePanel).toContainText('8,900 of 10,000 tokens')
+  await expect(usagePanel.getByText('89%', { exact: true })).toBeVisible()
+  await expect(usagePanel.getByText(/excludes unsent text/)).toBeHidden()
+  await usagePanel.getByText('About usage', { exact: true }).press('Enter')
+  await expect(usagePanel.getByText(/excludes unsent text/)).toBeVisible()
+  await usagePanel.getByText('About usage', { exact: true }).press('Enter')
   await details.getByRole('button', { name: 'Insert /compact', exact: true }).click()
   const draft = page.getByRole('textbox', { name: 'Message', exact: true })
   await expect(draft).toHaveValue('/compact ')
@@ -1366,6 +1378,38 @@ for (const width of [320, 390, 1440]) test(`context gauge changes color without 
   await expect(details.getByRole('button', { name: 'Insert /compact', exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(draft).toHaveValue('Keep this draft')
+})
+
+test('offline CLI details show a model limit without implying zero usage', async ({ page, context }, info) => {
+  const state = initial()
+  state.models = [{ id: 'test/model', context_length: 1_000_000 }]
+  const data = state.chats.alpha
+  Object.assign(data.chat, {
+    title: 'Can you tell me how many servers I have?',
+    agent_name: 'Coding with skillzz · CLI',
+    cli: { connected: false, device_name: 'Stromflix-PC' }
+  })
+  data.messages = [
+    { id: 'question', role: 'user', content: data.chat.title, meta: {} },
+    { id: 'answer', role: 'assistant', content: 'I can check the server inventory.', meta: {} }
+  ]
+  await mockChats(context, state)
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.goto('/chats/alpha')
+  const trigger = page.getByRole('heading', { level: 1 }).getByRole('button')
+  await expect(trigger.locator('.chat-heading__gauge')).toBeHidden()
+  await trigger.click()
+  const details = page.getByRole('dialog', { name: 'Chat details' })
+  await expect(details.getByRole('heading', { level: 2 })).toHaveText(data.chat.title)
+  await expect(details.locator('dt')).toHaveText(['Agent', 'Messages', 'CLI device'])
+  await expect(details.locator('dd')).toHaveText(['Coding with skillzz · CLI', '2', 'Stromflix-PC · Offline'])
+  await expect(details).toContainText('Model limit: 1,000,000 tokens')
+  await expect(details).toContainText('Usage hasn’t been reported yet.')
+  await expect(details.locator('.chat-details__bar')).toHaveCount(0)
+  await expect(details.getByRole('button', { name: 'Insert /compact' })).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath('offline-chat-details.png') })
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
 })
 
 test('context meter works with model tiers and failover windows', async ({ page, context }) => {
@@ -1400,7 +1444,9 @@ test('context meter works with model tiers and failover windows', async ({ page,
   await expect(meter).toHaveAccessibleDescription('Context unknown')
   await meter.click()
   const details = page.getByRole('dialog', { name: 'Chat details' })
-  await expect(details).toContainText('Model window: 100,000 tokens.')
+  await expect(details).toContainText('Model limit: 100,000 tokens')
+  await expect(details).toContainText('Usage hasn’t been reported yet.')
+  await expect(details.locator('.chat-details__bar')).toHaveCount(0)
   // Failover uses the responding fallback model's actual context window (50,000, not 100,000)
   data.active_turn.context = { model: 'copilot/fallback', tokens: 25000, source: 'provider' }
   await expect(meter).toHaveAccessibleDescription('50% context')

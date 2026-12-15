@@ -13,11 +13,28 @@
         <span v-if="draftCount" class="pane-head__badge">{{ draftCount }}</span>
       </button>
       <ChatHeading :key="chatId" :title="chat?.title || 'Chat'" :meter="meter" :can-compact="canInsertCompact" @insert-compact="insertCompact">
-        <p class="caption dim pane-head__meta">
-          {{ chat?.workflow_run ? `Workflow · ${workflowStatus}` : `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}${chat?.agent_name ? ` · ${chat.agent_name}` : ''}` }}
-          <span v-if="chat?.cli"> · CLI{{ chat.cli.device_name ? ` · ${chat.cli.device_name}` : '' }} · {{ chat.cli.connected ? 'Connected' : 'Offline' }}</span>
-          <span v-if="chat?.timeout_exempt"> · No agent timeout</span>
-        </p>
+        <template #facts>
+          <template v-if="chat?.workflow_run">
+            <dt>Workflow</dt>
+            <dd>{{ workflowStatus }}</dd>
+          </template>
+          <template v-else>
+            <template v-if="chat?.agent_name">
+              <dt>Agent</dt>
+              <dd>{{ chat.agent_name }}</dd>
+            </template>
+            <dt>Messages</dt>
+            <dd>{{ messages.length.toLocaleString() }}</dd>
+          </template>
+          <template v-if="chat?.cli">
+            <dt>CLI device</dt>
+            <dd>{{ chat.cli.device_name ? `${chat.cli.device_name} · ` : '' }}{{ chat.cli.connected ? 'Connected' : 'Offline' }}</dd>
+          </template>
+          <template v-if="chat?.timeout_exempt">
+            <dt>Timeout</dt>
+            <dd>No agent timeout</dd>
+          </template>
+        </template>
         <p v-if="chat?.parent_chat_id" class="caption dim" role="note">
           Branched from <RouterLink :to="chatLocation(chat.parent_chat_id)">{{ chat.parent_chat_title || 'original chat' }}</RouterLink>.
           Messages and project work are independent. Earlier outputs remain in the original chat.

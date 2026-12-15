@@ -34,14 +34,10 @@ export function contextMeter (context, window) {
   const percent = tokens !== null && window ? Math.round(tokens / window * 100) : null
   const count = (value) => value.toLocaleString()
   const label = percent !== null ? `${percent}% context` : tokens !== null ? `${count(tokens)} tokens` : 'Context unknown'
-  const detail = tokens !== null
-    ? `${count(tokens)}${window ? ` of ${count(window)}` : ''} tokens — last model response. ` +
-      'Includes system instructions, tools, cached input and output; excludes unsent text. ' +
-      'Chats resume native Pi sessions. Compaction retains a summary and recent context; original history stays retrievable.'
-    : 'Token usage is unavailable until the model reports it. No character-based estimate is used.'
   return {
     label,
-    title: detail + (window ? ` Model window: ${count(window)} tokens.` : ' Model context window is unknown.'),
+    usage: tokens !== null ? `${count(tokens)}${window ? ` of ${count(window)}` : ''} tokens` : null,
+    limit: window ? `${count(window)} tokens` : null,
     percent,
     width: Math.min(100, percent ?? 0)
   }

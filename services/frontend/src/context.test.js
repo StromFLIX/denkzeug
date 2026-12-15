@@ -26,19 +26,21 @@ test('meter shows actual token percentage and explains what was measured', () =>
   const meter = contextMeter(context, 10000)
   assert.equal(meter.label, '46% context')
   assert.equal(meter.width, 46)
-  assert.match(meter.title, /4,600 of 10,000 tokens/)
-  assert.match(meter.title, /last model response/)
-  assert.match(meter.title, /excludes unsent text/)
+  assert.equal(meter.usage, '4,600 of 10,000 tokens')
+  assert.equal(meter.limit, '10,000 tokens')
   const overflow = contextMeter({ tokens: 11000 }, 10000)
   assert.equal(overflow.label, '110% context')
   assert.equal(overflow.width, 100)
 })
 
 test('unknown usage or window never becomes a fake zero percent', () => {
-  assert.equal(contextMeter(null, 10000).label, 'Context unknown')
+  assert.deepEqual(contextMeter(null, 10000), {
+    label: 'Context unknown', usage: null, limit: '10,000 tokens', percent: null, width: 0
+  })
   assert.equal(contextMeter(null, null).width, 0)
-  assert.equal(contextMeter(context, null).label, '4,600 tokens')
-  assert.match(contextMeter(context, null).title, /window is unknown/)
+  assert.deepEqual(contextMeter(context, null), {
+    label: '4,600 tokens', usage: '4,600 tokens', limit: null, percent: null, width: 0
+  })
 })
 
 test('model tiers resolve windows and match primary, fallback, and recorded tier selections', () => {

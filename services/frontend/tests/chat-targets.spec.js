@@ -104,7 +104,9 @@ for (const width of [1280, 390, 320]) {
       }
       await expect(page).toHaveURL('/chats/cli-chat')
       await page.locator('.chat-heading__trigger').click()
-      await expect(page.getByRole('dialog', { name: 'Chat details' })).toContainText('CLI · home-server-1 · Connected')
+      const details = page.getByRole('dialog', { name: 'Chat details' })
+      await expect(details.getByText('CLI device', { exact: true })).toBeVisible()
+      await expect(details.getByText('home-server-1 · Connected', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: 'Close chat details' }).click()
       await expect.poll(() => state.sent.map(message => message.text)).toEqual(['Where are you running?'])
       const cli = state.chats['cli-chat']
@@ -118,7 +120,7 @@ for (const width of [1280, 390, 320]) {
       await expect(page.getByRole('button', { name: /^Run on:/ })).toHaveCount(0)
       await page.reload()
       await page.locator('.chat-heading__trigger').click()
-      await expect(page.getByRole('dialog', { name: 'Chat details' })).toContainText('CLI · home-server-1 · Connected')
+      await expect(details.getByText('home-server-1 · Connected', { exact: true })).toBeVisible()
     })
   })
 }
