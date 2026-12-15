@@ -38,6 +38,7 @@ struct Daemon {
     wait_gate: Option<Arc<tokio::sync::Barrier>>,
     helper_output: Option<Value>,
     helper_outputs: std::collections::VecDeque<String>,
+    helper_stderr_lines: Vec<String>,
     worker_health: Option<&'static str>,
     pulls: usize,
     builds: usize,
@@ -364,6 +365,18 @@ async fn daemon(State(state): State<Arc<Mutex<Daemon>>>, request: Request<Body>)
             return reply(200, json!({"StatusCode":exit}));
         }
         if method == "GET" && action == "logs" {
+            if query.get("follow").is_some_and(|v| v == "true")
+                && query.get("stdout").is_some_and(|v| v == "false")
+            {
+                let mut frames = Vec::new();
+                for line in d.helper_stderr_lines.drain(..) {
+                    let raw = format!("{line}\n");
+                    frames.extend([2, 0, 0, 0]);
+                    frames.extend((raw.len() as u32).to_be_bytes());
+                    frames.extend(raw.as_bytes());
+                }
+                return (StatusCode::OK, frames).into_response();
+            }
             if let Some(raw) = d.helper_outputs.pop_front() {
                 return (StatusCode::OK, framed(raw.as_bytes())).into_response();
             }

@@ -30,6 +30,7 @@ import stat
 import subprocess  # noqa: S404 -- fixed system tools; no shell
 import sys
 import tempfile
+import threading
 import time
 from contextlib import closing
 from pathlib import Path
@@ -51,6 +52,82 @@ _FIND = "/usr/bin/find"
 _AGE = "/usr/bin/age"
 _TAR = "/usr/bin/tar"
 _ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
+
+
+def _emit_progress(
+    *,
+    stage: str,
+    detail: str,
+    current: int | None = None,
+    total: int | None = None,
+    dataset: str | None = None,
+    bytes_done: int | None = None,
+    bytes_total: int | None = None,
+) -> None:
+    """Emit a single-line structured JSON progress event on stderr for docker-broker."""
+    payload: dict[str, Any] = {"progress": True, "stage": stage, "detail": detail}
+    if current is not None:
+        payload["current"] = current
+    if total is not None:
+        payload["total"] = total
+    if dataset is not None:
+        payload["dataset"] = dataset
+    if bytes_done is not None:
+        payload["bytes_done"] = max(0, int(bytes_done))
+    if bytes_total is not None:
+        payload["bytes_total"] = max(0, int(bytes_total))
+    try:
+        sys.stderr.write(json.dumps(payload) + "\n")
+        sys.stderr.flush()
+    except OSError:
+        pass
+
+
+def _dir_bytes_fast(path: Path) -> int:
+    try:
+        out = _run(_DU, "-sbx", "--", str(path), timeout=30)
+        return int(out.split()[0])
+    except Exception:  # noqa: BLE001 -- best-effort progress meter
+        return 0
+
+
+def _rsync_with_progress(
+    source: Path,
+    target: Path,
+    *,
+    excludes: tuple[str, ...] = (),
+    delete: bool = False,
+    stage: str,
+    detail: str,
+    index: int,
+    total: int,
+    dataset: str,
+    base_bytes: int,
+    total_bytes: int | None,
+) -> None:
+    """Run rsync while polling copied bytes in target every 1.2s for live progress."""
+    stop = threading.Event()
+
+    def _watcher() -> None:
+        while not stop.wait(1.2):
+            copied = _dir_bytes_fast(target)
+            _emit_progress(
+                stage=stage,
+                detail=detail,
+                current=index,
+                total=total,
+                dataset=dataset,
+                bytes_done=base_bytes + copied,
+                bytes_total=total_bytes,
+            )
+
+    thread = threading.Thread(target=_watcher, daemon=True)
+    thread.start()
+    try:
+        _rsync(source, target, excludes=excludes, delete=delete)
+    finally:
+        stop.set()
+        thread.join(timeout=2.0)
 
 
 def _run(*args: str, timeout: int = 7200) -> str:
@@ -204,15 +281,33 @@ def cmd_capture(volumes_dir: Path, target_root: Path, meta: dict[str, Any]) -> d
 
     digests: dict[str, dict[str, str | int]] = {}
     keys = sorted(set(meta["core"]) | set(meta["dynamic"]))
+    total_datasets = len(keys)
+    dataset_sizes: dict[str, int] = {}
     for key in keys:
+        src = volumes_dir / key
+        if src.is_dir():
+            dataset_sizes[key] = _dir_bytes_fast(src)
+    total_bytes = sum(dataset_sizes.values())
+    done_bytes = 0
+
+    for idx, key in enumerate(keys, start=1):
         source = volumes_dir / key
         if not source.is_dir():
             raise backup_restore.Rejected(f"Missing mounted dataset: {key}")
         dest = datasets_dir / key
         dest.mkdir(mode=0o700, exist_ok=True)
+        _emit_progress(
+            stage="copying",
+            detail=f"Copying {key} ({idx}/{total_datasets})…",
+            current=idx,
+            total=total_datasets,
+            dataset=key,
+            bytes_done=done_bytes,
+            bytes_total=total_bytes,
+        )
         if key == "backend-data":
             before_sig, before_sqlite = _backend_stamp(source)
-            _rsync(
+            _rsync_with_progress(
                 source,
                 dest,
                 excludes=(
@@ -221,19 +316,73 @@ def cmd_capture(volumes_dir: Path, target_root: Path, meta: dict[str, Any]) -> d
                     "/nautionette.db-shm",
                     "/nautionette.db-journal",
                 ),
+                stage="copying",
+                detail=f"Copying {key} ({idx}/{total_datasets})…",
+                index=idx,
+                total=total_datasets,
+                dataset=key,
+                base_bytes=done_bytes,
+                total_bytes=total_bytes,
+            )
+            _emit_progress(
+                stage="copying",
+                detail=f"Snapshotting SQLite database ({idx}/{total_datasets})…",
+                current=idx,
+                total=total_datasets,
+                dataset=key,
+                bytes_done=done_bytes,
+                bytes_total=total_bytes,
             )
             _sqlite_copy(source / "nautionette.db", dest / "nautionette.db")
             after_sig, after_sqlite = _backend_stamp(source)
             if before_sig != after_sig or before_sqlite != after_sqlite:
                 raise backup_restore.Rejected("Backend data changed while sealing snapshot")
+            _emit_progress(
+                stage="hashing",
+                detail=f"Checksumming {key} ({idx}/{total_datasets})…",
+                current=idx,
+                total=total_datasets,
+                dataset=key,
+                bytes_done=done_bytes + dataset_sizes.get(key, 0),
+                bytes_total=total_bytes,
+            )
             digest = backup_restore.fingerprint(dest)
         else:
             # All writer services for this dataset are already cleanly stopped and verified
             # free of foreign containers; copy once and hash the sealed destination directly
             # instead of hashing the entire dataset twice while the stack is offline.
-            _rsync(source, dest)
+            _rsync_with_progress(
+                source,
+                dest,
+                stage="copying",
+                detail=f"Copying {key} ({idx}/{total_datasets})…",
+                index=idx,
+                total=total_datasets,
+                dataset=key,
+                base_bytes=done_bytes,
+                total_bytes=total_bytes,
+            )
+            _emit_progress(
+                stage="hashing",
+                detail=f"Checksumming {key} ({idx}/{total_datasets})…",
+                current=idx,
+                total=total_datasets,
+                dataset=key,
+                bytes_done=done_bytes + dataset_sizes.get(key, 0),
+                bytes_total=total_bytes,
+            )
             digest = backup_restore.fingerprint(dest)
         digests[key] = digest
+        done_bytes += int(digest["bytes"])
+        _emit_progress(
+            stage="hashing",
+            detail=f"Sealed {key} ({idx}/{total_datasets})",
+            current=idx,
+            total=total_datasets,
+            dataset=key,
+            bytes_done=done_bytes,
+            bytes_total=max(total_bytes, done_bytes),
+        )
 
     pg = datasets_dir / "postgres-data"
     pg_version = (pg / "PG_VERSION").read_text(encoding="ascii").strip()
@@ -281,10 +430,32 @@ def cmd_package(staging_dir: Path, archives_dir: Path, job_id: str, recipient: s
     if not snapshot.is_dir():
         raise backup_restore.Rejected("Sealed snapshot not found")
     manifest = json.loads((snapshot / "manifest.json").read_text(encoding="utf-8"))
+    total_plain = int(manifest.get("bytes") or 0)
+    dataset_count = len(manifest.get("datasets", {}))
     archives_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     destination = archives_dir / f"denkzeug-{job_id}.tar.gz.age"
     destination.unlink(missing_ok=True)
-    sha256 = backup_archive.package_snapshot(snapshot, destination, recipient=recipient)
+
+    _emit_progress(
+        stage="encrypting",
+        detail="Compressing & encrypting archive…",
+        current=0,
+        total=dataset_count,
+        bytes_done=0,
+        bytes_total=total_plain,
+    )
+
+    def _on_written(written: int) -> None:
+        _emit_progress(
+            stage="encrypting",
+            detail="Compressing & encrypting archive…",
+            bytes_done=written,
+            bytes_total=total_plain,
+        )
+
+    sha256 = backup_archive.package_snapshot(
+        snapshot, destination, recipient=recipient, on_progress=_on_written
+    )
     if os.geteuid() == 0:
         os.chown(destination, APP_UID, APP_UID)
         os.chown(archives_dir, APP_UID, APP_UID)
@@ -400,6 +571,13 @@ def cmd_verify_restore(
     extract_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     try:
+        archive_size = archive_path.stat().st_size
+        _emit_progress(
+            stage="decrypting",
+            detail="Decrypting and extracting archive…",
+            bytes_done=0,
+            bytes_total=archive_size,
+        )
         # Secret key is passed via an anonymous pipe FD (/dev/fd/N) — never touches disk.
         r_fd, w_fd = os.pipe()
         tar_cmd = [
@@ -421,46 +599,64 @@ def cmd_verify_restore(
             os.write(w_fd, (key + "\n").encode("ascii"))
             os.close(w_fd)
             w_fd = -1
-            with (
-                archive_path.open("rb") as src,
-                subprocess.Popen(  # noqa: S603
-                    [_AGE, "--decrypt", "--identity", f"/dev/fd/{r_fd}"],
-                    stdin=src,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    pass_fds=(r_fd,),
-                    env=_ENV,
-                ) as age,
-            ):
-                assert age.stdout is not None
-                try:
-                    with (
-                        age.stdout,
-                        subprocess.Popen(  # noqa: S603
-                            tar_cmd,
-                            stdin=age.stdout,
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.PIPE,
-                            env=_ENV,
-                        ) as tar,
-                    ):
-                        _, tar_err = tar.communicate(timeout=7200)
-                        tar_rc = tar.returncode
-                except BaseException:
-                    age.kill()
-                    raise
-                age_rc = age.wait(timeout=120)
-                if age_rc != 0:
-                    raise backup_restore.Rejected(
-                        "Could not decrypt archive. Check that your recovery key matches this backup."
+            stop_watch = threading.Event()
+
+            def _watch_extract() -> None:
+                while not stop_watch.wait(1.5):
+                    extracted = _dir_bytes_fast(extract_dir)
+                    _emit_progress(
+                        stage="decrypting",
+                        detail="Decrypting and extracting archive…",
+                        bytes_done=extracted,
+                        bytes_total=archive_size,
                     )
-                if tar_rc != 0:
-                    detail = (tar_err or b"").decode("utf-8", "replace").strip().splitlines()
-                    hint = detail[-1][:160] if detail else ""
-                    raise backup_restore.Rejected(
-                        "Encrypted archive did not contain a valid tar.gz snapshot"
-                        + (f": {hint}" if hint else "")
-                    )
+
+            watcher = threading.Thread(target=_watch_extract, daemon=True)
+            watcher.start()
+            try:
+                with (
+                    archive_path.open("rb") as src,
+                    subprocess.Popen(  # noqa: S603
+                        [_AGE, "--decrypt", "--identity", f"/dev/fd/{r_fd}"],
+                        stdin=src,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        pass_fds=(r_fd,),
+                        env=_ENV,
+                    ) as age,
+                ):
+                    assert age.stdout is not None
+                    try:
+                        with (
+                            age.stdout,
+                            subprocess.Popen(  # noqa: S603
+                                tar_cmd,
+                                stdin=age.stdout,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE,
+                                env=_ENV,
+                            ) as tar,
+                        ):
+                            _, tar_err = tar.communicate(timeout=7200)
+                            tar_rc = tar.returncode
+                    except BaseException:
+                        age.kill()
+                        raise
+                    age_rc = age.wait(timeout=120)
+                    if age_rc != 0:
+                        raise backup_restore.Rejected(
+                            "Could not decrypt archive. Check that your recovery key matches this backup."
+                        )
+                    if tar_rc != 0:
+                        detail = (tar_err or b"").decode("utf-8", "replace").strip().splitlines()
+                        hint = detail[-1][:160] if detail else ""
+                        raise backup_restore.Rejected(
+                            "Encrypted archive did not contain a valid tar.gz snapshot"
+                            + (f": {hint}" if hint else "")
+                        )
+            finally:
+                stop_watch.set()
+                watcher.join(timeout=2.0)
         finally:
             os.close(r_fd)
             if w_fd >= 0:
@@ -483,7 +679,26 @@ def cmd_verify_restore(
             snap_root = children[0]
 
         snap_root.chmod(0o700)
-        manifest = backup_restore.verify(snap_root)
+        loaded = backup_restore.load_manifest(snap_root)
+        datasets_map = loaded["datasets"]
+        total_ds = len(datasets_map)
+        total_ds_bytes = int(loaded["bytes"])
+        checked_bytes = 0
+        for idx, (key, expected) in enumerate(sorted(datasets_map.items()), start=1):
+            _emit_progress(
+                stage="verifying",
+                detail=f"Verifying checksum for {key} ({idx}/{total_ds})…",
+                current=idx,
+                total=total_ds,
+                dataset=key,
+                bytes_done=checked_bytes,
+                bytes_total=total_ds_bytes,
+            )
+            actual = backup_restore.fingerprint(snap_root / "datasets" / key)
+            if actual != expected:
+                raise backup_restore.Rejected(f"Dataset checksum mismatch: {key}")
+            checked_bytes += int(expected["bytes"])
+        manifest = backup_restore.load_manifest(snap_root)
         free_bytes, _ = _staging_space(staging_dir)
         rel_path = str(snap_root.relative_to(staging_dir))
         return {
@@ -512,16 +727,48 @@ def cmd_apply(volumes_dir: Path, snapshot_root: Path) -> dict[str, Any]:
     """Replace mounted target volumes with verified snapshot datasets and re-verify fingerprints."""
     manifest = backup_restore.verify(snapshot_root)
     datasets = manifest["datasets"]
-    for key, expected in sorted(datasets.items()):
+    total_ds = len(datasets)
+    total_bytes = int(manifest["bytes"])
+    done_bytes = 0
+    for idx, (key, expected) in enumerate(sorted(datasets.items()), start=1):
         source = snapshot_root / "datasets" / key
         target = volumes_dir / key
         if not target.is_dir():
             raise backup_restore.Rejected(f"Target volume mount missing for dataset: {key}")
+        _emit_progress(
+            stage="restoring",
+            detail=f"Restoring {key} ({idx}/{total_ds})…",
+            current=idx,
+            total=total_ds,
+            dataset=key,
+            bytes_done=done_bytes,
+            bytes_total=total_bytes,
+        )
         _clear_directory(target)
-        _rsync(source, target)
+        _rsync_with_progress(
+            source,
+            target,
+            stage="restoring",
+            detail=f"Restoring {key} ({idx}/{total_ds})…",
+            index=idx,
+            total=total_ds,
+            dataset=key,
+            base_bytes=done_bytes,
+            total_bytes=total_bytes,
+        )
+        _emit_progress(
+            stage="verifying",
+            detail=f"Verifying restored {key} ({idx}/{total_ds})…",
+            current=idx,
+            total=total_ds,
+            dataset=key,
+            bytes_done=done_bytes + int(expected["bytes"]),
+            bytes_total=total_bytes,
+        )
         actual = backup_restore.fingerprint(target)
         if actual != expected:
             raise backup_restore.Rejected(f"Restored volume failed checksum verification: {key}")
+        done_bytes += int(expected["bytes"])
     os.sync()
     return {"restored": sorted(datasets.keys()), "bytes": manifest["bytes"]}
 

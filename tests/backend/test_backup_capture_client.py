@@ -70,7 +70,23 @@ def test_http_broker_transport_sends_internal_token_and_maps_routes(tmp_path: Pa
         def do_GET(self) -> None:
             received.append(("GET", self.path, self.headers.get("X-Internal-Token"), None))
             if self.path == "/backup/status":
-                self._reply({"ok": True, "restore": {"status": "idle"}})
+                self._reply(
+                    {
+                        "ok": True,
+                        "restore": {"status": "idle"},
+                        "progress": {
+                            "operation": "capture",
+                            "job_id": "a" * 32,
+                            "stage": "copying",
+                            "detail": "Copying maxio-data (4/8)…",
+                            "current": 4,
+                            "total": 8,
+                            "dataset": "maxio-data",
+                            "bytes_done": 1024,
+                            "bytes_total": 4096,
+                        },
+                    }
+                )
             elif self.path == "/backup/inventory":
                 self._reply(
                     {
@@ -112,6 +128,11 @@ def test_http_broker_transport_sends_internal_token_and_maps_routes(tmp_path: Pa
             direct_publish=True,
         )
         assert client.ping() is True
+        restore_state, progress = client.status()
+        assert restore_state.status == "idle"
+        assert progress is not None
+        assert progress.dataset == "maxio-data"
+        assert progress.bytes_done == 1024
         datasets, avail, dev = client.capacity()
         assert len(datasets) == 1 and avail == 10_000_000 and dev == 7
         client.capture()
@@ -127,6 +148,7 @@ def test_http_broker_transport_sends_internal_token_and_maps_routes(tmp_path: Pa
 
     assert all(tok == "secret-internal" for _, _, tok, _ in received)
     assert [path for _, path, _, _ in received] == [
+        "/backup/status",
         "/backup/status",
         "/backup/inventory",
         "/backup/capture",

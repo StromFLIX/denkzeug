@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .backup_admission import BackupAdmission, BackupDrainTimeout, BackupPhase, BackupRecoveryRequired
 from .backup_archive import validate_recipient
-from .backup_capture_client import RestoreState
+from .backup_capture_client import BackupProgress, RestoreState
 from .backup_storage import (
     BackupEstimate,
     BackupStorageError,
@@ -130,6 +130,7 @@ class BackupOverview(BaseModel):
     storage: BackupStorageSummary = Field(default_factory=BackupStorageSummary)
     next_scheduled_at: float | None = None
     restore: RestoreState | None = None
+    progress: BackupProgress | None = None
 
 
 class DatasetInventory(Protocol):
@@ -438,7 +439,13 @@ class BackupJobs:
             pass
         return "recovery-required"
 
-    def overview(self, *, restore: RestoreState | None = None, service_ok: bool = True) -> BackupOverview:
+    def overview(
+        self,
+        *,
+        restore: RestoreState | None = None,
+        progress: BackupProgress | None = None,
+        service_ok: bool = True,
+    ) -> BackupOverview:
         phase = self.phase()
         mounted = False
         if self.mount is not None:
@@ -467,6 +474,7 @@ class BackupJobs:
             storage=self._storage_summary(backups),
             next_scheduled_at=compute_next_run(config),
             restore=restore,
+            progress=progress,
         )
 
     def estimate(self, adapter: DatasetInventory, destination: Destination) -> BackupEstimate:

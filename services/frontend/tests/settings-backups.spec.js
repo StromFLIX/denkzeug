@@ -319,3 +319,43 @@ test('restore from uploaded file streams chunks once and reuses verify token on 
     }
   ])
 })
+
+test('live backup progress renders active dataset, byte counts, and smooth percentages during capture and packaging', async ({ page }) => {
+  const mock = await mockBackups(page, {
+    phase: 'read-only',
+    config: defaultConfig({ recipient }),
+    job: job('capturing'),
+    progress: {
+      operation: 'capture',
+      job_id: backupId,
+      stage: 'copying',
+      detail: 'Copying maxio-data (4/10)…',
+      current: 4,
+      total: 10,
+      dataset: 'maxio-data',
+      bytes_done: 1024 ** 3,
+      bytes_total: 2 * 1024 ** 3
+    }
+  })
+
+  await page.goto('/settings/backups')
+  await expect(page.getByText('Creating encrypted backup…')).toBeVisible()
+  await expect(page.getByText('Copying Workspace files and attachments (4/10)')).toBeVisible()
+  await expect(page.getByText('1 GiB / 2 GiB')).toBeVisible()
+  await expect(page.getByText('4 / 10 volumes')).toBeVisible()
+  await expect(page.getByText(/37% ·/)).toBeVisible()
+
+  // Advance state to packaging with encrypted bytes written
+  mock.state.phase = 'open'
+  mock.state.job = job('packaging')
+  mock.state.progress = {
+    operation: 'package',
+    job_id: backupId,
+    stage: 'encrypting',
+    detail: 'Compressing & encrypting archive…',
+    bytes_done: 512 * 1024 ** 2,
+    bytes_total: 2 * 1024 ** 3
+  }
+  await expect(page.getByText('512 MiB encrypted')).toBeVisible({ timeout: 5000 })
+  await expect(page.getByText('512 MiB written')).toBeVisible()
+})

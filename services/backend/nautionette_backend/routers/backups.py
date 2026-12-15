@@ -19,7 +19,7 @@ from .. import backup_controller
 from ..background import run_blocking, spawn
 from ..backup_admission import BackupRecoveryRequired
 from ..backup_archive import validate_recipient
-from ..backup_capture_client import RestorePreview, RestoreState
+from ..backup_capture_client import BackupProgress, RestorePreview, RestoreState
 from ..backup_jobs import (
     BackupConfig,
     BackupConfigUpdate,
@@ -135,13 +135,17 @@ async def overview(response: Response) -> BackupOverview:
     def _collect() -> BackupOverview:
         service_ok = True
         restore_state: RestoreState | None = None
+        progress: BackupProgress | None = None
         if backup_controller.has_capture_transport():
             try:
                 client = backup_controller.capture_client()
-                restore_state = client.restore_status()
+                if hasattr(client, "status"):
+                    restore_state, progress = client.status()
+                else:
+                    restore_state = client.restore_status()
             except BackupStorageError:
                 service_ok = False
-        return jobs.overview(restore=restore_state, service_ok=service_ok)
+        return jobs.overview(restore=restore_state, progress=progress, service_ok=service_ok)
 
     return await run_blocking(_collect)
 

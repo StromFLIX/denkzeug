@@ -67,6 +67,20 @@ class RestoreState(BaseModel):
     preview: RestorePreview | None = None
 
 
+class BackupProgress(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    operation: str = ""
+    job_id: str | None = None
+    stage: str = ""
+    detail: str = ""
+    current: int | None = None
+    total: int | None = None
+    dataset: str | None = None
+    bytes_done: int | None = None
+    bytes_total: int | None = None
+    updated_at: float | None = None
+
+
 class Reply(BaseModel):
     model_config = ConfigDict(extra="ignore")
     ok: bool
@@ -85,6 +99,7 @@ class Reply(BaseModel):
     project: str = ""
     restore_preview: RestorePreview | None = None
     restore: RestoreState | None = None
+    progress: BackupProgress | None = None
 
 
 _HTTP_ROUTES: dict[Operation, tuple[str, str]] = {
@@ -333,6 +348,10 @@ class CaptureClient:
                 raise BackupStorageError("Backup service did not confirm restore start.")
             return reply.restore
 
-    def restore_status(self) -> RestoreState:
+    def status(self) -> tuple[RestoreState, BackupProgress | None]:
         with self._request("restore_status") as (reply, _):
-            return reply.restore or RestoreState()
+            return reply.restore or RestoreState(), reply.progress
+
+    def restore_status(self) -> RestoreState:
+        restore, _ = self.status()
+        return restore

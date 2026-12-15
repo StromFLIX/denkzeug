@@ -735,3 +735,75 @@ async fn restore_automatically_rolls_back_to_safety_snapshot_when_apply_fails() 
     );
     assert!(!state.maintenance_active());
 }
+
+#[tokio::test]
+async fn backup_status_exposes_live_helper_progress_from_stderr_frames() {
+    let f = Fixture::new().await;
+    let job_id = "e".repeat(32);
+    let gate = Arc::new(tokio::sync::Barrier::new(2));
+    {
+        let mut d = f.daemon.lock().unwrap();
+        seed_stack(&mut d, "proj-stage", "staging", "v1.35.0");
+        d.wait_gate = Some(gate.clone());
+        d.helper_stderr_lines.push(
+            json!({
+                "progress": true,
+                "stage": "encrypting",
+                "detail": "Compressing & encrypting archive…",
+                "bytes_done": 536_870_912u64,
+                "bytes_total": 2_147_483_648u64,
+            })
+            .to_string(),
+        );
+        d.helper_outputs.push_back(
+            json!({
+                "ok": true,
+                "published_direct": true,
+                "size": 900_000_000u64,
+                "sha256": "0".repeat(64),
+                "release": "v1.35.0",
+                "created_at": "2026-04-15T03:00:00+00:00",
+                "dataset_bytes": 2_147_483_648u64,
+                "dataset_count": 8,
+            })
+            .to_string(),
+        );
+    }
+    let (state, _control) = backup_fixture(&f, "proj-stage");
+    let app = router_for_state(state);
+
+    let app_for_pkg = app.clone();
+    let jid = job_id.clone();
+    let pkg_task = tokio::spawn(async move {
+        post_json(
+            &app_for_pkg,
+            "/backup/package",
+            json!({"job_id": jid, "recipient": format!("age1{}", "q".repeat(58))}),
+        )
+        .await
+    });
+
+    // Wait until the stderr follower has updated in-memory progress while /wait is gated.
+    let mut observed = Value::Null;
+    for _ in 0..50 {
+        let (_, st) = get_json(&app, "/backup/status").await;
+        if st["progress"]["bytes_done"].as_u64() == Some(536_870_912u64) {
+            observed = st["progress"].clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert_eq!(observed["operation"], "package");
+    assert_eq!(observed["job_id"], job_id);
+    assert_eq!(observed["stage"], "encrypting");
+    assert_eq!(observed["bytes_done"], 536_870_912u64);
+    assert_eq!(observed["bytes_total"], 2_147_483_648u64);
+
+    // Release the helper wait barrier and confirm progress clears after completion.
+    gate.wait().await;
+    let (status, pkg_body) = pkg_task.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pkg_body["ok"], true);
+    let (_, after) = get_json(&app, "/backup/status").await;
+    assert!(after["progress"].is_null());
+}

@@ -43,6 +43,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
+use futures_util::StreamExt;
 use regex::Regex;
 use rustix::{
     fs::{FlockOperation, Mode, OFlags, chown, flock, open as unix_open},
@@ -162,6 +163,20 @@ pub struct BackupConfig {
     pub archives_volume_override: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct BackupProgress {
+    pub(crate) operation: String,
+    pub(crate) job_id: Option<String>,
+    pub(crate) stage: String,
+    pub(crate) detail: String,
+    pub(crate) current: Option<u64>,
+    pub(crate) total: Option<u64>,
+    pub(crate) dataset: Option<String>,
+    pub(crate) bytes_done: Option<u64>,
+    pub(crate) bytes_total: Option<u64>,
+    pub(crate) updated_at: f64,
+}
+
 pub(crate) struct BackupState {
     /// Serializes exclusive backup/restore engine operations.
     pub(crate) op_lock: tokio::sync::Mutex<()>,
@@ -174,6 +189,8 @@ pub(crate) struct BackupState {
     pub(crate) tools_image: std::sync::Mutex<Option<String>>,
     /// Serializes atomic JSON writes to `.broker-restore-status.json`.
     pub(crate) status_io: std::sync::Mutex<()>,
+    /// Live in-memory sub-step progress for the currently running backup/restore helper.
+    pub(crate) progress: std::sync::Mutex<Option<BackupProgress>>,
 }
 
 impl Default for BackupState {
@@ -184,6 +201,7 @@ impl Default for BackupState {
             maintenance: AtomicBool::new(false),
             tools_image: std::sync::Mutex::new(None),
             status_io: std::sync::Mutex::new(()),
+            progress: std::sync::Mutex::new(None),
         }
     }
 }
@@ -520,6 +538,84 @@ impl Broker {
 
     pub(crate) fn backup_configured(&self) -> bool {
         self.config.backup.is_some()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn set_progress(
+        &self,
+        operation: &str,
+        job_id: Option<&str>,
+        stage: &str,
+        detail: impl Into<String>,
+        current: Option<u64>,
+        total: Option<u64>,
+        dataset: Option<String>,
+        bytes_done: Option<u64>,
+        bytes_total: Option<u64>,
+    ) {
+        let mut guard = self.backup.progress.lock().unwrap();
+        *guard = Some(BackupProgress {
+            operation: operation.to_owned(),
+            job_id: job_id.map(str::to_owned),
+            stage: stage.to_owned(),
+            detail: detail.into(),
+            current,
+            total,
+            dataset,
+            bytes_done,
+            bytes_total,
+            updated_at: now_secs(),
+        });
+    }
+
+    fn clear_progress(&self) {
+        *self.backup.progress.lock().unwrap() = None;
+    }
+
+    fn read_progress(&self) -> Option<BackupProgress> {
+        self.backup.progress.lock().unwrap().clone()
+    }
+
+    fn apply_helper_progress_line(
+        &self,
+        line: &str,
+        operation: &str,
+        job_id: Option<&str>,
+        mirror_restore_status: bool,
+    ) {
+        let Ok(val) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        if val["progress"] != true {
+            return;
+        }
+        let stage = val["stage"].as_str().unwrap_or(operation);
+        let detail = val["detail"].as_str().unwrap_or("").to_owned();
+        if detail.is_empty() {
+            return;
+        }
+        let current = val["current"].as_u64();
+        let total = val["total"].as_u64();
+        let dataset = val["dataset"].as_str().map(str::to_owned);
+        let bytes_done = val["bytes_done"].as_u64();
+        let bytes_total = val["bytes_total"].as_u64();
+        self.set_progress(
+            operation,
+            job_id,
+            stage,
+            detail.clone(),
+            current,
+            total,
+            dataset,
+            bytes_done,
+            bytes_total,
+        );
+        if mirror_restore_status {
+            self.update_restore_status(json!({
+                "stage": stage,
+                "message": detail,
+            }));
+        }
     }
 
     /// Ensure the shared `backup-control` directory and initial `phase` file exist with uid 10001.
@@ -1138,16 +1234,103 @@ impl Broker {
 
     // --------------------------------------------------- helper container runner
 
+    /// Stream Docker's non-TTY stderr frames from a running helper container and update
+    /// in-memory `BackupProgress` as structured JSON progress lines arrive.
+    async fn follow_helper_stderr(
+        &self,
+        id: &str,
+        operation: &str,
+        job_id: Option<&str>,
+        mirror_restore_status: bool,
+    ) {
+        let Ok(response) = self
+            .docker_open(
+                Method::GET,
+                &format!("{API}/containers/{id}/logs?follow=true&stdout=false&stderr=true"),
+                Bytes::new(),
+                None,
+            )
+            .await
+        else {
+            return;
+        };
+        if response.status() != StatusCode::OK {
+            return;
+        }
+        let mut stream = response.into_body().into_data_stream();
+        let mut header = [0u8; 8];
+        let mut header_len = 0usize;
+        let mut remaining = 0usize;
+        let mut stream_type = 0u8;
+        let mut line_buf: Vec<u8> = Vec::new();
+        while let Some(Ok(chunk)) = stream.next().await {
+            let mut bytes: &[u8] = &chunk;
+            while !bytes.is_empty() {
+                if remaining == 0 {
+                    let take = (8 - header_len).min(bytes.len());
+                    header[header_len..header_len + take].copy_from_slice(&bytes[..take]);
+                    header_len += take;
+                    bytes = &bytes[take..];
+                    if header_len < 8 {
+                        break;
+                    }
+                    if !matches!(header[0], 1 | 2) || header[1..4] != [0, 0, 0] {
+                        return;
+                    }
+                    stream_type = header[0];
+                    remaining =
+                        u32::from_be_bytes([header[4], header[5], header[6], header[7]]) as usize;
+                    header_len = 0;
+                    continue;
+                }
+                let take = remaining.min(bytes.len());
+                if stream_type == 2 {
+                    let mut slice = &bytes[..take];
+                    while !slice.is_empty() {
+                        if let Some(pos) = slice.iter().position(|&b| b == b'\n') {
+                            if line_buf.len() + pos <= 16 * 1024 {
+                                line_buf.extend_from_slice(&slice[..pos]);
+                                if let Ok(line) = std::str::from_utf8(&line_buf) {
+                                    self.apply_helper_progress_line(
+                                        line.trim(),
+                                        operation,
+                                        job_id,
+                                        mirror_restore_status,
+                                    );
+                                }
+                            }
+                            line_buf.clear();
+                            slice = &slice[pos + 1..];
+                        } else {
+                            if line_buf.len() + slice.len() <= 16 * 1024 {
+                                line_buf.extend_from_slice(slice);
+                            } else {
+                                line_buf.clear();
+                            }
+                            break;
+                        }
+                    }
+                }
+                remaining -= take;
+                bytes = &bytes[take..];
+            }
+        }
+        if !line_buf.is_empty()
+            && let Ok(line) = std::str::from_utf8(&line_buf)
+        {
+            self.apply_helper_progress_line(line.trim(), operation, job_id, mirror_restore_status);
+        }
+    }
+
     /// Run a short-lived, socketless, networkless (`--network=none`) `backup-tools` helper
     /// container and parse its JSON stdout response.
     ///
     /// If `ephemeral_files` is provided, each `(filename, bytes)` pair is copied into
-    /// `/run/helper-in/<filename>` via `PUT /containers/{id}/archive` on a private tmpfs
-    /// BEFORE starting the container (used for `AGE-SECRET-KEY-1…` and capture metadata so
-    /// secrets never appear in env vars, CLI args, or persistent volumes).
+    /// `/tmp/helper-in/<filename>` via `PUT /containers/{id}/archive?path=%2Ftmp` BEFORE
+    /// starting the container (never in env vars, CLI args, or persistent volumes).
     #[allow(clippy::too_many_arguments)]
     async fn run_backup_helper(
-        &self,
+        self: &Arc<Self>,
         project: &str,
         staging_volume: &str,
         archives_volume: Option<(&str, bool)>,
@@ -1156,6 +1339,7 @@ impl Broker {
         cmd_args: Vec<String>,
         ephemeral_files: &[(&str, &[u8])],
         timeout_secs: u64,
+        progress_ctx: Option<(&str, Option<&str>, bool)>,
     ) -> BResult<Value> {
         let image = self.ensure_backup_tools_image().await?;
         let mut mounts = vec![json!({
@@ -1233,7 +1417,18 @@ impl Broker {
                 }
             }
             self.start_container(&id).await?;
-            let (status, wait_res) = self
+            let log_follower = progress_ctx.map(|(op, job_id, mirror)| {
+                let broker = self.clone();
+                let cid = id.clone();
+                let op_owned = op.to_owned();
+                let jid_owned = job_id.map(str::to_owned);
+                tokio::spawn(async move {
+                    broker
+                        .follow_helper_stderr(&cid, &op_owned, jid_owned.as_deref(), mirror)
+                        .await;
+                })
+            });
+            let wait_result = self
                 .docker_json(
                     Method::POST,
                     &format!("{API}/containers/{id}/wait?condition=not-running"),
@@ -1241,7 +1436,11 @@ impl Broker {
                     Duration::from_secs(timeout_secs),
                 )
                 .await
-                .map_err(|_| BackupError::new("Backup helper timed out"))?;
+                .map_err(|_| BackupError::new("Backup helper timed out"));
+            if let Some(handle) = log_follower {
+                let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+            }
+            let (status, wait_res) = wait_result?;
             if status != StatusCode::OK {
                 return Err(BackupError::new("Could not observe backup helper exit"));
             }
@@ -1396,6 +1595,7 @@ impl Broker {
         &self,
         top: &StackTopology,
         order: &[&str],
+        progress_op: Option<(&str, Option<&str>)>,
     ) -> BResult<Vec<RecordedService>> {
         let cfg = self.backup_cfg()?;
         let mut recorded = Vec::new();
@@ -1426,11 +1626,25 @@ impl Broker {
             false,
         )?;
 
+        let total_svcs = recorded.len() as u64;
         let stop_res: BResult<()> = async {
             for item in &recorded {
                 self.update_restart_policy(&item.id, NO_RESTART).await?;
             }
-            for item in &recorded {
+            for (idx, item) in recorded.iter().enumerate() {
+                if let Some((op, job_id)) = progress_op {
+                    self.set_progress(
+                        op,
+                        job_id,
+                        "stopping",
+                        format!("Stopping {} ({}/{total_svcs})…", item.service, idx + 1),
+                        Some((idx + 1) as u64),
+                        Some(total_svcs),
+                        None,
+                        None,
+                        None,
+                    );
+                }
                 let row = self.inspect_container_req(&item.id).await?;
                 if is_running(&row) {
                     let grace = if item.service == "backend" {
@@ -1488,9 +1702,31 @@ impl Broker {
         for item in recorded {
             by_svc.entry(item.service.as_str()).or_default().push(item);
         }
+        let total_svcs = recorded.len() as u64;
+        let mut started_count = 0u64;
         let mut errors = Vec::new();
         for &svc in order {
             for item in by_svc.get(svc).into_iter().flatten() {
+                started_count += 1;
+                if total_svcs > 0 {
+                    let prev = self.read_progress();
+                    let op = prev
+                        .as_ref()
+                        .map(|p| p.operation.as_str())
+                        .unwrap_or("capture");
+                    let jid = prev.as_ref().and_then(|p| p.job_id.as_deref());
+                    self.set_progress(
+                        op,
+                        jid,
+                        "restarting",
+                        format!("Starting {svc} ({started_count}/{total_svcs})…"),
+                        Some(started_count),
+                        Some(total_svcs),
+                        None,
+                        None,
+                        None,
+                    );
+                }
                 let start_res: BResult<()> = async {
                     let Some(current) = self.inspect_container_opt(&item.id).await? else {
                         return Ok(());
@@ -1568,7 +1804,7 @@ impl Broker {
 
     // --------------------------------------------------- backup operations
 
-    async fn op_inventory(&self) -> BResult<Value> {
+    async fn op_inventory(self: &Arc<Self>) -> BResult<Value> {
         let cfg = self.backup_cfg()?;
         let _lock = self.backup.op_lock.lock().await;
         if cfg.control_dir.join(JOURNAL_FILE).exists() {
@@ -1603,6 +1839,7 @@ impl Broker {
                 ],
                 &[],
                 600,
+                None,
             )
             .await?;
         Ok(json!({
@@ -1631,12 +1868,25 @@ impl Broker {
 
         // Fence new broker work and wait for any active agent turns to finish.
         let _fence = MaintenanceGuard::acquire(self);
+        self.set_progress(
+            "capture",
+            Some(job_id),
+            "draining",
+            "Waiting for active agent turns to finish…",
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
         self.wait_for_active_turns(120).await?;
 
         let (top, rows) = self.discover_topology().await?;
         self.assert_no_foreign_writers(&top, &rows)?;
 
-        let recorded = self.stop_stack_services(&top, STOP_FOR_CAPTURE).await?;
+        let recorded = self
+            .stop_stack_services(&top, STOP_FOR_CAPTURE, Some(("capture", Some(job_id))))
+            .await?;
         let snap_rel = format!("snapshots/{job_id}");
         let capture_result: BResult<Value> = async {
             self.verify_backend_admission(job_id, true)?;
@@ -1656,6 +1906,18 @@ impl Broker {
             for name in top.dynamic_volumes.keys() {
                 vol_map.insert(name.clone(), name.clone());
             }
+            let total_vols = vol_map.len() as u64;
+            self.set_progress(
+                "capture",
+                Some(job_id),
+                "copying",
+                format!("Preparing snapshot of {total_vols} volumes…"),
+                Some(0),
+                Some(total_vols),
+                None,
+                None,
+                None,
+            );
             let res = self
                 .run_backup_helper(
                     &top.project,
@@ -1674,8 +1936,20 @@ impl Broker {
                     ],
                     &[("meta.json", &meta_bytes)],
                     7200,
+                    Some(("capture", Some(job_id), false)),
                 )
                 .await?;
+            self.set_progress(
+                "capture",
+                Some(job_id),
+                "verifying_pg",
+                "Verifying clean PostgreSQL shutdown…",
+                Some(total_vols),
+                Some(total_vols),
+                Some("postgres-data".into()),
+                None,
+                None,
+            );
             self.check_postgres_shutdown(
                 &top.project,
                 &top.staging_volume,
@@ -1692,6 +1966,7 @@ impl Broker {
             let _ = self
                 .start_recorded_services(&recorded, START_AFTER_CAPTURE, true)
                 .await;
+            self.clear_progress();
         }
         // NOTE: Keep maintenance fence active until `/backup/release` restarts services if capture succeeded!
         if capture_result.is_ok() {
@@ -1717,18 +1992,30 @@ impl Broker {
         };
         if res.is_ok() {
             self.backup.maintenance.store(false, Ordering::SeqCst);
+            self.clear_progress();
         }
         res?;
         Ok(json!({"ok": true}))
     }
 
-    async fn op_package(&self, job_id: &str, recipient: &str) -> BResult<Value> {
+    async fn op_package(self: &Arc<Self>, job_id: &str, recipient: &str) -> BResult<Value> {
         if !BACKUP_ID_RE.is_match(job_id) {
             return Err(BackupError::new("Invalid backup job ID"));
         }
         if !AGE_RECIPIENT_RE.is_match(recipient) {
             return Err(BackupError::new("A native age recipient is required"));
         }
+        self.set_progress(
+            "package",
+            Some(job_id),
+            "encrypting",
+            "Compressing & encrypting archive…",
+            None,
+            None,
+            None,
+            Some(0),
+            None,
+        );
         let (top, _) = self.discover_topology().await?;
         let res = self
             .run_backup_helper(
@@ -1750,8 +2037,11 @@ impl Broker {
                 ],
                 &[],
                 7200,
+                Some(("package", Some(job_id), false)),
             )
-            .await?;
+            .await;
+        self.clear_progress();
+        let res = res?;
         Ok(json!({
             "ok": true,
             "published_direct": true,
@@ -1764,7 +2054,7 @@ impl Broker {
         }))
     }
 
-    async fn op_discard(&self, job_id: Option<&str>) -> BResult<Value> {
+    async fn op_discard(self: &Arc<Self>, job_id: Option<&str>) -> BResult<Value> {
         let _lock = self.backup.op_lock.lock().await;
         let (top, _) = self.discover_topology().await?;
         let mut args = vec!["discard".into(), "--staging".into(), "/staging".into()];
@@ -1783,8 +2073,10 @@ impl Broker {
             args,
             &[],
             300,
+            None,
         )
         .await?;
+        self.clear_progress();
         Ok(json!({"ok": true}))
     }
 
@@ -1844,11 +2136,12 @@ impl Broker {
     }
 
     async fn prepare_verified_snapshot(
-        &self,
+        self: &Arc<Self>,
         archive_mount_path: &str,
         secret_key: &str,
         token: &str,
         source_upload: Option<String>,
+        mirror_restore_status: bool,
     ) -> BResult<PreparedRestore> {
         let cfg = self.backup_cfg()?;
         let (top, rows) = self.discover_topology().await?;
@@ -1874,6 +2167,7 @@ impl Broker {
                 ],
                 &[("age.key", key_payload.as_bytes())],
                 7200,
+                Some(("verify_restore", Some(token), mirror_restore_status)),
             )
             .await?;
 
@@ -1943,8 +2237,10 @@ impl Broker {
         if !async_mode {
             let _lock = self.backup.op_lock.lock().await;
             let prepared = self
-                .prepare_verified_snapshot(&archive_mount_path, &key, &token, source_upload)
-                .await?;
+                .prepare_verified_snapshot(&archive_mount_path, &key, &token, source_upload, false)
+                .await;
+            self.clear_progress();
+            let prepared = prepared?;
             return Ok(json!({"ok": true, "restore_preview": prepared.preview}));
         }
 
@@ -1986,10 +2282,12 @@ impl Broker {
                         &key,
                         &token_clone,
                         source_upload,
+                        true,
                     )
                     .await
             }
             .await;
+            broker.clear_progress();
             match res {
                 Ok(prepared) => {
                     broker.update_restore_status(json!({
@@ -2102,6 +2400,7 @@ impl Broker {
                         ],
                         &[],
                         60,
+                        None,
                     )
                     .await?;
                 if check["exists"] != true {
@@ -2130,7 +2429,13 @@ impl Broker {
                     resolve_archive_mount_path(archive_id, upload_name)?;
                 let token = short_token(&archive_mount_path);
                 let prep = self
-                    .prepare_verified_snapshot(&archive_mount_path, &key, &token, source_upload)
+                    .prepare_verified_snapshot(
+                        &archive_mount_path,
+                        &key,
+                        &token,
+                        source_upload,
+                        false,
+                    )
                     .await?;
                 if !skip_safety_snapshot && prep.preview["safety_snapshot_fits"] != true {
                     let needed = prep.preview["safety_needed_bytes"].as_u64().unwrap_or(0);
@@ -2217,7 +2522,9 @@ impl Broker {
                 "stage": "stopping",
                 "message": "Stopping services cleanly…",
             }));
-            recorded = self.stop_stack_services(&top, STOP_FOR_RESTORE).await?;
+            recorded = self
+                .stop_stack_services(&top, STOP_FOR_RESTORE, Some(("restore", Some(&restore_id))))
+                .await?;
 
             let mut has_safety = false;
             if !skip_safety_snapshot {
@@ -2258,6 +2565,7 @@ impl Broker {
                     ],
                     &[("meta.json", &meta_bytes)],
                     7200,
+                    Some(("restore", Some(&restore_id), true)),
                 )
                 .await?;
                 has_safety = true;
@@ -2284,6 +2592,7 @@ impl Broker {
                     ],
                     &[],
                     7200,
+                    Some(("restore", Some(&restore_id), true)),
                 )
                 .await;
 
@@ -2312,6 +2621,7 @@ impl Broker {
                         ],
                         &[],
                         7200,
+                        Some(("restore", Some(&restore_id), true)),
                     )
                     .await?;
                     rolled_back = true;
@@ -2396,6 +2706,7 @@ impl Broker {
         if let Ok(cfg) = self.backup_cfg() {
             let _ = fs::remove_file(cfg.control_dir.join(PREPARED_META_FILE));
         }
+        self.clear_progress();
         if let Some(top) = last_top {
             let mut args = vec![
                 "discard".into(),
@@ -2424,6 +2735,7 @@ impl Broker {
                     args,
                     &[],
                     300,
+                    None,
                 )
                 .await;
         }
@@ -2452,6 +2764,7 @@ pub(super) async fn status(State(broker): State<Arc<Broker>>) -> Response {
         "status": "ok",
         "maintenance": broker.maintenance_active(),
         "restore": broker.read_restore_status(),
+        "progress": broker.read_progress(),
     }))
     .into_response()
 }

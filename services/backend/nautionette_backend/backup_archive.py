@@ -8,7 +8,8 @@ import hashlib
 import os
 import re
 import subprocess  # noqa: S404 -- fixed tools; no shell or user-controlled flags
-from collections.abc import Generator
+import time
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import mkstemp
@@ -75,7 +76,13 @@ def _tar_compress_flag() -> list[str]:
     return ["--gzip"]
 
 
-def package_snapshot(snapshot: Path, destination: Path, *, recipient: str) -> str:
+def package_snapshot(
+    snapshot: Path,
+    destination: Path,
+    *,
+    recipient: str,
+    on_progress: Callable[[int], None] | None = None,
+) -> str:
     """Publish a private .tar.gz.age file, streaming with no plaintext tar on disk.
 
     Returns the SHA-256 hex digest computed on the fly while writing ciphertext.
@@ -91,6 +98,8 @@ def package_snapshot(snapshot: Path, destination: Path, *, recipient: str) -> st
         raise ValueError("A native age recipient is required")
 
     digest = hashlib.sha256()
+    written = 0
+    last_report = time.monotonic()
     with (
         _new_private_file(destination) as output,
         subprocess.Popen(  # noqa: S603 -- fixed args; path passed as option value
@@ -129,6 +138,14 @@ def package_snapshot(snapshot: Path, destination: Path, *, recipient: str) -> st
                     while chunk := age.stdout.read(1024 * 1024):
                         digest.update(chunk)
                         output.write(chunk)
+                        written += len(chunk)
+                        if on_progress is not None:
+                            now = time.monotonic()
+                            if now - last_report >= 1.0:
+                                on_progress(written)
+                                last_report = now
+                if on_progress is not None:
+                    on_progress(written)
                 age_rc = age.wait()
         except BaseException:
             tar.kill()

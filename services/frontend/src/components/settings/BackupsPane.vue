@@ -51,11 +51,15 @@
         <div class="backup-progress-card__head">
           <span class="backup-dot backup-dot--pulse" aria-hidden="true" />
           <strong>Creating encrypted backup…</strong>
-          <span class="caption mono muted">{{ elapsedLabel(jobElapsed) }}</span>
+          <span class="caption mono muted">{{ progressPercent }}% · {{ elapsedLabel(jobElapsed) }}</span>
         </div>
         <p class="caption muted">{{ activePhaseDetail }}</p>
         <div class="backup-progress-track" aria-hidden="true">
           <div class="backup-progress-track__bar" :style="{ width: `${progressPercent}%` }" />
+        </div>
+        <div v-if="liveProgressLine" class="backup-progress-live">
+          <span class="backup-progress-live__detail">{{ liveProgressLine }}</span>
+          <span v-if="liveProgressMetric" class="caption mono muted">{{ liveProgressMetric }}</span>
         </div>
         <ol class="backup-steps">
           <li v-for="step in progressSteps" :key="step.key" class="backup-step" :class="`backup-step--${step.state}`">
@@ -879,32 +883,114 @@ const canStartBackup = computed(() => operational.value && hasRecipient.value &&
 const jobElapsed = computed(() => job.value?.created_at ? nowTick.value - job.value.created_at : 0)
 const restoreElapsed = computed(() => restoreStartedAt.value ? nowTick.value - restoreStartedAt.value : 0)
 
-const progressPercent = computed(() => ({
-  queued: 12,
-  draining: 32,
-  capturing: 62,
-  packaging: 86
-}[phase.value] ?? 10))
+const liveProgress = computed(() => {
+  const p = overview.value?.progress
+  if (!p) return null
+  if (p.job_id && job.value?.id && p.job_id !== job.value.id) return null
+  return p
+})
+
+const progressPercent = computed(() => {
+  const p = liveProgress.value
+  if (phase.value === 'queued') return 4
+  if (phase.value === 'draining') return 8
+  if (phase.value === 'capturing') {
+    if (p?.operation === 'capture') {
+      if (p.stage === 'stopping' && p.total) {
+        return Math.round(10 + 5 * Math.min(1, (p.current || 0) / p.total))
+      }
+      if (p.stage === 'copying' || p.stage === 'hashing') {
+        const frac = p.bytes_total > 0
+          ? Math.min(1, (p.bytes_done || 0) / p.bytes_total)
+          : (p.total > 0 ? Math.min(1, ((p.current || 1) - (p.stage === 'copying' ? 0.5 : 0)) / p.total) : 0.25)
+        return Math.round(15 + 43 * frac)
+      }
+      if (p.stage === 'verifying_pg') return 60
+      if (p.stage === 'restarting' && p.total) {
+        return Math.round(61 + 4 * Math.min(1, (p.current || 0) / p.total))
+      }
+    }
+    return 18
+  }
+  if (phase.value === 'packaging') {
+    if (p?.operation === 'package' && p.bytes_done != null) {
+      // Encrypted tar.gz is typically smaller than uncompressed dataset bytes; use an
+      // asymptotic curve once written bytes pass 80% of raw size so the bar never stalls early.
+      const est = p.bytes_total > 0 ? p.bytes_total * 0.7 : 0
+      const frac = est > 0 ? Math.min(0.95, p.bytes_done / (est + p.bytes_done * 0.15)) : 0.25
+      return Math.round(66 + 30 * frac)
+    }
+    return 68
+  }
+  return 10
+})
+
+const liveProgressLine = computed(() => {
+  const p = liveProgress.value
+  if (!p?.detail) return ''
+  if (phase.value === 'capturing' && p.operation !== 'capture') return ''
+  if (phase.value === 'packaging' && p.operation !== 'package') return ''
+  if (p.dataset && (p.stage === 'copying' || p.stage === 'hashing')) {
+    const verb = p.stage === 'hashing' ? 'Checksumming' : 'Copying'
+    const count = p.current && p.total ? ` (${p.current}/${p.total})` : ''
+    return `${verb} ${datasetLabel(p.dataset)}${count}`
+  }
+  return p.detail
+})
+
+const liveProgressMetric = computed(() => {
+  const p = liveProgress.value
+  if (!p) return ''
+  if (phase.value === 'capturing' && p.operation === 'capture') {
+    if (p.bytes_done != null && p.bytes_total > 0) {
+      return `${formatBytes(p.bytes_done)} / ${formatBytes(p.bytes_total)}`
+    }
+    if (p.current != null && p.total > 0) return `${p.current} / ${p.total}`
+  }
+  if (phase.value === 'packaging' && p.operation === 'package' && p.bytes_done != null) {
+    return `${formatBytes(p.bytes_done)} encrypted`
+  }
+  return ''
+})
 
 const activePhaseDetail = computed(() => ({
   queued: 'Preparing the backup service…',
   draining: 'Waiting for active chats and workflows to finish before sealing volumes.',
   capturing: 'Instance is briefly read-only while volumes are sealed. Chats stay readable.',
-  packaging: 'Writes are open again while the verified snapshot is encrypted with age.'
+  packaging: 'Writes are open again while the verified snapshot is compressed and encrypted with age.'
 }[phase.value] ?? 'Creating backup…'))
 
 const progressSteps = computed(() => {
   const order = ['draining', 'capturing', 'packaging', 'done']
   const currentIdx = phase.value === 'queued' ? 0 : Math.max(0, order.indexOf(phase.value))
+  const p = liveProgress.value
+  const volCount = p?.operation === 'capture' && p.total > 0 && (p.stage === 'copying' || p.stage === 'hashing' || p.stage === 'verifying_pg')
+    ? p.total
+    : 8
   const labels = [
     { key: 'draining', label: 'Pause writes & drain active work' },
-    { key: 'capturing', label: 'Seal consistent snapshot (8 volumes)' },
-    { key: 'packaging', label: 'Encrypt archive with age' },
+    { key: 'capturing', label: `Seal consistent snapshot (${volCount} volumes)` },
+    { key: 'packaging', label: 'Compress & encrypt archive with age' },
     { key: 'done', label: 'Verify & publish' }
   ]
   return labels.map((item, idx) => {
     const state = idx < currentIdx ? 'done' : idx === currentIdx ? 'active' : 'pending'
-    const statusText = state === 'done' ? 'Done' : state === 'active' ? 'In progress' : 'Pending'
+    let statusText = state === 'done' ? 'Done' : state === 'active' ? 'In progress' : 'Pending'
+    if (state === 'active') {
+      if (item.key === 'capturing' && p?.operation === 'capture') {
+        if ((p.stage === 'copying' || p.stage === 'hashing') && p.current && p.total) {
+          statusText = `${p.current} / ${p.total} volumes`
+        } else if (p.stage === 'stopping' && p.current && p.total) {
+          statusText = `Stopping ${p.current}/${p.total}`
+        } else if (p.stage === 'restarting' && p.current && p.total) {
+          statusText = `Starting ${p.current}/${p.total}`
+        } else if (p.stage === 'verifying_pg') {
+          statusText = 'Checking DB'
+        }
+      } else if (item.key === 'packaging' && p?.operation === 'package' && p.bytes_done != null) {
+        statusText = `${formatBytes(p.bytes_done)} written`
+      }
+    }
     return { ...item, state, statusText }
   })
 })
@@ -963,7 +1049,7 @@ let requestEpoch = 0
 function schedulePoll () {
   clearTimeout(pollTimer)
   if (lifetime.signal.aborted || restoring.value) return
-  if (busy.value) pollTimer = setTimeout(load, 2500)
+  if (busy.value) pollTimer = setTimeout(load, 1500)
 }
 
 async function load () {
@@ -1297,7 +1383,14 @@ async function pollVerification (verifyId) {
     overview.value = data
     const st = data?.restore
     if (!st || (verifyId && st.id && st.id !== verifyId)) continue
-    if (st.message) restoreStageText.value = st.message
+    if (st.message) {
+      const p = data?.progress
+      if (p?.operation === 'verify_restore' && p.bytes_done != null && p.bytes_total > 0) {
+        restoreStageText.value = `${st.message} (${formatBytes(p.bytes_done)} / ${formatBytes(p.bytes_total)})`
+      } else {
+        restoreStageText.value = st.message
+      }
+    }
     if (st.status === 'verified' && st.preview) {
       return st.preview
     }
@@ -1478,8 +1571,9 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
-.backup-progress-card__head { display: flex; align-items: center; gap: var(--space-2); }
-.backup-progress-card__head strong { flex: 1; font-size: .95rem; font-weight: 650; }
+.backup-progress-card__head { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem var(--space-2); }
+.backup-progress-card__head strong { flex: 1 1 auto; min-width: 11rem; font-size: .95rem; font-weight: 650; }
+.backup-progress-card__head .mono { white-space: nowrap; }
 .backup-dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); flex: none; }
 .backup-dot--pulse { animation: backup-pulse 1.5s ease-in-out infinite; }
 @keyframes backup-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
@@ -1487,6 +1581,24 @@ onBeforeUnmount(() => {
 .backup-progress-track__bar { height: 100%; background: var(--accent); border-radius: var(--radius-pill); transition: width .35s ease; }
 .backup-progress-track__bar--indeterminate { width: 42%; animation: backup-slide 1.5s ease-in-out infinite; }
 @keyframes backup-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
+.backup-progress-live {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25rem var(--space-3);
+  font-size: .82rem;
+  padding: .45rem .7rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.backup-progress-live__detail {
+  min-width: 0;
+  flex: 1 1 12rem;
+  color: var(--text);
+  font-weight: 500;
+}
+.backup-progress-live .mono { white-space: nowrap; flex: none; }
 .backup-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .55rem; }
 .backup-step { display: flex; align-items: center; gap: .6rem; font-size: .85rem; }
 .backup-step__icon {
