@@ -80,11 +80,11 @@ def test_readme_is_a_short_branded_front_page_with_real_images_and_status_badges
     assert "(docs/mcp-apps.md)" in text
     assert "workspace-demo" not in text
     assert "data:image" not in text
-    if not (ROOT / "LICENSE").exists():
-        assert "does not yet include a project-wide `LICENSE` file" in text
-        assert not re.search(r"shields\.io/[^\s\"]*license", text, re.I)
-    else:
-        assert "does not yet include a project-wide `LICENSE` file" not in text
+
+
+def test_readme_links_to_the_project_license():
+    assert "[MIT License](LICENSE)" in README.read_text()
+    assert (ROOT / "LICENSE").read_text().splitlines()[0] == "MIT License"
 
 
 def test_readme_and_setup_use_the_real_compose_entrypoint_and_required_secrets():

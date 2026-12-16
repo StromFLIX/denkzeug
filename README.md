@@ -179,5 +179,5 @@ data, technical identities and compatibility paths.
 **Naming:** Public links, new downloads and new installation defaults use Denkzeug.
 Existing installations should keep their namespaces, queues, buckets, and volumes.
 
-**Licensing:** this repository does not yet include a project-wide `LICENSE` file.
+**Licensing:** Denkzeug is licensed under the [MIT License](LICENSE).
 Third-party code, fonts and other bundled assets retain their own licenses.
