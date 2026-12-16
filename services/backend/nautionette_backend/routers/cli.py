@@ -23,6 +23,7 @@ from ..clients.http import shared
 from ..config import settings
 from ..db import db
 from ..events import bus
+from ..gateway_auth import admin_headers
 from ..model_diagnostics import Stage, diagnostic, failure_text
 from ..runtime import runtime
 from ..security import Principal, require_user
@@ -281,8 +282,8 @@ async def messages(
     if not isinstance(body.context.get("messages"), list):
         raise HTTPException(422, "The model context must contain a message list")
     # Deliberately do not forward client-supplied identity headers, URLs or options
-    # that affect routing. Provider protocol fields are not authentication inputs.
-    headers = {"Accept": "text/event-stream"}
+    # that affect routing. The backend authenticates its own private gateway request.
+    headers = {"Accept": "text/event-stream", **admin_headers()}
     if request.headers.get("x-denkzeug-explicit-off") == "1":
         headers["X-Denkzeug-Explicit-Off"] = "1"
     options = {

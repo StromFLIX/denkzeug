@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from nautionette_backend import cli_sessions, main
+from nautionette_backend.config import settings
 from nautionette_backend.routers import cli
 
 from .test_api_keys import create, external
@@ -230,9 +231,13 @@ def test_only_gateway_reviewed_stdio_tools_are_bridged(client, available, gatewa
 
 def test_model_proxy_keeps_gateway_identity_private(client, available, monkeypatch):
     seen = []
+    monkeypatch.setattr(settings, "gateway_admin_token", "test-gateway-admin")
+    monkeypatch.setattr(cli.gateway, "base_url", "http://gateway-admin.test:4002")
 
     async def upstream(request):
         seen.append(request)
+        if request.headers.get("authorization") != "Bearer test-gateway-admin":
+            return httpx.Response(401)
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
@@ -256,8 +261,10 @@ def test_model_proxy_keeps_gateway_identity_private(client, available, monkeypat
     body["model"] = MODEL
     result = http.post(f"{path}/v1/messages", headers=headers, json=body)
     assert result.status_code == 200 and "private upstream diagnostic" not in result.text
+    assert "test-gateway-admin" not in result.text
     assert "could not complete" in result.text and len(seen) == 1
-    assert not ({"authorization", "x-denkzeug-turn", "x-denkzeug-runner"} & set(seen[0].headers))
+    assert seen[0].url == "http://gateway-admin.test:4002/v1/messages"
+    assert not ({"x-denkzeug-turn", "x-denkzeug-runner"} & set(seen[0].headers))
 
 
 @pytest.mark.parametrize("mode", ["provider", "gateway", "stream", "recovered", "stopped"])
