@@ -88,7 +88,9 @@ pub fn plan_job(job: Value, context: &JobContext) -> io::Result<AgentPlan> {
     let mut environment = context.agent_env.clone();
     environment.remove("AGENT_JOB");
     environment.remove("AGENT_JOB_FILE");
-    if let Some(Value::String(token)) = gateway_token.filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) {
+    if let Some(Value::String(token)) =
+        gateway_token.filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+    {
         environment.insert("AGENT_GATEWAY_TOKEN".into(), token);
     }
     if let Some(trace) = &context.traced_parent {
