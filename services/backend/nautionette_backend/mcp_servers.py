@@ -239,7 +239,7 @@ async def probe_target(target: dict[str, Any]) -> McpProbeResult:
                             span.set_attribute("rpc.system", "mcp")
                             try:
                                 tools = await gateway.mcp_tools(
-                                    f"{settings.gateway_url.rstrip('/')}{path}", timeout=90
+                                    f"{settings.gateway_admin_url.rstrip('/')}{path}", timeout=90
                                 )
                             except MCPHTTPError as error:
                                 span.set_attribute("rpc.method", error.stage)
@@ -463,11 +463,12 @@ async def reconcile_selection() -> None:
 
 
 async def bootstrap_backend() -> None:
-    from . import mcp_oauth
+    from . import gateway_auth, mcp_oauth
     from .backup_write_fence import wait_to_write
 
-    # The backend MCP must never receive a universal human/application token.
-    credential = settings.internal_token
+    # The backend MCP must never receive a universal human/application token,
+    # and uses a dedicated transport secret distinct from INTERNAL_TOKEN.
+    credential = gateway_auth.backend_mcp_token()
     if not credential:
         logging.getLogger("uvicorn.error").error(
             "Backend MCP disabled: internal service credential is required"

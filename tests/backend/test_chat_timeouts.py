@@ -85,6 +85,8 @@ async def test_stream_runner_passes_the_correct_timeout_to_broker(live, db, monk
     assert len(calls) == 1 and calls[0][1] == (None if exempt else 3630)
     outgoing = dict(calls[0][0])
     assert outgoing.pop("output_publication")["grant"]
+    assert outgoing.pop("gateway_token").startswith("dzgw1.")
+    assert "gateway_token" not in job
     assert outgoing.pop("artcraft") == artcraft.for_run()
     assert outgoing.pop("mcp_targets") is None
     assert "mcp_targets" not in job

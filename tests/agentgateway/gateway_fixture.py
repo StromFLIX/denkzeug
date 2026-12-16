@@ -49,7 +49,15 @@ def run_gateway(
         "WORKFLOW_MCP_URL": workflow_mcp_url,
         **(env or {}),
     }
-    proc_env.pop("CLI_OAUTH_TOKEN", None)
+    for secret_key in (
+        "CLI_OAUTH_TOKEN",
+        "INTERNAL_TOKEN",
+        "GATEWAY_ADMIN_TOKEN",
+        "GATEWAY_WORKER_TOKEN",
+        "GATEWAY_TOKEN_SIGNING_KEY",
+    ):
+        if secret_key not in (env or {}):
+            proc_env.pop(secret_key, None)
 
     node = shutil.which("node")
     if not node:

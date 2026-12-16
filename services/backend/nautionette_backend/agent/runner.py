@@ -12,9 +12,9 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from nautionette.agent_limits import chat_timeout_exempt
 
-from .. import artcraft, chat_attachments, chat_outputs, mcp_selection, pi_packages
+from .. import artcraft, chat_attachments, chat_outputs, gateway_auth, mcp_selection, pi_packages
 from ..agent_prompts import CHAT_SYSTEM_PROMPT
-from ..clients import broker
+from ..clients import broker, gateway
 from ..config import settings
 from .timing import ActivityTiming
 
@@ -317,6 +317,43 @@ async def stream_agent(job: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
     timeout = None if chat_timeout_exempt(job) else job.get("timeout_seconds", 900) + 30
     from ..access import activity_grant
 
+    # Collect the exact model IDs this turn is allowed to call (primary + configured fallbacks).
+    allowed_models: list[str] | None = None
+    primary_model = outgoing.get("model")
+    if isinstance(primary_model, str) and primary_model.strip():
+        seen_models: list[str] = [primary_model.strip()]
+        raw_fallbacks = outgoing.get("model_fallbacks")
+        if isinstance(raw_fallbacks, list):
+            for fb in raw_fallbacks:
+                if isinstance(fb, dict):
+                    fb_raw = fb.get("id")
+                    if isinstance(fb_raw, str) and fb_raw.strip():
+                        fb_id = fb_raw.strip()
+                        if fb_id not in seen_models:
+                            seen_models.append(fb_id)
+        allowed_models = seen_models
+
+    turn_ttl = (
+        settings.agent_run_timeout_seconds + 300
+        if chat_timeout_exempt(job)
+        else int(job.get("timeout_seconds") or 900) + 300
+    )
+    subject = (
+        f"turn:{job['turn_id']}"
+        if job.get("turn_id")
+        else f"run:{job.get('run_id') or job.get('origin', {}).get('workflow_id', 'agent')}"
+    )
+    minted = gateway_auth.mint_agent_token(
+        subject=subject,
+        mcp_tools=selected_tools,
+        mcp_targets=outgoing["mcp_targets"],
+        models=allowed_models,
+        ttl_seconds=turn_ttl,
+        first_party_control=True,
+    )
+    if minted is not None:
+        outgoing["gateway_token"] = minted[0]
+
     with (
         chat_outputs.publication_grant(job.get("chat_id", ""), job.get("turn_id", "")) as chat_grant,
         activity_grant(
@@ -328,12 +365,16 @@ async def stream_agent(job: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
     ):
         if grant := chat_grant or workflow_grant:
             outgoing["output_publication"] = grant
-        async for event in broker.run_agent(outgoing, timeout=timeout):
-            if "mcp_app" in event:
-                from ..mcp_app_results import capture_result
+        try:
+            async for event in broker.run_agent(outgoing, timeout=timeout):
+                if "mcp_app" in event:
+                    from ..mcp_app_results import capture_result
 
-                event = capture_result(job, event)
-            yield event
+                    event = capture_result(job, event)
+                yield event
+        finally:
+            if minted is not None:
+                await gateway.revoke_agent_token(minted[1], minted[2])
 
 
 async def call_agent(

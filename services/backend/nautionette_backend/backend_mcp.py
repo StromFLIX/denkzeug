@@ -231,8 +231,10 @@ class BackendMCP:
         authorization = Headers(scope=scope).get("authorization", "")
         supplied = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
         # The gateway transport is a service, never an APP_TOKEN-backed human.
-        expected = settings.internal_token
-        from . import api_keys
+        from . import api_keys, gateway_auth
+
+        expected_mcp = gateway_auth.backend_mcp_token()
+        expected_internal = settings.internal_token
 
         if supplied.startswith("dz_key_"):
             request = Request(scope)
@@ -245,7 +247,10 @@ class BackendMCP:
             except HTTPException as exc:
                 await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
                 return
-        elif not expected or not token_matches(supplied, expected):
+        elif not (
+            (expected_mcp and token_matches(supplied, expected_mcp))
+            or (expected_internal and token_matches(supplied, expected_internal))
+        ):
             await JSONResponse({"detail": "unauthorized"}, status_code=401)(scope, receive, send)
             return
         if self.manager is None:

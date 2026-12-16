@@ -83,10 +83,14 @@ pub fn plan_job(job: Value, context: &JobContext) -> io::Result<AgentPlan> {
         .remove("project_credentials")
         .unwrap_or_else(|| json!([]));
     let outputs = job.remove("output_publication");
+    let gateway_token = job.remove("gateway_token");
     job.remove("_trace_context");
     let mut environment = context.agent_env.clone();
     environment.remove("AGENT_JOB");
     environment.remove("AGENT_JOB_FILE");
+    if let Some(Value::String(token)) = gateway_token.filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) {
+        environment.insert("AGENT_GATEWAY_TOKEN".into(), token);
+    }
     if let Some(trace) = &context.traced_parent {
         job.insert("_trace_context".into(), json!({"traceparent":trace}));
         environment.insert("TRACEPARENT".into(), trace.clone());

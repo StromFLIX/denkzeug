@@ -85,6 +85,7 @@ class McpClient:
                 elif parsed is not None:
                     raise WatchError("Expected a JSON list or null in NAUTIONETTE_MCP_TARGETS_JSON")
         self.targets = targets
+        self.gateway_token = (os.environ.get("AGENT_GATEWAY_TOKEN") or "").strip()
         self.request_timeout = request_timeout
         self.session_id: str | None = None
         self._msg_id = 0
@@ -96,6 +97,8 @@ class McpClient:
             "accept": "application/json, text/event-stream",
             "mcp-protocol-version": MCP_PROTOCOL_VERSION,
         }
+        if self.gateway_token:
+            headers["authorization"] = f"Bearer {self.gateway_token}"
         if self.targets is not None:
             headers["x-nautionette-mcp-targets"] = ",".join(self.targets)
         if self.session_id:

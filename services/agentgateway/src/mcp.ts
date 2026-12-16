@@ -34,6 +34,7 @@ interface GatewayMcpSession {
   failOpen: boolean;
   targets: McpTargetValue[];
   allowTool?: (target: McpTargetValue, name: string) => boolean;
+  ownerId?: string;
   upstreams: Map<string, UpstreamSession>;
   lastAccess: number;
 }
@@ -242,8 +243,18 @@ async function closeUpstream(upstream: UpstreamSession): Promise<void> {
   }
 }
 
-function filterTargetsForRequest(targets: McpTargetValue[], headerValue: string | string[] | undefined): McpTargetValue[] {
-  const active = targets.filter((t) => t.condition?.trim() !== "false");
+function filterTargetsForRequest(
+  targets: McpTargetValue[],
+  headerValue: string | string[] | undefined,
+  options: {
+    allowedTargets?: Set<string> | null;
+    includeFirstParty?: boolean;
+  } = {},
+): McpTargetValue[] {
+  let active = targets.filter((t) => t.condition?.trim() !== "false");
+  if (options.allowedTargets) {
+    active = active.filter((t) => options.allowedTargets!.has(t.name));
+  }
   if (headerValue === undefined) return active;
   const raw = Array.isArray(headerValue) ? headerValue.join(",") : headerValue;
   const requested = new Set(
@@ -252,8 +263,14 @@ function filterTargetsForRequest(targets: McpTargetValue[], headerValue: string 
       .map((s) => s.trim())
       .filter(Boolean),
   );
-  // First-party targets (backend and baseline workflows) stay available under scoped target headers.
-  return active.filter((t) => t.name === "backend" || t.name === "workflows" || requested.has(t.name));
+  const includeFirstParty = options.includeFirstParty !== false;
+  // First-party targets (backend and baseline workflows) stay available under scoped target headers
+  // when permitted by the caller's policy (still constrained by allowedTargets and allowTool).
+  return active.filter(
+    (t) =>
+      (includeFirstParty && (t.name === "backend" || t.name === "workflows")) ||
+      requested.has(t.name),
+  );
 }
 
 function writeJson(
@@ -308,6 +325,9 @@ export class McpFederation {
       prefixTools: boolean;
       failOpen: boolean;
       allowTool?: (target: McpTargetValue, name: string) => boolean;
+      allowedTargets?: Set<string> | null;
+      includeFirstParty?: boolean;
+      ownerId?: string;
     },
   ): Promise<void> {
     const sessionHeader = req.headers["mcp-session-id"];
@@ -315,7 +335,10 @@ export class McpFederation {
 
     if (req.method === "DELETE") {
       if (sessionId) {
-        await this.closeSession(sessionId);
+        const existing = this.sessions.get(sessionId);
+        if (existing && (!existing.ownerId || existing.ownerId === options.ownerId)) {
+          await this.closeSession(sessionId);
+        }
       }
       res.writeHead(204);
       res.end();
@@ -355,7 +378,10 @@ export class McpFederation {
         typeof params.protocolVersion === "string" && params.protocolVersion
           ? params.protocolVersion
           : "2025-06-18";
-      const scopedTargets = filterTargetsForRequest(options.targets, req.headers[MCP_TARGETS_HEADER]);
+      const scopedTargets = filterTargetsForRequest(options.targets, req.headers[MCP_TARGETS_HEADER], {
+        allowedTargets: options.allowedTargets,
+        includeFirstParty: options.includeFirstParty,
+      });
       const newSessionId = randomUUID();
       const session: GatewayMcpSession = {
         id: newSessionId,
@@ -365,6 +391,7 @@ export class McpFederation {
         failOpen: options.failOpen,
         targets: scopedTargets,
         allowTool: options.allowTool,
+        ownerId: options.ownerId,
         upstreams: new Map(),
         lastAccess: Date.now(),
       };
@@ -430,7 +457,7 @@ export class McpFederation {
     }
 
     const session = this.sessions.get(sessionId);
-    if (!session) {
+    if (!session || (session.ownerId && session.ownerId !== options.ownerId)) {
       writeJson(res, 404, {
         jsonrpc: "2.0",
         id,

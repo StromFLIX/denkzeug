@@ -49,14 +49,19 @@ services:
       DENKZEUG_SMTP_FROM: ${DENKZEUG_SMTP_FROM:-}
       DENKZEUG_SMTP_TLS_MODE: ${DENKZEUG_SMTP_TLS_MODE:-starttls}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN to an independent strong secret}
+      GATEWAY_ADMIN_TOKEN: ${GATEWAY_ADMIN_TOKEN:-}
+      GATEWAY_WORKER_TOKEN: ${GATEWAY_WORKER_TOKEN:-}
+      GATEWAY_TOKEN_SIGNING_KEY: ${GATEWAY_TOKEN_SIGNING_KEY:-}
+      BACKEND_MCP_TOKEN: ${BACKEND_MCP_TOKEN:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       TEMPORAL_HISTORY_RETENTION_DAYS: ${TEMPORAL_HISTORY_RETENTION_DAYS:-7}
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
       TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-nautionette}
       AGENTGATEWAY_URL: http://agentgateway:4000
-      LLM_BASE_URL: http://agentgateway:4000/v1
-      MCP_URL: http://agentgateway:4000/mcp
+      AGENTGATEWAY_ADMIN_URL: http://agentgateway:4002
+      LLM_BASE_URL: http://agentgateway:4002/v1
+      MCP_URL: http://agentgateway:4002/mcp
       BROKER_URL: http://docker-broker:9100
       WORKFLOW_MCP_URL: http://workflow-mcp:8000
       FRONTEND_WEB_URL: http://frontend-web:80
@@ -193,6 +198,7 @@ services:
     environment:
       <<: *telemetry
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
+      GATEWAY_WORKER_TOKEN: ${GATEWAY_WORKER_TOKEN:-}
       TARGET_NETWORK: ${STACK_NAMESPACE:-nautionette}-internal
       AGENT_NETWORK: ${STACK_NAMESPACE:-nautionette}-agent-sandboxes
       # Coolify rewrites service volume names; pass its rendered name there.
@@ -259,9 +265,16 @@ services:
     environment:
       <<: *telemetry
       OTEL_SERVICE_NAME: nautionette-agentgateway
+      # Dedicated control-plane listener on :4002 (authenticated); agents only
+      # reach data-plane :4000 (/mcp, /v1/*) with short-lived signed turn tokens.
+      GATEWAY_ADMIN_PORT: "4002"
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN to an independent strong secret}
+      GATEWAY_ADMIN_TOKEN: ${GATEWAY_ADMIN_TOKEN:-}
+      GATEWAY_WORKER_TOKEN: ${GATEWAY_WORKER_TOKEN:-}
+      GATEWAY_TOKEN_SIGNING_KEY: ${GATEWAY_TOKEN_SIGNING_KEY:-}
       # CLI login/callback supervisor on private port 4001. Never published to
       # the host; commands receive a cleared environment without this token.
-      CLI_OAUTH_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN to an independent strong secret}
+      CLI_OAUTH_TOKEN: ${CLI_OAUTH_TOKEN:-}
       # Optional: a key entered in Settings > Agents is stored by agentgateway itself.
       # These let an integration reference $VARIABLE instead of holding the key.
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
@@ -390,6 +403,7 @@ services:
     environment:
       <<: *telemetry
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
+      GATEWAY_WORKER_TOKEN: ${GATEWAY_WORKER_TOKEN:-}
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
       TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-nautionette}

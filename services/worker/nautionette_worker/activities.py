@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -31,6 +32,7 @@ log = logging.getLogger("worker.activities")
 
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://backend:8080").rstrip("/")
 INTERNAL_TOKEN = os.environ.get("INTERNAL_TOKEN", "").strip()
+GATEWAY_WORKER_TOKEN = os.environ.get("GATEWAY_WORKER_TOKEN", "").strip()
 MCP_URL = os.environ.get("MCP_URL", "http://agentgateway:4000/mcp")
 ARTIFACTS_DIR = Path(os.environ.get("ARTIFACTS_DIR", "/artifacts"))
 AGENT_TIMEOUT_SECONDS = int(os.environ.get("AGENT_TIMEOUT_SECONDS", "900"))
@@ -55,6 +57,17 @@ _mcp_targets_cache: tuple[float, frozenset[str]] = (0, frozenset())
 
 def _headers() -> dict[str, str]:
     return {"X-Internal-Token": INTERNAL_TOKEN} if INTERNAL_TOKEN else {}
+
+
+def _mcp_auth_headers() -> dict[str, str]:
+    token = GATEWAY_WORKER_TOKEN
+    if not token and INTERNAL_TOKEN:
+        token = hmac.new(
+            INTERNAL_TOKEN.encode("utf-8"),
+            b"denkzeug-gateway:worker-token-v1",
+            hashlib.sha256,
+        ).hexdigest()
+    return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 @activity.defn(name="agent_call")
@@ -409,6 +422,7 @@ async def mcp_call(params: dict[str, Any]) -> dict[str, Any]:
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": "2025-06-18",
+        **_mcp_auth_headers(),
     }
     status, phase = "interrupted", "target_selection"
     target = first_party

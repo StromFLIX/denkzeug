@@ -68,8 +68,13 @@ fn output_and_package_files_are_private_and_credentials_do_not_mix_with_job_data
           "project_credentials":[{"token":"synthetic-private-turn-token"}],
           "package_runtime":[{"fixture":"runtime"}],
           "output_publication":{"grant":"synthetic-output-token"},
+          "gateway_token":"dzgw1.synthetic-gateway-turn-token",
         });
         let plan = plan_job(job, &context()).unwrap();
+        assert_eq!(
+            plan.environment["AGENT_GATEWAY_TOKEN"],
+            "dzgw1.synthetic-gateway-turn-token"
+        );
         assert_eq!(
             plan.project_credentials[0]["token"],
             "synthetic-private-turn-token"
@@ -101,8 +106,10 @@ fn output_and_package_files_are_private_and_credentials_do_not_mix_with_job_data
         for secret in [
             "synthetic-private-turn-token",
             "synthetic-output-token",
+            "dzgw1.synthetic-gateway-turn-token",
             "project_credentials",
             "output_publication",
+            "gateway_token",
             "package_runtime",
             "forged",
         ] {

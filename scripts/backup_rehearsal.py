@@ -42,13 +42,17 @@ TITLE = "Backup rehearsal chat"
 ARTIFACT = b"backup-rehearsal artifact\x00\n"
 ASSET = b"backup-rehearsal retained volume\x00\n"
 GATEWAY = """import json, sys, urllib.request
-url = "http://agentgateway:4000/api/config/resources/traffic.route"
+from nautionette_backend import gateway_auth
+from nautionette_backend.config import settings
+
+url = settings.gateway_admin_url.rstrip("/") + "/api/config/resources/traffic.route"
+headers = gateway_auth.admin_headers()
 if sys.argv[1] == "seed":
     payload = {"resources": [{"value": {"name": "backup-drill", "backends": []}}]}
     request = urllib.request.Request(url, data=json.dumps(payload).encode(), method="PUT",
-        headers={"Content-Type": "application/json"})
+        headers={**headers, "Content-Type": "application/json"})
 else:
-    request = urllib.request.Request(url)
+    request = urllib.request.Request(url, headers=headers)
 with urllib.request.urlopen(request, timeout=20) as response:
     assert any(item["id"] == "backup-drill" for item in json.load(response)["resources"])
 """

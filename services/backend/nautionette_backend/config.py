@@ -24,14 +24,15 @@ class Settings:
             raise ValueError("TEMPORAL_HISTORY_RETENTION_DAYS must be between 1 and 36500")
 
         self.gateway_url = os.environ.get("AGENTGATEWAY_URL", "http://agentgateway:4000")
+        self.gateway_admin_url = os.environ.get("AGENTGATEWAY_ADMIN_URL", self.gateway_url).rstrip("/")
         # Private helper alongside agentgateway; never derive this from a browser URL.
-        gateway = urlsplit(self.gateway_url)
+        gateway = urlsplit(self.gateway_admin_url)
         host = f"[{gateway.hostname}]" if ":" in (gateway.hostname or "") else gateway.hostname
         self.gateway_cli_oauth_url = os.environ.get(
             "AGENTGATEWAY_CLI_OAUTH_URL", urlunsplit((gateway.scheme, f"{host}:4001", "", "", ""))
         ).rstrip("/")
-        self.llm_base_url = os.environ.get("LLM_BASE_URL", f"{self.gateway_url}/v1")
-        self.mcp_url = os.environ.get("MCP_URL", f"{self.gateway_url}/mcp")
+        self.llm_base_url = os.environ.get("LLM_BASE_URL", f"{self.gateway_admin_url}/v1")
+        self.mcp_url = os.environ.get("MCP_URL", f"{self.gateway_admin_url}/mcp")
         self.backend_mcp_url = os.environ.get("BACKEND_MCP_URL", "http://backend:8080/mcp/")
         self.broker_url = os.environ.get("BROKER_URL", "http://docker-broker:9100")
         self.workflow_mcp_url = os.environ.get("WORKFLOW_MCP_URL", "http://workflow-mcp:8000")
@@ -61,6 +62,11 @@ class Settings:
         # APP_TOKEN is retained for migration diagnostics only, never human authentication.
         self.app_token = os.environ.get("APP_TOKEN", "").strip()
         self.internal_token = os.environ.get("INTERNAL_TOKEN", "").strip()
+        self.gateway_admin_token = os.environ.get("GATEWAY_ADMIN_TOKEN", "").strip()
+        self.gateway_worker_token = os.environ.get("GATEWAY_WORKER_TOKEN", "").strip()
+        self.gateway_token_signing_key = os.environ.get("GATEWAY_TOKEN_SIGNING_KEY", "").strip()
+        self.gateway_cli_oauth_token = os.environ.get("CLI_OAUTH_TOKEN", "").strip()
+        self.backend_mcp_token = os.environ.get("BACKEND_MCP_TOKEN", "").strip()
         if self.app_token and self.internal_token == self.app_token:
             raise ValueError("INTERNAL_TOKEN must differ from the obsolete APP_TOKEN; use separate secrets")
         self.public_url = os.environ.get("DENKZEUG_PUBLIC_URL", self.public_url).strip().rstrip("/")

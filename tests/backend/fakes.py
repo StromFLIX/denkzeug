@@ -51,6 +51,9 @@ class FakeGateway:
     async def health(self) -> dict[str, Any]:
         return {"status": "ok", "code": 200}
 
+    async def revoke_agent_token(self, jti: str, exp: int) -> None:
+        return None
+
     async def runtime(self) -> dict[str, Any]:
         return {"ui": {"configStoreMode": self.storage_mode}}
 

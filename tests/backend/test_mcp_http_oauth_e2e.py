@@ -378,10 +378,21 @@ def test_agent_started_before_sign_in_dispatches_once_on_fresh_federation(
         time.sleep(0.1)
     else:
         pytest.fail("Pre-login federation did not become ready")
+    from nautionette_backend import gateway_auth
+
+    minted = gateway_auth.mint_agent_token(
+        subject="turn:oauth-e2e",
+        mcp_tools=["example_hosted_read"],
+        mcp_targets=["example"],
+        models=None,
+        ttl_seconds=300,
+    )
+    assert minted is not None
     module = (ROOT / "images/agent-sets/default/extensions/nautionette/mcp-transport.ts").as_uri()
+    mcp_url_js, token_js = json.dumps(settings.mcp_url), json.dumps(minted[0])
     script = f"""
       import {{ createMcpTransport }} from {json.dumps(module)};
-      const transport = createMcpTransport({json.dumps(settings.mcp_url)});
+      const transport = createMcpTransport({mcp_url_js}, fetch, null, {token_js});
       await transport.connect();
       console.log('ready');
       await new Promise(resolve => process.stdin.once('data', resolve));

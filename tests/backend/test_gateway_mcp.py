@@ -86,12 +86,16 @@ async def test_mcp_sessions_are_closed_after_success_or_failure(http, failure):
 
 
 async def test_cli_tool_listing_uses_only_the_authenticated_bridge(monkeypatch):
+    from nautionette_backend import gateway_auth
+
     monkeypatch.setattr(settings, "internal_token", "test-bridge-secret")
+    expected_token = gateway_auth.admin_token()
+    assert expected_token != "test-bridge-secret"
     methods = []
 
     def reply(request):
         assert request.url == httpx.URL("http://gateway.test/internal/cli/mcp")
-        assert request.headers["authorization"] == "Bearer test-bridge-secret"
+        assert request.headers["authorization"] == f"Bearer {expected_token}"
         assert request.headers["x-denkzeug-cli-target"] == "remote"
         if request.method == "DELETE":
             methods.append("DELETE")

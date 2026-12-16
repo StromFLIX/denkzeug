@@ -26,6 +26,7 @@ import { CRAFT_TOOL_NAMES, registerCraftTools } from "./artcraft.ts";
 import { SUBAGENT_TOOLS, registerSubagentTools } from "./subagents.ts";
 
 const GATEWAY = (process.env.AGENTGATEWAY_URL ?? "http://agentgateway:4000").replace(/\/$/, "");
+const GATEWAY_TOKEN = (process.env.AGENT_GATEWAY_TOKEN ?? "").trim() || null;
 const MODEL = process.env.AGENT_MODEL ?? '';
 const MCP_URL = process.env.MCP_URL ?? `${GATEWAY}/mcp`;
 const PROVIDER = "nautionette";
@@ -33,10 +34,10 @@ const PROVIDER = "nautionette";
 const ALLOWED = allowedTools(process.env.NAUTIONETTE_TOOLS_JSON, process.env.NAUTIONETTE_TOOLS);
 
 const TARGETS = allowedTools(process.env.NAUTIONETTE_MCP_TARGETS_JSON);
-const transport = createMcpTransport(MCP_URL, fetch, TARGETS === null ? null : [...TARGETS]);
+const transport = createMcpTransport(MCP_URL, fetch, TARGETS === null ? null : [...TARGETS], GATEWAY_TOKEN);
 // First-party control must not retain an external session snapshot from before
 // login. New remote targets cannot invalidate this backend/workflows-only scope.
-const control = createMcpTransport(MCP_URL, fetch, []);
+const control = createMcpTransport(MCP_URL, fetch, [], GATEWAY_TOKEN);
 const rpc = transport.rpc;
 
 const renderToolResult = modelResult;
@@ -121,8 +122,8 @@ export default async function (pi: ExtensionAPI) {
   pi.registerProvider(PROVIDER, {
     name: `${brand.name} gateway`,
     baseUrl: `${GATEWAY}/v1`,
-    // The gateway holds the real provider key; this value only has to exist.
-    apiKey: "gateway",
+    // Per-turn gateway capability token (or fallback placeholder in isolated unit tests).
+    apiKey: GATEWAY_TOKEN ?? "gateway",
     api,
     authHeader: true,
     headers,

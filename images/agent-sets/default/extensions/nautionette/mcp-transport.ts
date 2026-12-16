@@ -33,12 +33,21 @@ async function httpReason(response: Response): Promise<string | undefined> {
   finally { await reader.cancel().catch(() => {}); }
 }
 
-export function createMcpTransport(url: string, fetcher: typeof fetch = fetch, selection: readonly string[] | null = null) {
+export function createMcpTransport(
+  url: string,
+  fetcher: typeof fetch = fetch,
+  selection: readonly string[] | null = null,
+  authToken: string | null = null,
+) {
   // Immutable for the entire MCP session, including recovery and post-login calls.
   const targets = selection === null ? null : [...new Set(selection)].sort();
   if (targets && (targets.some(name => !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name)) || targets.join(",").length > 8000))
     throw new Error("Invalid MCP target selection");
-  const scopeHeaders = targets === null ? {} : { "x-nautionette-mcp-targets": targets.join(",") };
+  const authHeaders: Record<string, string> = authToken ? { authorization: `Bearer ${authToken}` } : {};
+  const scopeHeaders: Record<string, string> = {
+    ...authHeaders,
+    ...(targets === null ? {} : { "x-nautionette-mcp-targets": targets.join(",") }),
+  };
   let messageId = 0;
   let sessionId: string | undefined;
   let connected = false;
@@ -175,7 +184,7 @@ export function createMcpTransport(url: string, fetcher: typeof fetch = fetch, s
   async function rpcFresh(method: string, params: Record<string, any>, signal?: AbortSignal, timeoutSeconds?: number) {
     // Never dispatch authenticated calls through a pre-login snapshot or reset
     // a shared session underneath concurrent tool calls.
-    const fresh = createMcpTransport(url, fetcher, targets);
+    const fresh = createMcpTransport(url, fetcher, targets, authToken);
     try { return await fresh.rpc(method, params, signal, timeoutSeconds); }
     // Best-effort DELETE must not add another 5s to a chosen request deadline
     // (or hide a completed result behind an unavailable cleanup endpoint).

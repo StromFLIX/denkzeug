@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 import httpx
 
+from .. import gateway_auth
 from ..config import settings
 from ..reasoning import ReasoningEffort
 from .http import shared, upstream_problem
@@ -181,12 +182,25 @@ def _mcp_status(response: httpx.Response, stage: str) -> None:
 
 class GatewayClient:
     def __init__(self, base_url: str | None = None) -> None:
-        self.base_url = (base_url or settings.gateway_url).rstrip("/")
+        self.base_url = (base_url or settings.gateway_admin_url).rstrip("/")
+
+    def _auth_headers(self) -> dict[str, str]:
+        return gateway_auth.admin_headers()
+
+    async def revoke_agent_token(self, jti: str, exp: int) -> None:
+        """Best-effort immediate revocation when an agent turn is stopped."""
+        with contextlib.suppress(httpx.HTTPError, TimeoutError, RuntimeError):
+            await shared().post(
+                f"{self.base_url}/internal/tokens/revoke",
+                json={"jti": jti, "exp": exp},
+                headers=self._auth_headers(),
+                timeout=3,
+            )
 
     async def health(self) -> GatewayHealth:
         # Models can be healthy while the shared MCP handshake is completely
         # broken. Probe discovery too, without invoking any business tool.
-        response = await shared().get(f"{self.base_url}/v1/models", timeout=5)
+        response = await shared().get(f"{self.base_url}/v1/models", headers=self._auth_headers(), timeout=5)
         result: GatewayHealth = {
             "status": "ok" if response.status_code < 400 else "degraded",
             "code": response.status_code,
@@ -232,7 +246,9 @@ class GatewayClient:
         """
         # The effective view includes resources layered in through hybrid
         # storage; /api/config contains only the file-owned baseline.
-        response = await shared().get(f"{self.base_url}/api/config/effective", timeout=10)
+        response = await shared().get(
+            f"{self.base_url}/api/config/effective", headers=self._auth_headers(), timeout=10
+        )
         response.raise_for_status()
         payload = response.json()
         providers: list[str] = []
@@ -264,7 +280,7 @@ class GatewayClient:
         self, method: str, path: str, payload: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         """Private, fixed-origin CLI supervisor. Browser callback fields stay in POST bodies."""
-        token = settings.internal_token or settings.app_token
+        token = gateway_auth.cli_oauth_token() or settings.app_token
         if not token:
             raise ValueError("CLI OAuth requires configured authentication")
         # This credential belongs only to a private control service. Never send
@@ -283,12 +299,16 @@ class GatewayClient:
         return value
 
     async def runtime(self) -> dict[str, Any]:
-        response = await shared().get(f"{self.base_url}/api/runtime", timeout=10)
+        response = await shared().get(
+            f"{self.base_url}/api/runtime", headers=self._auth_headers(), timeout=10
+        )
         response.raise_for_status()
         return response.json()
 
     async def config_resources(self, kind: str) -> list[dict[str, Any]]:
-        response = await shared().get(f"{self.base_url}/api/config/resources/{kind}", timeout=10)
+        response = await shared().get(
+            f"{self.base_url}/api/config/resources/{kind}", headers=self._auth_headers(), timeout=10
+        )
         response.raise_for_status()
         # Agentgateway v1.8+ also lists read-only file-owned resources on this
         # endpoint; callers here manage database-owned hybrid records only.
@@ -298,6 +318,7 @@ class GatewayClient:
         response = await shared().put(
             f"{self.base_url}/api/config/resources/{kind}",
             json={"resources": [{"value": value} for value in values]},
+            headers=self._auth_headers(),
             timeout=20,
         )
         response.raise_for_status()
@@ -305,21 +326,29 @@ class GatewayClient:
 
     async def delete_config_resource(self, kind: str, resource_id: str) -> None:
         encoded = quote(resource_id, safe="")
-        response = await shared().delete(f"{self.base_url}/api/config/resources/{kind}/{encoded}", timeout=20)
+        response = await shared().delete(
+            f"{self.base_url}/api/config/resources/{kind}/{encoded}",
+            headers=self._auth_headers(),
+            timeout=20,
+        )
         response.raise_for_status()
 
     async def integration_models(self, instance: str) -> dict[str, Any]:
         """Read a provider's own model list through the route configured for it."""
         encoded = quote(instance, safe="")
         response = await shared().get(
-            f"{self.base_url}/_nautionette/integrations/{encoded}/models", timeout=20
+            f"{self.base_url}/_nautionette/integrations/{encoded}/models",
+            headers=self._auth_headers(),
+            timeout=20,
         )
         response.raise_for_status()
         return response.json()
 
     async def providers(self) -> list[dict[str, Any]]:
         """Built-in pi-ai providers exposed by Denkzeug's native gateway."""
-        response = await shared().get(f"{self.base_url}/api/providers", timeout=10)
+        response = await shared().get(
+            f"{self.base_url}/api/providers", headers=self._auth_headers(), timeout=10
+        )
         if response.status_code == 404:
             return []
         response.raise_for_status()
@@ -329,7 +358,11 @@ class GatewayClient:
     async def provider_models(self, provider_id: str) -> dict[str, Any]:
         """Built-in model catalog for a pi-ai provider from Denkzeug's native gateway."""
         encoded = quote(provider_id, safe="")
-        response = await shared().get(f"{self.base_url}/api/providers/{encoded}/models", timeout=15)
+        response = await shared().get(
+            f"{self.base_url}/api/providers/{encoded}/models",
+            headers=self._auth_headers(),
+            timeout=15,
+        )
         response.raise_for_status()
         return response.json()
 
@@ -338,6 +371,7 @@ class GatewayClient:
         response = await shared().post(
             f"{self.base_url}/api/providers/{encoded}/oauth/start",
             json=payload or {},
+            headers=self._auth_headers(),
             timeout=20,
         )
         response.raise_for_status()
@@ -346,7 +380,11 @@ class GatewayClient:
     async def oauth_poll(self, provider_id: str, identifier: str) -> dict[str, Any]:
         p = quote(provider_id, safe="")
         i = quote(identifier, safe="")
-        response = await shared().get(f"{self.base_url}/api/providers/{p}/oauth/login/{i}", timeout=20)
+        response = await shared().get(
+            f"{self.base_url}/api/providers/{p}/oauth/login/{i}",
+            headers=self._auth_headers(),
+            timeout=20,
+        )
         response.raise_for_status()
         return response.json()
 
@@ -356,6 +394,7 @@ class GatewayClient:
         response = await shared().post(
             f"{self.base_url}/api/providers/{p}/oauth/login/{i}/input",
             json={"value": value},
+            headers=self._auth_headers(),
             timeout=20,
         )
         response.raise_for_status()
@@ -364,13 +403,21 @@ class GatewayClient:
     async def oauth_cancel(self, provider_id: str, identifier: str) -> None:
         p = quote(provider_id, safe="")
         i = quote(identifier, safe="")
-        response = await shared().delete(f"{self.base_url}/api/providers/{p}/oauth/login/{i}", timeout=20)
+        response = await shared().delete(
+            f"{self.base_url}/api/providers/{p}/oauth/login/{i}",
+            headers=self._auth_headers(),
+            timeout=20,
+        )
         if response.status_code != 404:
             response.raise_for_status()
 
     async def oauth_delete_credential(self, provider_id: str) -> None:
         p = quote(provider_id, safe="")
-        response = await shared().delete(f"{self.base_url}/api/providers/{p}/oauth/credential", timeout=20)
+        response = await shared().delete(
+            f"{self.base_url}/api/providers/{p}/oauth/credential",
+            headers=self._auth_headers(),
+            timeout=20,
+        )
         if response.status_code != 404:
             response.raise_for_status()
 
@@ -393,6 +440,7 @@ class GatewayClient:
         response = await shared().post(
             f"{self.base_url}/v1/{endpoint}",
             json=request,
+            headers=self._auth_headers(),
             timeout=90,
         )
         if response.status_code < 400:
@@ -457,7 +505,12 @@ class GatewayClient:
                 request["reasoning"] = {"effort": reasoning_effort}
             else:
                 request["reasoning_effort"] = reasoning_effort
-        response = await shared().post(f"{self.base_url}/v1/{endpoint}", json=request, timeout=timeout)
+        response = await shared().post(
+            f"{self.base_url}/v1/{endpoint}",
+            json=request,
+            headers=self._auth_headers(),
+            timeout=timeout,
+        )
         response.raise_for_status()
         payload = response.json()
         if use_responses:
@@ -473,7 +526,7 @@ class GatewayClient:
 
     async def models(self) -> list[dict[str, Any]]:
         """Whatever the provider behind the gateway is willing to serve."""
-        response = await shared().get(f"{self.base_url}/v1/models", timeout=15)
+        response = await shared().get(f"{self.base_url}/v1/models", headers=self._auth_headers(), timeout=15)
         response.raise_for_status()
         payload = response.json()
         # Wildcard entries describe integration routes, not selectable models.
@@ -481,17 +534,18 @@ class GatewayClient:
 
     async def cli_tool(self, name: str, target: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Use a fresh private session; never forward client credentials or session IDs."""
-        if not settings.internal_token:
+        token = gateway_auth.admin_token() or settings.internal_token
+        if not token:
             raise ValueError("CLI gateway bridge requires configured authentication")
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
-            return await self._cli_tool(client, name, target, arguments)
+            return await self._cli_tool(client, name, target, arguments, token)
 
     async def _cli_tool(
-        self, client: httpx.AsyncClient, name: str, target: str, arguments: dict[str, Any]
+        self, client: httpx.AsyncClient, name: str, target: str, arguments: dict[str, Any], token: str
     ) -> dict[str, Any]:
         headers = {
             "Accept": "application/json, text/event-stream",
-            "Authorization": f"Bearer {settings.internal_token}",
+            "Authorization": f"Bearer {token}",
             "X-Denkzeug-Cli-Target": target,
         }
         url = f"{self.base_url}/internal/cli/mcp"
@@ -545,13 +599,14 @@ class GatewayClient:
 
     async def cli_tool_list(self, target: str) -> list[dict[str, Any]]:
         """Discover one target through the same authenticated bridge as CLI calls."""
-        if not settings.internal_token:
+        token = gateway_auth.admin_token() or settings.internal_token
+        if not token:
             raise ValueError("CLI gateway bridge requires configured authentication")
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
             return await self._mcp_tools(
                 client,
                 f"{self.base_url}/internal/cli/mcp",
-                {"Authorization": f"Bearer {settings.internal_token}", "X-Denkzeug-Cli-Target": target},
+                {"Authorization": f"Bearer {token}", "X-Denkzeug-Cli-Target": target},
                 timeout=7,
             )
 
@@ -563,7 +618,13 @@ class GatewayClient:
         timeout: float = 90,
     ) -> list[dict[str, Any]]:
         """One handshake against an MCP endpoint, for the tool picker."""
-        return await self._mcp_tools(shared(), url or settings.mcp_url, extra, timeout=timeout)
+        target_url = url or settings.mcp_url
+        merged = dict(extra or {})
+        if target_url.startswith(self.base_url + "/") and not any(
+            k.lower() == "authorization" for k in merged
+        ):
+            merged.update(self._auth_headers())
+        return await self._mcp_tools(shared(), target_url, merged, timeout=timeout)
 
     async def _mcp_tools(
         self, client: httpx.AsyncClient, url: str, extra: dict[str, str] | None, *, timeout: float

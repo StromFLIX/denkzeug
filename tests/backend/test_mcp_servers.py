@@ -160,7 +160,11 @@ def test_tool_counts_follow_the_federated_endpoint(client, reachable):
 
 
 async def test_backend_bootstrap_probes_with_service_auth_before_registering(backend, monkeypatch):
+    from nautionette_backend import gateway_auth
+
     probed = []
+    expected = gateway_auth.backend_mcp_token()
+    assert expected and expected != settings.internal_token
 
     async def probe(url, credential):
         assert "backend" not in backend.gateway.resources.get("mcp.target", {})
@@ -169,14 +173,17 @@ async def test_backend_bootstrap_probes_with_service_auth_before_registering(bac
 
     monkeypatch.setattr(mcp_servers, "probe", probe)
     await mcp_servers.bootstrap_backend()
-    assert probed == [(settings.backend_mcp_url, settings.internal_token)]
+    assert probed == [(settings.backend_mcp_url, expected)]
     target = backend.gateway.resources["mcp.target"]["backend"]
     assert target["mcp"]["host"] == settings.backend_mcp_url
-    assert target["policies"]["backendAuth"]["key"]["value"] == settings.internal_token
+    assert target["policies"]["backendAuth"]["key"]["value"] == expected
 
 
 @pytest.mark.parametrize("rotate_credential", [False, True])
 async def test_backend_bootstrap_preserves_explicit_admin_timeout(backend, monkeypatch, rotate_credential):
+    from nautionette_backend import gateway_auth
+
+    expected = gateway_auth.backend_mcp_token()
     backend.gateway.resources["mcp.target"] = {
         "backend": {
             "name": "backend",
@@ -184,23 +191,21 @@ async def test_backend_bootstrap_preserves_explicit_admin_timeout(backend, monke
             "condition": "true",
             "policies": {
                 "http": {"requestTimeout": "45s", "version": "HTTP/1.1"},
-                "backendAuth": {
-                    "key": {"value": "previous-service-key" if rotate_credential else settings.internal_token}
-                },
+                "backendAuth": {"key": {"value": "previous-service-key" if rotate_credential else expected}},
             },
         }
     }
 
     async def probe(url, credential):
         assert url == settings.backend_mcp_url
-        assert credential == settings.internal_token
+        assert credential == expected
         return {"ok": True}
 
     monkeypatch.setattr(mcp_servers, "probe", probe)
     await mcp_servers.bootstrap_backend()
     saved = backend.gateway.resources["mcp.target"]["backend"]
     assert saved["policies"]["http"] == {"requestTimeout": "45s", "version": "HTTP/1.1"}
-    assert saved["policies"]["backendAuth"]["key"]["value"] == settings.internal_token
+    assert saved["policies"]["backendAuth"]["key"]["value"] == expected
     assert saved["condition"] == "true"
 
 

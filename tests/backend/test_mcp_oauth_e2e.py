@@ -26,8 +26,6 @@ from nautionette_backend import mcp_oauth
 from nautionette_backend.clients.agentgateway import GatewayClient
 from nautionette_backend.config import settings
 
-from ..conftest import INTERNAL_TOKEN
-
 ROOT = Path(__file__).resolve().parents[2]
 GATEWAY_ENTRY = ROOT / "services/agentgateway/dist/index.js"
 pytestmark = pytest.mark.skipif(
@@ -44,7 +42,9 @@ spec.loader.exec_module(cli)
 def stack(backend, live, tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_oauth, "_sessions", {})
     monkeypatch.setattr(mcp_oauth, "_lock", asyncio.Lock())
-    control = cli.ControlServer(("127.0.0.1", 0), INTERNAL_TOKEN)
+    from nautionette_backend import gateway_auth
+
+    control = cli.ControlServer(("127.0.0.1", 0), gateway_auth.cli_oauth_token())
     thread = threading.Thread(target=control.serve_forever, daemon=True)
     thread.start()
     with socket.socket() as sock:
@@ -52,6 +52,7 @@ def stack(backend, live, tmp_path, monkeypatch):
         port = sock.getsockname()[1]
     base = f"http://127.0.0.1:{port}"
     monkeypatch.setattr(settings, "gateway_url", base)
+    monkeypatch.setattr(settings, "gateway_admin_url", base)
     monkeypatch.setattr(settings, "mcp_url", base + "/mcp")
     monkeypatch.setattr(settings, "gateway_cli_oauth_url", f"http://127.0.0.1:{control.server_port}")
     native = GatewayClient(base)
@@ -66,12 +67,15 @@ def stack(backend, live, tmp_path, monkeypatch):
     ]:
         monkeypatch.setattr(live.gateway, name, getattr(native, name))
     log = (tmp_path / "gateway.log").open("w")
+    from nautionette_backend import gateway_auth
+
     gw_env = {
         **os.environ,
         "GATEWAY_PORT": str(port),
         "GATEWAY_HEALTH_PORT": "0",
         "GATEWAY_DB_PATH": str(tmp_path / "gateway.db"),
         "GATEWAY_NO_BASELINE_TARGETS": "1",
+        "GATEWAY_ADMIN_TOKEN": gateway_auth.admin_token(),
         "OPENAI_API_KEY": "must-not-reach-cli",
         "CLI_OAUTH_TOKEN": "",
     }
@@ -90,7 +94,7 @@ def stack(backend, live, tmp_path, monkeypatch):
             assert process.poll() is None, "Gateway failed to start"
             try:
                 with httpx.Client(timeout=1) as http:
-                    if http.get(base + "/api/runtime").is_success:
+                    if http.get(base + "/api/runtime", headers=gateway_auth.admin_headers()).is_success:
                         break
             except httpx.HTTPError:
                 pass

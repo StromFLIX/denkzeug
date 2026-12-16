@@ -545,6 +545,7 @@ export async function handlePiMessages(
   res: ServerResponse,
   rawBody: Buffer,
   upstreamTelemetry: UpstreamTelemetry,
+  allowModel?: (modelId: string) => boolean,
 ): Promise<void> {
   let body: {
     model?: string;
@@ -566,6 +567,10 @@ export async function handlePiMessages(
   }
   if (!body?.model || typeof body.model !== "string" || !body.context || !Array.isArray(body.context.messages)) {
     writeJsonError(res, 400, "pi-messages requires 'model' and 'context.messages'", "invalid_request");
+    return;
+  }
+  if (allowModel && !allowModel(body.model)) {
+    writeJsonError(res, 403, `Model '${body.model}' is not authorized for this turn`, "model_not_allowed");
     return;
   }
 
@@ -778,6 +783,7 @@ export async function handleChatCompletions(
   _req: IncomingMessage,
   res: ServerResponse,
   rawBody: Buffer,
+  allowModel?: (modelId: string) => boolean,
 ): Promise<void> {
   let body: {
     model?: string;
@@ -805,6 +811,10 @@ export async function handleChatCompletions(
   }
   if (!body?.model || typeof body.model !== "string" || !Array.isArray(body.messages)) {
     writeJsonError(res, 400, "chat/completions requires 'model' and 'messages'", "invalid_request");
+    return;
+  }
+  if (allowModel && !allowModel(body.model)) {
+    writeJsonError(res, 403, `Model '${body.model}' is not authorized for this turn`, "model_not_allowed");
     return;
   }
 
@@ -1058,6 +1068,7 @@ export async function handleResponses(
   _req: IncomingMessage,
   res: ServerResponse,
   rawBody: Buffer,
+  allowModel?: (modelId: string) => boolean,
 ): Promise<void> {
   let body: {
     model?: string;
@@ -1083,6 +1094,10 @@ export async function handleResponses(
   }
   if (!body?.model || typeof body.model !== "string" || body.input === undefined) {
     writeJsonError(res, 400, "responses requires 'model' and 'input'", "invalid_request");
+    return;
+  }
+  if (allowModel && !allowModel(body.model)) {
+    writeJsonError(res, 403, `Model '${body.model}' is not authorized for this turn`, "model_not_allowed");
     return;
   }
 
@@ -1186,12 +1201,19 @@ export async function handleResponses(
 }
 
 /** GET /v1/models */
-export function handleListModels(store: GatewayStore, res: ServerResponse): void {
-  const data = store.allLlmModels().map((item) => ({
-    id: item.value.name,
-    object: "model",
-    owned_by: providerNameOf(item.value.provider) || "gateway",
-  }));
+export function handleListModels(
+  store: GatewayStore,
+  res: ServerResponse,
+  allowModel?: (modelId: string) => boolean,
+): void {
+  const data = store
+    .allLlmModels()
+    .filter((item) => !allowModel || allowModel(item.value.name))
+    .map((item) => ({
+      id: item.value.name,
+      object: "model",
+      owned_by: providerNameOf(item.value.provider) || "gateway",
+    }));
   const payload = JSON.stringify({ object: "list", data });
   res.writeHead(200, {
     "content-type": "application/json",

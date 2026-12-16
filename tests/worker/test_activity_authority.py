@@ -61,7 +61,9 @@ async def test_first_party_activity_scope_is_server_minted_and_revoked(monkeypat
                 value = {}
             else:
                 assert "X-Internal-Token" not in headers
-                assert "Authorization" not in headers
+                # Worker carries only a data-plane gateway token, never INTERNAL_TOKEN.
+                assert INTERNAL_TOKEN not in headers.get("Authorization", "")
+                assert headers.get("Authorization", "").startswith("Bearer ")
                 assert headers[activities.MCP_SCOPE_HEADER] == "backend"
                 if json["method"] == "tools/call":
                     assert json["params"]["arguments"]["__denkzeug_actor"] == "private-activity-scope"

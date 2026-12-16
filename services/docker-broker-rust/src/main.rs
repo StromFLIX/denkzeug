@@ -105,6 +105,10 @@ fn local_runtime(config: Config, token: &str) -> Result<Config, Box<dyn std::err
             "MCP_URL",
             setting("WORKER_MCP_URL", "http://agentgateway:4000/mcp"),
         ),
+        (
+            "GATEWAY_WORKER_TOKEN",
+            setting("GATEWAY_WORKER_TOKEN", ""),
+        ),
         ("WORKFLOWS_DIR", "/workflows".into()),
         ("ARTIFACTS_DIR", "/artifacts".into()),
         (
