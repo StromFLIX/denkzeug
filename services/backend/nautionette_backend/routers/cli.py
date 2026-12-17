@@ -174,6 +174,7 @@ async def connect(body: cli_sessions.Connect, who: User) -> dict[str, Any]:
         "models": models,
         "tools": tools,
         "output_actions": output_actions,
+        "supports_tool_details": True,
     }
 
 

@@ -6,7 +6,7 @@ import asyncio
 import json
 import sqlite3
 import time
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -53,6 +53,9 @@ class Event(Form):
     text: str = Field(default="", max_length=24_000)
     call_id: str = Field(default="", max_length=256)
     name: str = Field(default="", max_length=160)
+    args: dict[Annotated[str, Field(max_length=32)], Annotated[str, Field(max_length=2000)] | int] | None = (
+        Field(default=None, max_length=8)
+    )
     error: bool = False
     interrupted: bool = False
 
@@ -401,6 +404,8 @@ def ingest(chat_id: str, runner_id: str, turn_id: str, body: Events) -> int:
         elif item.name in LOCAL_TOOLS and item.call_id:
             event.update(id=f"local:{item.call_id}", name=item.name)
             if item.type == "tool":
+                if item.args:
+                    event["args"] = item.args
                 story.start_tool(event)
             else:
                 event.update(error=item.error, result=item.text)

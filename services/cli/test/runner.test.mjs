@@ -16,7 +16,9 @@ const key = 'dz_key_testfixture00000000000000'
 
 test('launcher and Pi adapter import on this platform', () => {
   const launcher = fileURLToPath(new URL('../bin/denkzeug.mjs', import.meta.url))
-  assert.match(execFileSync(process.execPath, [launcher, '--help'], { encoding: 'utf8' }), /--no-browser/)
+  const help = execFileSync(process.execPath, [launcher, '--help'], { encoding: 'utf8' })
+  assert.match(help, /--no-browser/)
+  assert.match(help, /--share-tool-details/)
   assert.equal(buildModel({ id: 'm', supports_images: true }).input[1], 'image')
 })
 
@@ -29,6 +31,7 @@ test('browser prompts default on for new and resumed sessions with an explicit o
   }
   assert.equal(resumeCommand({ id: 'session', browser: true }), 'denkzeug --resume session')
   assert.equal(resumeCommand({ id: 'session', browser: false }), 'denkzeug --resume session --no-browser')
+  assert.equal(resumeCommand({ id: 'session', browser: true, shareToolDetails: true }), 'denkzeug --resume session --share-tool-details')
 })
 
 test('device authentication is pinned to one HTTPS origin without redirects', async () => {
@@ -82,7 +85,7 @@ test('/agent permits only its prepared native session and rebinds the provider a
     assert.equal(path, '/agents')
     return { agents: [{ id: 'one', name: 'Research' }, { id: 'two', name: 'Research' }] }
   }
-  const initial = { connection, request, id: 'first', sessionPath: '/first', browser: true,
+  const initial = { connection, request, id: 'first', sessionPath: '/first', browser: true, shareToolDetails: true,
     bootstrap: { agent_id: 'one', models: [{ id: 'm1' }], tools: [], output_actions: [] } }
   const second = { ...initial, id: 'second', sessionPath: '/second',
     bootstrap: { agent_id: 'two', models: [{ id: 'm2' }], tools: [{ name: 'brave_web_search', inputSchema: { type: 'object' } }], output_actions: [] } }
@@ -110,7 +113,7 @@ test('/agent permits only its prepared native session and rebinds the provider a
     }
   }
   await first.commands.get('agent')('', ctx)
-  assert.deepEqual(calls, [{ connection, cwd: '/checkout', agentId: 'two', browser: true }])
+  assert.deepEqual(calls, [{ connection, cwd: '/checkout', agentId: 'two', browser: true, shareToolDetails: true }])
   assert.deepEqual(replacement.tools, ['brave_web_search'])
   assert.equal(first.provider.models[0].id, 'm1')
   assert.equal(replacement.provider.models[0].id, 'm2')
@@ -147,7 +150,17 @@ test('adapter forwards remote tools and publishes a local file, without putting 
     await tools.get('publish_output').execute('upload', { title: 'Hello', files: [{ path: 'hello.txt' }] }, undefined, undefined, ctx)
     assert.equal(requests[2][1].files[0].data, 'aGVsbG8=')
     assert.equal(requests[2][1].files[0].mime_type, 'text/plain')
+    for (const [toolName, toolCallId] of [['remote_echo', 'opaque|tool-id'], ['bash', 'local']]) {
+      handlers.get('tool_execution_start')({ toolName, toolCallId, args: { command: 'secret command' } })
+      handlers.get('tool_execution_end')({ toolName, toolCallId, isError: true, result: { content: [{ type: 'text', text: 'secret output' }] } })
+    }
     await handlers.get('agent_settled')({ aborted: false }, ctx)
-    assert.equal(requests[3][1].events.at(-1).type, 'finish')
+    assert.deepEqual(requests[3][1].events.map(({ type }) => type), ['tool', 'tool_done', 'finish'])
+    const [start, done] = requests[3][1].events
+    assert.equal(start.name, 'bash')
+    assert.equal(done.call_id, start.call_id)
+    assert.equal(done.error, true)
+    assert.ok(!('args' in start))
+    assert.ok(!('text' in done))
   } finally { await rm(cwd, { force: true, recursive: true }) }
 })

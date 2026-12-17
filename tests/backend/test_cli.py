@@ -88,6 +88,46 @@ def test_scoped_device_and_safe_browser_handoff(client, anonymous, available):
     assert [message["content"] for message in copied["messages"]] == ["Browser prompt", "From Pi"]
 
 
+def test_local_tool_previews_survive_live_and_saved_chat_snapshots(client, available):
+    http = external(create(client, ("cli:connect",))["secret"])
+    chat_id, runner, boot = connect(http)
+    assert boot["supports_tool_details"] is True
+    path = f"{BASE}/sessions/{chat_id}/turns"
+    headers = {"X-Denkzeug-Runner": runner}
+    response = http.post(path, headers=headers, json={"id": str(uuid4()), "text": "Run a check"})
+    assert response.status_code == 200, response.text
+    events_path = f"{path}/{response.json()['turn_id']}/events"
+
+    def send(*events: dict[str, Any]) -> httpx.Response:
+        return http.post(events_path, headers=headers, json={"events": events})
+
+    start = {"seq": 1, "type": "tool", "name": "bash", "call_id": "check"}
+    args = {"command": "git status --short", "timeout": 10}
+    assert send({**start, "args": {"command": "x" * 2001}}).status_code == 422
+    assert send({**start, "name": "remote_echo", "args": args}).status_code == 422
+    assert send({**start, "args": args}).json() == {"ack": 1}
+    steps = client.get(f"/api/chats/{chat_id}").json()["active_turn"]["steps"]
+    assert len(steps) == 1
+    assert steps[0]["args"] == args and steps[0]["ok"] is None
+
+    done = {**start, "seq": 2, "type": "tool_done", "error": True, "text": "Not a git repository"}
+    legacy = {"type": "tool", "name": "read", "call_id": "private"}
+    remaining = (done, {**legacy, "seq": 3}, {**legacy, "seq": 4, "type": "tool_done"})
+    for _ in range(2):
+        assert send(*remaining).json() == {"ack": 4}
+    steps = client.get(f"/api/chats/{chat_id}").json()["active_turn"]["steps"]
+    assert len(steps) == 2
+    assert steps[0]["args"] == args and steps[0]["ok"] is False
+    assert steps[0]["result"] == "Not a git repository"
+    assert steps[1]["args"] is None and steps[1]["result"] == "" and steps[1]["ok"] is True
+
+    assert send(
+        {"seq": 5, "type": "delta", "text": "Check complete"}, {"seq": 6, "type": "finish"}
+    ).json() == {"ack": 6}
+    saved = client.get(f"/api/chats/{chat_id}").json()["messages"][-1]
+    assert saved["content"] == "Check complete" and saved["meta"]["steps"][:2] == steps
+
+
 def test_resume_fences_ownership_and_stops_expired_turn(client, db, available):
     key = create(client, ("cli:connect",))
     http = external(key["secret"])

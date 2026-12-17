@@ -11,9 +11,9 @@ import { RequestError } from './client.mjs'
 import { TurnEvents } from './replication.mjs'
 import { connectSession, disconnectSession, resumeCommand } from './sessions.mjs'
 import { replacePiResumeHint } from './terminal.mjs'
+import { localToolArguments, localToolOutput, LOCAL_TOOLS } from './tool-details.mjs'
 
 const PROVIDER = 'denkzeug'
-const LOCAL = new Set(['read', 'write', 'edit', 'bash', 'powershell', 'grep', 'find', 'ls'])
 const COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 const LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 const MIME = {
@@ -102,7 +102,7 @@ export function adapter (initial, prepare = prepareAgentSession, { onReady = () 
       session = next.session
       next = undefined
     }
-    const { connection, runner, request, bootstrap, sessionPath, id, browser, resume } = session
+    const { connection, runner, request, bootstrap, sessionPath, id, browser, resume, shareToolDetails = false } = session
     let turn, admission, timer, closed = false, polling = false, runContext, switching = false
     let permittedSwitch, ready = false
     const baseUrl = `${connection.origin}/api/cli/v1${sessionPath}/v1`
@@ -308,7 +308,7 @@ export function adapter (initial, prepare = prepareAgentSession, { onReady = () 
           if (!selected) return
           if (selected.id === bootstrap.agent_id) return notify(ctx, 'That agent is already active.', 'info')
           // Prepare and validate everything before tearing down the current chat.
-          replacement = await prepare({ connection, cwd: ctx.cwd, agentId: selected.id, browser })
+          replacement = await prepare({ connection, cwd: ctx.cwd, agentId: selected.id, browser, shareToolDetails })
           next = replacement
           if (closed) return
           permittedSwitch = replacement.path
@@ -392,12 +392,18 @@ export function adapter (initial, prepare = prepareAgentSession, { onReady = () 
       turn.error = value.stopReason === 'error'
     })
     pi.on('tool_execution_start', event => {
-      if (LOCAL.has(event.toolName)) turn?.events.append({ type: 'tool', call_id: hash(event.toolCallId), name: event.toolName })
+      if (!turn?.started || turn.settled || !LOCAL_TOOLS.has(event.toolName)) return
+      turn.events.append({
+        type: 'tool', call_id: hash(event.toolCallId), name: event.toolName,
+        ...(shareToolDetails ? { args: localToolArguments(event.toolName, event.args) } : {})
+      })
     })
     pi.on('tool_execution_end', event => {
-      // Local tool output and arguments stay local. Model-facing content can
-      // still be sent to a provider as part of the native agent context.
-      if (LOCAL.has(event.toolName)) turn?.events.append({ type: 'tool_done', call_id: hash(event.toolCallId), name: event.toolName, error: event.isError })
+      if (!turn?.started || turn.settled || !LOCAL_TOOLS.has(event.toolName)) return
+      turn.events.append({
+        type: 'tool_done', call_id: hash(event.toolCallId), name: event.toolName, error: event.isError,
+        ...(shareToolDetails ? { text: localToolOutput(event.result) } : {})
+      })
     })
     pi.on('agent_settled', async ({ aborted }, ctx) => {
       const current = turn

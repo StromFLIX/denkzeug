@@ -45,7 +45,10 @@ function showHelp () {
   out.write(`  ${out.strong('--no-browser')}`,
     '  Turn off browser prompts for this session. By default,',
     '  the same signed-in account can send prompts that use',
-    '  your local tools. Use only on a trusted machine.', '')
+    '  your local tools. Use only on a trusted machine.', '',
+    `  ${out.strong('--share-tool-details')}`,
+    '  Save local tool argument and output previews in Denkzeug chat.',
+    '  Applies to both terminal sessions and listen. Previews may contain secrets.', '')
 }
 
 async function readKey () {
@@ -121,15 +124,17 @@ async function main (args) {
     return
   }
   if (args[0] === 'listen') {
-    const { values } = parseArgs({ args: args.slice(1), options: { name: { type: 'string' } } })
+    const { values } = parseArgs({ args: args.slice(1), options: { name: { type: 'string' }, 'share-tool-details': { type: 'boolean' } } })
     const connection = await connectTo(pinned, { interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) })
     out.write('Your signed-in account can start chats that use local tools from this directory.')
+    if (values['share-tool-details']) out.write('Local tool previews will be saved in Denkzeug chats and may contain sensitive data.')
     const { listen } = await import('../src/listener.mjs')
-    return listen({ connection, name: values.name, onStatus: message => out.write(terminalText(message)) })
+    return listen({ connection, name: values.name, shareToolDetails: values['share-tool-details'], onStatus: message => out.write(terminalText(message)) })
   }
   const { values } = parseArgs({ args, options: {
     agent: { type: 'string' }, resume: { type: 'string' },
-    'no-browser': { type: 'boolean' }, 'allow-browser': { type: 'boolean' }
+    'no-browser': { type: 'boolean' }, 'allow-browser': { type: 'boolean' },
+    'share-tool-details': { type: 'boolean' }
   } })
   const browser = browserPrompts(values)
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Start Denkzeug in an interactive terminal.')
@@ -156,12 +161,13 @@ async function main (args) {
     agentId = matches[0].id
   }
   const session = await connectSession({ connection, id: values.resume, cwd: process.cwd(), agentId,
-    resume: Boolean(original), browser })
+    resume: Boolean(original), browser, shareToolDetails: values['share-tool-details'] })
   try {
     out.heading(original ? 'Resume session' : 'New session')
     out.write(`  ${out.strong('Session:')}  ${session.id}`,
       `  ${out.strong('Browser:')}  ${connection.origin}/chats/${encodeURIComponent(session.bootstrap.chat_id)}`,
       `  ${out.strong('Browser prompts:')} ${browser ? 'On for your account (use --no-browser to turn off)' : 'Off'}`,
+      `  ${out.strong('Tool details:')} ${session.shareToolDetails ? 'Shared in chat; previews may contain sensitive data' : 'Private (only tool names and status sync)'}`,
       `  ${out.strong('Resume:')}   ${resumeCommand(session)}`, '')
     const { startPi } = await import('../src/pi.mjs')
     await startPi(session)
