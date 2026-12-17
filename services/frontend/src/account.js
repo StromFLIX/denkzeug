@@ -78,6 +78,41 @@ export const accountApi = {
     if (data.user) await accept(data)
     return data
   },
+  initBootstrapRestoreUpload: (token, signal) => request('/api/auth/bootstrap/restore/uploads', {
+    method: 'POST',
+    headers: { 'X-Setup-Token': token },
+    signal
+  }),
+  appendBootstrapRestoreUploadChunk: (token, uploadId, offset, blob, signal) => request(
+    `/api/auth/bootstrap/restore/uploads/${encodeURIComponent(uploadId)}?${new URLSearchParams({ offset: String(offset) })}`,
+    {
+      method: 'PUT',
+      body: blob,
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Setup-Token': token },
+      signal
+    }
+  ),
+  discardBootstrapRestoreUpload: (token, uploadId, signal) => request(
+    `/api/auth/bootstrap/restore/uploads/${encodeURIComponent(uploadId)}`,
+    { method: 'DELETE', headers: { 'X-Setup-Token': token }, signal }
+  ),
+  startBootstrapRestoreVerify: (token, payload, signal) => request('/api/auth/bootstrap/restore/verify-async', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    headers: { 'X-Setup-Token': token },
+    signal
+  }),
+  bootstrapRestoreStatus: (token, signal) => request('/api/auth/bootstrap/restore/status', {
+    cache: 'no-store',
+    headers: { 'X-Setup-Token': token },
+    signal
+  }),
+  applyBootstrapRestore: (token, payload, signal) => request('/api/auth/bootstrap/restore/apply', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    headers: { 'X-Setup-Token': token },
+    signal
+  }),
   invitation: code => send('invitation', { code }),
   async register (body) {
     const data = await send('register', { ...body, ...(isNative ? { native: true } : {}) })

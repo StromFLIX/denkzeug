@@ -141,6 +141,7 @@ class AuthMetaResponse(BaseModel):
     mail_available: bool
     providers: list[dict[str, Any]]
     native_min_version: int
+    backup_restore_available: bool = False
 
 
 class AuthMeResponse(BaseModel):

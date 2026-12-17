@@ -9,6 +9,11 @@
     "authentication": "account",
     "resource": "agent:agent_id"
   },
+  "DELETE /api/auth/bootstrap/restore/uploads/{upload_id}": {
+    "scope": "system:control",
+    "authentication": "protocol",
+    "resource": null
+  },
   "DELETE /api/auth/sessions/{session_id}": {
     "scope": "accounts:manage",
     "authentication": "session",
@@ -192,6 +197,11 @@
   "GET /api/auth/audit": {
     "scope": "audit:read",
     "authentication": "session",
+    "resource": null
+  },
+  "GET /api/auth/bootstrap/restore/status": {
+    "scope": "system:control",
+    "authentication": "protocol",
     "resource": null
   },
   "GET /api/auth/invitations": {
@@ -802,6 +812,21 @@
     "authentication": "protocol",
     "resource": null
   },
+  "POST /api/auth/bootstrap/restore/apply": {
+    "scope": "system:control",
+    "authentication": "protocol",
+    "resource": null
+  },
+  "POST /api/auth/bootstrap/restore/uploads": {
+    "scope": "system:control",
+    "authentication": "protocol",
+    "resource": null
+  },
+  "POST /api/auth/bootstrap/restore/verify-async": {
+    "scope": "system:control",
+    "authentication": "protocol",
+    "resource": null
+  },
   "POST /api/auth/change-password": {
     "scope": "accounts:manage",
     "authentication": "session",
@@ -1354,6 +1379,11 @@
   "PUT /api/artcraft/updates": {
     "scope": "artcraft:manage",
     "authentication": "account",
+    "resource": null
+  },
+  "PUT /api/auth/bootstrap/restore/uploads/{upload_id}": {
+    "scope": "system:control",
+    "authentication": "protocol",
     "resource": null
   },
   "PUT /api/chats/{chat_id}/draft": {

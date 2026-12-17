@@ -144,6 +144,28 @@ def initialize() -> None:
             )
 
 
+def verify_setup_token(token: str) -> None:
+    """Validate a setup token without consuming it; fails if an admin already exists."""
+    with store().transaction() as conn:
+        if conn.execute("SELECT 1 FROM auth_users WHERE role='admin'").fetchone():
+            fail(409, "already_initialized", "This instance already has an administrator.")
+        valid_token(conn, token, "setup")
+
+
+def consume_setup_token(token: str, *, action: str = "bootstrap.restore_started") -> None:
+    """Validate and revoke all active setup tokens when starting an uninitialized restore."""
+    now = time.time()
+    with store().transaction() as conn:
+        if conn.execute("SELECT 1 FROM auth_users WHERE role='admin'").fetchone():
+            fail(409, "already_initialized", "This instance already has an administrator.")
+        valid_token(conn, token, "setup")
+        conn.execute(
+            "UPDATE auth_tokens SET consumed_at=?, revoked_at=? WHERE purpose='setup' AND revoked_at IS NULL",
+            (now, now),
+        )
+        audit(conn, action)
+
+
 def bootstrap(token: str, name: str, address: str | None, password: str) -> dict[str, Any]:
     name, address, encoded = username(name), email(address) if address else None, password_hash(password)
     try:

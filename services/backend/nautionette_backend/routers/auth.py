@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import auth, auth_mail
+from .. import auth, auth_mail, backup_controller
 from ..auth_store import (
     audit,
     email,
@@ -169,12 +169,17 @@ def _invitation(row: Any) -> dict[str, Any]:
 @router.get("/meta")
 def metadata() -> AuthMetaResponse:
     policy_row = store().one("SELECT registration_mode FROM auth_policy WHERE id=1")
+    setup_needed = auth.setup_required()
+    restore_available = (
+        setup_needed and backup_controller.jobs is not None and backup_controller.has_capture_transport()
+    )
     return AuthMetaResponse(
-        setup_required=auth.setup_required(),
+        setup_required=setup_needed,
         registration_mode=policy_row["registration_mode"] if policy_row else "invite_only",
         mail_available=auth_mail.available(),
         providers=[],
         native_min_version=1,
+        backup_restore_available=restore_available,
     )
 
 

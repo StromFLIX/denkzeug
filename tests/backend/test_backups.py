@@ -289,3 +289,167 @@ def test_chunked_restore_upload_and_async_verify_flow(client, db, controller: Ba
     # Cleanup endpoint removes staged upload
     assert client.delete(PATH + f"/restore/uploads/{upload_id}").status_code == 204
     assert not staged.exists()
+
+
+def test_bootstrap_restore_requires_setup_state_and_valid_setup_token(
+    anonymous, db, controller: BackupJobs, monkeypatch
+):
+    from nautionette_backend import auth
+    from nautionette_backend.backup_capture_client import BackupProgress, RestorePreview, RestoreState
+
+    prefix = "/api/auth/bootstrap/restore"
+    monkeypatch.setattr(backup_controller, "has_capture_transport", lambda: True)
+
+    # Initialized instance (default test fixture has an admin): meta hides it and endpoints reject.
+    meta = anonymous.get("/api/auth/meta").json()
+    assert meta["setup_required"] is False
+    assert meta["backup_restore_available"] is False
+    assert anonymous.post(prefix + "/uploads", headers={"X-Setup-Token": "any-token"}).status_code == 409
+
+    # Clear accounts so the instance is uninitialized and issue a one-time setup code.
+    db.execute("DELETE FROM auth_sessions")
+    db.execute("DELETE FROM auth_users")
+    setup_token = auth.issue_setup_token()
+
+    meta = anonymous.get("/api/auth/meta").json()
+    assert meta["setup_required"] is True
+    assert meta["backup_restore_available"] is True
+
+    # Missing or invalid setup code is rejected.
+    assert anonymous.post(prefix + "/uploads").status_code == 400
+    assert anonymous.post(prefix + "/uploads", headers={"X-Setup-Token": "wrong-code"}).status_code == 400
+
+    headers = {"X-Setup-Token": setup_token}
+    init = anonymous.post(prefix + "/uploads", headers=headers)
+    assert init.status_code == 201
+    upload_id = init.json()["upload_id"]
+
+    c1 = anonymous.put(
+        prefix + f"/uploads/{upload_id}?offset=0",
+        content=b"age-part-1-",
+        headers={**headers, "Content-Type": "application/octet-stream"},
+    )
+    assert c1.status_code == 200
+    assert c1.json()["received_bytes"] == 11
+
+    c2 = anonymous.put(
+        prefix + f"/uploads/{upload_id}?offset=11",
+        content=b"part-2",
+        headers={**headers, "Content-Type": "application/octet-stream"},
+    )
+    assert c2.status_code == 200
+    assert c2.json()["received_bytes"] == 17
+
+    verify_token = "c" * 32
+    seen: list[dict[str, object]] = []
+
+    class FakeClient:
+        def start_verify_restore(
+            self, *, secret_key: str, archive_id: str | None = None, upload_name: str | None = None
+        ) -> RestoreState:
+            assert secret_key.startswith("AGE-SECRET-KEY-1")
+            seen.append({"op": "verify", "upload_name": upload_name})
+            return RestoreState(
+                id=verify_token,
+                status="verifying",
+                stage="decrypting",
+                message="Decrypting archive…",
+            )
+
+        def status(self) -> tuple[RestoreState, BackupProgress | None]:
+            return (
+                RestoreState(
+                    id=verify_token,
+                    status="verified",
+                    preview=RestorePreview(
+                        id="b" * 32,
+                        created_at="2026-04-16T00:00:00+00:00",
+                        release="v1.34.2",
+                        environment="production",
+                        bytes=4096,
+                        datasets=["backend-data", "postgres-data"],
+                        postgres_major="17",
+                        verify_token=verify_token,
+                        safety_snapshot_fits=True,
+                    ),
+                ),
+                BackupProgress(operation="verify_restore", bytes_done=1024, bytes_total=4096),
+            )
+
+        def start_restore(
+            self,
+            *,
+            secret_key=None,
+            verify_token=None,
+            archive_id=None,
+            upload_name=None,
+            pause_schedules=True,
+            skip_safety_snapshot=False,
+        ) -> RestoreState:
+            seen.append(
+                {
+                    "op": "apply",
+                    "verify_token": verify_token,
+                    "pause_schedules": pause_schedules,
+                    "skip_safety_snapshot": skip_safety_snapshot,
+                }
+            )
+            return RestoreState(id="d" * 32, backup_id="b" * 32, status="applying")
+
+    monkeypatch.setattr(backup_controller, "capture_client", lambda job_id=None: FakeClient())
+    secret = "AGE-SECRET-KEY-1" + "Q" * 58
+
+    verify = anonymous.post(
+        prefix + "/verify-async",
+        json={"upload_id": upload_id, "secret_key": secret},
+        headers=headers,
+    )
+    assert verify.status_code == 202
+    assert verify.json()["id"] == verify_token
+
+    status = anonymous.get(prefix + "/status", headers=headers)
+    assert status.status_code == 200
+    assert status.json()["restore"]["status"] == "verified"
+    assert status.json()["restore"]["preview"]["verify_token"] == verify_token
+    assert status.json()["progress"]["bytes_done"] == 1024
+
+    # Wrong confirmation word rejected without consuming setup token.
+    bad = anonymous.post(
+        prefix + "/apply",
+        json={"verify_token": verify_token, "confirmation": "YES"},
+        headers=headers,
+    )
+    assert bad.status_code == 422
+
+    # Valid apply starts restore and consumes the setup token so it cannot be reused.
+    apply = anonymous.post(
+        prefix + "/apply",
+        json={
+            "verify_token": verify_token,
+            "confirmation": "RESTORE",
+            "pause_schedules": True,
+            "skip_safety_snapshot": False,
+        },
+        headers=headers,
+    )
+    assert apply.status_code == 202
+    assert apply.json()["status"] == "applying"
+    assert seen == [
+        {"op": "verify", "upload_name": f".restore-upload-{upload_id}.tar.gz.age"},
+        {
+            "op": "apply",
+            "verify_token": verify_token,
+            "pause_schedules": True,
+            "skip_safety_snapshot": False,
+        },
+    ]
+
+    # Setup token is now consumed and rejected for both restore and admin bootstrap.
+    assert anonymous.get(prefix + "/status", headers=headers).status_code == 400
+    assert (
+        anonymous.post(
+            "/api/auth/bootstrap",
+            json={"token": setup_token, "username": "tempadmin", "password": "a valid long passphrase 1234"},
+        ).status_code
+        == 400
+    )

@@ -7,10 +7,39 @@ async function fixture (page, state = {}) {
   state.policy ||= { registration_mode: 'invite_only', mail_available: true }
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, method = request.method()
-    const body = request.postData() ? request.postDataJSON() : null
+    const contentType = request.headers()['content-type'] || ''
+    const body = request.postData() && contentType.includes('application/json') ? request.postDataJSON() : null
     state.calls.push({ path, method, body, headers: request.headers() })
     const json = (value, status = 200) => route.fulfill({ json: value, status })
-    if (path === '/api/auth/meta') return json({ setup_required: !!state.setup, ...state.policy, providers: [], native_min_version: 1 })
+    if (path === '/api/auth/meta') return json({ setup_required: !!state.setup, backup_restore_available: !!state.backupRestoreAvailable, ...state.policy, providers: [], native_min_version: 1 })
+    if (path === '/api/auth/bootstrap/restore/uploads' && method === 'POST') return json({ upload_id: 'a'.repeat(32), chunk_size: 16 * 1024 * 1024 }, 201)
+    if (path.startsWith('/api/auth/bootstrap/restore/uploads/') && method === 'PUT') return json({ upload_id: 'a'.repeat(32), received_bytes: Number(new URL(request.url()).searchParams.get('offset') || 0) + (request.postDataBuffer()?.length || 0) })
+    if (path.startsWith('/api/auth/bootstrap/restore/uploads/') && method === 'DELETE') return route.fulfill({ status: 204 })
+    if (path === '/api/auth/bootstrap/restore/verify-async' && method === 'POST') {
+      return json({
+        id: 'c'.repeat(32),
+        status: 'verified',
+        preview: {
+          id: 'b'.repeat(32),
+          created_at: '2026-04-16T00:00:00+00:00',
+          release: 'v1.34.2',
+          environment: 'production',
+          bytes: 4096,
+          datasets: ['backend-data', 'postgres-data'],
+          postgres_major: '17',
+          same_environment: true,
+          same_release: true,
+          verify_token: 'c'.repeat(32),
+          safety_snapshot_fits: true
+        }
+      }, 202)
+    }
+    if (path === '/api/auth/bootstrap/restore/apply' && method === 'POST') {
+      state.setup = false
+      state.backupRestoreAvailable = false
+      state.healthFailuresRemaining = 1
+      return json({ id: 'd'.repeat(32), backup_id: 'b'.repeat(32), status: 'applying' }, 202)
+    }
     if (path === '/api/auth/me') return state.user ? json(me(state.user)) : json({ detail: 'Sign in required' }, 401)
     if (path === '/api/auth/login') {
       if (body.password === 'wrong-password') return json({ detail: 'Username or password is incorrect.' }, 401)
@@ -51,6 +80,13 @@ async function fixture (page, state = {}) {
     if (path === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: 'data: {"kind":"connected"}\n\n' })
     if (path === '/api/mcp-oauth/status') return json({ connections: [] })
     return json({})
+  })
+  await page.route('**/healthz', async route => {
+    if (state.healthFailuresRemaining > 0) {
+      state.healthFailuresRemaining -= 1
+      return route.abort('failed')
+    }
+    return route.fulfill({ json: { status: 'ok' }, status: 200 })
   })
   return state
 }
@@ -117,6 +153,41 @@ test('bootstrap fragment is stripped, first administrator can join', async ({ pa
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
   expect(state.calls.find(call => call.path === '/api/auth/bootstrap').body.token).toBe('setup-secret')
   expect(state.calls.find(call => call.path === '/api/auth/bootstrap').body.email).toBeUndefined()
+})
+
+test('fresh setup screen can restore directly from an encrypted backup with a setup code', async ({ page }) => {
+  const state = await fixture(page, { setup: true, backupRestoreAvailable: true })
+  const secretKey = 'AGE-SECRET-KEY-1' + 'Q'.repeat(58)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Your workspace needs an administrator' })).toBeVisible()
+  await page.getByRole('button', { name: 'Restore from backup', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Restore from backup' })).toBeVisible()
+  await page.getByLabel('Setup code or link').fill('setup-secret')
+  await page.locator('#bootstrap-restore-archive').setInputFiles({
+    name: 'denkzeug-backup.tar.gz.age',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from('encrypted-archive-payload')
+  })
+  await page.locator('#bootstrap-restore-key').fill(secretKey)
+  await page.getByRole('button', { name: 'Verify backup' }).click()
+  await expect(page.getByText('Archive verified — ready to restore')).toBeVisible()
+  await page.getByPlaceholder('RESTORE').fill('RESTORE')
+  await page.getByRole('button', { name: 'Restore workspace' }).click()
+  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible({ timeout: 10000 })
+  await expect(page.getByRole('status')).toContainText('Backup restored. Sign in with your restored workspace account.')
+  const uploadCall = state.calls.find(call => call.path === '/api/auth/bootstrap/restore/uploads')
+  const verifyCall = state.calls.find(call => call.path === '/api/auth/bootstrap/restore/verify-async')
+  const applyCall = state.calls.find(call => call.path === '/api/auth/bootstrap/restore/apply')
+  expect(uploadCall.headers['x-setup-token']).toBe('setup-secret')
+  expect(verifyCall.headers['x-setup-token']).toBe('setup-secret')
+  expect(verifyCall.body.secret_key).toBe(secretKey)
+  expect(applyCall.headers['x-setup-token']).toBe('setup-secret')
+  expect(applyCall.body).toEqual({
+    verify_token: 'c'.repeat(32),
+    confirmation: 'RESTORE',
+    pause_schedules: true,
+    skip_safety_snapshot: false
+  })
 })
 
 test('invitation link and manual code use the same registration flow', async ({ page }) => {

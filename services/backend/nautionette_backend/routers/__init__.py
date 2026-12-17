@@ -51,6 +51,7 @@ ROUTERS = (
     storage.router,
     backups.router,
     backups.phase_router,
+    backups.bootstrap_restore_router,
     agents.router,
     apps.router,
     subagents.router,

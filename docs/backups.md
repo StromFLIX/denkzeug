@@ -15,6 +15,14 @@ Backup and restore orchestration lives inside the `FROM scratch` Rust `docker-br
 
 Every snapshot captures all 8 core volumes (`backend-data`, `postgres-data`, `maxio-data`, `agentgateway-data`, `workflows`, `artifacts`, `projects`, `chat-sessions`) plus broker-managed extension and creative-app volumes. External `.env` secrets, reverse-proxy/Coolify configuration, and container images are not inside the archive — keep those separately.
 
+## Restore on a fresh instance (no temporary admin)
+
+When booting a brand-new server that does not have an administrator yet, click **Restore from backup** right on the initial setup screen (or follow the setup link from backend logs and switch to **Restore from backup instead**):
+
+1. Paste the single-use setup code (or link) from the backend startup logs (or run `docker compose exec backend python -m nautionette_backend.auth_cli setup-token`).
+2. Select your encrypted `.tar.gz.age` archive and provide the `AGE-SECRET-KEY-1…` recovery key.
+3. Verify the archive online, type `RESTORE`, and confirm. Denkzeug restores all volumes, restarts, and returns directly to the sign-in screen for your restored accounts.
+
 ## Restore directly in Settings
 
 You can restore either a **saved backup** (`··· → Restore this backup…`) or an **uploaded `.tar.gz.age` file** (`Restore from file…`, using proxy-safe 16 MiB chunked uploads):

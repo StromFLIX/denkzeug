@@ -20,13 +20,15 @@
         <h2 id="account-title">{{ titles[mode] }}</h2>
         <p v-if="mode === 'login'" class="muted">Sign in with your workspace username.</p>
         <p v-if="mode === 'bootstrap'" class="muted">Create the first administrator. Your setup token is only used once.</p>
-        <p v-if="mode === 'setup'" class="muted">Open the setup link from your server logs to create the first administrator.</p>
+        <p v-if="mode === 'restore'" class="muted">Restore an existing encrypted backup onto this fresh instance without creating a temporary account.</p>
+        <p v-if="mode === 'setup'" class="muted">{{ meta.backup_restore_available ? 'Open the setup link from your server logs to create the first administrator, or restore from an encrypted backup.' : 'Open the setup link from your server logs to create the first administrator.' }}</p>
         <p v-if="mode === 'invite' && invitation" class="muted">Join this workspace as {{ invitation.role }}. This code expires {{ date(invitation.expires_at) }}. Email is optional.</p>
         <p v-if="mode === 'forgot'" class="muted">Ask an administrator for a one-time reset code—no email needed. If you added and verified a recovery email, you can also request a link below.</p>
         <p v-if="mode === 'change'" class="muted">Choose a new password before opening your workspace.</p>
         <p v-if="error" class="account-error" role="alert">{{ error }}</p>
         <p v-if="notice" class="account-notice" role="status">{{ notice }}</p>
-        <form v-if="!['setup', 'verify'].includes(mode) && (mode !== 'forgot' || meta.mail_available)" class="account-form" @submit.prevent="submit">
+        <BootstrapRestoreForm v-if="mode === 'restore'" :entry-token="entryToken" @restoring="restoreActive = $event" @restored="onBackupRestored" />
+        <form v-else-if="!['setup', 'verify'].includes(mode) && (mode !== 'forgot' || meta.mail_available)" class="account-form" @submit.prevent="submit">
           <label v-if="mode === 'invite'">Invitation code or link<input v-model="code" class="field" required autocapitalize="none" autocomplete="off" spellcheck="false" :disabled="busy" @change="checkInvitation" /></label>
           <label v-if="mode === 'bootstrap' && !entryToken">Setup code<input v-model="setupCode" class="field" required autocomplete="off" autocapitalize="none" spellcheck="false" :disabled="busy" /></label>
           <label v-if="mode === 'reset' && !entryToken">Reset code or link<input v-model="resetCode" class="field" required autocomplete="off" autocapitalize="none" spellcheck="false" :disabled="busy" /></label>
@@ -46,8 +48,11 @@
             <button v-if="meta.registration_mode === 'invite_only'" class="btn" @click="changeMode('invite')">Use an invitation</button>
           </template>
           <button v-if="mode === 'forgot'" class="btn btn--primary" @click="changeMode('reset')">Use a reset code</button>
-          <button v-if="mode === 'setup'" class="btn" @click="changeMode('bootstrap')">Enter setup code</button>
-          <button v-if="!['login', 'change', 'setup'].includes(mode)" class="btn" @click="changeMode('login')">Back to sign in</button>
+          <button v-if="mode === 'setup'" class="btn btn--primary" @click="changeMode('bootstrap')">Enter setup code</button>
+          <button v-if="mode === 'setup' && meta.backup_restore_available" class="btn btn--outline" @click="changeMode('restore')">Restore from backup</button>
+          <button v-if="mode === 'bootstrap' && meta.backup_restore_available" class="btn" @click="changeMode('restore')">Restore from backup instead</button>
+          <button v-if="mode === 'restore' && !restoreActive" class="btn" @click="changeMode(entryToken ? 'bootstrap' : 'setup')">{{ entryToken ? 'Create new administrator instead' : 'Back' }}</button>
+          <button v-if="!['login', 'change', 'setup', 'restore'].includes(mode)" class="btn" @click="changeMode(meta.setup_required ? 'setup' : 'login')">{{ meta.setup_required ? 'Back' : 'Back to sign in' }}</button>
           <button v-if="(mode === 'setup' || error) && !busy" class="btn" @click="loadMeta">Try connection again</button>
           <button v-if="account.user" class="btn" @click="logout">Sign out</button>
         </div>
@@ -66,20 +71,36 @@ import { account, consumeAuthFragment, isNative } from '../auth-session.js'
 import { accountApi } from '../account.js'
 import { server } from '../api.js'
 import BrandMark from './BrandMark.vue'
+import BootstrapRestoreForm from './BootstrapRestoreForm.vue'
 import { brand } from '../brand.js'
 const props = defineProps({ fragment: { type: Object, default: null } })
 const emit = defineEmits(['done'])
-const titles = { login: 'Welcome back', bootstrap: 'Set up your workspace', setup: 'Your workspace needs an administrator', invite: 'Accept your invitation', forgot: 'Reset your password', reset: 'Choose a new password', verify: 'Verify your email', change: 'Change your password' }
+const titles = { login: 'Welcome back', bootstrap: 'Set up your workspace', restore: 'Restore from backup', setup: 'Your workspace needs an administrator', invite: 'Accept your invitation', forgot: 'Reset your password', reset: 'Choose a new password', verify: 'Verify your email', change: 'Change your password' }
 const buttons = { login: 'Sign in', bootstrap: 'Create administrator', invite: 'Create account', forgot: 'Send reset link', reset: 'Reset password', change: 'Change password' }
 const fragment = props.fragment || consumeAuthFragment()
 const entryToken = ref(fragment?.token || ''), setupCode = ref(''), resetCode = ref('')
 const mode = ref(account.user?.must_change_password ? 'change' : fragment?.flow === 'invite' ? 'invite' : fragment?.flow || 'login')
 const passwordVisible = ref(false)
+const restoreActive = ref(false)
 const connected = ref(!isNative || Boolean(account.user))
 const meta = ref({}), loading = ref(false), busy = ref(false), error = ref(account.error), notice = ref(''), invitation = ref(null)
 const serverUrl = ref(server.url), username = ref(''), email = ref(''), password = ref(''), confirmation = ref(''), currentPassword = ref(''), code = ref(fragment?.flow === 'invite' ? fragment.token : '')
 const date = value => new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value).toLocaleString()
-function changeMode (value) { passwordVisible.value = false; if (value !== fragment?.flow) entryToken.value = ''; mode.value = value; error.value = notice.value = password.value = confirmation.value = currentPassword.value = ''; invitation.value = null }
+function changeMode (value) {
+  passwordVisible.value = false
+  const keepSetupToken = fragment?.flow === 'bootstrap' && ['bootstrap', 'restore'].includes(value)
+  if (value !== fragment?.flow && !keepSetupToken) entryToken.value = ''
+  mode.value = value
+  error.value = notice.value = password.value = confirmation.value = currentPassword.value = ''
+  invitation.value = null
+}
+async function onBackupRestored () {
+  restoreActive.value = false
+  entryToken.value = setupCode.value = ''
+  await loadMeta()
+  changeMode('login')
+  notice.value = 'Backup restored. Sign in with your restored workspace account.'
+}
 async function loadMeta () {
   error.value = ''
   if (isNative && !serverUrl.value) return false
@@ -91,7 +112,7 @@ async function loadMeta () {
     if (isNative && data.native_min_version > 1) throw new Error('Update the app to sign in to this workspace.')
     meta.value = data
     if (data.setup_required && mode.value === 'login') mode.value = 'setup'
-    else if (!data.setup_required && mode.value === 'setup') mode.value = 'login'
+    else if (!data.setup_required && ['setup', 'restore'].includes(mode.value)) mode.value = 'login'
     if (isNative) {
       if (!connected.value) server.url = serverUrl.value
       serverUrl.value = server.url

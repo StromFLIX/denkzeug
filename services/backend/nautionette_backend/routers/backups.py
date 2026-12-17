@@ -10,12 +10,24 @@ from pathlib import Path
 from typing import BinaryIO
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
-from .. import backup_controller
+from .. import auth, backup_controller
+from ..auth_store import fail, throttle
 from ..background import run_blocking, spawn
 from ..backup_admission import BackupRecoveryRequired
 from ..backup_archive import validate_recipient
@@ -30,10 +42,11 @@ from ..backup_jobs import (
     BackupOverview,
 )
 from ..backup_storage import BackupEstimate, BackupStorageError, Destination
-from ..security import require_admin, require_recent, require_user
+from ..security import require_admin, require_recent, require_user, validate_public_origin
 
 router = APIRouter(prefix="/api/settings/backups", dependencies=[Depends(require_admin)])
 phase_router = APIRouter(dependencies=[Depends(require_user)])
+bootstrap_restore_router = APIRouter(prefix="/api/auth/bootstrap/restore", tags=["Accounts"])
 _PRIVATE = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 _MAX_UPLOAD_BYTES = 100 * 1024 * 1024 * 1024  # 100 GiB safety ceiling
 _MAX_CHUNK_BYTES = 32 * 1024 * 1024  # 32 MiB max single chunk
@@ -69,11 +82,101 @@ class UploadChunkResponse(BaseModel):
     received_bytes: int
 
 
+class BootstrapRestoreStatusResponse(BaseModel):
+    restore: RestoreState = Field(default_factory=RestoreState)
+    progress: BackupProgress | None = None
+
+
+class BootstrapRestoreVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    upload_id: BackupID
+    secret_key: str = Field(min_length=10, max_length=4096)
+
+
+class BootstrapRestoreStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    verify_token: BackupID
+    confirmation: str = Field(pattern=r"^RESTORE$")
+    pause_schedules: bool = True
+    skip_safety_snapshot: bool = False
+
+
 def _require_jobs() -> backup_controller.BackupJobs:
     jobs = backup_controller.jobs
     if jobs is None:
         raise HTTPException(503, "In-app backups are unavailable.")
     return jobs
+
+
+def _setup_token(
+    request: Request,
+    x_setup_token: str | None = Header(default=None, alias="X-Setup-Token"),
+    *,
+    rate_limit: int = 30,
+) -> str:
+    """Validate origin and single-use setup code for pre-bootstrap restore operations."""
+    validate_public_origin(request)
+    peer = request.client.host if request.client else "unknown"
+    throttle(f"bootstrap.restore:ip:{peer}", rate_limit)
+    token = (x_setup_token or "").strip()
+    if not token or len(token) > 512:
+        fail(400, "invalid_link", "Enter a valid setup code from your server logs.")
+    auth.verify_setup_token(token)
+    return token
+
+
+def _create_upload_session(jobs: backup_controller.BackupJobs) -> UploadSessionResponse:
+    _prune_stale_uploads(jobs.scratch)
+    upload_id = uuid4().hex
+    target = _upload_path(jobs.scratch, upload_id)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    os.close(fd)
+    return UploadSessionResponse(upload_id=upload_id, chunk_size=16 * 1024 * 1024)
+
+
+async def _append_upload_chunk(
+    jobs: backup_controller.BackupJobs,
+    upload_id: BackupID,
+    request: Request,
+    offset: int,
+) -> UploadChunkResponse:
+    target = _upload_path(jobs.scratch, upload_id)
+    if not target.is_file():
+        raise HTTPException(404, "Upload session not found or expired.")
+
+    def _check_offset() -> int:
+        return target.stat().st_size
+
+    current_size = await run_blocking(_check_offset)
+    if offset != current_size:
+        raise HTTPException(
+            409,
+            f"Upload offset mismatch (expected {current_size}, got {offset}).",
+        )
+
+    chunk_written = 0
+    fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            async for piece in request.stream():
+                if not piece:
+                    continue
+                chunk_written += len(piece)
+                if chunk_written > _MAX_CHUNK_BYTES:
+                    raise HTTPException(413, "Upload chunk exceeds 32 MiB limit.")
+                if current_size + chunk_written > _MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, "Uploaded backup archive exceeds maximum supported size.")
+                stream.write(piece)
+            stream.flush()
+    except BaseException:
+        # Truncate back to exact pre-chunk offset so a retried chunk is idempotent!
+        try:
+            os.truncate(target, current_size)
+        except OSError:
+            pass
+        raise
+
+    return UploadChunkResponse(upload_id=upload_id, received_bytes=current_size + chunk_written)
 
 
 def _upload_path(directory: Path, upload_id: str) -> Path:
@@ -261,13 +364,7 @@ def delete_archive(backup_id: BackupID) -> Response:
 def init_restore_upload(response: Response) -> UploadSessionResponse:
     """Create a chunked upload session directly on `backup-archives` (bypasses /tmp spooling)."""
     response.headers.update(_PRIVATE)
-    jobs = _require_jobs()
-    _prune_stale_uploads(jobs.scratch)
-    upload_id = uuid4().hex
-    target = _upload_path(jobs.scratch, upload_id)
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
-    os.close(fd)
-    return UploadSessionResponse(upload_id=upload_id, chunk_size=16 * 1024 * 1024)
+    return _create_upload_session(_require_jobs())
 
 
 @router.put("/restore/uploads/{upload_id}")
@@ -279,44 +376,7 @@ async def append_restore_upload_chunk(
 ) -> UploadChunkResponse:
     """Append a raw binary chunk at exact `offset` (proxy-safe for 20 GB+ uploads)."""
     response.headers.update(_PRIVATE)
-    jobs = _require_jobs()
-    target = _upload_path(jobs.scratch, upload_id)
-    if not target.is_file():
-        raise HTTPException(404, "Upload session not found or expired.")
-
-    def _check_offset() -> int:
-        return target.stat().st_size
-
-    current_size = await run_blocking(_check_offset)
-    if offset != current_size:
-        raise HTTPException(
-            409,
-            f"Upload offset mismatch (expected {current_size}, got {offset}).",
-        )
-
-    chunk_written = 0
-    fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            async for piece in request.stream():
-                if not piece:
-                    continue
-                chunk_written += len(piece)
-                if chunk_written > _MAX_CHUNK_BYTES:
-                    raise HTTPException(413, "Upload chunk exceeds 32 MiB limit.")
-                if current_size + chunk_written > _MAX_UPLOAD_BYTES:
-                    raise HTTPException(413, "Uploaded backup archive exceeds maximum supported size.")
-                stream.write(piece)
-            stream.flush()
-    except BaseException:
-        # Truncate back to exact pre-chunk offset so a retried chunk is idempotent!
-        try:
-            os.truncate(target, current_size)
-        except OSError:
-            pass
-        raise
-
-    return UploadChunkResponse(upload_id=upload_id, received_bytes=current_size + chunk_written)
+    return await _append_upload_chunk(_require_jobs(), upload_id, request, offset)
 
 
 @router.delete("/restore/uploads/{upload_id}", status_code=204)
@@ -471,3 +531,123 @@ async def apply_uploaded_restore(
     except BaseException:
         staged.unlink(missing_ok=True)
         raise
+
+
+# ------------------------------------ pre-bootstrap restore (setup-code gated)
+
+
+@bootstrap_restore_router.post("/uploads", status_code=201)
+def bootstrap_init_restore_upload(
+    request: Request,
+    response: Response,
+    x_setup_token: str | None = Header(default=None, alias="X-Setup-Token"),
+) -> UploadSessionResponse:
+    """Create a chunked upload session on an uninitialized instance using the setup code."""
+    response.headers.update(_PRIVATE)
+    _setup_token(request, x_setup_token, rate_limit=60)
+    return _create_upload_session(_require_jobs())
+
+
+@bootstrap_restore_router.put("/uploads/{upload_id}")
+async def bootstrap_append_restore_upload_chunk(
+    upload_id: BackupID,
+    request: Request,
+    response: Response,
+    offset: int = Query(..., ge=0),
+    x_setup_token: str | None = Header(default=None, alias="X-Setup-Token"),
+) -> UploadChunkResponse:
+    """Append a raw binary chunk for pre-bootstrap restore (higher limit for multi-GB archives)."""
+    response.headers.update(_PRIVATE)
+    _setup_token(request, x_setup_token, rate_limit=2000)
+    return await _append_upload_chunk(_require_jobs(), upload_id, request, offset)
+
+
+@bootstrap_restore_router.delete("/uploads/{upload_id}", status_code=204)
+def bootstrap_discard_restore_upload(
+    upload_id: BackupID,
+    request: Request,
+    x_setup_token: str | None = Header(default=None, alias="X-Setup-Token"),
+) -> Response:
+    _setup_token(request, x_setup_token, rate_limit=60)
+    jobs = _require_jobs()
+    _upload_path(jobs.scratch, upload_id).unlink(missing_ok=True)
+    return Response(status_code=204, headers=_PRIVATE)
+
+
+@bootstrap_restore_router.post("/verify-async", status_code=202)
+async def bootstrap_verify_restore_async(
+    body: BootstrapRestoreVerifyRequest,
+    request: Request,
+    response: Response,
+    x_setup_token: str | None = Header(default=None, alias="X-Setup-Token"),
+) -> RestoreState:
+    """Start background decrypt & checksum verification using the setup code."""
+    response.headers.update(_PRIVATE)
+    _setup_token(request, x_setup_token, rate_limit=30)
+    jobs = _require_jobs()
+    path = _upload_path(jobs.scratch, body.upload_id)
+    if not path.is_file() or path.stat().st_size == 0:
+        raise HTTPException(404, "Uploaded backup archive was not found.")
+    try:
+        client = backup_controller.capture_client()
+        return await run_blocking(
+            lambda: client.start_verify_restore(
+                secret_key=body.secret_key,
+                upload_name=path.name,
+            )
+        )
+    except BackupStorageError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@bootstrap_restore_router.get("/status")
+async def bootstrap_restore_status(
+    request: Request,
+    response: Response,
+    x_setup_token: str | None = Header(default=None, alias="X-Setup-Token"),
+) -> BootstrapRestoreStatusResponse:
+    """Poll restore verification or apply progress while the instance is still uninitialized."""
+    response.headers.update(_PRIVATE)
+    _setup_token(request, x_setup_token, rate_limit=600)
+    _require_jobs()
+    try:
+        client = backup_controller.capture_client()
+
+        def _collect() -> BootstrapRestoreStatusResponse:
+            if hasattr(client, "status"):
+                restore_state, progress = client.status()
+            else:
+                restore_state, progress = client.restore_status(), None
+            return BootstrapRestoreStatusResponse(restore=restore_state, progress=progress)
+
+        return await run_blocking(_collect)
+    except BackupStorageError as exc:
+        raise HTTPException(503, str(exc)) from None
+
+
+@bootstrap_restore_router.post("/apply", status_code=202)
+async def bootstrap_apply_restore(
+    body: BootstrapRestoreStartRequest,
+    request: Request,
+    response: Response,
+    x_setup_token: str | None = Header(default=None, alias="X-Setup-Token"),
+) -> RestoreState:
+    """Apply a verified restore archive to an uninitialized instance without creating a temp admin."""
+    response.headers.update(_PRIVATE)
+    token = _setup_token(request, x_setup_token, rate_limit=20)
+    _require_jobs()
+    client = backup_controller.capture_client()
+    try:
+        state = await run_blocking(
+            lambda: client.start_restore(
+                verify_token=body.verify_token,
+                pause_schedules=body.pause_schedules,
+                skip_safety_snapshot=body.skip_safety_snapshot,
+            )
+        )
+    except BackupStorageError as exc:
+        raise HTTPException(409, str(exc)) from None
+    # Consume the setup code only after docker-broker accepts the restore job so a
+    # rejected preflight (for example low disk space) can still be retried.
+    auth.consume_setup_token(token)
+    return state
