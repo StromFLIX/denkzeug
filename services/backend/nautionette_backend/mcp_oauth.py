@@ -183,7 +183,14 @@ async def connect_server(name: str, payload: dict[str, Any]) -> dict[str, Any]:
             return {"status": "oauth_required", "config": await prepare(name, payload)}
         if authentication == "auto" and not config.get("token"):
             mcp_servers.reachable_endpoint(config["url"])
-            verdict = await mcp_servers.probe(config["url"], "")
+            _, targets = await mcp_servers.fetch_resources()
+            previous = resource_map(targets).get(name, {}).get("value", {})
+            headers = mcp_servers.headers_for_target(config, previous)
+            verdict = (
+                await mcp_servers.probe(config["url"], "", headers)
+                if headers
+                else await mcp_servers.probe(config["url"], "")
+            )
             if verdict["status"] in {401, 403}:
                 return {"status": "oauth_required", "config": await prepare(name, payload)}
             if not verdict["ok"]:

@@ -86,6 +86,26 @@ STDIO_FIELDS = [
 # clear_env prevents accidental inheritance of gateway/provider credentials. These
 # are runtime defaults, not user secrets. Package caches persist in the data volume.
 STDIO_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/data/mcp"}
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}")
+_RESERVED_HEADERS = {
+    "accept",
+    "accept-encoding",
+    "authorization",
+    "connection",
+    "content-encoding",
+    "content-length",
+    "content-type",
+    "expect",
+    "host",
+    "keep-alive",
+    "mcp-protocol-version",
+    "mcp-session-id",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+}
+_RESERVED_HEADER_PREFIXES = ("proxy-", "sec-", "x-denkzeug-", "x-nautionette-", "x-internal-")
 _PROBE_PREFIX = "nautionette-mcp-probe-"
 _active_probes: set[str] = set()
 
@@ -107,7 +127,11 @@ def normalise_config(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     )
     config["transport"] = transport
     if transport == "http":
+        if "headers" in payload:
+            config["headers"] = normalise_headers(payload["headers"])
         return config
+    if "headers" in payload:
+        raise HTTPException(400, "Custom headers are only supported for HTTP servers")
     args = payload.get("args", [])
     if (
         not isinstance(args, list)
@@ -135,6 +159,82 @@ def normalise_config(name: str, payload: dict[str, Any]) -> dict[str, Any]:
             )
         config["env"] = env
     return config
+
+
+def normalise_headers(raw: object) -> dict[str, str | None]:
+    if not isinstance(raw, dict) or len(raw) > 32:
+        raise HTTPException(400, "Enter up to 32 HTTP headers as name-value pairs")
+    headers: dict[str, str | None] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not _HEADER_NAME.fullmatch(key):
+            raise HTTPException(400, "Invalid HTTP header name")
+        name = key.lower()
+        if name in headers:
+            raise HTTPException(400, "HTTP header names must be unique (ignoring case)")
+        if name in _RESERVED_HEADERS or name.startswith(_RESERVED_HEADER_PREFIXES):
+            raise HTTPException(400, "That header is managed by the connection or HTTP transport")
+        if value is not None and (
+            not isinstance(value, str)
+            or len(value) > 8192
+            or value != value.strip(" ")
+            or any(not 32 <= ord(char) <= 126 for char in value)
+        ):
+            raise HTTPException(400, "HTTP header values must be printable ASCII (up to 8192 characters)")
+        headers[name] = value
+    return headers
+
+
+def stored_headers(target: dict[str, Any]) -> dict[str, str]:
+    raw = ((target.get("policies") or {}).get("requestHeaderModifier") or {}).get("set")
+    return (
+        {key: value for key, value in raw.items() if isinstance(key, str) and isinstance(value, str)}
+        if isinstance(raw, dict)
+        else {}
+    )
+
+
+def same_origin(url: str, previous_url: str) -> bool:
+    current, previous = urlsplit(url), urlsplit(previous_url)
+    try:
+        return (
+            current.scheme,
+            current.hostname,
+            current.port or (443 if current.scheme == "https" else 80),
+        ) == (
+            previous.scheme,
+            previous.hostname,
+            previous.port or (443 if previous.scheme == "https" else 80),
+        )
+    except ValueError:
+        return False
+
+
+def resolve_headers(
+    edits: dict[str, str | None] | None, url: str, previous_url: str, previous: dict[str, str]
+) -> dict[str, str]:
+    # Header values may be credentials. Never carry them to a different origin.
+    old = {key.lower(): value for key, value in previous.items()} if same_origin(url, previous_url) else {}
+    if edits is None:
+        return old
+    headers: dict[str, str] = {}
+    for key, value in edits.items():
+        if value is None:
+            if key not in old:
+                raise HTTPException(
+                    400, "Enter a value for any header not already stored for this endpoint origin"
+                )
+            value = old[key]
+        headers[key] = value
+    return headers
+
+
+def headers_for_target(config: dict[str, Any], previous: dict[str, Any]) -> dict[str, str]:
+    return resolve_headers(
+        config.get("headers"),
+        config["url"],
+        (previous.get("mcp") or {}).get("host", ""),
+        stored_headers(previous),
+    )
 
 
 def stdio_value(name: str, config: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
@@ -188,6 +288,7 @@ class McpServerItem(TypedDict):
     command: NotRequired[str]
     args: NotRequired[list[str]]
     env: NotRequired[dict[str, None]]
+    headers: NotRequired[dict[str, None]]
     startup_scoped: NotRequired[bool]
     oauth: NotRequired[dict[str, Any]]
 
@@ -203,10 +304,6 @@ class McpServersPayload(TypedDict):
 
 async def probe_stdio(target: dict[str, Any]) -> McpProbeResult:
     return await probe_target(target)
-
-
-async def probe_http_gateway(name: str, url: str, credential: str) -> McpProbeResult:
-    return await probe_target(target_value(name, url, credential))
 
 
 async def probe_target(target: dict[str, Any]) -> McpProbeResult:
@@ -298,7 +395,8 @@ async def probe_target(target: dict[str, Any]) -> McpProbeResult:
                     "and environment in agentgateway. First-time package downloads may need another attempt."
                 )
                 if "stdio" in target
-                else "The HTTPS server did not answer authenticated MCP through agentgateway.",
+                else "The HTTP server did not answer MCP through agentgateway. Check the URL, "
+                "authentication and any custom headers.",
             }
     except httpx.HTTPError as exc:
         raise gateway_problem(exc) from exc
@@ -325,10 +423,17 @@ def reachable_endpoint(url: str) -> None:
         raise HTTPException(status_code=400, detail="that address is agentgateway itself")
 
 
-def target_value(name: str, url: str, credential: str) -> dict[str, Any]:
+def target_value(
+    name: str, url: str, credential: str, headers: dict[str, str] | None = None
+) -> dict[str, Any]:
     value: dict[str, Any] = {"name": name, "mcp": {"host": url}}
+    policies: dict[str, Any] = {}
     if credential:
-        value["policies"] = {"backendAuth": {"key": {"value": credential}}}
+        policies["backendAuth"] = {"key": {"value": credential}}
+    if headers:
+        policies["requestHeaderModifier"] = {"set": headers}
+    if policies:
+        value["policies"] = policies
     return value
 
 
@@ -349,10 +454,12 @@ async def fetch_resources() -> tuple[str, list[dict[str, Any]]]:
     return storage_mode(runtime_state), targets
 
 
-async def probe(url: str, credential: str) -> McpProbeResult:
+async def probe(url: str, credential: str, headers: dict[str, str] | None = None) -> McpProbeResult:
     """A handshake before anything is written: one bad target takes /mcp down with it."""
     held_by_gateway = credential.startswith("$")
-    extra = {"Authorization": f"Bearer {credential}"} if credential and not held_by_gateway else {}
+    extra = dict(headers or {})
+    if credential and not held_by_gateway:
+        extra["Authorization"] = f"Bearer {credential}"
     try:
         tools = await gateway.mcp_tools(url, extra)
     except httpx.HTTPStatusError as exc:
@@ -392,6 +499,8 @@ async def payload() -> McpServersPayload:
             item["command"] = target.get("command", "")
             item["args"] = target.get("args", [])
             item["env"] = target.get("env", {})
+        elif headers := stored_headers(managed.get(target["name"], {}).get("value", {})):
+            item["headers"] = dict.fromkeys(headers)
         if target.get("selection_scoped"):
             item["startup_scoped"] = True
         if target["name"] in oauth:
@@ -420,14 +529,15 @@ async def save(name: str, config: dict[str, Any]) -> None:
             raise HTTPException(status_code=409, detail=f"{name} is defined in the gateway config")
 
     credential = ""
+    previous = resource_map(targets).get(name, {}).get("value", {})
     if config["transport"] == "stdio":
-        previous = resource_map(targets).get(name, {}).get("value", {})
         target = stdio_value(name, config, previous)
         verdict = await probe_stdio(target)
     else:
         credential = config["token"] or stored_credential(name, targets)
-        target = target_value(name, config["url"], credential)
-        verdict = await probe(config["url"], credential)
+        headers = headers_for_target(config, previous)
+        target = target_value(name, config["url"], credential, headers)
+        verdict = await probe_target(target) if headers else await probe(config["url"], credential)
     if not verdict["ok"]:
         raise HTTPException(status_code=400, detail=verdict["message"])
     try:
@@ -454,6 +564,8 @@ async def test(name: str) -> McpProbeResult:
         raise HTTPException(status_code=404, detail="unknown MCP server")
     if "stdio" in target:
         return await probe_stdio(target)
+    if stored_headers(target):
+        return await probe_target(target)
     return await probe(target["mcp"]["host"], stored_credential(name, targets))
 
 

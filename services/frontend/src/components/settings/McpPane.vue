@@ -55,6 +55,40 @@
           </select>
         </label>
         <template v-if="transport === 'http'">
+          <section class="integration-details" aria-label="Custom HTTP headers">
+            <h3>Custom HTTP headers</h3>
+            <p class="caption dim">Sent to this MCP server only. For GitHub, use <code>X-MCP-Toolsets</code> to select tool groups.</p>
+            <div v-for="(header, index) in headers" :key="header.id" class="mcp-env-row mcp-header-row">
+              <input
+                v-model.trim="header.key"
+                class="field mono"
+                :aria-label="`Header ${index + 1} name`"
+                :disabled="header.stored || Boolean(busy)"
+                placeholder="X-MCP-Toolsets"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <input
+                v-model="header.value"
+                class="field mono"
+                type="password"
+                :aria-label="`Header ${index + 1} value`"
+                :disabled="Boolean(busy)"
+                :placeholder="header.stored ? 'Stored — leave blank to keep' : 'Header value'"
+                autocomplete="new-password"
+              />
+              <button
+                class="btn btn--sm"
+                :aria-label="`Remove header ${index + 1}`"
+                :disabled="Boolean(busy)"
+                @click="headers.splice(index, 1)"
+              >Remove</button>
+            </div>
+            <button class="btn btn--sm btn--outline" :disabled="Boolean(busy) || headers.length >= 32" @click="addHeader">
+              Add header
+            </button>
+            <p v-if="headerError" class="caption field-hint--bad" role="alert">{{ headerError }}</p>
+          </section>
           <DeclaredField
             v-if="authentication === 'token' && tokenField"
             v-model="draft.token"
@@ -467,6 +501,7 @@ const endpointFields = [
 ]
 const argsText = ref('[]'),
   environment = ref([]),
+  headers = ref([]),
   loginArgsText = ref('[]'),
   setupArgsText = ref('[]'),
   oauthProvider = ref('generic'),
@@ -519,10 +554,20 @@ const environmentError = computed(() => {
     ? 'Invalid environment value.'
     : ''
 })
+const headerError = computed(() => {
+  const keys = headers.value.map(header => header.key.toLowerCase())
+  if (new Set(keys).size !== keys.length || keys.some(key => !/^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/.test(key)))
+    return 'Enter a valid, unique name for each header.'
+  if (keys.includes('authorization')) return 'Set Authorization using the Authentication options instead.'
+  if (headers.value.some(({ value }) => value.length > 8192 || /[^ -~]/.test(value) || value !== value.trim()))
+    return 'Use printable ASCII values without leading or trailing spaces.'
+  return ''
+})
 const valid = computed(
   () =>
     !loading.value && state.writable && draftIsValid(basicFields.value, draft) &&
-    (transport.value !== 'http' || authentication.value === 'token' || parsedAuthorizationParams.value !== null) &&
+    (transport.value !== 'http' || (!headerError.value &&
+      (authentication.value === 'token' || parsedAuthorizationParams.value !== null))) &&
     (transport.value !== 'stdio' ||
       (parsedArgs.value !== null &&
         !environmentError.value &&
@@ -550,7 +595,7 @@ const toolGroups = computed(() => {
     .filter((group) => !query || group.tools.length)
 })
 const { dirty, markClean, discard } = useConnectionDraft(
-  () => JSON.stringify([draft, transport.value, authentication.value, httpConfig, authorizationParamsText.value, argsText.value, environment.value, loginArgsText.value, setupArgsText.value, oauthProvider.value, acceptEula.value]),
+  () => JSON.stringify([draft, transport.value, authentication.value, httpConfig, authorizationParamsText.value, argsText.value, environment.value, headers.value, loginArgsText.value, setupArgsText.value, oauthProvider.value, acceptEula.value]),
   () => adding.value, options => $q.dialog(options), () => oauthActive.value, () => pendingWrite.value,
 )
 const connectionStatus = server => (loadError.value || store.catalogError) && !(tests[server.name]?.ok && tests[server.name].checkedAt > checkFailedAt.value)
@@ -558,6 +603,9 @@ const connectionStatus = server => (loadError.value || store.catalogError) && !(
   : mcpConnectionState(server, tests[server.name], changedConnections.has(server.name) ? null : store.catalog.tool_servers?.find(item => item.name === server.name))
 function addVariable() {
   environment.value.push({ id: nextVariable++, key: '', value: '', stored: false })
+}
+function addHeader() {
+  headers.value.push({ id: nextVariable++, key: '', value: '', stored: false })
 }
 async function loadCapabilities() {
   const current = capture('capabilities')
@@ -598,7 +646,7 @@ async function openForm(server) {
   editing.value = server?.name || ''
   transport.value = server?.transport || 'http'
   authentication.value = server?.oauth ? 'oauth' : server?.credential?.mode === 'stored' ? 'token' : 'auto'
-  advanced.value = server?.transport === 'stdio'
+  advanced.value = server?.transport === 'stdio' || Boolean(Object.keys(server?.headers || {}).length)
   error.value = stage.value = browserUrl.value = ''
   resetDraft(draft, [...state.fields, ...state.stdio_fields], server || {})
   storedOAuth.value = {
@@ -614,6 +662,9 @@ async function openForm(server) {
     key,
     value: '',
     stored: true,
+  }))
+  headers.value = Object.keys(server?.headers || {}).map(key => ({
+    id: nextVariable++, key, value: '', stored: true,
   }))
   oauthProvider.value = server?.oauth?.provider || 'generic'
   loginArgsText.value = JSON.stringify(server?.oauth?.login_args || [])
@@ -640,6 +691,7 @@ function cancel() {
   clearOAuthSecrets()
   resetDraft(draft, [])
   environment.value = []
+  headers.value = []
   argsText.value = loginArgsText.value = setupArgsText.value = '[]'
   markClean()
   const name = busy.value
@@ -691,6 +743,7 @@ async function connect() {
         transport: 'http',
         url: draft.url,
         authentication: authentication.value,
+        headers: Object.fromEntries(headers.value.map(({ key, value, stored }) => [key, stored && !value ? null : value])),
         ...(authentication.value === 'token'
           ? { token: draft.token }
           : hostedOAuthPayload(httpConfig, parsedAuthorizationParams.value)),
@@ -716,6 +769,7 @@ async function connect() {
     clearOAuthSecrets()
     resetDraft(draft, [])
     environment.value = []
+    headers.value = []
     markClean()
     adding.value = false
     controller = null
@@ -802,6 +856,10 @@ onBeforeUnmount(cancel)
 .mcp-env-row .field {
   flex: 1 1 150px;
   min-width: 0;
+}
+.mcp-header-row { margin-block: 8px; }
+@media (max-width: 480px) {
+  .mcp-header-row .field { flex-basis: 100%; }
 }
 .integration-add > details {
   margin-block: 12px;

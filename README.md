@@ -162,6 +162,7 @@ a desktop or phone client does not install the backend.
 
 - [Self-hosting](docs/self-hosting.md): HTTPS, updates, and backups.
 - [Accounts](docs/authentication.md): setup, invitations, and recovery.
+- [MCP servers](docs/mcp-servers.md): HTTP headers, GitHub toolsets, and stdio environment variables.
 - [MCP Apps](docs/mcp-apps.md): interactive results and sandbox setup.
 - [Deployment and recovery](docs/README.md): releases, staging, and Temporal maintenance.
 

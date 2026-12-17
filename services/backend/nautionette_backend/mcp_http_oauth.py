@@ -272,7 +272,7 @@ async def request_at(
             return response.status_code, dict(response.headers), value if isinstance(value, dict) else {}
 
 
-async def discover(payload: dict[str, Any]) -> dict[str, Any]:
+async def discover(payload: dict[str, Any], *, mcp_headers: dict[str, str] | None = None) -> dict[str, Any]:
     url = https_url(payload.get("url"))
     if urlsplit(url).query:
         raise HTTPException(400, "Use the MCP resource URL without credentials or query parameters")
@@ -285,7 +285,8 @@ async def discover(payload: dict[str, Any]) -> dict[str, Any]:
     challenge_url, challenge_scope = None, None
     if not manual:
         try:
-            status, headers, _ = await fetch(url)
+            # Never forward connection headers to metadata or OAuth endpoints.
+            status, headers, _ = await fetch(url, headers=mcp_headers) if mcp_headers else await fetch(url)
             response = httpx.Response(status, headers=headers)
             challenge_url = extract_resource_metadata_from_www_auth(cast(Any, response))
             if status in {401, 403}:
@@ -872,8 +873,16 @@ async def callback(identifier: str, payload: dict[str, Any]) -> OAuthCallbackRes
     return {"status": "forwarded"}
 
 
+def connection_headers(profile: dict[str, Any]) -> dict[str, str]:
+    encrypted = profile.get("sealed_mcp_headers")
+    headers = unseal(encrypted, namespace="mcp-oauth") if encrypted else {}
+    return {key: value for key, value in headers.items() if isinstance(value, str)}
+
+
 def public_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    headers = connection_headers(profile)
     return {
+        **({"headers": dict.fromkeys(headers)} if headers else {}),
         "mode": "https",
         **{key: profile[key] for key in ["url", "issuer", "client_id", "scope", "response_mode"]},
         **{key: profile[key] for key in provider.OPTIONS if key in profile},
@@ -930,7 +939,10 @@ async def current_target(name: str) -> dict[str, Any] | None:
 
 
 def target(name: str, value: SealedOAuthRecord | dict[str, Any]) -> dict[str, Any]:
-    return mcp_servers.target_value(name, value["profile"]["url"], value["tokens"]["access_token"])
+    profile = value["profile"]
+    return mcp_servers.target_value(
+        name, profile["url"], value["tokens"]["access_token"], connection_headers(profile)
+    )
 
 
 async def activate(row: dict[str, Any], value: SealedOAuthRecord | dict[str, Any]) -> bool:
@@ -953,9 +965,7 @@ async def _activate(row: dict[str, Any], value: SealedOAuthRecord | dict[str, An
             return False
         names = value.get("tool_names")
         if names is None:  # Pending credentials written by an older backend.
-            verdict = await mcp_servers.probe_http_gateway(
-                row["name"], value["profile"]["url"], value["tokens"]["access_token"]
-            )
+            verdict = await mcp_servers.probe_target(target(row["name"], value))
             if not verdict["ok"]:
                 return False
             names = value["tool_names"] = verdict["tool_names"]
@@ -1049,7 +1059,7 @@ async def poll(identifier: str) -> OAuthPollResult:
     if tokens["expires_at"] <= time.time():
         login.failed = True
         raise HTTPException(410, "Access token expired before connection; sign in again")
-    expected = mcp_servers.target_value(login.name, login.profile["url"], tokens["access_token"])
+    expected = target(login.name, {"profile": login.profile, "tokens": tokens})
     current = await current_target(login.name)
     if current != login.previous and current != expected:
         raise HTTPException(409, "MCP configuration changed during login; nothing was overwritten")
@@ -1058,9 +1068,7 @@ async def poll(identifier: str) -> OAuthPollResult:
         # Validate once before publishing. Subsequent readiness polls reuse the
         # saved names/token/deadline instead of creating another probe session.
         await public_url(login.profile["url"])
-        verdict = await mcp_servers.probe_http_gateway(
-            login.name, login.profile["url"], tokens["access_token"]
-        )
+        verdict = await mcp_servers.probe_target(expected)
         if not verdict["ok"]:
             raise HTTPException(400, verdict["message"])
         store(login, verdict["tool_names"])

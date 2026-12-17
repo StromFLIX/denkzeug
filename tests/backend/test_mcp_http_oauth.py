@@ -82,7 +82,11 @@ def hosted(backend, live, monkeypatch):
     }
     calls = []
 
-    async def fetch(url, data=None):
+    header_requests = []
+
+    async def fetch(url, data=None, *, headers=None):
+        if headers:
+            header_requests.append((url, headers))
         if data is not None:
             calls.append(dict(data))
             return 200, {}, dict(token)
@@ -111,7 +115,14 @@ def hosted(backend, live, monkeypatch):
         return await original_tools(url, extra, timeout=timeout)
 
     monkeypatch.setattr(live.gateway, "mcp_tools", tools)
-    return SimpleNamespace(clock=clock, metadata=metadata, resource=resource, token=token, calls=calls)
+    return SimpleNamespace(
+        clock=clock,
+        metadata=metadata,
+        resource=resource,
+        token=token,
+        calls=calls,
+        header_requests=header_requests,
+    )
 
 
 def begin(client, **change):
@@ -182,6 +193,66 @@ def test_hosted_pkce_exchange_and_mcp_install_never_expose_credentials(client, b
     assert forward(client, identifier, auth).json() == {"status": "forwarded"}
     assert len(hosted.calls) == 1
     assert oauth._sessions[identifier].verifier == ""
+
+
+@pytest.mark.asyncio
+async def test_custom_http_headers_survive_oauth_reconnect_and_refresh(client, backend, hosted):
+    headers = {"x-mcp-toolsets": "repos,actions", "x-api-key": "header-secret"}
+    response = client.post(
+        BASE + "/connect/example",
+        json={
+            "url": URL,
+            "client_id": "registered-public-client",
+            "authentication": "oauth",
+            "headers": headers,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert hosted.header_requests == [(URL, headers)]
+    assert "header-secret" not in response.text and "sealed_mcp_headers" not in response.text
+    config = response.json()["config"]
+    started = client.post(
+        BASE + "/start/example",
+        json={**config, "desktop_bridge_version": 1, "redirect_uri": "http://localhost:12798"},
+    )
+    assert started.status_code == 200, started.text
+    identifier = started.json()["id"]
+    auth = client.get(BASE + "/login/" + identifier).json()["authorization"]
+    assert forward(client, identifier, auth).status_code == 200
+    assert client.get(BASE + "/login/" + identifier).json()["status"] == "complete"
+
+    setup = backend.db.one("SELECT profile FROM mcp_oauth_setups")["profile"]
+    assert "header-secret" not in setup
+    public = client.get("/api/mcp-servers")
+    assert "header-secret" not in public.text
+    assert public.json()["servers"][0]["headers"] == dict.fromkeys(headers)
+
+    hosted.clock[0] += 260
+    hosted.token.update(access_token="access-token-2", refresh_token="refresh-token-2")
+    await oauth.refresh_once()
+    policies = backend.gateway.resources["mcp.target"]["example"]["policies"]
+    assert policies["requestHeaderModifier"]["set"] == headers
+    assert policies["backendAuth"]["key"]["value"] == "access-token-2"
+
+    prepared = client.post(BASE + "/prepare/example", json={})
+    assert prepared.status_code == 200, prepared.text
+    assert "header-secret" not in prepared.text
+    changed = client.post(
+        BASE + "/connect/example",
+        json={"url": URL, "authentication": "oauth", "headers": {"X-MCP-Toolsets": None}},
+    )
+    assert changed.status_code == 200, changed.text
+    pending = client.post(
+        BASE + "/start/example",
+        json={
+            **changed.json()["config"],
+            "desktop_bridge_version": 1,
+            "redirect_uri": "http://localhost:12798",
+        },
+    )
+    assert pending.status_code == 200, pending.text
+    login = oauth._sessions[pending.json()["id"]]
+    assert oauth.connection_headers(login.profile) == {"x-mcp-toolsets": "repos,actions"}
 
 
 @pytest.mark.parametrize("not_ready", ["missing_tools", "handshake_failed"])

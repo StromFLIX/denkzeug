@@ -16,7 +16,12 @@ async function mockMcp (context) {
     const path = new URL(route.request().url()).pathname
     if (path.startsWith('/api/mcp-oauth/connect/')) {
       const payload = route.request().postDataJSON()
-      state.writes.push({ transport: 'http', url: payload.url, token: payload.token || '' })
+      state.writes.push({ transport: 'http', url: payload.url, token: payload.token || '', headers: payload.headers })
+      state.servers = [{
+        name: path.split('/').pop(), url: payload.url, transport: 'http', managed: true, tool_count: 1,
+        credential: { mode: 'stored' },
+        headers: Object.fromEntries(Object.keys(payload.headers || {}).map(key => [key.toLowerCase(), null])),
+      }]
       return route.fulfill({ json: { status: 'complete' } })
     }
     if (path.startsWith('/api/mcp-servers')) {
@@ -118,5 +123,39 @@ test('invalid launch input cannot save; failed probes keep the draft; HTTP remai
   await page.getByPlaceholder('https://mcp.example.com/mcp').fill('https://mcp.example.test/mcp')
   await save.click()
   await expect.poll(() => state.writes.length).toBe(2)
-  expect(state.writes[1]).toEqual({ transport: 'http', url: 'https://mcp.example.test/mcp', token: '' })
+  expect(state.writes[1]).toEqual({ transport: 'http', url: 'https://mcp.example.test/mcp', token: '', headers: {} })
 })
+
+for (const width of [1440, 390]) {
+  test(`HTTP settings add and remove write-only headers at ${width}px`, async ({ page, context }) => {
+    const state = await mockMcp(context)
+    await page.setViewportSize({ width, height: 1000 })
+    await page.goto('/settings/mcp/servers')
+    await page.getByRole('button', { name: 'Add server', exact: true }).click()
+    await page.getByPlaceholder('linear').fill('github')
+    await page.getByPlaceholder('https://mcp.example.com/mcp').fill('https://api.githubcopilot.com/mcp/')
+    await page.getByText('Advanced settings', { exact: true }).click()
+    await page.getByLabel('Authentication', { exact: true }).selectOption('token')
+    await page.getByRole('button', { name: 'Add header', exact: true }).click()
+    await page.getByLabel('Header 1 name', { exact: true }).fill('X-MCP-Toolsets')
+    await page.getByLabel('Header 1 value', { exact: true }).fill('repos,issues,pull_requests,actions')
+    await expect(page.getByLabel('Header 1 value', { exact: true })).toHaveAttribute('type', 'password')
+    await page.getByRole('button', { name: 'Add header', exact: true }).click()
+    await page.getByLabel('Header 2 name', { exact: true }).fill('x-mcp-toolsets')
+    const save = page.locator('.integration-add').getByRole('button', { name: 'Connect', exact: true })
+    await expect(save).toBeDisabled()
+    await page.getByRole('button', { name: 'Remove header 2', exact: true }).click()
+    await page.screenshot({ path: test.info().outputPath(`http-headers-${width}.png`) })
+    await save.click()
+    await expect.poll(() => state.writes[0]?.headers).toEqual({ 'X-MCP-Toolsets': 'repos,issues,pull_requests,actions' })
+
+    await settingsAction(page, page.locator('.integration-card'), 'Connection settings')
+    await expect(page.getByLabel('Header 1 value', { exact: true })).toHaveValue('')
+    await page.getByRole('button', { name: 'Save connection', exact: true }).click()
+    await expect.poll(() => state.writes[1]?.headers).toEqual({ 'x-mcp-toolsets': null })
+    await settingsAction(page, page.locator('.integration-card'), 'Connection settings')
+    await page.getByRole('button', { name: 'Remove header 1', exact: true }).click()
+    await page.getByRole('button', { name: 'Save connection', exact: true }).click()
+    await expect.poll(() => state.writes[2]?.headers).toEqual({})
+  })
+}

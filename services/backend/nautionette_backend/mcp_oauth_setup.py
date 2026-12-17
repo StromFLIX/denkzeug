@@ -18,7 +18,8 @@ from nautionette.brand import NAME
 from . import mcp_http_oauth as hosted
 from . import mcp_oauth_provider as provider
 from .db import db
-from .pi_package_secrets import unseal
+from .gateway_config import resource_map
+from .pi_package_secrets import seal, unseal
 
 MAX_AGE = 86400
 FIELDS = {
@@ -38,6 +39,7 @@ FIELDS = {
     "response_modes_supported",
     "registration_outcome",
     "sealed_client_credentials",
+    "sealed_mcp_headers",
     "client_id_metadata_document_supported",
     "authorization_response_iss_parameter_supported",
     "token_endpoint_auth_signing_alg_values_supported",
@@ -116,6 +118,16 @@ async def prepare(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     from . import mcp_servers
 
     mcp_servers.normalise_config(name, {"url": options["url"]})
+    edits = mcp_servers.normalise_headers(payload["headers"]) if "headers" in payload else None
+    _, targets = await mcp_servers.fetch_resources()
+    previous_target = resource_map(targets).get(name, {}).get("value", {})
+    old_url = (previous_target.get("mcp") or {}).get("host", "")
+    old_headers = mcp_servers.stored_headers(previous_target)
+    if not old_url and "sealed_mcp_headers" in defaults:
+        old_url, old_headers = defaults["url"], hosted.connection_headers(defaults)
+    headers = mcp_servers.resolve_headers(edits, options["url"], old_url, old_headers)
+    # Keep header values server-side even across authorization and reconnect.
+    sealed_headers = seal(headers, namespace="mcp-oauth") if headers else ""
     valid = (
         previous
         and previous["profile"].get("discovery_fingerprint")
@@ -131,7 +143,11 @@ async def prepare(name: str, payload: dict[str, Any]) -> dict[str, Any]:
         validated_at = previous["updated_at"]
     else:
         try:
-            profile = await hosted.discover(options)
+            profile = (
+                await hosted.discover(options, mcp_headers=headers)
+                if headers
+                else await hosted.discover(options)
+            )
             # Metadata refresh cannot erase a durable registration fence.
             # Only a genuinely different provider/client setup starts anew.
             retain_registration_fence(profile, previous)
@@ -169,6 +185,8 @@ async def prepare(name: str, payload: dict[str, Any]) -> dict[str, Any]:
             )
         profile["client_id"] = provider.metadata_client_url()
     profile = provider.configure_credentials(profile, payload, defaults)
+    if sealed_headers or edits is not None or "sealed_mcp_headers" in defaults:
+        profile["sealed_mcp_headers"] = sealed_headers
     save(name, profile, validated_at=validated_at)
     if not profile["client_id"] and profile.get("registration_outcome") in {
         "pending",
@@ -213,7 +231,15 @@ async def ready(name: str, payload: dict[str, Any]) -> dict[str, Any]:
         # The actual receiver port differs from a port-0 template. Preserve it
         # for code exchange without changing the remembered callback template.
         return apply(cached["profile"], payload)
-    profile = await hosted.discover(payload)  # Compatibility with older desktop clients.
+    # Compatibility with older desktop clients and metadata that expired between
+    # prepare and start. Keep connection headers bound to the cached resource.
+    prior = cached["profile"] if cached else {}
+    headers = hosted.connection_headers(prior)
+    profile = (
+        await hosted.discover(payload, mcp_headers=headers) if headers else await hosted.discover(payload)
+    )
+    if "sealed_mcp_headers" in prior:
+        profile["sealed_mcp_headers"] = prior["sealed_mcp_headers"]
     retain_registration_fence(profile, cached)
     if payload.get("discovery_fingerprint") != profile["discovery_fingerprint"]:
         raise HTTPException(409, "OAuth metadata changed; connect again to refresh setup automatically")

@@ -451,6 +451,7 @@ class McpServerRequest(BaseModel):
     command: str | None = None
     args: list[str] | None = None
     env: dict[str, str | None] | None = None
+    headers: dict[str, str | None] | None = None
 
 
 class WorktreeStatusResponse(BaseModel):
@@ -1015,6 +1016,7 @@ class McpServerItemResponse(BaseModel):
     command: str | None = None
     args: list[str] | None = None
     env: dict[str, None] | None = None
+    headers: dict[str, None] | None = None
     startup_scoped: bool | None = None
     oauth: dict[str, Any] | None = None
 

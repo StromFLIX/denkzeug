@@ -70,6 +70,71 @@ def test_changing_the_url_does_not_need_the_token_retyped(client, reachable):
     assert target["policies"]["backendAuth"]["key"]["value"] == "lin_api_1"
 
 
+def test_http_headers_are_probed_preserved_redacted_and_removed(client, reachable, live, monkeypatch):
+    probed = []
+
+    async def probe(target):
+        probed.append(target)
+        return {"ok": True, "status": None, "message": "Connected"}
+
+    monkeypatch.setattr(mcp_servers, "probe_target", probe)
+    original_tools = live.gateway.mcp_tools
+    discoveries = []
+
+    async def tools(url=None, extra=None, **kwargs):
+        if url == LINEAR:
+            discoveries.append(extra)
+        return await original_tools(url, extra, **kwargs)
+
+    monkeypatch.setattr(live.gateway, "mcp_tools", tools)
+    connect = client.post(
+        "/api/mcp-oauth/connect/linear", json={"url": LINEAR, "headers": {"X-API-Key": "custom-secret"}}
+    )
+    assert connect.json() == {"status": "complete"}
+    assert discoveries == [{"x-api-key": "custom-secret"}]
+
+    endpoint = "/api/mcp-servers/linear"
+    resource = reachable.gateway.resources["mcp.target"]
+    assert client.put(endpoint, json={"url": LINEAR, "token": "token"}).status_code == 200
+    assert resource["linear"]["policies"] == {
+        "backendAuth": {"key": {"value": "token"}},
+        "requestHeaderModifier": {"set": {"x-api-key": "custom-secret"}},
+    }
+    response = client.put(endpoint, json={"url": LINEAR, "headers": {"X-Api-Key": None}})
+    assert response.json()["servers"][0]["headers"] == {"x-api-key": None}
+    assert "custom-secret" not in response.text
+    assert client.post(endpoint + "/test").json()["ok"]
+    assert probed[-1] == resource["linear"]
+
+    changed = client.put(endpoint, json={"url": "https://other.example/mcp", "headers": {"X-Api-Key": None}})
+    assert changed.status_code == 400
+    assert len(probed) == 4  # Never sends the stored header to the changed origin.
+    assert client.put(endpoint, json={"url": LINEAR, "headers": {}}).status_code == 200
+    assert "requestHeaderModifier" not in resource["linear"]["policies"]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"x-foo": "one", "X-FOO": "two"},
+        {"Host": "elsewhere.example"},
+        {"Authorization": "Bearer token"},
+        {"MCP-Session-Id": "id"},
+        {"X-Nautionette-Mcp-Targets": "backend"},
+        {"x-foo": "bad\r\nX-injected: value"},
+        {"x-foo": " invalid spacing"},
+        {"x-foo": "täst"},
+        {"not a header": "value"},
+        {"x-foo": None},
+        {f"x-test-{i}": "value" for i in range(33)},
+    ],
+)
+def test_invalid_or_unknown_headers_are_rejected(client, reachable, headers):
+    response = client.put("/api/mcp-servers/linear", json={"url": LINEAR, "headers": headers})
+    assert response.status_code == 400
+    assert not reachable.gateway.resources.get("mcp.target")
+
+
 def test_a_server_that_cannot_answer_is_never_written(client, backend):
     response = client.put("/api/mcp-servers/linear", json={"url": LINEAR})
     assert response.status_code == 400

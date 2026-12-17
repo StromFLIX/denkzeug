@@ -19,6 +19,7 @@ interface UpstreamSession {
   kind: "http" | "stdio";
   httpUrl?: string;
   httpHeaders?: Record<string, string>;
+  hasCustomHeaders?: boolean;
   httpSessionId?: string;
   protocolVersion?: string;
   timeoutMs: number;
@@ -40,10 +41,10 @@ interface GatewayMcpSession {
 }
 
 function buildUpstreamHeaders(target: McpTargetValue): Record<string, string> {
-  const headers: Record<string, string> = {
+  const headers: Record<string, string> = Object.assign(Object.create(null), {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
-  };
+  });
   const extra = target.policies?.requestHeaderModifier?.set;
   if (extra) {
     for (const [key, value] of Object.entries(extra)) {
@@ -129,6 +130,8 @@ async function httpRpc(
       method: "POST",
       headers,
       body: JSON.stringify(body),
+      // Fetch strips Authorization on a cross-origin redirect but not custom secrets.
+      redirect: upstream.hasCustomHeaders ? "error" : "follow",
       signal: controller.signal,
     });
     const returnedSession = response.headers.get("mcp-session-id");
@@ -136,8 +139,15 @@ async function httpRpc(
       upstream.httpSessionId = returnedSession;
     }
     if (!response.ok) {
-      const errText = (await response.text().catch(() => "")).slice(0, 512);
-      const err = new Error(`Upstream MCP '${upstream.target.name}' HTTP ${response.status}: ${errText}`) as Error & {
+      // The response can echo a custom API key. Don't expose it in the gateway error.
+      let detail = "";
+      if (upstream.hasCustomHeaders) {
+        await response.body?.cancel().catch(() => {});
+      } else {
+        const errText = (await response.text().catch(() => "")).slice(0, 512);
+        if (errText) detail = `: ${errText}`;
+      }
+      const err = new Error(`Upstream MCP '${upstream.target.name}' HTTP ${response.status}${detail}`) as Error & {
         status?: number;
       };
       err.status = response.status;
@@ -196,6 +206,7 @@ async function ensureUpstreamInitialized(
     kind: "http",
     httpUrl: buildUpstreamUrl(target),
     httpHeaders: buildUpstreamHeaders(target),
+    hasCustomHeaders: Object.keys(target.policies?.requestHeaderModifier?.set ?? {}).length > 0,
     timeoutMs,
     initialized: false,
   };
@@ -233,7 +244,10 @@ async function closeUpstream(upstream: UpstreamSession): Promise<void> {
       const timer = setTimeout(() => controller.abort(), 3000);
       timer.unref();
       try {
-        await fetch(upstream.httpUrl, { method: "DELETE", headers, signal: controller.signal });
+        await fetch(upstream.httpUrl, {
+          method: "DELETE", headers, signal: controller.signal,
+          redirect: upstream.hasCustomHeaders ? "error" : "follow",
+        });
       } finally {
         clearTimeout(timer);
       }

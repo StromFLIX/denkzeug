@@ -114,7 +114,11 @@ def validate(profile: dict[str, Any]) -> dict[str, Any]:
 
 def redact(profile: dict[str, Any]) -> dict[str, Any]:
     return {
-        **{k: v for k, v in profile.items() if k not in SECRETS | {"sealed_client_credentials"}},
+        **{
+            k: v
+            for k, v in profile.items()
+            if k not in SECRETS | {"sealed_client_credentials", "sealed_mcp_headers"}
+        },
         **{f"{key}_configured": bool(credentials(profile).get(key)) for key in SECRETS},
     }
 
