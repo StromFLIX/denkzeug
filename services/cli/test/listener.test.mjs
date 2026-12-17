@@ -25,7 +25,7 @@ async function until (condition, ms = 15_000) {
   assert.ok(condition(), 'condition did not become true')
 }
 
-test('the listener starts a separate native Pi session and syncs its browser turn', { timeout: 35_000 }, async t => {
+test('the listener starts a separate native Pi session and syncs tool previews by default', { timeout: 35_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'denkzeug listener '))
   let requested = false, connected = false, ready = false, finished = false, sessionClosed = false
   let modelRequests = 0, chatBoots = 0
@@ -106,7 +106,7 @@ test('the listener starts a separate native Pi session and syncs its browser tur
   const home = join(root, 'home')
   await mkdir(join(home, '.denkzeug-cli'), { recursive: true })
   await savePrivate(join(home, '.denkzeug-cli', 'connection.json'), { origin: `http://127.0.0.1:${server.address().port}`, key })
-  const proc = spawn(process.execPath, [fileURLToPath(new URL('../bin/denkzeug.mjs', import.meta.url)), 'listen', '--name', 'home-server-1', '--share-tool-details'], {
+  const proc = spawn(process.execPath, [fileURLToPath(new URL('../bin/denkzeug.mjs', import.meta.url)), 'listen', '--name', 'home-server-1'], {
     cwd: root, env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ['pipe', 'pipe', 'pipe']
   })
   const closed = once(proc, 'close')

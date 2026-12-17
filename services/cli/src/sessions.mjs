@@ -13,10 +13,19 @@ export function browserPrompts (options) {
   return !options['no-browser']
 }
 
-export const resumeCommand = ({ id, browser, shareToolDetails }) =>
-  `denkzeug --resume ${id}${browser ? '' : ' --no-browser'}${shareToolDetails ? ' --share-tool-details' : ''}`
+export const toolDetailOptions = {
+  // The old positive flag still works in existing scripts. The opt-out wins.
+  'share-tool-details': { type: 'boolean' },
+  'no-share-tool-details': { type: 'boolean' }
+}
 
-export async function connectSession ({ connection, id = randomUUID(), cwd, agentId, resume = false, browser = false, shareToolDetails = false, deviceName = hostname() }) {
+export const toolDetailsEnabled = ({ shareToolDetails = true, bootstrap }) =>
+  shareToolDetails && bootstrap.supports_tool_details === true
+
+export const resumeCommand = ({ id, browser, shareToolDetails = true }) =>
+  `denkzeug --resume ${id}${browser ? '' : ' --no-browser'}${shareToolDetails ? '' : ' --no-share-tool-details'}`
+
+export async function connectSession ({ connection, id = randomUUID(), cwd, agentId, resume = false, browser = false, shareToolDetails = true, deviceName = hostname() }) {
   const runner = randomUUID()
   const directory = sessionDirectory(id)
   const agentDir = join(home(), 'pi')
@@ -30,9 +39,6 @@ export async function connectSession ({ connection, id = randomUUID(), cwd, agen
   const sessionPath = `/sessions/${encodeURIComponent(bootstrap.chat_id)}`
   const session = { id, directory, agentDir, connection, runner, request, bootstrap, sessionPath, cwd, resume, browser, shareToolDetails }
   try {
-    if (shareToolDetails && bootstrap.supports_tool_details !== true) {
-      throw new Error('This Denkzeug instance does not support --share-tool-details yet. Update the instance or omit the flag.')
-    }
     await savePrivate(join(directory, 'connection.json'), { origin: connection.origin, cwd, agent_id: bootstrap.agent_id })
     return session
   } catch (error) {

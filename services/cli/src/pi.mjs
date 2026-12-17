@@ -9,7 +9,7 @@ import { piMessagesApi } from '@earendil-works/pi-ai/compat'
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp'
 import { RequestError } from './client.mjs'
 import { TurnEvents } from './replication.mjs'
-import { connectSession, disconnectSession, resumeCommand } from './sessions.mjs'
+import { connectSession, disconnectSession, resumeCommand, toolDetailsEnabled } from './sessions.mjs'
 import { replacePiResumeHint } from './terminal.mjs'
 import { localToolArguments, localToolOutput, LOCAL_TOOLS } from './tool-details.mjs'
 
@@ -102,7 +102,8 @@ export function adapter (initial, prepare = prepareAgentSession, { onReady = () 
       session = next.session
       next = undefined
     }
-    const { connection, runner, request, bootstrap, sessionPath, id, browser, resume, shareToolDetails = false } = session
+    const { connection, runner, request, bootstrap, sessionPath, id, browser, resume, shareToolDetails } = session
+    const showToolPreviews = toolDetailsEnabled(session)
     let turn, admission, timer, closed = false, polling = false, runContext, switching = false
     let permittedSwitch, ready = false
     const baseUrl = `${connection.origin}/api/cli/v1${sessionPath}/v1`
@@ -395,14 +396,14 @@ export function adapter (initial, prepare = prepareAgentSession, { onReady = () 
       if (!turn?.started || turn.settled || !LOCAL_TOOLS.has(event.toolName)) return
       turn.events.append({
         type: 'tool', call_id: hash(event.toolCallId), name: event.toolName,
-        ...(shareToolDetails ? { args: localToolArguments(event.toolName, event.args) } : {})
+        ...(showToolPreviews ? { args: localToolArguments(event.toolName, event.args) } : {})
       })
     })
     pi.on('tool_execution_end', event => {
       if (!turn?.started || turn.settled || !LOCAL_TOOLS.has(event.toolName)) return
       turn.events.append({
         type: 'tool_done', call_id: hash(event.toolCallId), name: event.toolName, error: event.isError,
-        ...(shareToolDetails ? { text: localToolOutput(event.result) } : {})
+        ...(showToolPreviews ? { text: localToolOutput(event.result) } : {})
       })
     })
     pi.on('agent_settled', async ({ aborted }, ctx) => {

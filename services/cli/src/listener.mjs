@@ -6,7 +6,7 @@ import { makeClient } from './client.mjs'
 
 const MAX_SESSIONS = 4
 
-export async function listen ({ connection, name = hostname(), cwd = process.cwd(), shareToolDetails = false, onStatus = () => {} }) {
+export async function listen ({ connection, name = hostname(), cwd = process.cwd(), shareToolDetails = true, onStatus = () => {} }) {
   const deviceName = name.trim().slice(0, 100)
   if (!deviceName) throw new Error('Give this CLI a nonempty name.')
   const request = makeClient(connection, randomUUID())

@@ -8,7 +8,7 @@ import test from 'node:test'
 import { makeClient, serverOrigin } from '../src/client.mjs'
 import { adapter, bindModelFetch, buildModel } from '../src/pi.mjs'
 import { TurnEvents } from '../src/replication.mjs'
-import { browserPrompts, resumeCommand } from '../src/sessions.mjs'
+import { browserPrompts, resumeCommand, toolDetailsEnabled } from '../src/sessions.mjs'
 
 const origin = 'https://denkzeug.example'
 const baseUrl = `${origin}/api/cli/v1/sessions/ch/v1`
@@ -18,7 +18,7 @@ test('launcher and Pi adapter import on this platform', () => {
   const launcher = fileURLToPath(new URL('../bin/denkzeug.mjs', import.meta.url))
   const help = execFileSync(process.execPath, [launcher, '--help'], { encoding: 'utf8' })
   assert.match(help, /--no-browser/)
-  assert.match(help, /--share-tool-details/)
+  assert.match(help, /--no-share-tool-details/)
   assert.equal(buildModel({ id: 'm', supports_images: true }).input[1], 'image')
 })
 
@@ -31,7 +31,15 @@ test('browser prompts default on for new and resumed sessions with an explicit o
   }
   assert.equal(resumeCommand({ id: 'session', browser: true }), 'denkzeug --resume session')
   assert.equal(resumeCommand({ id: 'session', browser: false }), 'denkzeug --resume session --no-browser')
-  assert.equal(resumeCommand({ id: 'session', browser: true, shareToolDetails: true }), 'denkzeug --resume session --share-tool-details')
+})
+
+test('tool previews default on only on supported instances and the resume command preserves opt-out', () => {
+  const bootstrap = { supports_tool_details: true }
+  assert.equal(toolDetailsEnabled({ bootstrap }), true)
+  assert.equal(toolDetailsEnabled({ bootstrap, shareToolDetails: false }), false)
+  assert.equal(toolDetailsEnabled({ bootstrap: {} }), false)
+  assert.equal(resumeCommand({ id: 'session', browser: true, shareToolDetails: true }), 'denkzeug --resume session')
+  assert.equal(resumeCommand({ id: 'session', browser: false, shareToolDetails: false }), 'denkzeug --resume session --no-browser --no-share-tool-details')
 })
 
 test('device authentication is pinned to one HTTPS origin without redirects', async () => {
@@ -120,15 +128,15 @@ test('/agent permits only its prepared native session and rebinds the provider a
   assert.equal(replacement.provider.baseUrl, `${origin}/api/cli/v1/second/v1`)
 })
 
-test('adapter forwards remote tools and publishes a local file, without putting the secret in Pi config', async () => {
+test('adapter forwards remote tools and publishes a local file while respecting the preview opt-out', async () => {
   const handlers = new Map(), tools = new Map(), requests = []
   const cwd = await mkdtemp(join(tmpdir(), 'denkzeug-cli-test-'))
   const ctx = { cwd, model: { provider: 'denkzeug', id: 'm' }, ui: { notify: () => {} } }
   let provider
   try {
     const run = adapter({
-      connection: { origin, key }, runner: 'runner', sessionPath: '/s', id: 'the-session',
-      bootstrap: { models: [{ id: 'm' }], tools: [{ name: 'remote_echo', inputSchema: { type: 'object' } }], output_actions: ['publish_output'] },
+      connection: { origin, key }, runner: 'runner', sessionPath: '/s', id: 'the-session', shareToolDetails: false,
+      bootstrap: { supports_tool_details: true, models: [{ id: 'm' }], tools: [{ name: 'remote_echo', inputSchema: { type: 'object' } }], output_actions: ['publish_output'] },
       request: async (path, opts) => {
         requests.push([path, opts.body])
         if (path === '/s/turns') return { turn_id: 'thisturn' }
