@@ -12,10 +12,25 @@ async function fixture (page, state = {}) {
     state.calls.push({ path, method, body, headers: request.headers() })
     const json = (value, status = 200) => route.fulfill({ json: value, status })
     if (path === '/api/auth/meta') return json({ setup_required: !!state.setup, backup_restore_available: !!state.backupRestoreAvailable, ...state.policy, providers: [], native_min_version: 1 })
-    if (path === '/api/auth/bootstrap/restore/uploads' && method === 'POST') return json({ upload_id: 'a'.repeat(32), chunk_size: 16 * 1024 * 1024 }, 201)
-    if (path.startsWith('/api/auth/bootstrap/restore/uploads/') && method === 'PUT') return json({ upload_id: 'a'.repeat(32), received_bytes: Number(new URL(request.url()).searchParams.get('offset') || 0) + (request.postDataBuffer()?.length || 0) })
+    if (path === '/api/auth/bootstrap/restore/uploads' && method === 'POST') {
+      state.uploadId = String((state.uploadsStarted || 0) + 1).padStart(32, '0')
+      state.uploadsStarted = (state.uploadsStarted || 0) + 1
+      return json({ upload_id: state.uploadId, chunk_size: state.chunkSize || 16 * 1024 * 1024 }, 201)
+    }
+    if (path.startsWith('/api/auth/bootstrap/restore/uploads/') && method === 'PUT') {
+      const offset = Number(new URL(request.url()).searchParams.get('offset') || 0)
+      if (state.failUploadAt === offset) {
+        delete state.failUploadAt
+        return json({ detail: 'Upload chunk rejected' }, 413)
+      }
+      return json({ upload_id: state.uploadId, received_bytes: offset + (request.postDataBuffer()?.length || 0) })
+    }
     if (path.startsWith('/api/auth/bootstrap/restore/uploads/') && method === 'DELETE') return route.fulfill({ status: 204 })
     if (path === '/api/auth/bootstrap/restore/verify-async' && method === 'POST') {
+      if (state.missingUpload) {
+        state.missingUpload = false
+        return json({ detail: 'Uploaded backup archive was not found.' }, 404)
+      }
       return json({
         id: 'c'.repeat(32),
         status: 'verified',
@@ -189,6 +204,45 @@ test('fresh setup screen can restore directly from an encrypted backup with a se
     skip_safety_snapshot: false
   })
 })
+
+for (const missingUpload of [false, true]) {
+  const scenario = missingUpload ? 'missing staged archive' : 'failed upload chunk'
+  test(`retry after a ${scenario} uploads a new archive before verifying`, async ({ page }) => {
+    const prefix = '/api/auth/bootstrap/restore'
+    const state = await fixture(page, {
+      setup: true, backupRestoreAvailable: true, chunkSize: 4, missingUpload,
+      ...(missingUpload ? {} : { failUploadAt: 4 })
+    })
+    await page.goto('/#bootstrap=setup-secret')
+    await page.getByRole('button', { name: 'Restore from backup instead' }).click()
+    await page.locator('#bootstrap-restore-archive').setInputFiles({
+      name: 'denkzeug-backup.tar.gz.age',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from('archive!')
+    })
+    await page.locator('#bootstrap-restore-key').fill('AGE-SECRET-KEY-1' + 'Q'.repeat(58))
+
+    const verify = page.getByRole('button', { name: 'Verify backup' })
+    const verifyCalls = () => state.calls.filter(call => call.path === `${prefix}/verify-async`)
+    await verify.click()
+    await expect(page.getByRole('alert')).toHaveText(missingUpload
+      ? 'The uploaded backup is no longer available. Click Verify backup to upload it again.'
+      : 'Upload chunk rejected')
+    const firstUpload = state.uploadId
+    expect(verifyCalls()).toHaveLength(missingUpload ? 1 : 0)
+    if (!missingUpload) {
+      expect(state.calls.some(call => call.method === 'DELETE' && call.path === `${prefix}/uploads/${firstUpload}`)).toBeTruthy()
+    }
+
+    await verify.click()
+    await expect(page.getByText('Archive verified — ready to restore')).toBeVisible()
+    expect(state.uploadsStarted).toBe(2)
+    expect(verifyCalls().at(-1).body.upload_id).toBe(state.uploadId)
+    expect(state.uploadId).not.toBe(firstUpload)
+    const retryCalls = state.calls.filter(call => call.path === `${prefix}/uploads/${state.uploadId}` || call.body?.upload_id === state.uploadId)
+    expect(retryCalls.map(call => call.method)).toEqual(['PUT', 'PUT', 'POST'])
+  })
+}
 
 test('invitation link and manual code use the same registration flow', async ({ page }) => {
   const state = await fixture(page)

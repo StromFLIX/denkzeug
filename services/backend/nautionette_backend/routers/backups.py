@@ -113,11 +113,13 @@ def _setup_token(
     x_setup_token: str | None = Header(default=None, alias="X-Setup-Token"),
     *,
     rate_limit: int = 30,
+    rate_bucket: str = "action",
 ) -> str:
     """Validate origin and single-use setup code for pre-bootstrap restore operations."""
     validate_public_origin(request)
     peer = request.client.host if request.client else "unknown"
-    throttle(f"bootstrap.restore:ip:{peer}", rate_limit)
+    # Upload chunks and progress polls must not exhaust the verify/apply budget.
+    throttle(f"bootstrap.restore:{rate_bucket}:ip:{peer}", rate_limit)
     token = (x_setup_token or "").strip()
     if not token or len(token) > 512:
         fail(400, "invalid_link", "Enter a valid setup code from your server logs.")
@@ -558,7 +560,7 @@ async def bootstrap_append_restore_upload_chunk(
 ) -> UploadChunkResponse:
     """Append a raw binary chunk for pre-bootstrap restore (higher limit for multi-GB archives)."""
     response.headers.update(_PRIVATE)
-    _setup_token(request, x_setup_token, rate_limit=2000)
+    _setup_token(request, x_setup_token, rate_limit=2000, rate_bucket="chunk")
     return await _append_upload_chunk(_require_jobs(), upload_id, request, offset)
 
 
@@ -608,7 +610,7 @@ async def bootstrap_restore_status(
 ) -> BootstrapRestoreStatusResponse:
     """Poll restore verification or apply progress while the instance is still uninitialized."""
     response.headers.update(_PRIVATE)
-    _setup_token(request, x_setup_token, rate_limit=600)
+    _setup_token(request, x_setup_token, rate_limit=600, rate_bucket="status")
     _require_jobs()
     try:
         client = backup_controller.capture_client()

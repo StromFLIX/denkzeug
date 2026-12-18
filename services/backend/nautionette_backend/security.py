@@ -345,7 +345,15 @@ class AccountBoundaryMiddleware:
                     audit_id = api_keys.begin_request(request)
                     api_keys.finish_request(audit_id, exc.status_code, time.monotonic() - started, request)
                     return await self.reject(request, exc.status_code, exc.detail, receive, send, exc.headers)
-            credential_json = (
+            # Only the bootstrap restore chunk PUT is binary. Its handler checks the
+            # setup token before streaming and enforces the backup-specific byte limits.
+            upload_parent, _, upload_id = request.url.path.rpartition("/")
+            bootstrap_restore_chunk = (
+                request.method == "PUT"
+                and upload_parent == "/api/auth/bootstrap/restore/uploads"
+                and bool(upload_id)
+            )
+            credential_json = not bootstrap_restore_chunk and (
                 benchmark_key
                 or request.url.path.startswith(("/api/auth/", "/api/tokens"))
                 or request.url.path.endswith("/webhook-token")

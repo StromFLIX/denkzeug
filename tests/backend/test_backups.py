@@ -324,21 +324,43 @@ def test_bootstrap_restore_requires_setup_state_and_valid_setup_token(
     assert init.status_code == 201
     upload_id = init.json()["upload_id"]
 
-    c1 = anonymous.put(
-        prefix + f"/uploads/{upload_id}?offset=0",
-        content=b"age-part-1-",
-        headers={**headers, "Content-Type": "application/octet-stream"},
-    )
-    assert c1.status_code == 200
-    assert c1.json()["received_bytes"] == 11
+    chunk_headers = {**headers, "Content-Type": "application/octet-stream"}
+    chunk_path = prefix + f"/uploads/{upload_id}"
+    staged = controller.scratch / f".restore-upload-{upload_id}.tar.gz.age"
+    chunk = b"a" * init.json()["chunk_size"]
+    assert len(chunk) > 65536  # The browser's binary chunk is not credential JSON.
 
-    c2 = anonymous.put(
-        prefix + f"/uploads/{upload_id}?offset=11",
-        content=b"part-2",
-        headers={**headers, "Content-Type": "application/octet-stream"},
+    denied = anonymous.put(f"{chunk_path}?offset=0", content=chunk)
+    assert denied.status_code == 400
+    assert staged.stat().st_size == 0
+
+    first = anonymous.put(f"{chunk_path}?offset=0", content=chunk, headers=chunk_headers)
+    assert first.status_code == 200, first.text
+    received = first.json()["received_bytes"]
+    assert received == len(chunk)
+
+    # Enough chunks to exceed the verification rate limit if it shared their counter.
+    for _ in range(30):
+        response = anonymous.put(f"{chunk_path}?offset={received}", content=b"b", headers=chunk_headers)
+        assert response.status_code == 200
+        received += 1
+        assert response.json()["received_bytes"] == received
+    assert staged.read_bytes() == chunk + b"b" * 30
+
+    # Binary data still has a separate size ceiling and cannot leave a partial chunk.
+    with monkeypatch.context() as limits:
+        limits.setattr(backups, "_MAX_CHUNK_BYTES", 1)
+        oversized = anonymous.put(f"{chunk_path}?offset={received}", content=b"bb", headers=chunk_headers)
+    assert oversized.status_code == 413
+    assert oversized.json()["detail"] == "Upload chunk exceeds 32 MiB limit."
+    assert staged.stat().st_size == received
+
+    # Verify requests are still JSON and subject to the credential-body limit.
+    oversized_json = anonymous.post(
+        prefix + "/verify-async", json={"upload_id": upload_id, "secret_key": "x" * 65536}, headers=headers
     )
-    assert c2.status_code == 200
-    assert c2.json()["received_bytes"] == 17
+    assert oversized_json.status_code == 413
+    assert oversized_json.json()["detail"] == "Credential request is too large"
 
     verify_token = "c" * 32
     seen: list[dict[str, object]] = []

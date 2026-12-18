@@ -285,37 +285,43 @@ async function onKeyFilePicked (event) {
 async function uploadArchiveInChunks (token, file) {
   const session = await accountApi.initBootstrapRestoreUpload(token, lifetime.signal)
   const chunkSize = session.chunk_size || 16 * 1024 * 1024
-  uploadId.value = session.upload_id
   uploadSent.value = 0
   uploadTotal.value = file.size
   stageText.value = `Uploading archive (0 / ${formatBytes(file.size)})…`
 
   let offset = 0
-  while (offset < file.size) {
-    const slice = file.slice(offset, Math.min(offset + chunkSize, file.size))
-    let attempts = 0
-    while (true) {
-      try {
-        const res = await accountApi.appendBootstrapRestoreUploadChunk(
-          token,
-          session.upload_id,
-          offset,
-          slice,
-          lifetime.signal
-        )
-        offset = res.received_bytes
-        uploadSent.value = offset
-        stageText.value = `Uploading archive (${formatBytes(offset)} / ${formatBytes(file.size)})…`
-        break
-      } catch (err) {
-        attempts++
-        if (attempts >= 3 || lifetime.signal.aborted || (err.status && err.status >= 400 && err.status < 500 && err.status !== 408)) {
-          throw err
+  try {
+    while (offset < file.size) {
+      const slice = file.slice(offset, Math.min(offset + chunkSize, file.size))
+      let attempts = 0
+      while (true) {
+        try {
+          const res = await accountApi.appendBootstrapRestoreUploadChunk(
+            token,
+            session.upload_id,
+            offset,
+            slice,
+            lifetime.signal
+          )
+          offset = res.received_bytes
+          uploadSent.value = offset
+          stageText.value = `Uploading archive (${formatBytes(offset)} / ${formatBytes(file.size)})…`
+          break
+        } catch (err) {
+          attempts++
+          if (attempts >= 3 || lifetime.signal.aborted || (err.status && err.status >= 400 && err.status < 500 && err.status !== 408)) {
+            throw err
+          }
+          await new Promise(resolve => setTimeout(resolve, 1500 * attempts))
         }
-        await new Promise(resolve => setTimeout(resolve, 1500 * attempts))
       }
     }
+  } catch (err) {
+    accountApi.discardBootstrapRestoreUpload(token, session.upload_id).catch(() => {})
+    throw err
   }
+  // Reuse a session for verification only after every chunk has been uploaded.
+  uploadId.value = session.upload_id
   uploadTotal.value = 0
   return session.upload_id
 }
@@ -356,12 +362,19 @@ async function verifyRestore () {
   try {
     const token = resolveSetupToken()
     const key = extractAgeSecretKey(secretKey.value)
+    if (!archiveFile.value.size) throw new Error('The selected backup archive is empty. Choose another file.')
     const id = uploadId.value || await uploadArchiveInChunks(token, archiveFile.value)
     const started = await accountApi.startBootstrapRestoreVerify(
       token,
       { upload_id: id, secret_key: key },
       lifetime.signal
-    )
+    ).catch(err => {
+      if (err.status === 404) {
+        uploadId.value = ''
+        throw new Error('The uploaded backup is no longer available. Click Verify backup to upload it again.')
+      }
+      throw err
+    })
     if (started?.status === 'verified' && started.preview) {
       preview.value = started.preview
     } else {
