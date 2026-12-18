@@ -35,7 +35,6 @@ jobs:
       APP_URL: ${{ vars.APP_URL }}
       EXPECTED_BROKER_IMPLEMENTATION: rust
       EXPECTED_SHA: ${{ inputs.expected_sha }}
-      EXPECTED_STAGING_UUID: ${{ vars.PULLUP_STAGING_UUID }}
       REQUEST_STAGING_UUID: ${{ inputs.app_uuid }}
       REQUEST_DEPLOYMENT_UUID: ${{ inputs.deployment_uuid }}
     steps:

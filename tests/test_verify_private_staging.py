@@ -10,10 +10,10 @@ SHA = "a" * 40
 
 @pytest.fixture
 def staging(monkeypatch):
+    monkeypatch.delenv("EXPECTED_STAGING_UUID", raising=False)
     for key, value in {
         "EXPECTED_SHA": SHA,
         "REQUEST_STAGING_UUID": "private-staging",
-        "EXPECTED_STAGING_UUID": "private-staging",
         "REQUEST_DEPLOYMENT_UUID": "deployment-1",
         "APP_URL": "https://staging.example.test",
     }.items():
@@ -62,10 +62,11 @@ def test_rejects_wrong_or_unready_build_before_sending_token(staging, field, val
     assert not checked
 
 
-def test_rejects_wrong_app_before_checking_readiness(staging, monkeypatch):
+@pytest.mark.parametrize("key", ["REQUEST_STAGING_UUID", "REQUEST_DEPLOYMENT_UUID"])
+def test_rejects_invalid_dispatch_ids_before_checking_readiness(staging, monkeypatch, key):
     _, checked = staging
-    monkeypatch.setenv("REQUEST_STAGING_UUID", "old-staging")
-    with pytest.raises(ValueError, match="configured private staging app"):
+    monkeypatch.setenv(key, "not/an/identifier")
+    with pytest.raises(ValueError, match="Invalid Coolify resource identifier"):
         verifier.verify()
     assert not checked
 
@@ -84,6 +85,11 @@ def test_private_workflow_uses_legacy_smokes_without_coolify_access():
     dispatch = workflow[True]
     assert set(dispatch) == {"workflow_dispatch"}
     assert set(dispatch["workflow_dispatch"]["inputs"]) == {"expected_sha", "app_uuid", "deployment_uuid"}
+    assert workflow["run-name"] == (
+        "Private staging ${{ inputs.expected_sha }} ${{ inputs.app_uuid }} ${{ inputs.deployment_uuid }}"
+    )
+    assert verify["env"]["APP_URL"] == "${{ vars.APP_URL }}"
+    assert "PULLUP_STAGING_UUID" not in path.read_text()
     assert workflow["permissions"] == {"contents": "read"}
     assert verify["runs-on"] == "ubuntu-latest"
     assert smoke_commands(verify) == smoke_commands(legacy)

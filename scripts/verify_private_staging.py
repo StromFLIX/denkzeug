@@ -13,10 +13,10 @@ def verify() -> None:
     sha = release.required("EXPECTED_SHA")
     if not release.SHA.fullmatch(sha):
         raise ValueError("Verification requires a full candidate SHA")
-    app = release.identifier(release.required("REQUEST_STAGING_UUID"))
+    # Dispatch IDs correlate this run with Pullup's local deployment history.
+    # The endpoint and credentials come only from the GitHub environment.
+    release.identifier(release.required("REQUEST_STAGING_UUID"))
     release.identifier(release.required("REQUEST_DEPLOYMENT_UUID"))
-    if app != release.required("EXPECTED_STAGING_UUID"):
-        raise ValueError("Request does not identify the configured private staging app")
     base = release.https_url(release.required("APP_URL"))
     if urlsplit(base).path:
         raise ValueError("APP_URL must be an HTTPS origin")
