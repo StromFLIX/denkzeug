@@ -1,0 +1,100 @@
+name: Verify private staging
+run-name: Private staging ${{ inputs.expected_sha }} ${{ inputs.app_uuid }} ${{ inputs.deployment_uuid }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact Denkzeug commit deployed to private staging
+        type: string
+        required: true
+      app_uuid:
+        description: Private staging Coolify application UUID
+        type: string
+        required: true
+      deployment_uuid:
+        description: Finished Coolify deployment UUID
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-private-staging
+  cancel-in-progress: false
+
+jobs:
+  verify-private-staging:
+    name: Verify private staging
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: pullup-staging-smoke
+    timeout-minutes: 45
+    env:
+      APP_URL: ${{ vars.APP_URL }}
+      EXPECTED_BROKER_IMPLEMENTATION: rust
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      EXPECTED_STAGING_UUID: ${{ vars.PULLUP_STAGING_UUID }}
+      REQUEST_STAGING_UUID: ${{ inputs.app_uuid }}
+      REQUEST_DEPLOYMENT_UUID: ${{ inputs.deployment_uuid }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify requested staging build and readiness
+        env:
+          INTERNAL_TOKEN: ${{ secrets.INTERNAL_TOKEN }}
+        run: python3 -m scripts.verify_private_staging --wait
+      - name: Verify staging APIs, usage, diagnostics, MCP Apps and OAuth (staging only)
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
+          DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python3 -m scripts.check_usage_deployment & p1=$!
+          python3 -m scripts.check_chat_diagnostics_deployment & p2=$!
+          python3 -m scripts.check_mcp_apps_deployment & p3=$!
+          python3 scripts/check_cli_oauth_deployment.py & p4=$!
+          status=0
+          for pid in "$p1" "$p2" "$p3" "$p4"; do
+            if ! wait "$pid"; then
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Verify instance-hosted CLI pairing (staging only)
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
+          DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
+        run: python3 -m scripts.check_cli_pairing_deployment
+      - name: Verify workflow disable and result delivery (staging only)
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
+          DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
+        run: python3 -m scripts.check_workflow_lifecycle
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Verify self-hosted streaming dictation over HTTPS and WebSocket (staging only)
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
+          DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
+        run: uv run --no-project --with websockets==17.4 python scripts/check_dictation_deployment.py
+      - name: Verify gateway integrations, MCP servers and live Pi agent turns (staging only)
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          DENKZEUG_SMOKE_USERNAME: ${{ secrets.DENKZEUG_SMOKE_USERNAME }}
+          DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
+        run: uv run --no-project --with httpx python -m scripts.check_gateway_deployment
+      - name: Creative-app artifact readiness diagnostics (staging only)
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          INTERNAL_TOKEN: ${{ secrets.INTERNAL_TOKEN }}
+        run: python3 scripts/check_artcraft_deployment.py
+      - name: Verify the same staging build after smokes
+        env:
+          INTERNAL_TOKEN: ${{ secrets.INTERNAL_TOKEN }}
+        run: python3 -m scripts.verify_private_staging
