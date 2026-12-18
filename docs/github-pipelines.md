@@ -35,29 +35,18 @@ only once staging is isolated and configured. Keep existing registry identities,
 
 ## Private Coolify with Pullup
 
-The existing **Deploy** workflow and its environments remain available during
-migration. The [Verify private staging](../.github/workflows/verify-private-staging.yml)
-workflow is separate and runs only on dispatch from `main`. It does not deploy
-anything, use a Coolify token, or require access to the private network.
+Keep **Deploy** enabled during migration. [Verify private staging](../.github/workflows/verify-private-staging.yml)
+is dispatched from `main` and needs no Coolify token or private network access.
 
-1. Create a GitHub environment named `pullup-staging-smoke` and restrict it to
-   `main`. Set `APP_URL` to the canonical HTTPS origin of the **new** staging app
-   (reachable from GitHub-hosted runners) and `PULLUP_STAGING_UUID` to that app's
-   Coolify UUID. Configure `INTERNAL_TOKEN`, `DENKZEUG_SMOKE_USERNAME`, and
-   `DENKZEUG_SMOKE_PASSWORD` for that staging instance only. Use separate
-   credentials and a dedicated QA account; don't reuse the original staging
-   settings. Avoid required reviewers if verification must run unattended.
-2. In [Pullup](https://github.com/StromFLIX/pullup), set `direct_poll` and
-   `staging_smoke_workflow` on both new targets. Pullup polls normal Denkzeug CI
-   and stable releases, deploys to private Coolify, and dispatches the smoke
-   workflow after staging is healthy. Use a repository-scoped GitHub token in
-   Pullup with **Actions: Read and write** and **Contents: Read**.
-3. The workflow checks the served staging commit before and after the full
-   staging smoke suite. Pullup accepts a passing run only for the exact release
-   SHA and the current healthy local staging deployment UUID. If the suite fails,
-   fix the cause and rerun the workflow; if staging has moved, a stale smoke run
-   cannot authorize promotion. Keep the legacy workflow enabled until the new
-   staging and production paths have been verified.
+1. Create the `pullup-staging-smoke` GitHub environment, restricted to `main`.
+   Set `APP_URL` to the new staging HTTPS origin reachable by runners and
+   `PULLUP_STAGING_UUID` to its Coolify app UUID. Set staging-only secrets
+   `INTERNAL_TOKEN`, `DENKZEUG_SMOKE_USERNAME`, and `DENKZEUG_SMOKE_PASSWORD`.
+2. In [Pullup](https://github.com/StromFLIX/pullup), enable `direct_poll` and
+   `staging_smoke_workflow` on both private targets. Its repository-scoped
+   token needs **Actions: Read and write** and **Contents: Read**.
+3. Production needs a passing smoke run for the exact release SHA and current
+   staging deployment. Fix failures and rerun; old results cannot verify a redeploy.
 
 ## Refresh staging data
 
