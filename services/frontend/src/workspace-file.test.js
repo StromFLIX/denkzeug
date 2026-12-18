@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fileViewer, presentationAssets } from './workspace-file.js'
+import { defaultWorkspaceFile, fileViewer, presentationAssets } from './workspace-file.js'
 
 const file = (name, mime_type, extras = {}) => ({ name, mime_type, ...extras })
 
@@ -17,6 +17,18 @@ test('unsupported formats use only a safe stored raster or offer download', () =
   assert.deepEqual(fileViewer(file('drawing.svg', 'image/svg+xml', { previewable: true })), { kind: 'image', mime: 'image/png', preview: true })
   assert.deepEqual(fileViewer(file('drawing.svg', 'image/svg+xml')), { kind: 'download' })
   assert.deepEqual(fileViewer(file('legacy.zip', 'application/zip')), { kind: 'download' })
+})
+
+test('default preview prefers a renderable deliverable, then a published preview', () => {
+  const cover = file('cover.png', 'image/png', { role: 'preview', previewable: true })
+  const source = file('drawing.dxf', 'image/vnd.dxf', { role: 'source' })
+  const pdf = file('drawing.pdf', 'application/pdf', { role: 'file' })
+  const deck = file('deck.pptx', 'application/zip', { role: 'file' })
+  assert.equal(defaultWorkspaceFile([cover, source, pdf]), pdf)
+  assert.equal(defaultWorkspaceFile([source, cover]), cover)
+  assert.equal(defaultWorkspaceFile([source, deck]), deck)
+  assert.equal(defaultWorkspaceFile([cover, deck]), deck)
+  assert.equal(defaultWorkspaceFile([]), undefined)
 })
 
 test('slide navigation uses the publication order and does not include unrelated originals', () => {

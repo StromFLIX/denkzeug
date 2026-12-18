@@ -1,7 +1,7 @@
 <template>
   <button type="button" class="output-row" :class="{ 'output-row--thumbnail': thumbnails }"
     :aria-label="`View output: ${output.title}`" :title="`${output.title} · Revision ${output.revision}`" @click="$emit('open', output)">
-    <OutputImage v-if="thumbnails && preview" class="output-row__thumbnail" :chat-id="chatId" :output-id="output.id" :revision="output.revision" :file="preview" thumbnail />
+    <OutputImage v-if="thumbnails && preview" class="output-row__thumbnail" :chat-id="chatId" :output-id="output.id" :revision="output.revision" :file="preview" />
     <span v-else class="material-icons output-row__icon" aria-hidden="true">description</span>
     <span class="output-row__details">
       <span class="output-row__title">{{ output.title }}</span>

@@ -4,13 +4,13 @@ const Downloads = registerPlugin('NautionetteDownloads')
 
 /** The caller owns/revokes a returned browser URL. Native saves finish only after
  * the user chooses a destination and Android has written and closed the file. */
-export async function saveDownload (blob, name, mimeType, signal) {
+export async function saveDownload (blob, name, mimeType, signal, { onDestination } = {}) {
   signal?.throwIfAborted()
   if (Capacitor.getPlatform() === 'ios') {
     const [{ Filesystem, Directory }, { Share }, { saveIOSDownload }] = await Promise.all([
       import('@capacitor/filesystem'), import('@capacitor/share'), import('./ios-download.js')
     ])
-    return saveIOSDownload(blob, name, signal, { Filesystem, Directory, Share })
+    return saveIOSDownload(blob, name, signal, { Filesystem, Directory, Share, onDestination })
   }
   if (Capacitor.getPlatform() === 'android') {
     if (!Capacitor.isPluginAvailable('NautionetteDownloads')) {
@@ -40,6 +40,7 @@ export async function saveDownload (blob, name, mimeType, signal) {
         await Downloads.append({ id, offset, base64 })
       }
       signal?.throwIfAborted()
+      onDestination?.()
       return await Downloads.save({ id, name, mimeType: mimeType || 'application/octet-stream' })
     } finally {
       // Also releases staging on read/bridge errors and navigation cancellation.

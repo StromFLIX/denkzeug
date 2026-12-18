@@ -235,6 +235,10 @@ onUnmounted(() => {
 @media (width > 900px) {
   .shell__rail { grid-column: 1 / -1; }
   .shell:not(.shell--full, .shell--collapsed), .shell--settings { --article-offset: var(--side-width); }
+
+  /* An open publication takes over the chat area, not the global navigation. */
+  .shell:has(.workspace-explorer) { grid-template-columns: minmax(0, 1fr); --article-offset: 0px; }
+  .shell:has(.workspace-explorer) > .shell__side { display: none; }
 }
 /* Match the compact Settings index: its category rail no longer takes a column. */
 @media (900px < width <= 1024px) {

@@ -23,6 +23,43 @@ export function fileViewer (file) {
   return { kind: 'download' }
 }
 
+// Only select an actual deliverable by default, not its cover thumbnail. If it
+// cannot be rendered, a published preview is a better starting point than a blank canvas.
+export function defaultWorkspaceFile (files) {
+  const viewable = file => {
+    const { kind } = fileViewer(file)
+    if (kind === 'slides') {
+      const { slides, pdf } = presentationAssets(files)
+      return Boolean(slides.length || pdf)
+    }
+    return kind !== 'download'
+  }
+  return files.find(file => file.role === 'file' && viewable(file)) ||
+    files.find(file => file.role === 'preview' && viewable(file)) ||
+    files.find(viewable) || files.find(file => file.role === 'file') || files[0]
+}
+
+const fileTypes = {
+  pdf: ['PDF document', 'picture_as_pdf'],
+  image: ['Image', 'image'],
+  markdown: ['Markdown', 'subject'],
+  text: ['Text', 'subject'],
+  html: ['HTML', 'code'],
+  slides: ['Presentation', 'slideshow'],
+  download: ['File', 'insert_drive_file']
+}
+
+export function workspaceFileDetails (file) {
+  const kind = fileViewer(file).kind
+  const [type, icon] = fileTypes[kind]
+  const role = file.role === 'source' ? 'Editable source' : file.role === 'preview' ? 'Published preview' : null
+  const extension = file.name?.match(/\.([a-z0-9]{1,14})$/i)?.[1]?.toUpperCase()
+  const label = role || (kind === 'download' && extension ? `${extension} file` : type)
+  const size = file.size < 1024 ? `${file.size} B` : file.size < 1024 * 1024
+    ? `${Math.ceil(file.size / 1024)} KiB` : `${(file.size / (1024 * 1024)).toFixed(1)} MiB`
+  return { kind, label, size, icon: file.role === 'source' ? 'layers' : icon }
+}
+
 // A presentation publication can supply ordered slide images or a PDF export.
 export function presentationAssets (files) {
   const slides = files.filter(file => file.role === 'preview' && file.previewable)

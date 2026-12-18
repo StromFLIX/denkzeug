@@ -1,4 +1,4 @@
-export async function saveIOSDownload (blob, name, signal, { Filesystem, Directory, Share }) {
+export async function saveIOSDownload (blob, name, signal, { Filesystem, Directory, Share, onDestination }) {
   // The share sheet offers Save to Files. Stage bounded chunks in the private
   // cache, never pass a whole attachment through the Capacitor bridge.
   const safeName = (name || 'download').replace(/[\\/\u0000-\u001f]/g, '_')
@@ -21,8 +21,16 @@ export async function saveIOSDownload (blob, name, signal, { Filesystem, Directo
     }
     signal?.throwIfAborted()
     const { uri } = await Filesystem.getUri({ path, directory: Directory.Cache })
-    await Share.share({ files: [uri], title: safeName })
-    return {}
+    signal?.throwIfAborted()
+    onDestination?.()
+    try {
+      await Share.share({ files: [uri], title: safeName })
+    } catch (error) {
+      // The Capacitor iOS plugin rejects with this exact message on dismissal.
+      if (error?.message === 'Share canceled') return { cancelled: true }
+      throw error
+    }
+    return { shared: true }
   } finally {
     await Filesystem.rmdir({ path: folder, directory: Directory.Cache, recursive: true }).catch(() => {})
   }

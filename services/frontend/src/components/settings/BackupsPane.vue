@@ -1176,7 +1176,10 @@ async function downloadRecoveryKey () {
   if (!generatedKey.value) return
   try {
     const blob = new Blob([generatedKey.value.keyFileText], { type: 'text/plain;charset=utf-8' })
-    await saveDownload(blob, 'denkzeug-recovery-key.txt', 'text/plain', lifetime.signal)
+    const result = await saveDownload(blob, 'denkzeug-recovery-key.txt', 'text/plain', lifetime.signal)
+    // The iOS sheet can be dismissed or used to share rather than save. In either
+    // case leave the explicit recovery-key confirmation to the user.
+    if (result.cancelled || result.shared) return
     keyDownloaded.value = true
     keyConfirmed.value = true
   } catch (err) {

@@ -1,8 +1,9 @@
 <template>
   <div class="output-revisions">
-    <label>Revision
+    <label>
+      <span class="sr-only">Revision</span>
       <select :value="modelValue ?? ''" @change="$emit('update:modelValue', Number($event.target.value) || null)">
-        <option value="">Latest · {{ latest }}</option>
+        <option value="">Revision {{ latest }} · Latest</option>
         <option v-if="modelValue !== null && !prior.includes(modelValue)" :value="modelValue">Revision {{ modelValue }}</option>
         <option v-for="revision in prior" :key="revision" :value="revision">Revision {{ revision }}</option>
       </select>
@@ -26,9 +27,10 @@ defineEmits(['update:modelValue', 'load'])
 </script>
 
 <style scoped>
-.output-revisions { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding-block: 14px; border-bottom: 1px solid var(--border); }
-.output-revisions label { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--text-muted); font-size: 0.75rem; }
-.output-revisions select { max-width: 100%; min-height: 44px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-input); color: var(--text); font: inherit; }
+.output-revisions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.output-revisions label { max-width: 100%; }
+.output-revisions select { max-width: 100%; min-height: 44px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-input); color: var(--text); font: inherit; font-size: max(.7rem, 14px); }
 .output-revisions button { min-height: 44px; }
-.output-revisions p { flex-basis: 100%; margin: 0; }
+.output-revisions p { flex-basis: 100%; max-width: 48ch; margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+@media (pointer: coarse) { .output-revisions select { font-size: max(.7rem, 16px); } }
 </style>

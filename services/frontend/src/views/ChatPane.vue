@@ -814,6 +814,7 @@ onUnmounted(() => {
   .thread__header .thread__view-toggle { display: inline-flex; }
 }
 @media (max-width: 900px) {
+  .thread:has(.workspace-explorer) > .thread__header { display: none; }
   .thread .thread__header {
     --chat-toolbar-height: 48px;
     min-height: calc(var(--chat-toolbar-height) + env(safe-area-inset-top));
