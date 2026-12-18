@@ -80,6 +80,12 @@ def test_private_workflow_uses_legacy_smokes_without_coolify_access():
     def smoke_commands(job):
         return [step["run"] for step in job["steps"] if "scripts.check_" in step.get("run", "")]
 
+    # PyYAML's YAML 1.1 resolver treats `on` as a boolean.
+    dispatch = workflow[True]
+    assert set(dispatch) == {"workflow_dispatch"}
+    assert set(dispatch["workflow_dispatch"]["inputs"]) == {"expected_sha", "app_uuid", "deployment_uuid"}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert verify["runs-on"] == "ubuntu-latest"
     assert smoke_commands(verify) == smoke_commands(legacy)
     assert verify["if"] == "github.ref == 'refs/heads/main'"
     assert verify["environment"] == "pullup-staging-smoke"
