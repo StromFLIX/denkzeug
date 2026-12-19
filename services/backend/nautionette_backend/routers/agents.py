@@ -40,8 +40,8 @@ def _result(agent: dict[str, Any]) -> AgentProfileResponse:
 
 
 async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = None) -> dict[str, Any]:
-    if payload.keys() - {"name", "description", "config", "image", "allowed_subagents"}:
-        raise HTTPException(422, "An agent accepts name, description, image, config and allowed_subagents")
+    if payload.keys() - {"name", "description", "config", "image", "allowed_subagents", "chat_list_name"}:
+        raise HTTPException(422, "Unsupported agent profile fields")
     values = {**(current or {"description": "", "config": {}, "image": ""}), **payload}
     name = values.get("name")
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
@@ -92,6 +92,7 @@ async def _validated(payload: dict[str, Any], current: dict[str, Any] | None = N
     return {
         "name": name.strip(),
         "description": description.strip(),
+        "chat_list_name": values.get("chat_list_name") or "",
         "config": config,
         "image": image,
         "allowed_subagents": sorted(set(allowed)),
@@ -168,8 +169,8 @@ async def create_agent(payload: AgentConfigPayload = Body(...)) -> AgentProfileR
     try:
         db.execute(
             "INSERT INTO agent_profiles (id, name, description, config, image, created_at, updated_at, "
-            "allowed_subagents) "
-            "VALUES (?,?,?,?,?,?,?,?)",
+            "allowed_subagents, chat_list_name) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 agent_id,
                 values["name"],
@@ -179,6 +180,7 @@ async def create_agent(payload: AgentConfigPayload = Body(...)) -> AgentProfileR
                 now,
                 now,
                 json.dumps(values["allowed_subagents"]),
+                values["chat_list_name"],
             ),
         )
     except sqlite3.IntegrityError as exc:
@@ -206,7 +208,7 @@ async def update_agent(agent_id: str, payload: AgentConfigPayload = Body(...)) -
     try:
         changed = db.execute(
             "UPDATE agent_profiles SET name = ?, description = ?, config = ?, image = ?, "
-            "updated_at = ?, allowed_subagents = ? WHERE id = ?",
+            "updated_at = ?, allowed_subagents = ?, chat_list_name = ? WHERE id = ?",
             (
                 values["name"],
                 values["description"],
@@ -214,6 +216,7 @@ async def update_agent(agent_id: str, payload: AgentConfigPayload = Body(...)) -
                 values["image"],
                 time.time(),
                 json.dumps(values["allowed_subagents"]),
+                values["chat_list_name"],
                 agent_id,
             ),
         ).rowcount

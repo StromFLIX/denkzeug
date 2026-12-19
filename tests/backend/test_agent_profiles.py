@@ -362,6 +362,18 @@ def test_duplicate_names_validation_and_authentication(client, anonymous):
         assert anonymous.request(method, url, json=body).status_code == 401
 
 
+def test_agent_chat_list_name_round_trip(client):
+    created = client.post("/api/agents", json={"name": "Infrastructure", "chat_list_name": " Infra "})
+    assert created.status_code == 201
+    assert created.json()["chat_list_name"] == "Infra"
+    path = f"/api/agents/{created.json()['id']}"
+    updated = client.patch(path, json={"description": "Unchanged short name"}).json()
+    assert updated["chat_list_name"] == "Infra"
+    assert client.patch(path, json={"chat_list_name": "x" * 33}).status_code == 422
+    assert client.patch(path, json={"chat_list_name": ""}).json()["chat_list_name"] == ""
+    assert client.get(path).json()["name"] == "Infrastructure"
+
+
 def test_agent_mutations_invalidate_the_catalog_and_expose_resolved_defaults(client):
     client.get("/api/catalog")
     assert runtime.catalog_snapshot()[1] is not None

@@ -18,7 +18,9 @@ async def test_run_opens_an_active_chat_and_pins_result_destination(client, back
     backend.authoring.add_workflow("digest", manifest={"schema": 1, "name": "digest"})
     started = client.post("/api/workflows/digest/run", json={}).json()
     chat_id, run_id = started["chat_id"], started["workflow_id"]
-    assert client.get("/api/chats").json()["chats"][0]["answering"] is True
+    row = client.get("/api/chats").json()["chats"][0]
+    assert row["answering"] is True
+    assert row["source_workflow"] == "digest"
     snapshot = client.get(f"/api/chats/{chat_id}").json()
     assert snapshot["chat"]["workflow_run"]["status"] == "running"
     assert snapshot["active_turn"] is None
@@ -77,6 +79,7 @@ async def test_saved_call_status_and_recall_use_same_child_chat(client, backend,
     first = await call("first")
     parent = started["chat_id"]
     assert db.get_chat(first["chat_id"])["delegated_parent_chat_id"] == parent
+    assert db.get_chat(first["chat_id"])["source_workflow"] == "digest"
     assert cards(db, parent)[0]["state"] == "Running"
     assert cards(db, parent)[0]["turn_id"] == first["turn_id"]
     db.finish_chat_turn(first["turn_id"], "The lookup failed.", {"error": "timeout"})

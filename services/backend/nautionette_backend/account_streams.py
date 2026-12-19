@@ -59,6 +59,8 @@ def visible(event: dict[str, Any], who: Principal | None) -> bool:
     if event.get("workflow"):
         return access.allowed("workflow", event["workflow"], who)
     kind = event.get("kind", "")
+    if kind == "agent.profile.changed" and event.get("agent_id"):
+        return access.allowed("agent", event["agent_id"], who)
     if kind == "connected":
         return True
     # Resource-less operational events go only to admins. Unknown/private event

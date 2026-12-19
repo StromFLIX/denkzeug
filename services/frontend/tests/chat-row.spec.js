@@ -14,6 +14,69 @@ async function fixture (context, preferences = {}) {
 }
 
 const chatRow = page => page.locator('.chat-list-item')
+
+for (const width of [1440, 390]) {
+  test(`two-line chat rows show independent tags without wrapping at ${width}px`, async ({ page, context }, testInfo) => {
+    const state = await fixture(context, { sideWidth: 360 })
+    state.workflow.settings.chat_list_name = 'HN Digest'
+    Object.assign(state.data.chat, { agent_id: 'infra', agent_name: 'Infrastructure', workspace_file_count: 12,
+      cli_origin: { device_host: 'lab-01', server_host: 'denkzeug.test' }, source_workflow: 'digest' })
+    await context.route('**/api/agents', route => route.fulfill({ json: { agents: [{ id: 'infra', name: 'Infrastructure', chat_list_name: 'Infra' }] } }))
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/chats')
+    const row = chatRow(page).first()
+    const title = row.locator('.row-item__title')
+    const status = row.locator('.chat-status')
+    const tags = row.locator('.chat-list-item__tag')
+    const link = row.getByRole('link', { name: longTitle, exact: true })
+    const settings = await context.newPage()
+    await settings.setViewportSize({ width, height: 900 })
+    await settings.goto('/settings/workspace')
+    await expect(settings.getByRole('button', { name: 'One line', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(tags).toHaveCount(0)
+    expect((await status.boundingBox()).x).toBeGreaterThan((await title.boundingBox()).x)
+    await settings.getByRole('button', { name: 'Left', exact: true }).click()
+    await settings.getByRole('button', { name: 'Two lines', exact: true }).click()
+    await expect(tags).toHaveCount(4)
+    await expect(link).toHaveAccessibleDescription(/Infra · Workspace · 12 files · CLI · lab-01 · Workflow · HN Digest/)
+    expect((await status.boundingBox()).x).toBeLessThan((await title.boundingBox()).x)
+    const positions = await tags.evaluateAll(items => items.map(item => item.getBoundingClientRect().y))
+    expect(new Set(positions).size).toBe(1)
+    await page.screenshot({ path: testInfo.outputPath(`chat-tags-${width}.png`) })
+    const clipped = await tags.locator('.truncate').evaluateAll(items => items.filter(item => item.scrollWidth > item.clientWidth + 1).map(item => [item.textContent, item.scrollWidth, item.clientWidth]))
+    expect(clipped).toEqual([])
+    expect(await row.evaluate(item => item.scrollWidth)).toBe(await row.evaluate(item => item.clientWidth))
+    await settings.getByRole('switch', { name: 'Agent image and short name' }).click()
+    await settings.getByRole('switch', { name: 'Workspace and file count' }).click()
+    await settings.getByRole('switch', { name: 'CLI and server name' }).click()
+    await expect(tags).toHaveCount(1)
+    await expect(link).toHaveAccessibleDescription(/Workflow · HN Digest/)
+    await settings.getByRole('button', { name: 'One line', exact: true }).click()
+    await expect(tags).toHaveCount(0)
+    await settings.getByRole('button', { name: 'Two lines', exact: true }).click()
+    await expect(tags).toHaveCount(1)
+  })
+}
+test('workflow chat list short name saves and can be cleared', async ({ page, context }) => {
+  const state = await fixture(context)
+  await context.route('**/api/workflows/digest/settings', async route => {
+    Object.assign(state.workflow.settings, route.request().postDataJSON())
+    await route.fulfill({ json: state.workflow.settings })
+  })
+  await page.goto('/workflows/digest?tab=Settings')
+  const field = page.getByLabel('Chat list short name')
+  const save = page.getByRole('button', { name: 'Save short name' })
+  await field.fill('HN Digest')
+  await save.click()
+  await expect(page.getByText('Short name saved.')).toBeVisible()
+  await page.reload()
+  await expect(field).toHaveValue('HN Digest')
+  await field.clear()
+  await save.click()
+  await expect(page.getByText('Short name saved.')).toBeVisible()
+  expect(state.workflow.settings.chat_list_name).toBe('')
+})
+
 const options = page => page.getByRole('button', { name: `Options for ${longTitle}`, exact: true })
 
 async function expectFullWidth (row) {

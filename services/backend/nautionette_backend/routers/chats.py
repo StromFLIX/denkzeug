@@ -53,6 +53,7 @@ from ..schemas import (
     ChatActivityResponse,
     ChatAttachmentResponse,
     ChatDraftResponse,
+    ChatListRecord,
     ChatMessageAcceptedResponse,
     ChatMessageRequest,
     ChatNativeSessionEntriesResponse,
@@ -110,7 +111,7 @@ async def list_chats(
         raise HTTPException(422, "Offsets are supported only for archived chats")
     return ChatsListResponse(
         chats=[
-            ChatRecord.model_validate(chat)
+            ChatListRecord.model_validate(chat)
             for chat in db.list_chats(limit, owner_user_id=owner, archived=archived, offset=offset)
         ],
         activity=ChatActivityResponse.model_validate(db.chat_activity(owner_user_id=owner)),
@@ -147,6 +148,7 @@ async def new_chat(
     chat_id: str | None = None,
     owner_user_id: str | None = None,
     internal_system_agent: bool = False,
+    source_workflow: str | None = None,
 ) -> dict[str, Any]:
     who = access.principal()
     if who is not None and not who.service and who.role != "admin":
@@ -195,6 +197,7 @@ async def new_chat(
     if type(customized) is not bool:
         raise HTTPException(422, "agent_customized must be a boolean")
     chat = db.create_chat(
+        source_workflow=source_workflow,
         chat_id=chat_id,
         owner_user_id=owner_user_id,
         title=(payload.get("title") or "New chat").strip()[:120],

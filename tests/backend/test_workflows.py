@@ -38,6 +38,7 @@ def test_listing_merges_schedules_and_local_settings(client, digest):
     assert workflow["schedule"]["timezone"] == "Europe/Berlin"
     assert workflow["settings"] == {
         "name": "url_digest",
+        "chat_list_name": "",
         "disabled": False,
         "chat_mode": "same",
         "chat_id": None,
@@ -78,6 +79,17 @@ def test_the_chat_mode_is_one_of_two_words(client, digest):
     assert client.patch("/api/workflows/url_digest/settings", json={"chat_mode": "new"}).status_code == 200
     response = client.patch("/api/workflows/url_digest/settings", json={"chat_mode": "wherever"})
     assert response.status_code == 400
+
+
+def test_workflow_chat_list_name_round_trip(client, digest):
+    base = "/api/workflows/url_digest"
+    assert client.patch(f"{base}/settings", json={"chat_list_name": "x" * 33}).status_code == 422
+    result = client.patch(f"{base}/settings", json={"chat_list_name": "  Digest  ", "chat_mode": "new"})
+    assert result.status_code == 200
+    assert result.json()["chat_list_name"] == "Digest"
+    assert client.get(base).json()["settings"]["chat_list_name"] == "Digest"
+    cleared = client.patch(f"{base}/settings", json={"chat_list_name": " "}).json()
+    assert cleared["chat_list_name"] == "" and cleared["chat_mode"] == "new"
 
 
 def test_deleting_a_workflow_forgets_its_settings(client, digest):

@@ -194,6 +194,20 @@ async def poll(
     chat_id: str, runner: Runner, who: User, idle: bool = False, body: cli_sessions.Heartbeat | None = None
 ) -> dict[str, Any]:
     cli_sessions.device(who, chat_id, str(runner), renew=True)
+    if body and body.settings is not None:
+        previous = db.one(
+            "SELECT json_extract(runtime_config, '$.settings.server_host') AS server_host, "
+            "json_extract(runtime_config, '$.settings.device_host') AS device_host "
+            "FROM cli_chats WHERE chat_id=?",
+            (chat_id,),
+        )
+        result = cli_sessions.poll(chat_id, str(runner), idle=idle, heartbeat=body)
+        if previous and (previous["server_host"], previous["device_host"]) != (
+            body.settings.server_host,
+            body.settings.device_host,
+        ):
+            bus.publish("chat.updated", {"chat_id": chat_id})
+        return result
     return cli_sessions.poll(chat_id, str(runner), idle=idle, heartbeat=body)
 
 

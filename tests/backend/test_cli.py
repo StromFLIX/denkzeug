@@ -215,6 +215,7 @@ def test_browser_settings_and_image_handoff(client, available):
                     "tools": ["read"],
                     "tool_previews": False,
                     "server_host": "denkzeug.test",
+                    "device_host": "lab-01",
                 }
             },
         ).json()
@@ -259,6 +260,9 @@ def test_browser_settings_and_image_handoff(client, available):
     saved = client.get(chat).json()["chat"]["cli"]
     assert not saved["connected"] and saved["runtime"]["server_host"] == "denkzeug.test"
     assert saved["runtime"]["tools"] == ["read"]
+    row = next(item for item in client.get("/api/chats").json()["chats"] if item["id"] == chat_id)
+    assert row["cli_origin"] == {"server_host": "denkzeug.test", "device_host": "lab-01"}
+    assert row["cli"] is None
 
 
 def test_local_tool_previews_survive_live_and_saved_chat_snapshots(client, available):

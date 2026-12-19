@@ -233,6 +233,8 @@ async def patch_workflow_settings(
 ) -> WorkflowSettingsResponse:
     _reject_system_mutation(name)
     fields: dict[str, Any] = {}
+    if "chat_list_name" in payload.model_fields_set:
+        fields["chat_list_name"] = payload.chat_list_name or ""
     if "disabled" in payload.model_fields_set and payload.disabled is not None:
         fields["disabled"] = bool(payload.disabled)
     if "chat_mode" in payload.model_fields_set:

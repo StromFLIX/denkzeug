@@ -117,6 +117,7 @@ async def start(
                 {"agent_id": agent_id, "timeout_exempt": True},
                 chat_id=chat_id,
                 owner_user_id=owner_user_id,
+                source_workflow=source["workflow"],
             )
         except sqlite3.IntegrityError:
             # Concurrent retries may race while resolving model capabilities.

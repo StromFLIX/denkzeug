@@ -370,6 +370,8 @@ export interface components {
             read_revision: number;
             /** Reasoning Effort */
             reasoning_effort: string | null;
+            /** Source Workflow */
+            source_workflow?: string | null;
             /** System Prompt */
             system_prompt: string;
             /**

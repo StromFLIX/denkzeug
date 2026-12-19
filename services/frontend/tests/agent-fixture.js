@@ -76,6 +76,7 @@ export async function mockAgents (context) {
         if (state.agents.some(agent => agent.name.toLowerCase() === body.name.toLowerCase())) return reply({ detail: 'An agent with that name already exists' }, 409)
         const agent = state.addAgent(body.name, body.config)
         agent.description = body.description
+        agent.chat_list_name = body.chat_list_name || ''
         agent.image = body.image || ''
         agent.allowed_subagents = body.allowed_subagents || []
         return reply({ ...agent, resolved: resolved(agent.config) }, 201)

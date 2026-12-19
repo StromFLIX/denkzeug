@@ -48,6 +48,7 @@ _EDITABLE_WORKFLOW_COLUMNS = (
     "self_healing_max_attempts",
     "self_healing_model",
     "self_healing_reasoning_effort",
+    "chat_list_name",
 )
 
 WORKFLOW_DEFAULTS = {
@@ -93,6 +94,7 @@ class WorkflowSelfHealingRecord(TypedDict):
 
 class WorkflowSettingsRecord(TypedDict):
     name: str
+    chat_list_name: str
     disabled: bool
     chat_mode: str
     chat_id: str | None
@@ -268,6 +270,7 @@ class Database:
         owner_user_id: str | None = None,
         tool_exposure: Mapping[str, object] | None = None,
         cli: tuple[str, str, str, float, bool, str | None] | None = None,
+        source_workflow: str | None = None,
     ) -> dict[str, Any]:
         now = time.time()
         chat_id = chat_id or new_id("ch")
@@ -282,8 +285,8 @@ class Database:
                 "INSERT INTO chats (id, title, agent_set, model, tools, reasoning_effort,"
                 " created_at, updated_at, title_state, project_ids, agent_id, agent_name, packages,"
                 " last_message_at, last_user_message_at, last_activity_at, timeout_exempt,"
-                " system_prompt, agent_customized, owner_user_id, tool_exposure)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " system_prompt, agent_customized, owner_user_id, tool_exposure, source_workflow)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     chat_id,
                     title,
@@ -306,6 +309,7 @@ class Database:
                     agent_customized,
                     owner_user_id,
                     json.dumps(tool_exposure) if tool_exposure is not None else None,
+                    source_workflow,
                 ),
             )
             if cli is not None:
@@ -474,7 +478,31 @@ class Database:
                 "SELECT chat_id, COUNT(*) AS n FROM chat_turns WHERE state = 'queued' GROUP BY chat_id"
             )
         }
+        # Count exactly the files shown in the current Workspace revisions.
+        # Use the same page IDs without fetching file data or full CLI settings.
+        chat_ids = [row["id"] for row in rows]
+        workspace_files = {
+            item["chat_id"]: item["n"]
+            for item in self.query(
+                "SELECT o.chat_id, COUNT(*) AS n FROM chat_outputs o "  # noqa: S608
+                "JOIN chat_output_files f ON f.output_id=o.id AND f.revision=o.current_revision "
+                f"WHERE o.chat_id IN ({placeholders}) GROUP BY o.chat_id",
+                chat_ids,
+            )
+        }
+        cli_origins = {
+            item["chat_id"]: {"server_host": item["server_host"], "device_host": item["device_host"]}
+            for item in self.query(
+                "SELECT chat_id,json_extract(runtime_config, '$.settings.server_host') AS server_host, "  # noqa: S608
+                "COALESCE(NULLIF(json_extract(runtime_config, '$.settings.device_host'), ''),device_name) "
+                "AS device_host "
+                f"FROM cli_chats WHERE chat_id IN ({placeholders})",
+                chat_ids,
+            )
+        }
         for row in rows:
+            row["workspace_file_count"] = workspace_files.get(row["id"], 0)
+            row["cli_origin"] = cli_origins.get(row["id"])
             summary = summaries.get(row["id"])
             row["agent_customized"] = bool(row["agent_customized"])
             row["timeout_exempt"] = bool(row["timeout_exempt"])
@@ -1214,6 +1242,7 @@ class Database:
             default_chat_id = WORKFLOW_DEFAULTS["chat_id"]
             return {
                 "name": name,
+                "chat_list_name": "",
                 "disabled": bool(WORKFLOW_DEFAULTS["disabled"]),
                 "chat_mode": str(WORKFLOW_DEFAULTS["chat_mode"]),
                 "chat_id": default_chat_id if isinstance(default_chat_id, str) else None,
@@ -1228,6 +1257,7 @@ class Database:
         max_attempts = int(raw_max) if isinstance(raw_max, int) and raw_max >= 1 else 1
         return {
             "name": row["name"],
+            "chat_list_name": row["chat_list_name"],
             "disabled": bool(row["disabled"]),
             "chat_mode": row["chat_mode"],
             "chat_id": row["chat_id"],

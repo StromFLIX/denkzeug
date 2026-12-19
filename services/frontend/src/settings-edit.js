@@ -28,7 +28,7 @@ export function agentEditorSection (id) {
 
 export function agentDraftChanges (before, after) {
   const changes = []
-  for (const [key, label] of [['name', 'Name'], ['description', 'Description'], ['image', 'Image']]) {
+  for (const [key, label] of [['name', 'Name'], ['description', 'Description'], ['image', 'Image'], ['chat_list_name', 'Chat list short name']]) {
     if ((before[key] || '') !== (after[key] || '')) changes.push({ key, label, before: before[key], after: after[key] })
   }
   for (const [key, label] of [['system_prompt', 'Instructions'], ['model', 'Model'], ['reasoning_effort', 'Reasoning'], ['tools', 'Tools'], ['tool_exposure', 'Tool exposure'], ['project_ids', 'Projects'], ['agent_set', 'Environment'], ['packages', 'Extensions']]) {

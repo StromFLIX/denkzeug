@@ -32,6 +32,9 @@
       <h3>Identity &amp; instructions</h3>
       <label class="profile-editor__label" for="profile-name">Agent name</label>
       <input id="profile-name" v-model="draft.name" class="field" maxlength="80" required :disabled="busy" placeholder="e.g. Code review" />
+      <label class="profile-editor__label" for="profile-chat-list-name">Chat list short name <span class="dim">optional</span></label>
+      <input id="profile-chat-list-name" v-model.trim="draft.chat_list_name" class="field" maxlength="32" :disabled="busy" aria-describedby="profile-chat-list-help" placeholder="e.g. Infra" />
+      <p id="profile-chat-list-help" class="caption dim">Leave blank to use the full agent name.</p>
       <label class="profile-editor__label" for="profile-description">Description <span class="dim">optional</span></label>
       <input id="profile-description" v-model="draft.description" class="field" maxlength="500" :disabled="busy" placeholder="What this agent is for" />
       <label class="profile-editor__label" for="profile-image-file">Agent image <span class="dim">optional</span></label>
@@ -228,7 +231,7 @@ const error = ref('')
 const showSystemAgents = ref(false), systemLoading = ref(false), systemSaving = ref(false), systemError = ref('')
 const sectionMenu = ref(null), sectionTrigger = ref(null)
 let editorOpener = null
-const draft = reactive({ id: null, system: false, model_source: null, name: '', description: '', image: '', config: {}, allowed_subagents: [] })
+const draft = reactive({ id: null, system: false, model_source: null, name: '', chat_list_name: '', description: '', image: '', config: {}, allowed_subagents: [] })
 const editorSections = computed(() => AGENT_EDITOR_SECTIONS.filter(({ key }) =>
   !(draft.system && ['delegation', 'dream'].includes(key)) && !(draft.model_source && key === 'advanced')))
 
@@ -322,6 +325,7 @@ function open (agent = null, duplicate = false, opener = null) {
     system: duplicate ? false : Boolean(agent?.system),
     model_source: duplicate ? null : agent?.model_source ?? null,
     name: agent ? `${agent.name}${duplicate ? ' copy' : ''}`.slice(0, 80) : '',
+    chat_list_name: duplicate ? '' : agent?.chat_list_name || '',
     description: agent?.description || '', image: agent?.image || '', config: copyConfig(agent?.config || {}),
     allowed_subagents: [...(agent?.allowed_subagents || [])].filter(id => delegatableAgents.value.some(item => item.id === id))
   })
@@ -370,11 +374,11 @@ async function save () {
   busy.value = true
   error.value = ''
   try {
-    const body = { name: draft.name.trim(), description: draft.description, image: draft.image, config: draft.config, allowed_subagents: draft.allowed_subagents }
+    const body = { name: draft.name.trim(), chat_list_name: draft.chat_list_name, description: draft.description, image: draft.image, config: draft.config, allowed_subagents: draft.allowed_subagents }
     const saved = draft.id ? await api.updateAgent(draft.id, body) : await api.createAgent(body)
     draft.id = saved.id // A failed refresh must not make a retry create a duplicate.
     actions.syncAgentCatalog({ agents: [...agents.value.filter(agent => agent.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)) })
-    Object.assign(draft, { id: saved.id, name: saved.name, description: saved.description || '', image: saved.image || '', config: copyConfig(saved.config || {}), allowed_subagents: [...(saved.allowed_subagents || [])] })
+    Object.assign(draft, { id: saved.id, name: saved.name, chat_list_name: saved.chat_list_name || '', description: saved.description || '', image: saved.image || '', config: copyConfig(saved.config || {}), allowed_subagents: [...(saved.allowed_subagents || [])] })
     baseline.value = JSON.parse(JSON.stringify(draft))
     notice.value = draft.system ? 'Agent saved. Changes apply to the next task.' : 'Agent saved. Existing chats keep their configuration; delegation permissions apply to their next call.'
     if (!dream.value?.isDirty) {

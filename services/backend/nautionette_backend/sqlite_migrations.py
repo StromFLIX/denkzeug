@@ -34,6 +34,7 @@ _PINNED_CHECKSUMS = (
     "3f153ec26745c23bdcfe3637af1411f0092258993af60a63e9a3b3f9f04d27e3",
     "d1f1c3cc46dc33d60293b6b34a40f48e2d65e1ce12422c23a79ce7fc70161bd2",
     "cb1e1347718376457b48f0f779af93fe927838ce8ab922dbefde410282860dd0",
+    "643db053c40cdfdafd71a91c57dc9e6da84194a3c118fdfa4cfb9ac8c2d1057c",
 )
 
 
@@ -58,13 +59,20 @@ def open_database(path: str | Path) -> sqlite3.Connection:
 
 
 def revisions() -> tuple[Revision, ...]:
-    from . import sqlite_revision_0001, sqlite_revision_0002, sqlite_revision_0003, sqlite_revision_0004
+    from . import (
+        sqlite_revision_0001,
+        sqlite_revision_0002,
+        sqlite_revision_0003,
+        sqlite_revision_0004,
+        sqlite_revision_0005,
+    )
 
     definitions = (
         (sqlite_revision_0001, "reconcile pre-versioning backend schema", True),
         (sqlite_revision_0002, "CLI runner presence and session requests", False),
         (sqlite_revision_0003, "CLI session configuration", False),
         (sqlite_revision_0004, "Account CLI preferences", False),
+        (sqlite_revision_0005, "Chat list metadata", False),
     )
     chain: list[Revision] = []
     for index, (module, name, rebuild) in enumerate(definitions):

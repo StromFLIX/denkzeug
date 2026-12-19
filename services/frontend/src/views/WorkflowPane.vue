@@ -280,6 +280,20 @@
           </div>
         </section>
 
+        <section v-if="account.user?.role === 'admin' && !isSystem" class="block">
+          <form class="schedule-field workflow-chat-name" @submit.prevent="saveChatListName">
+            <label for="workflow-chat-list-name">Chat list short name</label>
+            <input id="workflow-chat-list-name" v-model.trim="chatListName" class="field" maxlength="32"
+              :disabled="chatListNameSaving" aria-describedby="workflow-chat-list-name-help" />
+            <p id="workflow-chat-list-name-help" class="caption dim">Leave blank to use the full workflow name.</p>
+            <div class="self-heal__actions">
+              <button type="submit" class="btn btn--outline" :disabled="chatListNameSaving || chatListName === savedChatListName">Save short name</button>
+              <span v-if="chatListNameError" class="caption" role="alert">{{ chatListNameError }}</span>
+              <span v-else-if="chatListNameNotice" class="caption dim" role="status">{{ chatListNameNotice }}</span>
+            </div>
+          </form>
+        </section>
+
         <section v-if="account.user?.role === 'admin' && !isSystem" id="workflow-self-healing" class="block">
           <h2 class="section-label">Self-healing</h2>
           <p class="block__intro">Automatically diagnose failed runs with the built-in Workflow Self-Healer agent (workflow tools only), fix the workflow definition, and retry with the original inputs.</p>
@@ -469,6 +483,37 @@ const hasResourceInputs = computed(() => Object.values(inputSchema.value.propert
 const latestRun = computed(() => workflow.value?.runs?.[0])
 const disabled = computed(() => Boolean(workflow.value?.settings?.disabled))
 const chatMode = computed(() => workflow.value?.settings?.chat_mode || 'same')
+const chatListName = ref('')
+const chatListNameSaving = ref(false)
+const chatListNameError = ref('')
+const chatListNameNotice = ref('')
+const savedChatListName = computed(() => workflow.value?.settings?.chat_list_name || '')
+watch([name, savedChatListName], ([, saved]) => {
+  chatListName.value = saved
+  chatListNameError.value = ''
+  chatListNameNotice.value = ''
+}, { flush: 'sync' })
+
+async function saveChatListName () {
+  const workflowName = workflow.value?.name
+  if (!workflowName || chatListNameSaving.value || chatListName.value === savedChatListName.value) return
+  chatListNameSaving.value = true
+  chatListNameError.value = ''
+  chatListNameNotice.value = ''
+  try {
+    const saved = await api.workflowSettings(workflowName, { chat_list_name: chatListName.value })
+    if (workflow.value?.name === workflowName) {
+      workflow.value.settings = saved
+      chatListNameNotice.value = 'Short name saved.'
+    }
+    actions.loadWorkflows().catch(() => {})
+  } catch (error) {
+    if (workflow.value?.name === workflowName) chatListNameError.value = error.message
+  } finally {
+    chatListNameSaving.value = false
+  }
+}
+
 const selfHealDraft = ref({ enabled: false, max_attempts: 1, model: null, reasoning_effort: null })
 const selfHealSaving = ref(false)
 const selfHealError = ref('')
@@ -877,6 +922,7 @@ onUnmounted(() => { loadVersion++; refreshVersion++; off() })
   font-size: 1.125rem;
 }
 
+.workflow-chat-name { max-width: 28rem; }
 .segmented {
   display: inline-flex;
   gap: 2px;

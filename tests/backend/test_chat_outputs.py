@@ -111,6 +111,8 @@ def test_old_revisions_keep_their_exact_files_and_publishing_is_idempotent(clien
         chat_outputs.publish(payload(grant, title="Changed existing request"))
     assert conflict.value.status_code == 409
     assert len(db.query("SELECT id FROM chat_output_files")) == 6
+    row = next(chat for chat in client.get("/api/chats").json()["chats"] if chat["id"] == chat_id)
+    assert row["workspace_file_count"] == 3
 
 
 def test_answer_segments_link_only_the_revisions_they_published(db, output_scope):

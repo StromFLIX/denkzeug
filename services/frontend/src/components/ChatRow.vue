@@ -1,7 +1,7 @@
 <template>
-  <div class="chat-list-item" :class="{ 'chat-list-item--menu-open': menuOpen, 'chat-list-item--unread': unread }" :data-tree-depth="treeDepth">
+  <div class="chat-list-item" :class="{ 'chat-list-item--menu-open': menuOpen, 'chat-list-item--unread': unread, 'chat-list-item--left': preferences.chatStatusPosition === 'left', 'chat-list-item--detailed': tags.length }" :data-tree-depth="treeDepth">
     <RouterLink
-      :to="chatLocation(chat.id)" :aria-describedby="statusId" aria-haspopup="menu" :aria-expanded="menuOpen"
+      :to="chatLocation(chat.id)" :aria-label="chat.title" :aria-describedby="tags.length ? `${statusId} ${tagsId}` : statusId" aria-haspopup="menu" :aria-expanded="menuOpen"
       @click.capture="guardNavigation" @keydown="openContextMenu"
       class="row-item" :class="{
         'row-item--active': activeRouteId === chat.id,
@@ -10,6 +10,14 @@
       }"
     >
       <span class="row-item__title truncate" :title="chat.title">{{ chat.title }}</span>
+      <span v-if="tags.length" :id="tagsId" class="sr-only">{{ tags.map(tag => (tag.prefix || '') + tag.label).join(' · ') }}</span>
+      <span v-if="tags.length" class="chat-list-item__tags" aria-hidden="true">
+        <span v-for="tag in tags" :key="tag.key" class="chat-list-item__tag" :title="tag.title || ((tag.prefix || '') + tag.label)">
+          <AgentAvatar v-if="tag.agent" :agent="tag.agent" />
+          <span v-else class="material-icons" aria-hidden="true">{{ tag.icon }}</span>
+          <span class="truncate"><span v-if="tag.prefix" class="chat-list-item__tag-prefix">{{ tag.prefix }}</span>{{ tag.label }}</span>
+        </span>
+      </span>
       <q-menu ref="contextMenu" v-model="menuOpen" context-menu anchor="bottom right" self="top right" class="pick-menu">
         <ChatMenuItems :chat="chat" :unread="chat.unread" :read-busy="readBusy === chat.id"
           :title-busy="titleBusy" :has-messages="Boolean(chat.message_count)" :settings-busy="settingsBusy" :branch-busy="branchBusy" @branch="branch"
@@ -52,7 +60,10 @@ import { fullTime, shortTime } from '../format'
 import { chatActivityAt } from '../chat-order'
 import { chatLocation } from '../router'
 import { api } from '../api'
-import { actions } from '../store'
+import { actions, store } from '../store'
+import { preferences } from '../preferences'
+import { chatRowTags } from '../chat-row-tags.js'
+import AgentAvatar from './AgentAvatar.vue'
 import { chatCache } from '../chat-cache'
 import { chatDrafts } from '../chat-drafts'
 import ChatMenuItems from './ChatMenuItems.vue'
@@ -93,7 +104,8 @@ function openContextMenu (event) {
 const titleBusy = ref(false)
 const settingsBusy = ref(false)
 const { branch, branchBusy } = useChatBranch(() => props.chat)
-const statusId = useId()
+const statusId = useId(), tagsId = useId()
+const tags = computed(() => chatRowTags(props.chat, preferences, store.agentNavigation.agents, store.workflows))
 const active = computed(() => props.chat.answering || props.treeAnswering)
 const unread = computed(() => Boolean(props.chat.unread))
 const statusLabel = computed(() => [
@@ -173,6 +185,7 @@ function remove () {
 .chat-list-item {
   --chat-menu-width: 2rem;
   --chat-status-width: 1.75rem;
+  --chat-title-line-height: max(2rem, calc(2 * var(--list-padding) * .6 + 1.25rem));
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   position: relative;
@@ -191,7 +204,63 @@ function remove () {
   padding-block: calc(var(--list-padding) * 0.6);
 }
 .chat-list-item:hover > .row-item { background: var(--surface-hover); }
-.row-item__title { margin-inline-end: 6px; }
+.row-item__title { grid-area: 1 / 1; align-self: center; margin-inline-end: 6px; }
+
+.chat-list-item--left > .row-item {
+  padding-inline-start: calc(var(--chat-status-width) + 10px);
+}
+.chat-list-item--left .chat-list-item__status {
+  position: absolute;
+  inset-inline-start: 5px;
+  top: 0;
+  height: var(--chat-title-line-height);
+}
+.chat-list-item--detailed { container-type: inline-size; }
+.chat-list-item--detailed > .row-item {
+  grid-template-rows: var(--chat-title-line-height) auto;
+  padding-block: 0 6px;
+}
+.chat-list-item--detailed .chat-list-item__meta {
+  height: var(--chat-title-line-height);
+}
+.chat-list-item__tags {
+  display: flex;
+  grid-area: 2 / 1 / 3 / 3;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+.chat-list-item__tag {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 0 1 auto;
+  gap: 4px;
+  padding: 2px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  background: var(--surface-app);
+  font-size: .6875rem;
+  white-space: nowrap;
+  --agent-avatar-size: .875rem;
+  --agent-avatar-initials-size: .5rem;
+}
+.chat-list-item__tag > .truncate { min-width: 0; }
+.chat-list-item__tag > .material-icons { font-size: .875rem; flex: none; }
+
+/* Keep the useful values visible before abbreviating names on narrow rows. */
+@container (width < 27rem) {
+  .chat-list-item__tag-prefix { display: none; }
+  .chat-list-item__tags { gap: 3px; }
+  .chat-list-item__tag {
+    padding-inline: 3px;
+    gap: 2px;
+    font-size: .625rem;
+    --agent-avatar-size: .75rem;
+  }
+  .chat-list-item__tag > .material-icons { font-size: .75rem; }
+}
 
 .chat-list-item__meta {
   grid-area: 1 / 2;
@@ -282,6 +351,7 @@ function remove () {
 @media (max-width: 900px), (pointer: coarse) {
   .chat-list-item {
     --chat-menu-width: 44px;
+    --chat-title-line-height: max(44px, calc(2 * var(--list-padding) * .6 + 1.25rem));
     --chat-status-width: max(1.75rem, 44px);
   }
   .chat-list-item > .row-item,

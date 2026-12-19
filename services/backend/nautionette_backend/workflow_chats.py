@@ -60,9 +60,9 @@ def destination(
     suffix = "" if same else time.strftime(" %d %b %H:%M")
     conn.execute(
         "INSERT INTO chats (id,title,agent_set,model,created_at,updated_at,last_message_at,"
-        "last_user_message_at,last_activity_at,title_state,owner_user_id) "
-        "VALUES (?,?,?,?,?,?,?,?,?,'manual',?)",
-        (chat_id, (title + suffix)[:120], agent_set, model, now, now, now, now, now, owner),
+        "last_user_message_at,last_activity_at,title_state,owner_user_id,source_workflow) "
+        "VALUES (?,?,?,?,?,?,?,?,?,'manual',?,?)",
+        (chat_id, (title + suffix)[:120], agent_set, model, now, now, now, now, now, owner, name),
     )
     if same:
         resource = conn.execute(

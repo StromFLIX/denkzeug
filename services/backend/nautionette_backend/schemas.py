@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, NotRequired
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, StrictInt, StringConstraints
 from typing_extensions import TypedDict
 
 
@@ -480,12 +480,16 @@ class ToolExposurePolicy(BaseModel):
     tools: dict[ToolExposureKey, ToolExposureMode] = Field(default_factory=dict, max_length=2000)
 
 
+ChatListName = Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)]
+
+
 class AgentConfigPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = None
     description: str | None = None
     image: str | None = None
+    chat_list_name: ChatListName | None = None
     config: dict[str, Any] | None = None
     allowed_subagents: list[str] | None = None
 
@@ -498,6 +502,7 @@ class AgentProfileResponse(BaseModel):
     description: str
     config: dict[str, Any]
     image: str = ""
+    chat_list_name: str = ""
     system: bool = False
     model_source: Literal["chat", "agent"] | None = None
     allowed_subagents: list[str] = Field(default_factory=list)
@@ -584,6 +589,7 @@ class ChatRecord(BaseModel):
     agent_customized: bool = False
     timeout_exempt: bool = False
     tool_exposure: ToolExposurePolicy | None = None
+    source_workflow: str | None = None
     workflow_run: ChatWorkflowRun | None = None
     cli: ChatCliConnection | None = None
     project_ids: list[str] = Field(default_factory=list)
@@ -601,8 +607,18 @@ class ChatActivityResponse(AgentActivityCountsResponse):
     agents: dict[str, AgentActivityCountsResponse] = Field(default_factory=dict)
 
 
+class ChatListCli(BaseModel):
+    server_host: str | None = None
+    device_host: str | None = None
+
+
+class ChatListRecord(ChatRecord):
+    workspace_file_count: int = 0
+    cli_origin: ChatListCli | None = None
+
+
 class ChatsListResponse(BaseModel):
-    chats: list[ChatRecord]
+    chats: list[ChatListRecord]
     activity: ChatActivityResponse
     agent_usage_7d: dict[str, int] = Field(default_factory=dict)
     archived_count: int | None = None
@@ -862,6 +878,7 @@ class WorkflowSelfHealAttemptResponse(BaseModel):
 
 
 class WorkflowSettingsPatch(BaseModel):
+    chat_list_name: ChatListName | None = None
     disabled: bool | None = None
     chat_mode: str | None = None
     self_healing: WorkflowSelfHealingPatch | None = None
@@ -872,6 +889,7 @@ class WorkflowSettingsResponse(BaseModel):
 
     disabled: bool = False
     chat_mode: str = "same"
+    chat_list_name: str = ""
     chat_id: str | None = None
     self_healing: WorkflowSelfHealingSettings = Field(default_factory=WorkflowSelfHealingSettings)
 
