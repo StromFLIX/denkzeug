@@ -398,3 +398,90 @@ def test_library_config_rejects_unrelated_revisions_and_requires_auth(client, an
         anonymous.patch(f"/api/pi-packages/installations/{first}/configuration", json={}).status_code == 401
     )
     assert pi_packages.library_installation(artifact(status="failed"))["default_revision_id"] is None
+
+
+def test_reinstall_uses_pinned_source_and_preserves_existing_revisions(client, artifact, monkeypatch, db):
+    pinned = "npm:example@1.0.0"
+    item = artifact()
+    metadata = {**pi_packages.installation(item)["metadata"], "integrity": "sha512-original"}
+    db.execute(
+        "UPDATE pi_package_installations SET source = ?, metadata = ?, allow_scripts = 1 WHERE id = ?",
+        ("npm:example@latest", json.dumps(metadata), item),
+    )
+    default_id = pi_packages.library_installation(item)["default_revision_id"]
+    selected = revision(client, item, configuration={"env": {"TOKEN": "configured"}})["id"]
+    installed = []
+
+    async def check(artifact_id):
+        assert artifact_id == item
+        return "missing"
+
+    async def install(artifact_id, source, allow_scripts, *, expected):
+        assert artifact_id != item
+        assert source == pinned and allow_scripts is True
+        assert expected == {key: metadata[key] for key in ("root", "resolved", "integrity")}
+        installed.append(artifact_id)
+        return metadata.copy()
+
+    monkeypatch.setattr(pi_packages.broker, "package_artifact_status", check)
+    monkeypatch.setattr(pi_packages.broker, "install_package", install)
+    path = f"/api/pi-packages/installations/{item}"
+    assert client.get(f"{path}/artifact").json() == {"status": "missing"}
+    response = client.post(f"{path}/reinstall")
+    assert response.status_code == 202, response.text
+    assert response.json()["status"] == "repairing"
+    assert len(installed) == 1
+    assert pi_packages.installation(item)["default_revision_id"] == default_id
+    assert pi_packages.public_revision(selected)["installation_id"] == item
+    assert pi_packages.for_run([selected]) == [
+        {
+            "installation_id": installed[0],
+            "root": metadata["root"],
+            "filters": {},
+            "configuration": {"env": {"TOKEN": "configured"}, "files": {}},
+        }
+    ]
+
+
+def test_reinstall_rejects_present_or_mismatched_artifacts_and_recovers_failed_jobs(
+    client, anonymous, artifact, monkeypatch, db
+):
+    item = artifact()
+    path = f"/api/pi-packages/installations/{item}"
+    for suffix, method in (("/artifact", "GET"), ("/reinstall", "POST"), ("", "DELETE")):
+        assert anonymous.request(method, path + suffix).status_code == 401
+    current = "present"
+
+    async def check(_):
+        return current
+
+    async def install(*args, **kwargs):
+        raise RuntimeError("private installer details")
+
+    monkeypatch.setattr(pi_packages.broker, "package_artifact_status", check)
+    monkeypatch.setattr(pi_packages.broker, "install_package", install)
+    assert client.post(f"{path}/reinstall").status_code == 409
+    current = "ownership_mismatch"
+    assert client.post(f"{path}/reinstall").status_code == 409
+    current = "missing"
+    assert client.post(f"{path}/reinstall").status_code == 202
+    result = pi_packages.installation(item)
+    assert result["status"] == "ready"
+    assert result["error"].startswith("Reinstallation failed")
+    assert "private installer" not in result["error"]
+    assert "artifact_id" not in result["metadata"]
+    db.execute("UPDATE pi_package_installations SET status = 'repairing' WHERE id = ?", (item,))
+    assert client.delete(path).status_code == 409
+    pi_packages.recover_installations()
+    assert pi_packages.installation(item)["status"] == "ready"
+
+
+def test_remove_hides_package_without_breaking_pinned_usage(client, artifact):
+    item = artifact()
+    default_id = pi_packages.library_installation(item)["default_revision_id"]
+    chat = client.post("/api/chats", json={"packages": [default_id]}).json()
+    assert client.delete(f"/api/pi-packages/installations/{item}").status_code == 204
+    assert client.get("/api/pi-packages/installations").json()["installations"] == []
+    assert client.get(f"/api/chats/{chat['id']}").json()["chat"]["packages"] == [default_id]
+    assert pi_packages.for_run([default_id])[0]["installation_id"] == item
+    assert client.get(f"/api/pi-packages/revisions/{default_id}").status_code == 200

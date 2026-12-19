@@ -53,11 +53,35 @@ class BrokerClient:
                 except json.JSONDecodeError:
                     yield {"type": "log", "text": line}
 
-    async def install_package(self, installation_id: str, source: str, allow_scripts: bool) -> dict[str, Any]:
+    async def package_artifact_status(self, artifact_id: str) -> str:
+        response = await shared().get(
+            f"{self.base_url}/packages/{artifact_id}/artifact", headers=internal_headers(), timeout=10
+        )
+        response.raise_for_status()
+        status = response.json().get("status")
+        if status not in ("present", "missing", "ownership_mismatch"):
+            raise ValueError("Invalid package artifact status")
+        return str(status)
+
+    async def install_package(
+        self,
+        installation_id: str,
+        source: str,
+        allow_scripts: bool,
+        *,
+        expected: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, str | bool | dict[str, Any]] = {
+            "installation_id": installation_id,
+            "source": source,
+            "allow_scripts": allow_scripts,
+        }
+        if expected is not None:
+            payload["expected"] = expected
         response = await shared().post(
             f"{self.base_url}/packages/install",
             headers=internal_headers(),
-            json={"installation_id": installation_id, "source": source, "allow_scripts": allow_scripts},
+            json=payload,
             timeout=360,
         )
         response.raise_for_status()

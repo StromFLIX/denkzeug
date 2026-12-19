@@ -467,6 +467,99 @@ async fn package_failure_reaps_all_unpublished_resources_and_rejects_overwrite()
 }
 
 #[tokio::test]
+async fn package_artifact_check_distinguishes_missing_mismatch_and_docker_failure() {
+    let fixture = Fixture::new().await;
+    let id = "a".repeat(32);
+    let name = format!(
+        "nautionette-package-{}-{id}",
+        packages::short_hash(b"fixture-workflows", 12)
+    );
+    let app = router_for_state(fixture.state(fixture.settings()));
+    let request = || {
+        app.clone().oneshot(
+            Request::builder()
+                .uri(format!("/packages/{id}/artifact"))
+                .header("x-internal-token", "test-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    for status in ["missing", "ownership_mismatch", "present"] {
+        if status != "missing" {
+            let deployment = if status == "present" {
+                "fixture-workflows"
+            } else {
+                "other"
+            };
+            fixture.daemon.lock().unwrap().volumes.insert(
+                name.clone(),
+                json!({"Name":name,"Labels":{"nautionette.deployment":deployment,"nautionette.package":id}}),
+            );
+        }
+        let response = request().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"status":status})
+        );
+    }
+    fixture
+        .daemon
+        .lock()
+        .unwrap()
+        .fail
+        .push(("GET".into(), format!("/volumes/{name}"), 500, 1));
+    assert_eq!(
+        request().await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert!(
+        fixture
+            .daemon
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .all(|(method, _, _)| method == "GET")
+    );
+}
+
+#[tokio::test]
+async fn package_repair_verifies_resolution_and_integrity_before_preserving_volume() {
+    let fixture = Fixture::new().await;
+    let app = router_for_state(fixture.state(fixture.settings()));
+    {
+        let mut d = fixture.daemon.lock().unwrap();
+        d.images.insert("fixture-agent:v1".into());
+        d.helper_output = Some(json!({
+            "root":"npm/node_modules/example", "resolved":"npm:example@1.0.0", "integrity":"sha512-known"
+        }));
+    }
+    for (resolved, integrity, succeeds) in [
+        ("npm:example@2.0.0", "sha512-known", false),
+        ("npm:example@1.0.0", "sha512-changed", false),
+        ("npm:example@1.0.0", "sha512-known", true),
+    ] {
+        let (status, _) = fixture.request(app.clone(), "/packages/install", json!({
+            "installation_id":"a".repeat(32), "source":"npm:example@1.0.0",
+            "expected":{"root":"npm/node_modules/example","resolved":resolved,"integrity":integrity}
+        })).await;
+        assert_eq!(
+            status,
+            if succeeds {
+                StatusCode::OK
+            } else {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+        );
+        let d = fixture.daemon.lock().unwrap();
+        assert_eq!(d.volumes.len(), usize::from(succeeds));
+        assert!(d.containers.is_empty() && d.networks.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn invalid_unreferenced_artifact_is_replaced_but_held_artifact_is_preserved() {
     for held in [false, true] {
         let fixture = Fixture::new().await;

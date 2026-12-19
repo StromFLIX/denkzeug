@@ -7,7 +7,7 @@ use std::{
 
 use axum::{
     Json,
-    extract::State,
+    extract::{Path, State},
     http::{Method, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -415,11 +415,34 @@ impl Broker {
     }
 }
 
+pub(super) async fn artifact(
+    State(broker): State<Arc<Broker>>,
+    Path(id): Path<String>,
+) -> Response {
+    if !valid_revision(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let name = volume_name(&broker.config.workflows_volume, &id);
+    let status = match broker.inspect_volume(&name).await {
+        Ok(None) => "missing",
+        Ok(Some(volume))
+            if volume["Labels"][PACKAGE] == id
+                && volume["Labels"][DEPLOYMENT] == broker.config.workflows_volume =>
+        {
+            "present"
+        }
+        Ok(Some(_)) => "ownership_mismatch",
+        Err(()) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    };
+    Json(json!({"status": status})).into_response()
+}
+
 async fn install_package(
     broker: &Broker,
     id: &str,
     source: Value,
     allow_scripts: bool,
+    expected: Option<Value>,
 ) -> Result<Value, InstallerError> {
     let image = broker.get_pinned_image("default").await.map_err(|_| {
         InstallerError::Invalid("Agent image is not ready; retry after the image build completes")
@@ -455,6 +478,13 @@ async fn install_package(
         if status !=0 || !result["error"].is_null() { return Err(InstallerError::Invalid("Package install failed: verify public source, version, manifest and dependencies")); }
         if !result["root"].as_str().is_some_and(valid_path) { return Err(InstallerError::Invalid("Installer returned an invalid artifact path")); }
         if result["resolved"].as_str().is_none_or(|v| v.chars().count() > 500) { return Err(InstallerError::Invalid("Installer returned an invalid resolution")); }
+        if expected.as_ref().is_some_and(|expected| {
+            result["resolved"] != expected["resolved"]
+                || result["root"] != expected["root"]
+                || (!expected["integrity"].is_null() && result["integrity"] != expected["integrity"])
+        }) {
+            return Err(InstallerError::Invalid("Reinstalled artifact does not match the pinned package"));
+        }
         Ok(json!({"root":result["root"],"resolved":result["resolved"],"integrity":result["integrity"],"resources":result["resources"]}))
     }.await;
     if let Some(id) = container_id {
@@ -511,7 +541,12 @@ pub(super) async fn install(
             );
         }
     };
-    match tokio::spawn(async move { install_package(&broker, &id, source, scripts).await }).await {
+    let expected = body.get("expected").cloned();
+    match tokio::spawn(
+        async move { install_package(&broker, &id, source, scripts, expected).await },
+    )
+    .await
+    {
         Ok(Ok(reply)) => Json(reply).into_response(),
         Ok(Err(InstallerError::Invalid(message))) => {
             failure(StatusCode::UNPROCESSABLE_ENTITY, message)

@@ -48,10 +48,10 @@ function select (ids) {
 }
 const choices = computed(() => {
   const selected = new Map(props.modelValue.map(id => [revisions.value[id]?.installation_id, id]))
-  const rows = installations.value.filter(item => item.status === 'ready').map(item => ({
+  const rows = installations.value.filter(item => item.status === 'ready' || (item.status === 'repairing' && selected.has(item.id))).map(item => ({
     id: item.id, revision: selected.get(item.id) || remembered.value[item.id] || item.default_revision_id, defaultRevision: item.default_revision_id,
     name: item.metadata?.resolved || item.source,
-    note: selected.has(item.id) && selected.get(item.id) !== item.default_revision_id ? 'Pinned configuration · unchanged' : 'Installed'
+    note: item.status === 'repairing' ? 'Reinstalling…' : selected.has(item.id) && selected.get(item.id) !== item.default_revision_id ? 'Pinned configuration · unchanged' : 'Installed'
   }))
   const known = new Set(rows.map(row => row.revision))
   for (const id of props.modelValue) if (!known.has(id)) rows.unshift({ id, revision: id, name: `Selected package · ${id.slice(0, 8)}`, note: 'Unavailable details · can be deselected' })

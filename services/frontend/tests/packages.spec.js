@@ -23,7 +23,7 @@ async function mockPackages (context) {
   }
   await context.route('**/api/pi-packages/**', async route => {
     const url = new URL(route.request().url()), method = route.request().method()
-    const body = method === 'GET' ? null : route.request().postDataJSON()
+    const body = route.request().postData() ? route.request().postDataJSON() : null
     const reply = (json, status = 200) => route.fulfill({ json, status })
     if (url.pathname.endsWith('/search')) {
       if (state.searchFailure) return reply({ detail: 'npm package search is unavailable' }, 502)
@@ -40,6 +40,17 @@ async function mockPackages (context) {
       if (state.libraryFailure) return reply({ detail: 'Library unavailable' }, 503)
       return reply({ installations })
     }
+    if (url.pathname.endsWith('/artifact')) return reply({ status: state.artifactStatus || 'present' })
+    if (url.pathname.endsWith('/reinstall')) {
+      const item = installations.find(item => item.id === url.pathname.split('/').at(-2))
+      item.status = 'repairing'
+      return reply(item, 202)
+    }
+    if (method === 'DELETE') {
+      const index = installations.findIndex(item => item.id === url.pathname.split('/').at(-1))
+      installations.splice(index, 1)
+      return route.fulfill({ status: 204 })
+    }
     if (url.pathname.endsWith('/configuration')) {
       writes.push(body)
       if (state.configurationFailure) return reply({ detail: 'Unsupported configuration path' }, 422)
@@ -50,7 +61,7 @@ async function mockPackages (context) {
     }
     if (url.pathname.endsWith('/revisions') && method === 'POST') { writes.push(body); return reply(revision(body), 201) }
     const selected = revisions[url.pathname.split('/').at(-1)]
-    return selected ? reply(selected) : reply({ detail: 'Revision unavailable' }, 422)
+    return selected && !state.revisionFailure ? reply(selected) : reply({ detail: 'Revision unavailable' }, 422)
   })
   return { state, installations, revisions, writes, installed, revision }
 }
@@ -218,8 +229,42 @@ test('in-progress and failed installations stay visible and retry is independent
   item.error = 'Installation failed'
   installed('npm:pending@1.0.0', 'installing')
   await page.goto('/settings/packages/installed')
+  await expect(page.getByRole('heading', { name: 'Installed extensions', exact: true })).toBeVisible({ timeout: 15000 })
   await expect(page.getByText('Installing…', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Retry installation', exact: true }).click()
   await expect.poll(() => installations.length).toBe(3)
   expect(state.agents).toHaveLength(0)
 })
+
+for (const width of [1440, 390]) {
+  test(`a broken configuration does not block check, repair, update, or removal at ${width}px`, async ({ page, context }) => {
+    const { state, installed } = await mockPackages(context)
+    const item = installed('npm:@example/prompts@1.2.3')
+    state.artifactStatus = 'missing'
+    state.revisionFailure = true
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/settings/packages/installed')
+    await page.getByRole('link', { name: 'Configure package', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('Revision unavailable')
+    await page.getByRole('button', { name: 'Back to Installed extensions', exact: true }).click()
+    await page.getByText('Installation details', { exact: true }).click()
+    await page.getByRole('button', { name: 'Check installation', exact: true }).click()
+    await expect(page.getByText('Artifact missing', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Reinstall', exact: true }).click()
+    await expect(page.getByText('Reinstalling…', { exact: true })).toBeVisible()
+    item.status = 'ready'
+    item.metadata.artifact_id = 'replacement-artifact'
+    state.artifactStatus = 'present'
+    await expect(page.getByText('Installed', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Check installation', exact: true }).click()
+    await expect(page.getByText('Artifact found.', { exact: false })).toBeVisible()
+    expect(await page.locator('.settings__body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.getByRole('link', { name: 'Update or change version', exact: true }).click()
+    await expect(page.getByLabel('Package source')).toHaveValue('npm:@example/prompts@latest')
+    await page.goto('/settings/packages/installed')
+    await page.getByText('Installation details', { exact: true }).click()
+    page.once('dialog', dialog => dialog.accept())
+    await page.getByRole('button', { name: 'Remove from library', exact: true }).click()
+    await expect(page.getByText('Your extension library is empty')).toBeVisible()
+  })
+}

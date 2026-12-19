@@ -566,6 +566,7 @@ fn router_for_state(state: Arc<Broker>) -> Router {
             )
             .route("/agent/control", post(runtime::control))
             .route("/packages/install", post(packages::install))
+            .route("/packages/{id}/artifact", get(packages::artifact))
             .route("/artcraft/install", post(artcraft::install))
             .route("/artcraft/cleanup", post(artcraft::cleanup))
             .route("/agent-sets", get(image_build::agent_sets))

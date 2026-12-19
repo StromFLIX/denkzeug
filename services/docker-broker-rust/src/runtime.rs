@@ -547,7 +547,7 @@ impl RunnerEngine for Driver {
         }
         if !missing.packages.is_empty() {
             details.push(format!(
-                "Unavailable Pi packages: {}. Restore their artifacts, or reinstall them in Settings > Pi packages and update this chat's selection.",
+                "Unavailable Pi packages: {}. Check or reinstall them in Settings > Extension library > Installed extensions.",
                 missing.packages.len()
             ));
         }

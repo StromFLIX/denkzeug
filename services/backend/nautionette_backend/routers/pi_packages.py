@@ -8,8 +8,7 @@ from typing import Any, TypedDict
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
-from nautionette.ids import new_id
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from nautionette.pi_packages import installation_source
 
 from .. import pi_packages
@@ -118,7 +117,10 @@ async def list_installations() -> dict[str, Any]:
     return {
         "installations": [
             pi_packages.library_installation(row["id"])
-            for row in db.query("SELECT id FROM pi_package_installations ORDER BY created_at DESC")
+            for row in db.query(
+                "SELECT id FROM pi_package_installations "
+                "WHERE status NOT IN ('archived', 'archived_failed') ORDER BY created_at DESC"
+            )
         ]
     }
 
@@ -131,23 +133,30 @@ async def install_package(payload: dict[str, Any] = Body(...)) -> dict[str, Any]
         installation_source(payload.get("source"))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    running_count = db.one("SELECT COUNT(*) AS n FROM pi_package_installations WHERE status = 'installing'")
-    if running_count is not None and running_count["n"] >= 2:
-        raise HTTPException(409, "Two package installations are already running; retry shortly")
-    installation_id = new_id("pkg")
-    db.execute(
-        "INSERT INTO pi_package_installations (id, source, allow_scripts, status, created_at) "
-        "VALUES (?,?,?,?,?)",
-        (
-            installation_id,
-            payload["source"].strip(),
-            int(payload.get("allow_scripts", False)),
-            "installing",
-            time.time(),
-        ),
+    installation_id = pi_packages.enqueue_install(
+        payload["source"].strip(), payload.get("allow_scripts", False)
     )
     spawn(pi_packages.finish_install(installation_id), name=f"package-{installation_id}")
     return pi_packages.installation(installation_id)
+
+
+@router.get("/api/pi-packages/installations/{installation_id}/artifact")
+async def check_artifact(installation_id: str) -> dict[str, str]:
+    return {"status": await pi_packages.artifact_status(installation_id)}
+
+
+@router.post("/api/pi-packages/installations/{installation_id}/reinstall", status_code=202)
+async def reinstall_package(installation_id: str) -> dict[str, Any]:
+    await pi_packages.begin_repair(installation_id)
+    spawn(pi_packages.finish_repair(installation_id), name=f"package-repair-{installation_id}")
+    return pi_packages.installation(installation_id)
+
+
+@router.delete("/api/pi-packages/installations/{installation_id}", status_code=204)
+async def archive_package(installation_id: str) -> Response:
+    """Remove from the library without invalidating pinned revisions or queued turns."""
+    pi_packages.archive(installation_id)
+    return Response(status_code=204)
 
 
 @router.patch("/api/pi-packages/installations/{installation_id}/configuration")
