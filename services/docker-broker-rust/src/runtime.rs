@@ -84,6 +84,8 @@ struct Driver {
     scope: BTreeSet<String>,
     package_ids: BTreeSet<String>,
     artcraft: Vec<(String, crate::artcraft::Release)>,
+    missing_artifacts: Mutex<job::MissingArtifacts>,
+    job_archive: Mutex<Option<job::PrivateArchive>>,
     extra_mounts: Mutex<Vec<Value>>,
     claims: Mutex<Vec<Claim>>,
     session_preparation: tokio::sync::Mutex<Option<SessionPreparation>>,
@@ -201,6 +203,8 @@ pub(super) async fn run(
         scope,
         package_ids,
         artcraft,
+        missing_artifacts: Mutex::default(),
+        job_archive: Mutex::default(),
         extra_mounts: Mutex::new(Vec::new()),
         claims: Mutex::new(Vec::new()),
         session_preparation: tokio::sync::Mutex::new(None),
@@ -402,19 +406,27 @@ impl RunnerEngine for Driver {
 
     async fn prepare_artcraft(&self) -> Result<(), String> {
         if !self.artcraft.is_empty() {
+            let mut missing = BTreeSet::new();
             let mounts = tokio::time::timeout(
                 PREPARE_ARTCRAFT,
-                self.broker.artcraft_mounts(&self.artcraft),
+                self.broker
+                    .artcraft_mounts(&self.artcraft, self.turn.as_ref().map(|_| &mut missing)),
             )
             .await
             .map_err(|_| "Selected ArtCraft apps did not become ready in five minutes")??;
+            self.missing_artifacts.lock().unwrap().artcraft = missing;
             *self.extra_mounts.lock().unwrap() = mounts;
         }
         Ok(())
     }
 
     async fn prepare(&self) -> Result<(), &'static str> {
-        let mut extra = self.broker.package_mounts(&self.package_ids).await?;
+        let mut missing = BTreeSet::new();
+        let mut extra = self
+            .broker
+            .package_mounts(&self.package_ids, self.turn.as_ref().map(|_| &mut missing))
+            .await?;
+        self.missing_artifacts.lock().unwrap().packages = missing;
         extra.append(&mut self.extra_mounts.lock().unwrap());
         let Some(turn) = &self.turn else {
             *self.extra_mounts.lock().unwrap() = extra;
@@ -521,6 +533,27 @@ impl RunnerEngine for Driver {
         Ok(())
     }
 
+    fn startup_notice(&self) -> Option<String> {
+        let missing = self.missing_artifacts.lock().unwrap();
+        let mut details = Vec::new();
+        if !missing.artcraft.is_empty() {
+            let apps = missing
+                .artcraft
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            details.push(format!("Unavailable ArtCraft apps: {apps}. Restore their artifacts or choose Restore default in Settings > Creative apps."));
+        }
+        if !missing.packages.is_empty() {
+            details.push(format!(
+                "Unavailable Pi packages: {}. Restore their artifacts, or reinstall them in Settings > Pi packages and update this chat's selection.",
+                missing.packages.len()
+            ));
+        }
+        (!details.is_empty()).then(|| details.join(" "))
+    }
+
     async fn create(&self) -> Result<String, ()> {
         let mut mounts = self.extra_mounts.lock().unwrap().clone();
         if let Some(volume) = &self.plan.workflows_volume {
@@ -540,12 +573,20 @@ impl RunnerEngine for Driver {
         for id in &self.projects {
             labels.insert(format!("nautionette.project.{id}"), chat.to_owned());
         }
-        let env: Vec<_> = self
+        let payload = self
+            .plan
+            .payload(&self.missing_artifacts.lock().unwrap())
+            .map_err(|err| {
+                eprintln!("Could not encode agent job payload: {err}");
+            })?;
+        *self.job_archive.lock().unwrap() = payload.archive;
+        let mut env: Vec<_> = self
             .plan
             .environment
             .iter()
             .map(|(key, value)| format!("{key}={value}"))
             .collect();
+        env.push(payload.env);
         let body = json!({"Image":self.image,"Tty":false,"User":self.plan.user.unwrap_or(""),"Env":env,"Labels":labels,
             "HostConfig":{"Mounts":mounts,"NetworkMode":self.plan.network,"Tmpfs":self.plan.tmpfs,
                 "Memory":self.memory,"PidsLimit":512,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges:true"]}});
@@ -569,7 +610,8 @@ impl RunnerEngine for Driver {
     }
 
     async fn stage(&self, id: &str) -> Result<(), ()> {
-        for archive in &self.plan.archives {
+        let archive = self.job_archive.lock().unwrap().take();
+        if let Some(archive) = archive {
             self.put_archive(
                 id,
                 archive.destination(),
@@ -1067,6 +1109,8 @@ mod ownership_tests {
             scope: BTreeSet::new(),
             package_ids: BTreeSet::new(),
             artcraft: Vec::new(),
+            missing_artifacts: Mutex::default(),
+            job_archive: Mutex::default(),
             extra_mounts: Mutex::new(Vec::new()),
             claims: Mutex::new(Vec::new()),
             session_preparation: tokio::sync::Mutex::new(Some(task)),

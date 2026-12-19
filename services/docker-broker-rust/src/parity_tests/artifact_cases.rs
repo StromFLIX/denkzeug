@@ -251,7 +251,7 @@ async fn artifacts_are_pinned_readonly_and_defaults_reverify_after_restart() {
     let selected =
         artcraft::selection(json!([{"app":spec["app"],"release":spec,"installation_id":id}]))
             .unwrap();
-    let mounts = state.artcraft_mounts(&selected).await.unwrap();
+    let mounts = state.artcraft_mounts(&selected, None).await.unwrap();
     assert_eq!(mounts[0]["Source"], name);
     assert_eq!(mounts[0]["ReadOnly"], true);
     assert_eq!(
@@ -266,7 +266,7 @@ async fn artifacts_are_pinned_readonly_and_defaults_reverify_after_restart() {
         .iter()
         .filter(|(_, p, _)| p == "/containers/create")
         .count();
-    state.artcraft_mounts(&selected).await.unwrap();
+    state.artcraft_mounts(&selected, None).await.unwrap();
     assert_eq!(
         fixture
             .daemon
@@ -279,7 +279,7 @@ async fn artifacts_are_pinned_readonly_and_defaults_reverify_after_restart() {
         calls
     );
     state.verified_artcraft.lock().unwrap().clear();
-    state.artcraft_mounts(&selected).await.unwrap();
+    state.artcraft_mounts(&selected, None).await.unwrap();
     assert_eq!(
         fixture
             .daemon
@@ -292,10 +292,28 @@ async fn artifacts_are_pinned_readonly_and_defaults_reverify_after_restart() {
         calls + 1
     );
     fixture.daemon.lock().unwrap().volumes.remove(&name);
-    let unpinned = [("a".repeat(32), selected[0].1.clone())];
-    assert!(state.artcraft_mounts(&unpinned).await.is_err());
-    assert_eq!(state.artcraft_mounts(&[]).await.unwrap().len(), 0);
-    assert_eq!(state.artcraft_mounts(&selected).await.unwrap(), mounts);
+    let custom = [("a".repeat(32), selected[0].1.clone())];
+    assert!(state.artcraft_mounts(&custom, None).await.is_err());
+    let mut missing = BTreeSet::new();
+    assert!(
+        state
+            .artcraft_mounts(&custom, Some(&mut missing))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        missing,
+        BTreeSet::from([spec["app"].as_str().unwrap().to_owned()])
+    );
+    assert_eq!(state.artcraft_mounts(&[], None).await.unwrap().len(), 0);
+    assert_eq!(
+        state
+            .artcraft_mounts(&selected, Some(&mut missing))
+            .await
+            .unwrap(),
+        mounts
+    );
     assert!(fixture.daemon.lock().unwrap().volumes.contains_key(&name));
 }
 
@@ -316,7 +334,7 @@ async fn concurrent_turn_waits_for_artifact_publication_instead_of_verifying_par
             .unwrap();
     let first = tokio::spawn({
         let (state, selected) = (state.clone(), selected.clone());
-        async move { state.artcraft_mounts(&selected).await }
+        async move { state.artcraft_mounts(&selected, None).await }
     });
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -336,7 +354,7 @@ async fn concurrent_turn_waits_for_artifact_publication_instead_of_verifying_par
     .await
     .unwrap();
 
-    let second = state.artcraft_mounts(&selected);
+    let second = state.artcraft_mounts(&selected, None);
     tokio::pin!(second);
     assert!(futures_util::poll!(&mut second).is_pending());
     assert_eq!(state.artcraft_slots.available_permits(), 1);
@@ -382,7 +400,7 @@ async fn runtime_repairs_invalid_bundled_artifact_but_never_replaces_custom_arti
         let selected =
             artcraft::selection(json!([{"app":spec["app"],"release":spec,"installation_id":id}]))
                 .unwrap();
-        let result = state.artcraft_mounts(&selected).await;
+        let result = state.artcraft_mounts(&selected, None).await;
         assert_eq!(result.is_ok(), bundled, "{result:?}");
         if let Err(message) = result {
             assert!(message.contains("headless MCP verification"), "{message}");
@@ -648,18 +666,146 @@ async fn artcraft_cleanup_removes_unused_volumes_and_keeps_active_defaults() {
 }
 
 #[tokio::test]
+async fn chat_starts_without_missing_artifacts_but_workflows_fail_closed() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use std::io::Read;
+
+    let fixture = Fixture::new().await;
+    let state = fixture.state(fixture.settings());
+    let sessions = fixture.root.path().join("sessions");
+    std::fs::create_dir(&sessions).unwrap();
+    let package_id = "b".repeat(32);
+    let mount = format!(
+        "nautionette-package-{}-{package_id}",
+        packages::short_hash(b"fixture-workflows", 12)
+    );
+    {
+        let mut d = fixture.daemon.lock().unwrap();
+        d.images.insert("fixture-agent:v1".into());
+        d.containers.insert("f".repeat(64), json!({"Name":"/broker","Config":{"Labels":{}},"Mounts":[{"Type":"volume","Name":"fixture-sessions","Destination":sessions}],"State":{"Status":"running"}}));
+        d.volumes.insert(mount.clone(), json!({"Name":mount,"Labels":{"nautionette.deployment":"fixture-workflows","nautionette.package":package_id}}));
+    }
+    let (_, mut spec, _) = artifact(&fixture, 0);
+    spec["version"] = json!("0.24.6");
+    let job = json!({
+        "prompt":"hi",
+        "artcraft":[{"app":spec["app"],"release":spec,"installation_id":"a".repeat(32)}],
+        "package_runtime":[
+            {"installation_id":"a".repeat(32),"root":"package","filters":{},"configuration":{"env":{"PRIVATE_SETTING":"must-not-stage"}}},
+            {"installation_id":package_id,"root":"package","filters":{},"configuration":{}}
+        ]
+    });
+    let run = |job: Value| {
+        let app = router_for_state(state.clone());
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/agent/run")
+                        .header("content-type", "application/json")
+                        .header("x-internal-token", "test-token")
+                        .body(Body::from(job.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            std::str::from_utf8(&body)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .collect::<Vec<_>>()
+        }
+    };
+    let events = run(job.clone()).await;
+    assert!(events.iter().any(|e| {
+        e["type"] == "error"
+            && e["message"]
+                .as_str()
+                .unwrap()
+                .contains("ArtCraft artifact unavailable")
+    }));
+    let mut packages_only = job.clone();
+    packages_only["artcraft"] = json!([]);
+    let events = run(packages_only).await;
+    assert!(events.iter().any(|e| {
+        e["type"] == "error"
+            && e["message"]
+                .as_str()
+                .unwrap()
+                .contains("Package artifact unavailable")
+    }));
+    assert!(
+        !fixture
+            .daemon
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .any(|(_, path, _)| path == "/containers/create")
+    );
+
+    let mut chat = job;
+    chat["chat_id"] = json!("chat");
+    chat["turn_id"] = json!("turn");
+    let events = run(chat).await;
+    assert!(!events.iter().any(|e| e["type"] == "error"), "{events:?}");
+    let detail = events.iter().find(|e| e["type"] == "recovery").unwrap()["detail"]
+        .as_str()
+        .unwrap();
+    assert!(detail.contains("Unavailable ArtCraft apps:"));
+    assert!(detail.contains("Unavailable Pi packages: 1"));
+    assert_eq!(events.last().unwrap()["type"], "closed");
+    let d = fixture.daemon.lock().unwrap();
+    let create = &d
+        .calls
+        .iter()
+        .find(|(_, path, _)| path == "/containers/create")
+        .unwrap()
+        .2;
+    let mounts = create["HostConfig"]["Mounts"].as_array().unwrap();
+    assert_eq!(mounts.len(), 3); // Surviving package, chat session, and workflows.
+    assert_eq!(mounts[0]["Source"], mount);
+    let encoded = create["Env"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|value| value.as_str()?.strip_prefix("AGENT_JOB="))
+        .unwrap();
+    let payload: Value = serde_json::from_slice(&STANDARD.decode(encoded).unwrap()).unwrap();
+    assert_eq!(payload["artcraft"], json!([]));
+    let mut archive = tar::Archive::new(d.archives[0].as_slice());
+    let mut entries = archive.entries().unwrap();
+    let mut entry = entries.next().unwrap().unwrap();
+    assert_eq!(
+        entry.path().unwrap().to_str(),
+        Some("nautionette-packages.json")
+    );
+    let mut data = String::new();
+    entry.read_to_string(&mut data).unwrap();
+    assert!(!data.contains("must-not-stage"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&data).unwrap(),
+        json!([
+            {"installation_id":package_id,"root":"package","filters":{},"configuration":{}}
+        ])
+    );
+}
+
+#[tokio::test]
 async fn package_runtime_mounts_are_read_only_scoped_and_never_implicitly_created() {
     let fixture = Fixture::new().await;
     let state = fixture.state(fixture.settings());
     let ids = BTreeSet::from(["a".repeat(32)]);
-    assert!(state.package_mounts(&ids).await.is_err());
+    assert!(state.package_mounts(&ids, None).await.is_err());
     let name = format!(
         "nautionette-package-{}-{}",
         packages::short_hash(b"fixture-workflows", 12),
         "a".repeat(32)
     );
     fixture.daemon.lock().unwrap().volumes.insert(name.clone(),json!({"Name":name,"Labels":{"nautionette.deployment":"fixture-workflows","nautionette.package":"a".repeat(32)}}));
-    let mounts = state.package_mounts(&ids).await.unwrap();
+    let mounts = state.package_mounts(&ids, None).await.unwrap();
     assert_eq!(mounts[0]["ReadOnly"], true);
     assert_eq!(mounts[0]["Source"], name);
     assert_eq!(
@@ -673,7 +819,30 @@ async fn package_runtime_mounts_are_read_only_scoped_and_never_implicitly_create
         .volumes
         .get_mut(&name)
         .unwrap()["Labels"]["nautionette.package"] = json!("other");
-    assert!(state.package_mounts(&ids).await.is_err());
+    let mut missing = BTreeSet::new();
+    let both = BTreeSet::from(["a".repeat(32), "b".repeat(32)]);
+    assert!(
+        state
+            .package_mounts(&ids, Some(&mut missing))
+            .await
+            .is_err()
+    );
+    assert!(missing.is_empty());
+    fixture
+        .daemon
+        .lock()
+        .unwrap()
+        .volumes
+        .get_mut(&name)
+        .unwrap()["Labels"]["nautionette.package"] = json!("a".repeat(32));
+    assert_eq!(
+        state
+            .package_mounts(&both, Some(&mut missing))
+            .await
+            .unwrap(),
+        mounts
+    );
+    assert_eq!(missing, BTreeSet::from(["b".repeat(32)]));
     assert!(
         !fixture
             .daemon

@@ -330,15 +330,24 @@ impl Broker {
     pub(crate) async fn package_mounts(
         &self,
         ids: &BTreeSet<String>,
+        mut missing: Option<&mut BTreeSet<String>>,
     ) -> Result<Vec<Value>, &'static str> {
         let mut result = Vec::new();
         for id in ids {
             let name = volume_name(&self.config.workflows_volume, id);
-            let volume = self
+            let Some(volume) = self
                 .inspect_volume(&name)
                 .await
-                .map_err(|_| "Package artifact unavailable")?
-                .ok_or("Package artifact unavailable")?;
+                .map_err(|_| "Could not inspect the package artifact in Docker")?
+            else {
+                if let Some(missing) = missing.as_deref_mut() {
+                    missing.insert(id.clone());
+                    continue;
+                }
+                return Err(
+                    "Package artifact unavailable; restore it or select a new installation",
+                );
+            };
             if volume["Labels"][PACKAGE] != *id
                 || volume["Labels"][DEPLOYMENT] != self.config.workflows_volume
             {

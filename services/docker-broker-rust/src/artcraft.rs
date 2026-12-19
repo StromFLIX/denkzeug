@@ -535,6 +535,7 @@ impl Broker {
     pub(crate) async fn artcraft_mounts(
         self: &Arc<Self>,
         items: &[(String, Release)],
+        mut missing: Option<&mut BTreeSet<String>>,
     ) -> Result<Vec<Value>, String> {
         if items.is_empty() {
             return Ok(Vec::new());
@@ -565,8 +566,12 @@ impl Broker {
                 }
                 let repairable = *id == spec.id() && bundled.contains(spec);
                 if !exists && !repairable {
+                    if let Some(missing) = missing.as_deref_mut() {
+                        missing.insert(spec.app.clone());
+                        continue;
+                    }
                     return Err(error(InstallerError::Invalid(
-                        "ArtCraft artifact unavailable",
+                        "ArtCraft artifact unavailable; restore it or reinstall the app in Settings",
                     )));
                 }
                 let broker = self.clone();

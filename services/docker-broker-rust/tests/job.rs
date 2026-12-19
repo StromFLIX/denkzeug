@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, io::Read};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use denkzeug_docker_broker_spike::job::{JobContext, plan_job};
+use denkzeug_docker_broker_spike::job::{JobContext, MissingArtifacts, plan_job};
 use serde_json::{Value, json};
 
 fn context() -> JobContext {
@@ -33,14 +33,11 @@ fn large_jobs_current_files_and_history_files_use_owner_only_tar_entries() {
         ),
     ] {
         let plan = plan_job(job.clone(), &context()).unwrap();
-        assert_eq!(
-            plan.environment["AGENT_JOB_FILE"],
-            "/tmp/nautionette-job.json"
-        );
-        assert!(!plan.environment.contains_key("AGENT_JOB"));
-        assert_eq!(plan.archives.len(), 1);
-        assert_eq!(plan.archives[0].destination(), "/tmp");
-        let mut archive = tar::Archive::new(plan.archives[0].contents());
+        let payload = plan.payload(&MissingArtifacts::default()).unwrap();
+        assert_eq!(payload.env, "AGENT_JOB_FILE=/tmp/nautionette-job.json");
+        let archive = payload.archive.unwrap();
+        assert_eq!(archive.destination(), "/tmp");
+        let mut archive = tar::Archive::new(archive.contents());
         let mut entries = archive.entries().unwrap();
         let mut entry = entries.next().unwrap().unwrap();
         assert_eq!(entry.path().unwrap().to_str(), Some("nautionette-job.json"));
@@ -81,7 +78,8 @@ fn output_and_package_files_are_private_and_credentials_do_not_mix_with_job_data
         );
         assert_eq!(plan.package_runtime, json!([{"fixture":"runtime"}]));
         let mut files = BTreeMap::<String, String>::new();
-        for archive in &plan.archives {
+        let payload = plan.payload(&MissingArtifacts::default()).unwrap();
+        if let Some(archive) = &payload.archive {
             let mut reader = tar::Archive::new(archive.contents());
             for entry in reader.entries().unwrap() {
                 let mut entry = entry.unwrap();
@@ -97,7 +95,7 @@ fn output_and_package_files_are_private_and_credentials_do_not_mix_with_job_data
         assert!(files["nautionette-outputs.json"].contains("synthetic-output-token"));
         assert!(files.contains_key("nautionette-packages.json"));
         let inline;
-        let public = if let Some(value) = plan.environment.get("AGENT_JOB") {
+        let public = if let Some(value) = payload.env.strip_prefix("AGENT_JOB=") {
             inline = String::from_utf8(STANDARD.decode(value).unwrap()).unwrap();
             inline.as_str()
         } else {
@@ -160,13 +158,17 @@ fn role_policies_keep_chats_and_members_off_the_control_network() {
             !member
         );
         if member {
-            let data: Value =
-                serde_json::from_slice(&STANDARD.decode(&plan.environment["AGENT_JOB"]).unwrap())
-                    .unwrap();
+            let payload = plan.payload(&MissingArtifacts::default()).unwrap();
+            let data: Value = serde_json::from_slice(
+                &STANDARD
+                    .decode(payload.env.strip_prefix("AGENT_JOB=").unwrap())
+                    .unwrap(),
+            )
+            .unwrap();
             assert_eq!(data["packages"], json!([]));
             assert_eq!(data["artcraft"], json!([]));
             assert_eq!(plan.project_credentials, json!([]));
-            assert!(plan.archives.is_empty());
+            assert!(payload.archive.is_none());
         }
     }
     assert!(

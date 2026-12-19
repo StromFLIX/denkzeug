@@ -30,6 +30,9 @@ pub trait RunnerEngine: Send + Sync + 'static {
     fn prepare(&self) -> impl Future<Output = Result<(), &'static str>> + Send {
         async { Ok(()) }
     }
+    fn startup_notice(&self) -> Option<String> {
+        None
+    }
     fn create(&self) -> impl Future<Output = Result<String, ()>> + Send;
     fn stage(&self, id: &str) -> impl Future<Output = Result<(), ()>> + Send;
     fn start(&self, id: &str) -> impl Future<Output = Result<(), ()>> + Send;
@@ -187,6 +190,18 @@ async fn drive(
     }
     if !active() {
         return None;
+    }
+    if let Some(detail) = driver.startup_notice() {
+        let notice = ndjson(json!({
+            "type":"recovery",
+            "message":"Continuing without missing tools",
+            "detail":detail
+        }));
+        tokio::select! {
+            biased;
+            _ = owner.wait_for_stop() => return None,
+            result = send.send(notice) => if result.is_err() { return None; },
+        }
     }
     let Ok(id) = startup_stage(
         trace,
