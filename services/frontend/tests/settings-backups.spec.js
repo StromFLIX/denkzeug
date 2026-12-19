@@ -100,7 +100,7 @@ async function mockBackups (page, overrides = {}, handlers = {}) {
   const samplePreview = {
     id: backupId,
     created_at: new Date().toISOString(),
-    release: 'v1.34.1',
+    release: 'a'.repeat(40),
     environment: 'production',
     bytes: 412 * 1024 * 1024,
     datasets: ['backend-data', 'postgres-data', 'maxio-data', 'workflows', 'artifacts', 'projects', 'chat-sessions', 'agentgateway-data'],
@@ -239,6 +239,7 @@ test('protected view renders saved backups, checks size, downloads archive, and 
 })
 
 test('in-UI restore verifies archive online, requires RESTORE confirmation, and starts restore', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.route('**/healthz', route => route.fulfill({ json: { status: 'ok' } }))
   const mock = await mockBackups(page, {
     config: defaultConfig({ recipient }),
@@ -265,6 +266,9 @@ test('in-UI restore verifies archive online, requires RESTORE confirmation, and 
   await page.getByRole('button', { name: 'Verify backup' }).click()
   await expect(page.getByText('Archive verified — ready to restore')).toBeVisible()
   expect(mock.verifyCalls).toEqual([{ backup_id: backupId, secret_key: secretKey }])
+  const release = page.getByText('a'.repeat(40), { exact: true })
+  await expect(release).toBeVisible()
+  expect(await release.evaluate(el => el.scrollWidth <= el.clientWidth && el.closest('dl').scrollWidth <= el.closest('dl').clientWidth)).toBe(true)
 
   const applyBtn = page.getByRole('button', { name: 'Restore instance' })
   await expect(applyBtn).toBeDisabled()

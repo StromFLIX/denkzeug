@@ -37,7 +37,7 @@ async function fixture (page, state = {}) {
         preview: {
           id: 'b'.repeat(32),
           created_at: '2026-04-16T00:00:00+00:00',
-          release: 'v1.34.2',
+          release: state.backupRelease || 'v1.34.2',
           environment: 'production',
           bytes: 4096,
           datasets: ['backend-data', 'postgres-data'],
@@ -170,8 +170,9 @@ test('bootstrap fragment is stripped, first administrator can join', async ({ pa
   expect(state.calls.find(call => call.path === '/api/auth/bootstrap').body.email).toBeUndefined()
 })
 
-test('fresh setup screen can restore directly from an encrypted backup with a setup code', async ({ page }) => {
-  const state = await fixture(page, { setup: true, backupRestoreAvailable: true })
+test('fresh setup screen can restore directly from an encrypted backup with a setup code', async ({ page }, testInfo) => {
+  const release = 'a'.repeat(40)
+  const state = await fixture(page, { setup: true, backupRestoreAvailable: true, backupRelease: release })
   const secretKey = 'AGE-SECRET-KEY-1' + 'Q'.repeat(58)
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Your workspace needs an administrator' })).toBeVisible()
@@ -186,8 +187,24 @@ test('fresh setup screen can restore directly from an encrypted backup with a se
   await page.locator('#bootstrap-restore-key').fill(secretKey)
   await page.getByRole('button', { name: 'Verify backup' }).click()
   await expect(page.getByText('Archive verified — ready to restore')).toBeVisible()
-  await page.getByPlaceholder('RESTORE').fill('RESTORE')
-  await page.getByRole('button', { name: 'Restore workspace' }).click()
+  const releaseValue = page.getByText(release, { exact: true })
+  await expect(releaseValue).toBeVisible()
+  for (const width of [1440, 759, 390]) {
+    await page.setViewportSize({ width, height: 880 })
+    expect(await releaseValue.evaluate(el => el.scrollWidth)).toBe(await releaseValue.evaluate(el => el.clientWidth))
+    await page.screenshot({ path: testInfo.outputPath(`bootstrap-restore-${width}.png`) })
+  }
+
+  const confirmation = page.getByRole('textbox', { name: /Type RESTORE/ })
+  const apply = page.getByRole('button', { name: 'Restore workspace' })
+  await expect(confirmation).toHaveValue('')
+  await expect(confirmation).not.toHaveAttribute('placeholder', 'RESTORE')
+  await expect(apply).toBeDisabled()
+  await confirmation.fill('RESTOR')
+  await expect(apply).toBeDisabled()
+  await confirmation.pressSequentially('E')
+  await expect(apply).toBeEnabled()
+  await apply.click()
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible({ timeout: 10000 })
   await expect(page.getByRole('status')).toContainText('Backup restored. Sign in with your restored workspace account.')
   const uploadCall = state.calls.find(call => call.path === '/api/auth/bootstrap/restore/uploads')

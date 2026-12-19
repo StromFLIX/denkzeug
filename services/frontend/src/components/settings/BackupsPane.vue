@@ -679,8 +679,9 @@ sudo python3 -m scripts.backup_restore verify ./&lt;id&gt;</pre>
                 v-model.trim="restoreConfirmation"
                 class="field mono"
                 type="text"
-                placeholder="RESTORE"
                 autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
                 :disabled="restoreBusy"
               />
               <p class="caption muted">
@@ -1898,9 +1899,9 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
 }
 .backup-verify-card__head { display: flex; align-items: center; gap: .4rem; margin-bottom: .5rem; }
-.backup-verify-meta { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem .8rem; margin: 0; }
+.backup-verify-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .8rem; margin: 0; }
 .backup-verify-meta dt { color: var(--text-muted); }
-.backup-verify-meta dd { margin: 0; font-weight: 600; }
+.backup-verify-meta dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 
 .btn--danger { background: var(--danger); color: #fff; border-color: var(--danger); }
 

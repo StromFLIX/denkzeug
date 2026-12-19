@@ -147,8 +147,9 @@
           v-model.trim="confirmation"
           class="field mono"
           type="text"
-          placeholder="RESTORE"
           autocomplete="off"
+          autocapitalize="characters"
+          spellcheck="false"
           :disabled="busy"
         />
       </label>
@@ -618,6 +619,7 @@ onBeforeUnmount(() => {
 .bootstrap-restore__meta dd {
   margin: .1rem 0 0;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .bootstrap-restore__check {
