@@ -87,6 +87,59 @@ test('an unacknowledged event batch is immutable even as more deltas arrive', as
   assert.equal(events.pending, false)
 })
 
+test('browser selections are applied by Pi and images are sent as native input', async () => {
+  const handlers = new Map(), polls = [], inputs = []
+  const models = [{ id: 'text' }, { id: 'vision', supports_images: true, supports_reasoning: true }]
+  const picked = { id: 'vision', provider: 'denkzeug', input: ['text', 'image'] }
+  const image = { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' }
+  const ctx = {
+    isIdle: () => true, model: { id: 'text', provider: 'denkzeug', input: ['text'] },
+    modelRegistry: { find: (_provider, id) => id === 'vision' && picked },
+    sessionManager: { getSessionId: () => 'session' },
+    ui: { setStatus: () => {}, notify: () => {} }
+  }
+  let effort = 'off'
+  let received
+  const done = new Promise(resolve => { received = resolve })
+  adapter({
+    connection: { origin, key }, runner: 'runner', sessionPath: '/s', id: 'session', browser: true,
+    bootstrap: { model: 'text', models, tools: [], output_actions: [], supports_tool_details: true },
+    request: async (path, { body }) => {
+      if (path.includes('/poll')) {
+        polls.push(body)
+        if (polls.length === 1) return { selection: { id: 'abc', model: 'vision', reasoning: 'low' } }
+        if (polls.length === 2) return { prompt: { turn_id: 'image-turn', text: '', images: [image] } }
+        return {}
+      }
+      if (path.endsWith('/events')) return { ack: body.events.at(-1).seq }
+      return {}
+    }
+  })({
+    on: (event, fn) => handlers.set(event, fn), registerCommand: () => {}, registerProvider: () => {},
+    getActiveTools: () => ['read'], setActiveTools: () => {}, setSessionName: () => {},
+    getThinkingLevel: () => effort, setThinkingLevel: level => { effort = level },
+    setModel: async model => { ctx.model = model; return true },
+    sendUserMessage: (content, options) => { inputs.push([content, options]); received() }
+  })
+  await handlers.get('session_start')({}, ctx)
+  let deadline
+  try {
+    await Promise.race([done, new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('CLI never delivered the image')), 3500)
+    })])
+    assert.equal(polls[0].settings.model, 'text')
+    assert.equal(polls[0].settings.server_host, 'denkzeug.example')
+    assert.deepEqual(polls[0].settings.tools, ['read'])
+    assert.deepEqual(polls[1].selection_result, { id: 'abc', applied: true })
+    assert.equal(polls[1].settings.model, 'vision')
+    assert.equal(polls[1].settings.reasoning, 'low')
+    assert.deepEqual(inputs, [[[image], { expandPromptTemplates: false }]])
+  } finally {
+    clearTimeout(deadline)
+    await handlers.get('session_shutdown')({ reason: 'test' })
+  }
+})
+
 test('/agent permits only its prepared native session and rebinds the provider and tools', async () => {
   const connection = { origin, key }
   const request = async path => {

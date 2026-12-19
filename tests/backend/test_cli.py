@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import time
+from io import BytesIO
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from nautionette_backend import cli_sessions, main
 from nautionette_backend.config import settings
 from nautionette_backend.routers import cli
+from PIL import Image
 
 from .test_api_keys import create, external
 
@@ -54,11 +56,10 @@ def test_scoped_device_and_safe_browser_handoff(client, anonymous, available):
         == 404
     )
     assert cli_http.post(f"{path}/poll", headers={"X-Denkzeug-Runner": str(uuid4())}).status_code == 409
-    assert client.get(f"/api/chats/{chat_id}").json()["chat"]["cli"] == {
-        "connected": True,
-        "browser_enabled": True,
-        "device_name": key["token"]["name"],
-    }
+    connection = client.get(f"/api/chats/{chat_id}").json()["chat"]["cli"]
+    assert connection["connected"] is True and connection["browser_enabled"] is True
+    assert connection["device_name"] == key["token"]["name"]
+    assert connection["session_id"] and connection["runtime"] is None
     submitted = client.post(f"/api/chats/{chat_id}/messages", json={"text": "Browser prompt"})
     assert submitted.status_code == 202, submitted.text
     turn_id = submitted.json()["turn_id"]
@@ -183,6 +184,81 @@ async def test_cli_title_refines_once_after_three_successful_turns(client, avail
         "Reply 2",
         "Reply 4",
     ]
+
+
+def test_browser_settings_and_image_handoff(client, available):
+    http = external(create(client, ("cli:connect",))["secret"])
+    chat_id, runner, _ = connect(http)
+    chat = f"/api/chats/{chat_id}"
+    poll = f"{BASE}/sessions/{chat_id}/poll?idle=true"
+    headers = {"X-Denkzeug-Runner": runner}
+    buffer = BytesIO()
+    Image.new("RGB", (1, 1), "red").save(buffer, format="PNG")
+    png = buffer.getvalue()
+    image = client.post(f"{chat}/attachments", content=png, headers={"Content-Type": "image/png"}).json()
+    document = client.post(
+        f"{chat}/attachments", content=b"local file?", headers={"Content-Type": "text/plain"}
+    ).json()
+    payload = {"attachment_ids": [image["id"]], "message_id": uuid4().hex}
+    assert client.post(f"{chat}/messages", json=payload).status_code == 422
+    selection = {"model": MODEL, "reasoning": "low"}
+    assert client.patch(chat, json={"cli_selection": selection}).status_code == 409
+    assert (
+        http.post(
+            poll,
+            headers=headers,
+            json={
+                "settings": {
+                    "model": MODEL,
+                    "reasoning": "off",
+                    "models": [{"id": MODEL, "name": "Vision", "images": True, "efforts": ["off", "low"]}],
+                    "tools": ["read"],
+                    "tool_previews": False,
+                    "server_host": "denkzeug.test",
+                }
+            },
+        ).json()
+        == {}
+    )
+    assert (
+        client.patch(chat, json={"cli_selection": {"model": "unregistered", "reasoning": "low"}}).status_code
+        == 422
+    )
+    assert client.patch(chat, json={"agent_id": "different"}).status_code == 409
+    changed = client.patch(chat, json={"cli_selection": selection})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["cli"]["selection_pending"]
+    assert client.post(f"{chat}/messages", json=payload).status_code == 409
+    assert http.post(poll, headers=headers).json() == {}  # Legacy poll never receives new commands.
+    selected = http.post(poll, headers=headers, json={}).json()["selection"]
+    assert {key: selected[key] for key in selection} == selection
+    assert (
+        http.post(
+            poll, headers=headers, json={"selection_result": {"id": selected["id"], "applied": True}}
+        ).json()
+        == {}
+    )
+    assert not client.get(chat).json()["chat"]["cli"]["selection_pending"]
+    assert client.post(f"{chat}/messages", json={"attachment_ids": [document["id"]]}).status_code == 422
+    assert client.post(f"{chat}/messages", json={"attachment_ids": ["other-chat-upload"]}).status_code == 422
+    sent = client.post(f"{chat}/messages", json=payload)
+    assert sent.status_code == 202, sent.text
+    assert client.post(f"{chat}/messages", json=payload).json()["created"] is False
+    assert sent.json()["message"]["meta"]["attachments"][0]["id"] == image["id"]
+    assert client.patch(chat, json={"cli_selection": selection}).status_code == 409
+    assert http.post(poll, headers=headers).json() == {}
+    expected = {
+        "prompt": {
+            "turn_id": sent.json()["turn_id"],
+            "text": "",
+            "images": [{"type": "image", "mimeType": "image/png", "data": base64.b64encode(png).decode()}],
+        }
+    }
+    assert http.post(poll, headers=headers, json={}).json() == expected
+    assert http.delete(poll.split("?")[0].removesuffix("/poll"), headers=headers).status_code == 204
+    saved = client.get(chat).json()["chat"]["cli"]
+    assert not saved["connected"] and saved["runtime"]["server_host"] == "denkzeug.test"
+    assert saved["runtime"]["tools"] == ["read"]
 
 
 def test_local_tool_previews_survive_live_and_saved_chat_snapshots(client, available):

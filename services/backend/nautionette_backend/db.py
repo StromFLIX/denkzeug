@@ -354,10 +354,13 @@ class Database:
             now = time.time()
             if runner := self.one(
                 "SELECT r.browser_enabled, r.connected_until, k.revoked_at, k.expires_at, k.id, "
-                "COALESCE(r.device_name,k.name) AS name "
+                "COALESCE(r.device_name,k.name) AS name, r.session_id, r.runner_id, "
+                "r.runtime_config, r.browser_selection "
                 "FROM cli_chats r LEFT JOIN api_keys k ON k.id=r.device_id WHERE r.chat_id=?",
                 (chat_id,),
             ):
+                report = json.loads(runner["runtime_config"] or "{}")
+                selection = json.loads(runner["browser_selection"] or "{}")
                 row["cli"] = {
                     "connected": bool(runner["id"])
                     and runner["connected_until"] > now
@@ -365,6 +368,11 @@ class Database:
                     and (runner["expires_at"] is None or runner["expires_at"] > now),
                     "browser_enabled": bool(runner["browser_enabled"]),
                     "device_name": runner["name"],
+                    "session_id": runner["session_id"],
+                    "runtime": report.get("settings"),
+                    "runtime_current": report.get("runner_id") == runner["runner_id"],
+                    "selection_pending": bool(selection.get("id")) and not selection.get("failed"),
+                    "selection_error": bool(selection.get("failed")),
                 }
             workflow = self.workflow_chat_state(chat_id)
             if workflow:
@@ -761,6 +769,7 @@ class Database:
         origin: dict[str, Any] | None = None,
         cli_job: dict[str, Any] | None = None,
         cli_runner: str | None = None,
+        cli_browser_runner: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         with self._write("chat_accept"):
             existing = self._conn.execute(
@@ -780,6 +789,18 @@ class Database:
                 ):
                     raise ValueError("message_id was already used with different attachments")
                 return {**dict(existing), "meta": json.loads(existing["meta"])}, False
+            if cli_browser_runner is not None:
+                # Reserve the write transaction before checking the runner and
+                # queued setting. A browser message cannot race a setting change.
+                self._conn.execute("BEGIN IMMEDIATE")
+                if not self._conn.execute(
+                    "SELECT 1 FROM cli_chats r JOIN api_keys k ON k.id=r.device_id "
+                    "WHERE r.chat_id=? AND r.runner_id=? AND r.browser_enabled=1 AND r.connected_until>? "
+                    "AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>?) "
+                    "AND (r.browser_selection IS NULL OR json_extract(r.browser_selection, '$.failed')=1)",
+                    (chat_id, cli_browser_runner, time.time(), time.time()),
+                ).fetchone():
+                    raise ValueError("The CLI disconnected or has a pending settings change")
             attachments = []
             for image_id in attachment_ids or []:
                 image = self._conn.execute(

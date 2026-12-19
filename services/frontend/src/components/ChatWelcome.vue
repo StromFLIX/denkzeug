@@ -35,7 +35,7 @@
         </Composer>
         <div v-else-if="store.catalog.agents?.length" class="notice" role="status">You’ve hidden all your agents. <RouterLink class="btn" to="/settings/agents/saved-agents">Show an agent</RouterLink></div>
         <div v-else class="notice" role="status">Your account is ready. Ask an administrator to share an agent with you to start chatting. Your conversations will stay private. <button class="btn" @click="actions.loadCatalog(true)">Refresh access</button></div>
-        <p v-if="!busy && selectedTarget && attachments.length" class="caption" role="status">Remove attachments or choose Denkzeug. CLI chats accept text only.</p>
+        <p v-if="!busy && selectedTarget && attachments.length" class="caption" role="status">Start with a text prompt on this CLI, then attach images in the chat if its model supports them.</p>
         <p v-else-if="!busy && selectedTarget && !selectedTarget.can_start" class="caption" role="status">{{ selectedTarget.name }} can’t start a chat right now. Reconnect it or choose Denkzeug.</p>
         <p v-if="startError" class="caption" role="alert">{{ startError }}</p>
         <p v-if="draftError" class="caption" role="alert">{{ draftError }}</p>

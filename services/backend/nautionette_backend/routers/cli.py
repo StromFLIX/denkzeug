@@ -179,9 +179,11 @@ async def connect(body: cli_sessions.Connect, who: User) -> dict[str, Any]:
 
 
 @router.post("/sessions/{chat_id}/poll")
-async def poll(chat_id: str, runner: Runner, who: User, idle: bool = False) -> dict[str, Any]:
+async def poll(
+    chat_id: str, runner: Runner, who: User, idle: bool = False, body: cli_sessions.Heartbeat | None = None
+) -> dict[str, Any]:
     cli_sessions.device(who, chat_id, str(runner), renew=True)
-    return cli_sessions.poll(chat_id, str(runner), idle=idle)
+    return cli_sessions.poll(chat_id, str(runner), idle=idle, heartbeat=body)
 
 
 @router.delete("/sessions/{chat_id}", status_code=204)

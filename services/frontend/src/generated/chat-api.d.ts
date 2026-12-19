@@ -167,6 +167,55 @@ export interface components {
             connected: boolean;
             /** Device Name */
             device_name?: string | null;
+            runtime?: components["schemas"]["ChatCliRuntime"] | null;
+            /**
+             * Runtime Current
+             * @default false
+             */
+            runtime_current?: boolean;
+            /**
+             * Selection Error
+             * @default false
+             */
+            selection_error?: boolean;
+            /**
+             * Selection Pending
+             * @default false
+             */
+            selection_pending?: boolean;
+            /** Session Id */
+            session_id?: string | null;
+        };
+        /** ChatCliModel */
+        ChatCliModel: {
+            /** Efforts */
+            efforts: ("off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")[];
+            /** Id */
+            id: string;
+            /** Images */
+            images: boolean;
+            /** Name */
+            name: string;
+        };
+        /** ChatCliRuntime */
+        ChatCliRuntime: {
+            /** Device Host */
+            device_host?: string | null;
+            /** Model */
+            model: string;
+            /** Models */
+            models: components["schemas"]["ChatCliModel"][];
+            /**
+             * Reasoning
+             * @enum {string}
+             */
+            reasoning: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+            /** Server Host */
+            server_host?: string | null;
+            /** Tool Previews */
+            tool_previews: boolean;
+            /** Tools */
+            tools: string[];
         };
         /** ChatMessageAcceptedResponse */
         ChatMessageAcceptedResponse: {

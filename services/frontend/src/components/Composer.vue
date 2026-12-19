@@ -12,7 +12,7 @@
     </div>
     <!-- Keep the draft area clean while startup auth is still checking. -->
     <p v-if="!configurationReady && account.user" class="composer__notice caption" role="status">Loading chat defaults…</p>
-    <p v-else-if="account.user && !readOnly && !canSendWithoutModel && !effectiveModelId" class="composer__notice caption" role="status">Choose a model to send a message. If none are listed, connect a model provider in Settings.</p>
+    <p v-else-if="account.user && !readOnly && !externalRunner && !canSendWithoutModel && !effectiveModelId" class="composer__notice caption" role="status">Choose a model to send a message. If none are listed, connect a model provider in Settings.</p>
     <p v-if="imageError" class="composer__notice caption" role="alert">{{ imageError }}</p>
     <p v-if="voiceNotice" class="composer__notice caption" role="status">{{ voiceNotice }}</p>
     <p v-if="imageSupport !== true && hasImages" class="composer__notice caption" role="status">{{ imageNotice }}</p>
@@ -39,9 +39,9 @@
       @focus="focused = true" @blur="focused = false" @keydown="onKeydown" />
 
     </div>
-    <input ref="fileInput" type="file" :disabled="busy" multiple hidden @change="chooseFiles" />
+    <input ref="fileInput" type="file" :accept="imagesOnly ? IMAGE_TYPES.join(',') : undefined" :disabled="busy" multiple hidden @change="chooseFiles" />
     <div class="composer__bar" :inert="readOnly && !showStop" :class="{ 'composer__bar--paused': readOnly && !showStop }">
-      <button v-if="!externalRunner && !textOnly" class="pick pick--icon" type="button" :disabled="busy" :title="attachmentNotice" aria-label="Attach files" @click="fileInput?.click()">
+      <button v-if="allowAttachments" class="pick pick--icon" type="button" :disabled="busy" :title="attachmentNotice" :aria-label="imagesOnly ? 'Attach images' : 'Attach files'" @click="fileInput?.click()">
         <span class="material-icons" aria-hidden="true">add</span>
         <q-tooltip>{{ attachmentNotice }}</q-tooltip>
       </button>
@@ -180,7 +180,7 @@ import { agentConfig, sameConfig } from '../agent-config'
 import { tierLabelForId } from '../model-tiers'
 import ReasoningPicker from './ReasoningPicker.vue'
 import ChatAttachment from './ChatAttachment.vue'
-import { addAttachments, isImage } from '../attachments'
+import { addAttachments, IMAGE_TYPES, isImage } from '../attachments'
 import ToolPicker from './ToolPicker.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import PackagePicker from './PackagePicker.vue'
@@ -192,7 +192,7 @@ import { contextMeter, modelContextWindow } from '../context'
 const props = defineProps({
   modelValue: { type: String, default: '' }, attachments: { type: Array, default: () => [] },
   agentId: { type: String, default: null }, agentName: { type: String, default: '' },
-  readOnly: Boolean, externalRunner: Boolean, textOnly: Boolean, sendDisabled: Boolean, agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
+  readOnly: Boolean, externalRunner: Boolean, cliImages: Boolean, imagesOnly: Boolean, textOnly: Boolean, sendDisabled: Boolean, agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
   agentSet: { type: String, default: '' }, model: { type: String, default: '' },
   reasoningEffort: { type: String, default: null }, tools: { type: Array, default: null },
   toolExposure: { type: Object, default: null },
@@ -246,22 +246,25 @@ const selectedModel = computed(() => {
   const id = props.model || store.catalog.default_model
   return (store.catalog.model_tiers || []).find(t => t.id === id) || store.catalog.models?.find(m => m.id === id)
 })
-const imageSupport = computed(() => selectedModel.value?.supports_images)
+const allowAttachments = computed(() => !props.textOnly && (!props.externalRunner || props.cliImages))
+const imageSupport = computed(() => props.externalRunner ? props.cliImages : selectedModel.value?.supports_images)
 const hasImages = computed(() => props.attachments.some(isImage))
 const hasDraft = computed(() => Boolean(props.modelValue.trim() || props.attachments.length))
 const showStop = computed(() => props.running && (props.externalRunner || !hasDraft.value))
 // Preparing a new chat gates server-dependent actions, never typing or attachments.
 const configurationBusy = computed(() => props.busy)
 const effectiveModelId = computed(() => props.model || store.catalog.default_model)
-const canSubmit = computed(() => !props.sendDisabled && !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && ((props.externalRunner || props.textOnly) ? !props.running && Boolean(props.modelValue.trim()) && !props.attachments.length : (Boolean(effectiveModelId.value) || props.canSendWithoutModel) && hasDraft.value && !(hasImages.value && imageSupport.value === false)))
+const canSubmit = computed(() => !props.sendDisabled && !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && ((props.externalRunner || props.textOnly) ? !props.running && (props.cliImages ? hasDraft.value && props.attachments.every(isImage) : Boolean(props.modelValue.trim()) && !props.attachments.length) : (Boolean(effectiveModelId.value) || props.canSendWithoutModel) && hasDraft.value && !(hasImages.value && imageSupport.value === false)))
 const imageNotice = computed(() => {
+  if (props.externalRunner && !props.cliImages) return 'Select an image-capable model on the connected CLI, or remove the images.'
   if (imageSupport.value === true) return selectedModel.value?.image_support_reason || 'Image input supported.'
   if (imageSupport.value === false) return `${selectedModel.value?.image_support_reason || 'Image input is unavailable for this model/API route.'} Choose another model${hasImages.value ? ' or remove the images' : ''}.`
   return 'Image support unverified for this model/API route. Images may not be understood.'
 })
-const attachmentNotice = computed(() => `Paste, drop or attach files · up to 4, 5 MiB each.${imageSupport.value === true ? '' : ` ${imageNotice.value} Other files remain available.`}`)
+const attachmentNotice = computed(() => props.imagesOnly ? 'Paste, drop or attach images · up to 4, 5 MiB each.' : `Paste, drop or attach files · up to 4, 5 MiB each.${imageSupport.value === true ? '' : ` ${imageNotice.value} Other files remain available.`}`)
 function attach (files) {
-  if (props.busy || props.externalRunner || props.textOnly || !files?.length) return
+  if (props.busy || !allowAttachments.value || !files?.length) return
+  if (props.imagesOnly && !Array.from(files).every(isImage)) { imageError.value = 'Only images can be attached to a CLI chat.'; return }
   if (imageSupport.value === false && Array.from(files).some(isImage)) { imageError.value = imageNotice.value; return }
   try { emit('update:attachments', addAttachments(props.attachments, files)); imageError.value = '' }
   catch (error) { imageError.value = error.message }

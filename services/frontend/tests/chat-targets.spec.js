@@ -192,6 +192,61 @@ for (const width of [1280, 390]) {
   })
 }
 
+for (const width of [1280, 390]) {
+  test(`CLI identity, live settings, and image delivery at ${width}px`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const state = await mockAgents(context)
+    const cli = {
+      connected: true, browser_enabled: true, device_name: 'Lab', session_id: '6a2571a7-99b2-49cf-a8ea-a40cec4cb108',
+      runtime_current: true, selection_pending: false,
+      runtime: { model: 'test/plain', reasoning: 'off', models: [
+        { id: 'test/plain', name: 'Plain', efforts: ['off'], images: false },
+        { id: 'test/vision', name: 'Vision', efforts: ['off', 'low'], images: true }
+      ], tools: ['read'], tool_previews: false, device_host: 'lab-01', server_host: 'app.denkzeug.ai' }
+    }
+    state.data.chat = { ...state.data.chat, agent_name: 'Marvin', cli }
+    let selection
+    await context.route('**/api/chats/alpha', async route => {
+      if (route.request().method() !== 'PATCH') return route.fallback()
+      selection = route.request().postDataJSON().cli_selection
+      cli.selection_pending = true
+      return route.fulfill({ json: state.data.chat })
+    })
+    await context.route('**/api/chats/alpha/attachments?*', route => route.fulfill({ json: {
+      id: 'img_test', mime_type: 'image/png', name: 'test.png', size: 1
+    } }))
+    await page.goto('/chats/alpha')
+    const identity = page.locator('.cli-session')
+    await expect(identity).toContainText('Lab · Connected')
+    await expect(identity).toContainText('app.denkzeug.ai · Marvin · Plain')
+    await expect(page.getByRole('button', { name: 'Attach images' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'CLI session settings' }).click()
+    const dialog = page.getByRole('dialog', { name: 'CLI session settings' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText('Lab (lab-01)')).toBeVisible()
+    await expect(dialog.getByText('Not shared')).toBeVisible()
+    await dialog.getByLabel('Model', { exact: true }).selectOption('test/vision')
+    await dialog.getByLabel('Reasoning', { exact: true }).selectOption('low')
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+    await expect(dialog.getByRole('status')).toHaveText('Waiting for the CLI to apply changes…')
+    expect(selection).toEqual({ model: 'test/vision', reasoning: 'low' })
+    Object.assign(cli.runtime, selection)
+    cli.selection_pending = false
+    await expect(dialog.getByRole('status')).toHaveText('The current model accepts images.')
+    await dialog.getByRole('button', { name: 'Close CLI session settings' }).click()
+    await expect(page.getByRole('button', { name: 'Attach images' })).toBeVisible()
+    await page.locator('.composer input[type=file]').setInputFiles({ name: 'test.png', mimeType: 'image/png', buffer: Buffer.from([1]) })
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    await expect.poll(() => state.sent.map(message => [message.text, message.attachment_ids])).toEqual([['', ['img_test']]])
+    cli.connected = false
+    await expect(identity).toContainText('Lab · Offline')
+    await expect(identity).toContainText('app.denkzeug.ai · Marvin · Vision')
+    await page.getByRole('button', { name: 'CLI session settings' }).click()
+    await expect(dialog.getByLabel('Model', { exact: true })).toBeDisabled()
+    await expect(dialog.getByText(`denkzeug --resume ${cli.session_id} --no-share-tool-details`)).toBeVisible()
+  })
+}
+
 test('a failed launch keeps the draft and does not silently start a hosted chat', async ({ page, context }) => {
   const state = await mockAgents(context)
   await context.route('**/api/cli/v1/targets', route => route.fulfill({ json: { origin: '', devices: [

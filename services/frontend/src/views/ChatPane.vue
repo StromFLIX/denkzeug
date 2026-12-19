@@ -139,6 +139,9 @@
       <ProjectChanges v-if="chatId && chat?.project_ids?.length" :key="chatId"
         :chat-id="chatId" :project-ids="chat.project_ids" :running="streaming" />
       <p v-if="workflowRunning" class="caption dim workflow-chat-note" role="status">Follow-up messages open when the run ends.</p>
+      <CliChatSettings v-if="chat?.cli" :key="chatId" :cli="chat.cli" :agent="chat.agent_name || 'Default agent'"
+        :busy="streaming || sendingDraft || settingsPending > 0 || hasPendingDelivery"
+        @apply="patch({ cli_selection: $event })" />
       <div v-if="chat?.cli && (!chat.cli.connected || !chat.cli.browser_enabled)" class="thread__cli-note" role="status">
         <p>{{ chat.cli.connected ? 'Browser prompts are off for this CLI.' : 'The CLI is offline.' }} <span class="dim">Continue in a hosted branch without local files, or reopen the terminal session with browser prompts enabled.</span></p>
         <button class="btn btn--outline btn--sm" type="button" :disabled="streaming || branchBusy" @click="branch">{{ branchBusy ? 'Creating branch…' : 'Continue in hosted branch' }}</button>
@@ -148,6 +151,9 @@
         :placeholder="chat?.cli ? 'Message the connected CLI…' : chat?.workflow_run ? 'Ask about this run…' : 'Message…'"
         :read-only="workflowRunning || cliReadOnly"
         :external-runner="Boolean(chat?.cli)"
+        :images-only="Boolean(chat?.cli)"
+        :cli-images="cliImages"
+        :send-disabled="Boolean(chat?.cli && (chat.cli.selection_pending || settingsPending > 0))"
         ref="composer"
         v-model="draft"
         v-model:attachments="attachments"
@@ -193,6 +199,7 @@ import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 
 import ChatWelcome from '../components/ChatWelcome.vue'
 import ChatMenuItems from '../components/ChatMenuItems.vue'
 import Composer from '../components/Composer.vue'
+import CliChatSettings from '../components/CliChatSettings.vue'
 import ChatHeading from '../components/ChatHeading.vue'
 import ProjectChanges from '../components/ProjectChanges.vue'
 import MessageBubble from '../components/MessageBubble.vue'
@@ -237,6 +244,10 @@ const workflowStatus = computed(() => {
 })
 const workflowRunning = computed(() => ['running', 'healing', 'finishing'].includes(chat.value?.workflow_run?.status))
 const cliReadOnly = computed(() => Boolean(chat.value?.cli && (!chat.value.cli.connected || !chat.value.cli.browser_enabled)))
+const cliImages = computed(() => {
+  const cli = chat.value?.cli
+  return Boolean(cli?.runtime_current && !cliReadOnly.value && cli.runtime?.models.some(model => model.id === cli.runtime.model && model.images))
+})
 const { branch, branchBusy } = useChatBranch(() => chat.value)
 const activeTab = ref('chat')
 const selectedOutputId = ref('')
@@ -294,6 +305,7 @@ function insertCompact () {
 }
 
 const chatId = computed(() => route.name === 'chats' ? route.params.id || '' : '')
+const hasPendingDelivery = computed(() => pendingMessages.value.some(item => item.chatId === chatId.value && !item.error))
 const queuedMessages = computed(() => savedMessages.value.filter((message) => message.meta?.queued))
 const messages = computed(() => {
   const known = new Set(savedMessages.value.map((message) => message.id))
@@ -311,10 +323,10 @@ const { snapshot: conversation, paused: selectionPaused } = useSelectionSnapshot
 })), chatId)
 const threadEntries = computed(() => workflowChatEntries(conversation.value.messages, conversation.value.workflowRun))
 const context = computed(() => latestContext(
-  savedMessages.value, activeTurn.value, chat.value?.model || store.catalog.default_model, store.catalog
+  savedMessages.value, activeTurn.value, chat.value?.cli?.runtime?.model || chat.value?.model || store.catalog.default_model, store.catalog
 ))
 const meter = computed(() => contextMeter(context.value,
-  modelContextWindow(store.catalog, context.value?.model || chat.value?.model)))
+  modelContextWindow(store.catalog, context.value?.model || chat.value?.cli?.runtime?.model || chat.value?.model)))
 
 let creation = null
 let generation = 0
@@ -491,7 +503,7 @@ async function start ({ text, configuration, attachments: images = [], target = 
 }
 
 async function send (launchLabel = '') {
-  if (sendingDraft.value || !chatId.value || workflowRunning.value || cliReadOnly.value || (chat.value?.cli && streaming.value)) return
+  if (sendingDraft.value || !chatId.value || workflowRunning.value || cliReadOnly.value || (chat.value?.cli && (streaming.value || chat.value.cli.selection_pending))) return
   const id = chatId.value
   const version = generation
   const original = draft.value

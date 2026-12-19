@@ -541,10 +541,35 @@ class ChatWorkflowRun(BaseModel):
     status: str
 
 
+CliEffort = Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+
+class ChatCliModel(BaseModel):
+    id: str = Field(min_length=1, max_length=256)
+    name: str = Field(min_length=1, max_length=256)
+    efforts: list[CliEffort] = Field(max_length=7)
+    images: bool
+
+
+class ChatCliRuntime(BaseModel):
+    model: str = Field(min_length=1, max_length=256)
+    reasoning: CliEffort
+    models: list[ChatCliModel] = Field(max_length=512)
+    tools: list[Annotated[str, Field(max_length=160)]] = Field(max_length=256)
+    tool_previews: bool
+    server_host: str | None = Field(default=None, max_length=256)
+    device_host: str | None = Field(default=None, max_length=256)
+
+
 class ChatCliConnection(BaseModel):
     connected: bool
     browser_enabled: bool
     device_name: str | None = None
+    session_id: str | None = None
+    runtime: ChatCliRuntime | None = None
+    runtime_current: bool = False
+    selection_pending: bool = False
+    selection_error: bool = False
 
 
 class ChatRecord(BaseModel):

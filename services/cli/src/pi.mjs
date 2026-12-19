@@ -3,8 +3,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, rm, stat, writeFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { basename, extname, resolve } from 'node:path'
 import { main, SessionManager } from '@earendil-works/pi-coding-agent'
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai'
 import { piMessagesApi } from '@earendil-works/pi-ai/compat'
 import { normalizeMcpInputSchema } from '@earendil-works/pi-mcp'
 import { RequestError } from './client.mjs'
@@ -107,7 +109,14 @@ export function adapter (initial, prepare = prepareAgentSession, { onReady = () 
     let turn, admission, timer, closed = false, polling = false, runContext, switching = false
     let permittedSwitch, ready = false
     const baseUrl = `${connection.origin}/api/cli/v1${sessionPath}/v1`
+    const models = bootstrap.models.slice(0, 512).map(item => ({
+      id: item.id, name: terminalText(item.name || item.id).slice(0, 256),
+      efforts: getSupportedThinkingLevels(buildModel(item)),
+      images: Boolean(item.supports_images)
+    }))
     const allowed = new Set(bootstrap.models.map(item => item.id))
+    let selectionResult, reported
+    const machine = { server_host: new URL(connection.origin).host.slice(0, 256), device_host: hostname().slice(0, 256) }
     const streams = piMessagesApi()
     const notify = (ctx, text, type = 'warning') => ctx.ui.notify(terminalText(text), type)
     const begin = (turnId, browser = false) => ({
@@ -208,7 +217,18 @@ export function adapter (initial, prepare = prepareAgentSession, { onReady = () 
       try {
         const current = turn
         const idle = !current && !admission && !switching && ctx.isIdle() && properModel(ctx)
-        const result = await request(`${sessionPath}/poll?idle=${idle}`, { method: 'POST', timeout: 5000 })
+        const settings = properModel(ctx) ? {
+          model: ctx.model.id, reasoning: pi.getThinkingLevel(), models,
+          tools: pi.getActiveTools().sort().slice(0, 256).map(name => name.slice(0, 160)),
+          tool_previews: showToolPreviews, ...machine
+        } : undefined
+        const signature = settings && JSON.stringify([settings.model, settings.reasoning, settings.tools])
+        const result = await request(`${sessionPath}/poll?idle=${idle}`, {
+          method: 'POST', timeout: 5000,
+          body: { settings: signature !== reported ? settings : undefined, selection_result: selectionResult }
+        })
+        reported = signature
+        selectionResult = undefined
         if (closed) return
         if (current && turn === current) {
           if (result.stop === current.id && !current.stopped) {
@@ -225,14 +245,40 @@ export function adapter (initial, prepare = prepareAgentSession, { onReady = () 
         // A terminal prompt can arrive while a poll is in flight. Its server
         // admission races atomically with the browser's, not with Pi's queue.
         if (!turn && !admission && !switching && ctx.isIdle() && properModel(ctx)) {
-          if (result.unstarted) {
+          if (result.selection && browser && idle) {
+            const { id, model, reasoning } = result.selection
+            const registered = models.find(item => item.id === model)
+            let applied = false
+            switching = true
+            try {
+              const nextModel = registered?.efforts.includes(reasoning) && ctx.modelRegistry.find(PROVIDER, model)
+              if (nextModel && (ctx.model.id === model || await pi.setModel(nextModel))) {
+                pi.setThinkingLevel(reasoning)
+                applied = pi.getThinkingLevel() === reasoning
+              }
+            } catch (error) {
+              notify(ctx, error instanceof Error ? error.message : 'Could not update CLI settings.', 'error')
+            } finally {
+              selectionResult = { id, applied }
+              switching = false
+            }
+          } else if (result.unstarted) {
             turn = begin(result.unstarted)
             turn.settled = true
             turn.events.append({ type: 'finish', interrupted: true })
-          } else if (result.prompt) {
+          } else if (result.prompt && browser) {
             turn = begin(result.prompt.turn_id, true)
             turn.startBy = Date.now() + 10_000
-            pi.sendUserMessage(result.prompt.text, { expandPromptTemplates: false })
+            const { text, images = [] } = result.prompt
+            if (images.length && !ctx.model.input?.includes('image')) {
+              turn.settled = true
+              turn.events.append({ type: 'delta', text: 'The CLI model no longer accepts images. Select an image-capable model and send again.' })
+              turn.events.append({ type: 'finish', error: true })
+              await turn.events.flush()
+            } else {
+              const content = images.length ? [...(text ? [{ type: 'text', text }] : []), ...images] : text
+              pi.sendUserMessage(content, { expandPromptTemplates: false })
+            }
           }
         }
         if (!ready && properModel(ctx)) { ready = true; onReady() }

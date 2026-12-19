@@ -456,6 +456,8 @@ async def authorize_request(request: Request, who: Principal) -> None:
                 fields = await request.json()
             except ValueError as exc:
                 raise HTTPException(422, "Invalid chat update") from exc
+            if isinstance(fields, dict) and set(fields) == {"cli_selection"}:
+                return  # The CLI handler restricts changes to the owning session and its registered models.
             if not isinstance(fields, dict) or set(fields) - {"title"}:
                 raise HTTPException(403, "Member runtime configuration is not supported")
             return

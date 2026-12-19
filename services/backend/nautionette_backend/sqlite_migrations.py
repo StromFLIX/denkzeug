@@ -32,6 +32,7 @@ class Revision:
 _PINNED_CHECKSUMS = (
     "66301d4bf125dc7c25be0a2b923b7ff4d65859a3702b50457385e4351af6b9e5",
     "3f153ec26745c23bdcfe3637af1411f0092258993af60a63e9a3b3f9f04d27e3",
+    "d1f1c3cc46dc33d60293b6b34a40f48e2d65e1ce12422c23a79ce7fc70161bd2",
 )
 
 
@@ -56,11 +57,12 @@ def open_database(path: str | Path) -> sqlite3.Connection:
 
 
 def revisions() -> tuple[Revision, ...]:
-    from . import sqlite_revision_0001, sqlite_revision_0002
+    from . import sqlite_revision_0001, sqlite_revision_0002, sqlite_revision_0003
 
     definitions = (
         (sqlite_revision_0001, "reconcile pre-versioning backend schema", True),
         (sqlite_revision_0002, "CLI runner presence and session requests", False),
+        (sqlite_revision_0003, "CLI session configuration", False),
     )
     chain: list[Revision] = []
     for index, (module, name, rebuild) in enumerate(definitions):

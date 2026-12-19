@@ -7,13 +7,13 @@ import json
 import sqlite3
 import time
 from typing import Annotated, Any, Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from nautionette.ids import new_id
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import access, account_streams, agent_profiles, backup_runtime
+from . import access, account_streams, agent_profiles, backup_runtime, chat_attachments
 from .agent import Timeline
 from .background import is_draining, spawn
 from .backup_write_fence import background_writer
@@ -22,6 +22,7 @@ from .db import db
 from .events import bus
 from .model_diagnostics import ModelDiagnostic, failure_text
 from .runtime import runtime
+from .schemas import ChatCliRuntime, CliEffort
 from .security import Principal
 
 LEASE_SECONDS = 20
@@ -46,6 +47,21 @@ class Connect(Form):
 class Prompt(Form):
     id: UUID
     text: str = Field(min_length=1, max_length=128_000)
+
+
+class Selection(Form):
+    model: str = Field(min_length=1, max_length=256)
+    reasoning: CliEffort
+
+
+class SelectionResult(Form):
+    id: UUID
+    applied: bool
+
+
+class Heartbeat(Form):
+    settings: ChatCliRuntime | None = None
+    selection_result: SelectionResult | None = None
 
 
 class Event(Form):
@@ -105,7 +121,8 @@ def connect(who: Principal, body: Connect) -> tuple[str, dict[str, Any]]:
         with db.transaction() as conn:
             changed = conn.execute(
                 "UPDATE cli_chats SET runner_id=?,connected_until=?,browser_enabled=?, "
-                "device_name=COALESCE(?,device_name),last_seen_at=? WHERE chat_id=? AND "
+                "device_name=COALESCE(device_name,?),last_seen_at=?,browser_selection=NULL "
+                "WHERE chat_id=? AND "
                 "(runner_id=? OR (connected_until<=? AND NOT EXISTS "
                 "(SELECT 1 FROM chat_turns WHERE chat_id=? AND state='running')))",
                 (
@@ -222,24 +239,41 @@ def active(who: Principal, chat_id: str, runner_id: str, turn_id: str) -> dict[s
 
 
 def accept(
-    chat_id: str, text: str, turn_id: str, runner_id: str | None, config: dict[str, Any]
+    chat_id: str,
+    text: str,
+    turn_id: str,
+    runner_id: str | None,
+    config: dict[str, Any],
+    *,
+    attachments: list[str] | None = None,
+    browser_runner: str | None = None,
 ) -> dict[str, Any]:
     backup_runtime.require_open()
     if is_draining():
         raise HTTPException(503, "Denkzeug is restarting; retry shortly")
     text = text.strip()
-    if not text or len(text) > 128_000:
-        raise HTTPException(422, "Enter a text prompt of 1–128000 characters")
+    if (not text and not attachments) or len(text) > 128_000:
+        raise HTTPException(422, "Enter a prompt of up to 128000 characters or attach an image")
     job = {key: config.get(key) for key in ("agent_id", "agent_name", "model", "tools")}
     who = access.principal()
     if who and who.role != "admin":
         job["tools"] = access.member_tools(job["tools"], who.user_id)
     try:
-        message, created = db.accept_chat_message(chat_id, text, turn_id, cli_job=job, cli_runner=runner_id)
+        message, created = db.accept_chat_message(
+            chat_id,
+            text,
+            turn_id,
+            attachment_ids=attachments,
+            cli_job=job,
+            cli_runner=runner_id,
+            cli_browser_runner=browser_runner,
+        )
     except (ValueError, sqlite3.IntegrityError) as exc:
-        raise HTTPException(409, "This CLI chat is busy, or the message ID is already in use") from exc
+        raise HTTPException(
+            409, "The CLI is busy or unavailable, or the message ID is already in use"
+        ) from exc
     if created:
-        schedule_initial_title(chat_id, turn_id, text, job["model"] or runtime("default_model"))
+        schedule_initial_title(chat_id, turn_id, text or "Image", job["model"] or runtime("default_model"))
         db.record_chat_progress(
             turn_id, {"type": "started", "source": "cli"}, [], "Waiting for CLI" if runner_id is None else ""
         )
@@ -247,9 +281,14 @@ def accept(
     return {"message": message, "turn_id": turn_id, "created": created}
 
 
-def browser_prompt(chat_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def browser_connection(chat_id: str) -> tuple[Principal, dict[str, Any]]:
+    who = access.principal()
+    if not who or not who.session_id or who.token_id or who.service:
+        raise HTTPException(403, "Only a signed-in chat owner may control a CLI")
+    access.require_chat(chat_id, who)
     info = db.one(
-        "SELECT r.connected_until, r.browser_enabled, k.revoked_at, k.expires_at FROM cli_chats r "
+        "SELECT r.runner_id, r.connected_until, r.browser_enabled, r.runtime_config, "
+        "k.revoked_at, k.expires_at FROM cli_chats r "
         "JOIN api_keys k ON k.id=r.device_id "
         "JOIN chats c ON c.id=r.chat_id AND c.owner_user_id=k.owner_user_id "
         "WHERE r.chat_id=?",
@@ -264,12 +303,57 @@ def browser_prompt(chat_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(409, "The CLI is offline. Reconnect it or continue in a hosted branch")
     if not info["browser_enabled"]:
         raise HTTPException(409, "This terminal did not enable browser prompts")
-    who = access.principal()
-    if not who or not who.session_id or who.token_id or who.service:
-        raise HTTPException(403, "Only a signed-in chat owner may send a prompt to a CLI")
-    if payload.get("attachment_ids") or payload.get("project_ids"):
-        raise HTTPException(422, "CLI chats accept browser text only; open files from the terminal")
-    text = payload.get("text")
+    return who, info
+
+
+def current_settings(info: dict[str, Any]) -> ChatCliRuntime | None:
+    report = json.loads(info["runtime_config"] or "{}")
+    if report.get("runner_id") != info["runner_id"]:
+        return None
+    return ChatCliRuntime.model_validate(report["settings"])
+
+
+def select_settings(chat_id: str, payload: object) -> None:
+    backup_runtime.require_open()
+    try:
+        selection = Selection.model_validate(payload)
+    except ValidationError as exc:
+        raise HTTPException(422, "Select a CLI model and reasoning level") from exc
+    _, info = browser_connection(chat_id)
+    settings = current_settings(info)
+    if not settings:
+        raise HTTPException(409, "Update and reconnect the CLI to change settings from the browser")
+    model = next((model for model in settings.models if model.id == selection.model), None)
+    if model is None or selection.reasoning not in model.efforts:
+        raise HTTPException(422, "That model or reasoning level is not available on this CLI")
+    request = json.dumps({**selection.model_dump(), "id": str(uuid4())})
+    changed = db.execute(
+        "UPDATE cli_chats SET browser_selection=? WHERE chat_id=? AND runner_id=? "
+        "AND connected_until>? AND browser_enabled=1 "
+        "AND (browser_selection IS NULL OR json_extract(browser_selection, '$.failed')=1) "
+        "AND NOT EXISTS (SELECT 1 FROM chat_turns WHERE chat_id=? AND state='running')",
+        (request, chat_id, info["runner_id"], time.time(), chat_id),
+    ).rowcount
+    if not changed:
+        raise HTTPException(409, "Wait for the CLI to finish its current turn or settings change")
+
+
+def browser_prompt(chat_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    who, info = browser_connection(chat_id)
+    if payload.get("project_ids"):
+        raise HTTPException(422, "Hosted projects are not mounted on the CLI")
+    attachments = chat_attachments.attachment_ids(payload.get("attachment_ids", []))
+    if attachments:
+        settings = current_settings(info)
+        if not settings or not any(model.id == settings.model and model.images for model in settings.models):
+            raise HTTPException(422, "Images require an updated CLI using an image-capable model")
+        for image_id in attachments:
+            attachment = db.one(
+                "SELECT mime_type FROM chat_images WHERE id=? AND chat_id=?", (image_id, chat_id)
+            )
+            if not attachment or not chat_attachments.is_image(attachment):
+                raise HTTPException(422, "Only images uploaded to this chat can be sent to the CLI")
+    text = payload.get("text", "")
     turn_id = payload.get("message_id") or new_id("trn", 32)
     if (
         not isinstance(text, str)
@@ -279,18 +363,49 @@ def browser_prompt(chat_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     ):
         raise HTTPException(422, "Invalid CLI prompt")
     chat = owned_chat(chat_id, who)
-    return accept(chat_id, text, turn_id, None, profile(who, chat.get("agent_id")))
+    return accept(
+        chat_id,
+        text,
+        turn_id,
+        None,
+        profile(who, chat.get("agent_id")),
+        attachments=attachments,
+        browser_runner=info["runner_id"],
+    )
 
 
-def poll(chat_id: str, runner_id: str, *, idle: bool) -> dict[str, Any]:
+def poll(chat_id: str, runner_id: str, *, idle: bool, heartbeat: Heartbeat | None = None) -> dict[str, Any]:
     with db.transaction() as conn:
+        runner = conn.execute(
+            "SELECT runtime_config, browser_enabled, browser_selection FROM cli_chats "
+            "WHERE chat_id=? AND runner_id=?",
+            (chat_id, runner_id),
+        ).fetchone()
+        if not runner:
+            raise HTTPException(409, "This process no longer owns the CLI chat")
+        selection = json.loads(runner["browser_selection"] or "{}")
+        if heartbeat:
+            if heartbeat.settings is not None:
+                report = json.dumps({"runner_id": runner_id, "settings": heartbeat.settings.model_dump()})
+                if report != runner["runtime_config"]:
+                    conn.execute("UPDATE cli_chats SET runtime_config=? WHERE chat_id=?", (report, chat_id))
+            result = heartbeat.selection_result
+            if result and selection.get("id") == str(result.id) and not selection.get("failed"):
+                selection = {} if result.applied else {**selection, "failed": True}
+                conn.execute(
+                    "UPDATE cli_chats SET browser_selection=? WHERE chat_id=?",
+                    (json.dumps(selection) if selection else None, chat_id),
+                )
         row = conn.execute(
-            "SELECT t.id, t.stop_requested, m.content, r.runner_id, r.browser_prompt FROM chat_turns t "
+            "SELECT t.id, t.stop_requested, m.content, m.meta, r.runner_id, r.browser_prompt "
+            "FROM chat_turns t "
             "JOIN cli_turns r ON r.turn_id=t.id JOIN messages m ON m.id=t.user_id "
             "WHERE t.chat_id=? AND t.state='running'",
             (chat_id,),
         ).fetchone()
         if row is None:
+            if heartbeat and idle and runner["browser_enabled"] and selection and not selection.get("failed"):
+                return {"selection": selection}
             return {}
         if idle and row["runner_id"] == runner_id and (row["stop_requested"] or not row["browser_prompt"]):
             # A local admission response may be lost; an idle process may reconcile
@@ -298,14 +413,30 @@ def poll(chat_id: str, runner_id: str, *, idle: bool) -> dict[str, Any]:
             return {"unstarted": row["id"]}
         if row["stop_requested"]:
             return {"stop": row["id"]} if row["runner_id"] == runner_id else {}
-        if idle and row["browser_prompt"] and row["runner_id"] in (None, runner_id):
+        if (
+            idle
+            and runner["browser_enabled"]
+            and row["browser_prompt"]
+            and row["runner_id"] in (None, runner_id)
+        ):
             if backup_runtime.blocked() and row["runner_id"] is None:
                 return {}
             # Same runner can fetch again after a lost response. An active/unsynced
             # client never requests an idle prompt; new processes cannot take over.
+            attachments = json.loads(row["meta"]).get("attachments", [])
+            if attachments and heartbeat is None:
+                return {}  # Never silently strip images for legacy clients.
             conn.execute("UPDATE cli_turns SET runner_id=? WHERE turn_id=?", (runner_id, row["id"]))
-            return {"prompt": {"turn_id": row["id"], "text": row["content"]}}
-        return {}
+            prompt: dict[str, Any] = {"turn_id": row["id"], "text": row["content"]}
+        else:
+            return {}
+    if attachments:
+        try:
+            prompt["images"] = chat_attachments.load_attachments(chat_id, attachments)["images"]
+        except ValueError:
+            finish(prompt["turn_id"], error=True)
+            return {}
+    return {"prompt": prompt}
 
 
 def timeline(turn_id: str) -> Timeline:

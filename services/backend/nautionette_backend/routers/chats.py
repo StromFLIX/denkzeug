@@ -236,10 +236,13 @@ async def branch_chat(chat_id: str) -> ChatRecord:
 @router.patch("/api/chats/{chat_id}")
 async def update_chat(chat_id: str, payload: dict[str, Any] = Body(default={})) -> ChatRecord:
     current = _chat_or_404(chat_id)
+    if set(payload) == {"cli_selection"}:
+        if not current.get("cli"):
+            raise HTTPException(409, "This chat does not run on a CLI")
+        cli_sessions.select_settings(chat_id, payload["cli_selection"])
+        return ChatRecord.model_validate(_chat_or_404(chat_id))
     if current.get("cli") and set(payload) - {"title"}:
-        raise HTTPException(
-            409, "Change the model in the terminal or start a new CLI session with a different agent"
-        )
+        raise HTTPException(409, "Start a new CLI session to change agents or local permissions")
     fields: dict[str, Any] = {}
     if "timeout_exempt" in payload:
         fields["timeout_exempt"] = _timeout_exempt(payload)
