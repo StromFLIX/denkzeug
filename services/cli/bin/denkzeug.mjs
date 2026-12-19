@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
-import { readFile, rm } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { credentials, credentialsPath, installedOrigin, makeClient, saveCredentials, serverOrigin, validKey } from '../src/client.mjs'
+import { activeOrigin, credentials, makeClient, removeCredentials, saveCredentials, serverOrigin, validKey } from '../src/client.mjs'
 import { pairDevice } from '../src/pairing.mjs'
 import { browserPrompts, connectSession, disconnectSession, resumeCommand, sessionDirectory, toolDetailOptions, toolDetailsEnabled } from '../src/sessions.mjs'
 import { terminal, terminalText } from '../src/terminal.mjs'
@@ -35,8 +35,8 @@ function showHelp () {
     ['denkzeug listen', 'Accept new chats from your signed-in account']
   ])
   group('Account', [
-    ['denkzeug login <instance-url>', 'Sign in with an API key (optional)'],
-    ['denkzeug logout', 'Remove the local key'],
+    ['denkzeug login <instance-url>', 'Sign in or switch instances with an API key'],
+    ['denkzeug logout', 'Remove the active instance’s local key'],
     ['denkzeug agents', 'List saved agents you can use']
   ])
   group('In Pi', [
@@ -81,21 +81,19 @@ async function connectTo (origin, { resume = false, interactive = false } = {}) 
       if (error.status !== 401) throw error
     }
   }
+  if (resume) throw new Error(`Resuming requires the original device credential for ${origin}. Run denkzeug to start a new chat.`)
   if (!origin) throw new Error('Install from your Denkzeug instance, or run denkzeug login <instance-url>.')
-  if (resume) throw new Error('Resuming requires the original device credential. Run denkzeug to start a new chat.')
   if (!interactive) throw new Error('Run denkzeug in an interactive terminal to pair this device first.')
   const connection = await pairDevice(origin)
-  await saveCredentials(connection, true)
+  await saveCredentials(connection)
   out.success('Terminal connected')
   return connection
 }
 
 async function main (args) {
   if (args[0] === '--help' || args[0] === '-h') return showHelp()
-  const pinned = await installedOrigin()
   if (args[0] === 'login' && args.length === 2) {
     const origin = serverOrigin(args[1])
-    if (pinned && pinned !== origin) throw new Error('This installation is bound to another instance. Install from the instance you want to use.')
     const interactive = process.stdin.isTTY
     if (interactive) {
       err.heading('Sign in with an API key')
@@ -104,23 +102,18 @@ async function main (args) {
     const key = await readKey()
     if (interactive) err.step('Verifying access')
     await makeClient({ origin, key })('/agents')
-    await saveCredentials({ origin, key }, Boolean(pinned))
+    await saveCredentials({ origin, key }, { activate: true })
     if (!interactive || !process.stdout.isTTY) return console.log(`Connected to ${origin}. Run denkzeug to start.`)
     out.write('')
     out.success('Signed in')
     return out.write(`  Next: ${out.strong('denkzeug')}`, '')
   }
   if (args[0] === 'logout' && args.length === 1) {
-    await rm(credentialsPath(pinned), { force: true })
-    if (pinned) {
-      // Remove a matching legacy login too, but never another instance's key.
-      const previous = await credentials(pinned)
-      if (previous) await rm(credentialsPath(), { force: true })
-    }
+    await removeCredentials(await activeOrigin())
     return console.log('Local key removed. Revoke the device key in Denkzeug to disconnect other running processes.')
   }
   if (args[0] === 'agents' && args.length === 1) {
-    const { agents } = await makeClient(await connectTo(pinned))('/agents')
+    const { agents } = await makeClient(await connectTo(await activeOrigin()))('/agents')
     for (const { id, name } of agents) console.log(`${id}\t${terminalText(name)}`)
     if (!agents.length) console.log('No saved agents are available.')
     return
@@ -128,7 +121,7 @@ async function main (args) {
   if (args[0] === 'listen') {
     const { values } = parseArgs({ args: args.slice(1), options: { name: { type: 'string' }, ...toolDetailOptions } })
     const shareToolDetails = previewOverride(values)
-    const connection = await connectTo(pinned, { interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) })
+    const connection = await connectTo(await activeOrigin(), { interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) })
     out.write('Your signed-in account can start chats that use local tools from this directory.')
     if (shareToolDetails !== false) out.write('Depending on your settings, tool previews may be saved in chat. Use --no-share-tool-details to turn off.')
     const { listen } = await import('../src/listener.mjs')
@@ -145,7 +138,6 @@ async function main (args) {
   if (values.resume && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(values.resume)) {
     throw new Error('Use the session ID shown when the original CLI session started.')
   }
-  const connection = await connectTo(pinned, { resume: Boolean(values.resume), interactive: true })
   let original
   if (values.resume) {
     const metadataPath = join(sessionDirectory(values.resume), 'connection.json')
@@ -153,9 +145,10 @@ async function main (args) {
       if (error.code === 'ENOENT') throw new Error('This machine does not have that session.')
       throw error
     }
-    if (original.origin !== connection.origin) throw new Error('Sign in to the original instance before resuming.')
-    process.chdir(original.cwd)
   }
+  const origin = original ? serverOrigin(original.origin) : await activeOrigin()
+  const connection = await connectTo(origin, { resume: Boolean(original), interactive: true })
+  if (original) process.chdir(original.cwd)
   let agentId = original?.agent_id
   const info = (values.agent || (!values['no-browser'] && !values['allow-browser']))
     ? await makeClient(connection)('/agents') : null

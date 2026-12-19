@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,8 +10,10 @@ import { fileURLToPath } from 'node:url'
 const launcher = fileURLToPath(new URL('../bin/denkzeug.mjs', import.meta.url))
 const key = 'dz_key_loginfixture000000000000'
 
-function login (origin, home, input) {
-  const child = spawn(process.execPath, [launcher, 'login', origin], {
+function run (home, args, { entry = launcher, input = '', interactive = false } = {}) {
+  // Set the TTY flags for resume without a platform-specific pseudo-terminal.
+  const tty = 'data:text/javascript,process.stdin.isTTY=true;process.stdout.isTTY=true'
+  const child = spawn(process.execPath, [...(interactive ? ['--import', tty] : []), entry, ...args], {
     env: { ...process.env, HOME: home, USERPROFILE: home, FORCE_COLOR: '1' },
     stdio: 'pipe', timeout: 5000
   })
@@ -25,21 +27,75 @@ function login (origin, home, input) {
   })
 }
 
-test('piped API-key login stays plain and does not print the credential', async t => {
+async function fixture (t) {
   const home = await mkdtemp(join(tmpdir(), 'denkzeug-login-'))
   t.after(() => rm(home, { force: true, recursive: true }))
+  return home
+}
+
+async function instance (t, token, name) {
+  const requests = []
   const server = createServer((request, response) => {
-    const allowed = request.url === '/api/cli/v1/agents' && request.headers.authorization === `Bearer ${key}`
-    response.writeHead(allowed ? 200 : 401, { 'Content-Type': 'application/json' })
-    response.end(JSON.stringify(allowed ? { agents: [] } : { detail: 'Key rejected.' }))
+    const authorized = request.headers.authorization === `Bearer ${token}`
+    requests.push({ path: request.url, authorized })
+    const agents = request.url === '/api/cli/v1/agents'
+    response.writeHead(!authorized ? 401 : agents ? 200 : 403, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify(!authorized ? { detail: 'Key rejected.' }
+      : agents ? { agents: [{ id: name, name }] } : { detail: 'Stopped before opening Pi.' }))
   })
   t.after(() => new Promise(resolve => server.close(resolve)))
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
-  const origin = `http://127.0.0.1:${server.address().port}`
-  const failure = await login(origin, home, 'dz_key_wrongfixture000000000000')
+  return { origin: `http://127.0.0.1:${server.address().port}`, requests }
+}
+
+test('piped API-key login stays plain and does not print the credential', async t => {
+  const home = await fixture(t)
+  const { origin } = await instance(t, key, 'First')
+  const failure = await run(home, ['login', origin], { input: 'dz_key_wrongfixture000000000000' })
   assert.deepEqual(failure, { status: 1, stdout: '', stderr: 'Denkzeug: Key rejected.\n' })
-  const success = await login(origin, home, key)
+  const success = await run(home, ['login', origin], { input: key })
   assert.deepEqual(success, { status: 0, stdout: `Connected to ${origin}. Run denkzeug to start.\n`, stderr: '' })
-  const saved = JSON.parse(await readFile(join(home, '.denkzeug-cli', 'connection.json'), 'utf8'))
-  assert.ok(saved.origin === origin && saved.key === key)
+  assert.deepEqual(await run(home, ['agents']), { status: 0, stdout: 'First\tFirst\n', stderr: '' })
+})
+
+test('an installed CLI switches only after verification and resumes on the original instance', async t => {
+  const home = await fixture(t)
+  const first = await instance(t, key, 'Installer default')
+  const otherKey = 'dz_key_otherfixture000000000000'
+  const second = await instance(t, otherKey, 'Other instance')
+  const install = join(home, 'install')
+  for (const dir of ['bin', 'src']) {
+    await cp(new URL(`../${dir}/`, import.meta.url), join(install, dir), { recursive: true })
+  }
+  const binding = join(install, 'instance.json')
+  await writeFile(binding, JSON.stringify({ origin: first.origin }))
+  const root = join(home, '.denkzeug-cli')
+  const id = '12345678-1234-1234-1234-123456789abc'
+  const session = join(root, 'sessions', id)
+  await mkdir(session, { recursive: true })
+  const original = JSON.stringify({ origin: first.origin, key })
+  await writeFile(join(root, 'connection.json'), original) // Legacy login.
+  await writeFile(join(session, 'connection.json'), JSON.stringify({ origin: first.origin, cwd: home }))
+  const cli = (args, options) => run(home, args, { entry: join(install, 'bin', 'denkzeug.mjs'), ...options })
+
+  assert.equal((await cli(['agents'])).stdout, 'Installer default\tInstaller default\n')
+  assert.equal((await cli(['login', second.origin], { input: key })).status, 1)
+  assert.equal((await cli(['agents'])).stdout, 'Installer default\tInstaller default\n')
+  assert.equal((await cli(['login', second.origin], { input: otherKey })).status, 0)
+  assert.equal((await cli(['agents'])).stdout, 'Other instance\tOther instance\n')
+  const secondRequests = second.requests.length
+  const resumed = await cli(['--resume', id, '--no-browser'], { interactive: true })
+  assert.equal(resumed.status, 1)
+  assert.match(resumed.stderr, /Stopped before opening Pi/)
+  assert.deepEqual(first.requests.at(-1), { path: '/api/cli/v1/sessions', authorized: true })
+  assert.equal(second.requests.length, secondRequests)
+  assert.equal((await cli(['agents'])).stdout, 'Other instance\tOther instance\n')
+
+  assert.equal((await cli(['logout'])).status, 0)
+  assert.equal((await cli(['agents'])).status, 1)
+  assert.equal(await readFile(join(root, 'connection.json'), 'utf8'), original)
+  assert.deepEqual(JSON.parse(await readFile(binding, 'utf8')), { origin: first.origin })
+  assert.equal((await cli(['login', first.origin], { input: key })).status, 0)
+  assert.equal((await cli(['logout'])).status, 0)
+  await assert.rejects(readFile(join(root, 'connection.json')), { code: 'ENOENT' })
 })

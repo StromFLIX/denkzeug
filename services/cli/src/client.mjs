@@ -8,14 +8,21 @@ export const credentialsPath = origin => origin
   ? join(home(), `device-${createHash('sha256').update(origin).digest('hex')}.json`)
   : join(home(), 'connection.json')
 
-export async function installedOrigin () {
+const activeInstancePath = () => join(home(), 'active-instance.json')
+
+async function readOrigin (path) {
   try {
-    const file = await readFile(new URL('../instance.json', import.meta.url), 'utf8')
+    const file = await readFile(path, 'utf8')
     return serverOrigin(JSON.parse(file).origin)
   } catch (error) {
     if (error.code === 'ENOENT') return null
     throw error
   }
+}
+
+export async function activeOrigin () {
+  // An explicit login overrides the installer's initial pairing destination.
+  return (await readOrigin(activeInstancePath())) ?? readOrigin(new URL('../instance.json', import.meta.url))
 }
 
 export function serverOrigin (value) {
@@ -36,9 +43,18 @@ export async function savePrivate (path, data) {
   } finally { await rm(temporary, { force: true }) }
 }
 
-export async function saveCredentials (connection, pinned = false) {
+export async function saveCredentials (connection, { activate = false } = {}) {
   await mkdir(home(), { mode: 0o700, recursive: true })
-  await savePrivate(credentialsPath(pinned ? connection.origin : null), connection)
+  await savePrivate(credentialsPath(connection.origin), connection)
+  if (activate) await savePrivate(activeInstancePath(), { origin: connection.origin })
+}
+
+export async function removeCredentials (origin) {
+  await rm(credentialsPath(origin), { force: true })
+  if (!origin) return
+  // Also remove a matching legacy credential, but never another origin's key.
+  const legacy = await credentials()
+  if (legacy?.origin === origin) await rm(credentialsPath(), { force: true })
 }
 
 export async function credentials (origin = null) {
