@@ -65,6 +65,7 @@ def test_a_message_touches_its_chat(db):
 def test_workflow_settings_default_without_a_row(db):
     assert db.workflow_settings("never_seen") == {
         "name": "never_seen",
+        "chat_list_name": "",
         "disabled": False,
         "chat_mode": "same",
         "chat_id": None,
