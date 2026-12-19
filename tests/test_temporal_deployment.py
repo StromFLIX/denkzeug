@@ -544,6 +544,37 @@ def test_abandon_current_only_restores_a_verified_original_stack(tmp_path, monke
     assert host.fence_path("app").read_text().splitlines() == [live, "current" if legacy else "completed"]
 
 
+@pytest.mark.parametrize("hold", ["lock", "phase", "journal", "queued", "packaging", "verifying", "applying"])
+def test_deploy_fence_rejects_active_or_unreconciled_backup_work(tmp_path, hold):
+    (tmp_path / "phase").write_text("read-only" if hold == "phase" else "open")
+    if hold == "journal":
+        (tmp_path / ".broker-live-capture.json").write_text("invalid but must be preserved")
+    if hold in {"queued", "packaging"}:
+        (tmp_path / "job.json").write_text(json.dumps({"status": hold}))
+    if hold in {"verifying", "applying"}:
+        (tmp_path / ".broker-restore-status.json").write_text(json.dumps({"status": hold}))
+    with (tmp_path / "jobs.lock").open("a") as lock:
+        if hold == "lock":
+            host.fcntl.flock(lock, host.fcntl.LOCK_EX)
+        with pytest.raises((BlockingIOError, RuntimeError)):
+            host.update_backup_fence(tmp_path, "acquire", COMMIT)
+    assert not (tmp_path / ".broker-deployment").exists()
+
+
+def test_deploy_fence_persists_between_hooks_and_releases_only_its_owner(tmp_path):
+    (tmp_path / "phase").write_text("open")
+    marker = tmp_path / ".broker-deployment"
+    host.update_backup_fence(tmp_path, "acquire", COMMIT)
+    host.update_backup_fence(tmp_path, "acquire", COMMIT)
+    for action in ("acquire", "release"):
+        with pytest.raises(RuntimeError, match="still owns"):
+            host.update_backup_fence(tmp_path, action, "f" * 40)
+    assert marker.read_text() == COMMIT
+    host.update_backup_fence(tmp_path, "release", COMMIT)
+    assert not marker.exists()
+    host.update_backup_fence(tmp_path, "release", COMMIT)
+
+
 def test_preflight_failure_leaves_the_original_fence_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "ROOT", tmp_path)
     monkeypatch.setattr(host.os, "sync", lambda: None)

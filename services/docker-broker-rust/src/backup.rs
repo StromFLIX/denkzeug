@@ -69,6 +69,8 @@ const APP_UID: u32 = 10001;
 const JOURNAL_FILE: &str = ".broker-live-capture.json";
 const RESTORE_STATUS_FILE: &str = ".broker-restore-status.json";
 const PREPARED_META_FILE: &str = ".broker-prepared-restore.json";
+const DEPLOYMENT_FILE: &str = ".broker-deployment";
+const RECOVERY_MESSAGE: &str = "Restore requires operator recovery. Data may have been overwritten; the recovery journal and any staged snapshots were preserved. Keep writers offline and contact your server administrator.";
 const NO_RESTART: &str = "no";
 
 /// Writer services stopped during live capture (broker fences itself internally).
@@ -267,6 +269,21 @@ struct Journal {
     phase: String,
     services: Vec<RecordedService>,
     updated_at: f64,
+    // Missing on older brokers, which could be applying data under `stopping`.
+    #[serde(default)]
+    operation: Option<String>,
+    #[serde(default)]
+    safety_snapshot: Option<String>,
+}
+
+impl Journal {
+    fn safe_to_restart(&self) -> bool {
+        match (self.operation.as_deref(), self.phase.as_str()) {
+            (Some("capture" | "restore"), "stopping" | "restart_safe") => true,
+            (None, "stopping") => !self.services.iter().any(|item| item.service == "backend"),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -445,29 +462,126 @@ fn atomic_write_json(path: &Path, data: &Value, mode: u32, chown_app: bool) -> B
         fs::create_dir_all(parent)
             .map_err(|_| BackupError::new("Could not create backup control directory"))?;
     }
+    let bytes = serde_json::to_vec(data)
+        .map_err(|_| BackupError::new("Could not serialize backup state"))?;
+    atomic_write_bytes(path, &bytes, mode, chown_app)
+}
+
+fn atomic_write_bytes(path: &Path, bytes: &[u8], mode: u32, chown_app: bool) -> BResult<()> {
     let tmp = path.with_file_name(format!(
         ".{}.tmp",
         path.file_name().and_then(|n| n.to_str()).unwrap_or("state")
     ));
-    let bytes = serde_json::to_vec(data)
-        .map_err(|_| BackupError::new("Could not serialize backup state"))?;
     {
         let mut f =
             File::create(&tmp).map_err(|_| BackupError::new("Could not write backup state"))?;
-        f.write_all(&bytes)
-            .and_then(|()| f.sync_all())
+        f.write_all(bytes)
+            .map_err(|_| BackupError::new("Could not write backup state"))?;
+        f.set_permissions(fs::Permissions::from_mode(mode))
+            .map_err(|_| BackupError::new("Could not set backup state permissions"))?;
+        if chown_app && geteuid().is_root() {
+            rustix::fs::fchown(
+                &f,
+                Some(Uid::from_raw(APP_UID)),
+                Some(Gid::from_raw(APP_UID)),
+            )
+            .map_err(|_| BackupError::new("Could not set backup state ownership"))?;
+        }
+        f.sync_all()
             .map_err(|_| BackupError::new("Could not flush backup state"))?;
     }
-    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(mode));
-    if chown_app && geteuid().is_root() {
-        let _ = chown(
-            &tmp,
+    fs::rename(&tmp, path).map_err(|_| BackupError::new("Could not commit backup state"))?;
+    sync_control(path)
+}
+
+fn sync_control(path: &Path) -> BResult<()> {
+    File::open(path.parent().expect("control file has a directory"))
+        .and_then(|f| f.sync_all())
+        .map_err(|_| BackupError::new("Could not flush the backup control directory"))
+}
+
+fn remove_control(path: &Path) -> BResult<()> {
+    match fs::remove_file(path) {
+        Ok(()) => sync_control(path),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(BackupError::new("Could not remove backup control state")),
+    }
+}
+
+fn present(path: &Path) -> bool {
+    !matches!(fs::symlink_metadata(path), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn read_journal(path: &Path) -> BResult<Option<Journal>> {
+    match fs::read(path) {
+        Ok(raw) => serde_json::from_slice(&raw)
+            .map(Some)
+            .map_err(|_| BackupError::new("Invalid backup recovery journal")),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !present(path) => Ok(None),
+        Err(_) => Err(BackupError::new("Could not read backup recovery journal")),
+    }
+}
+
+fn try_jobs_lock(dir: &Path) -> BResult<std::os::fd::OwnedFd> {
+    let fd = unix_open(
+        dir.join("jobs.lock"),
+        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|_| BackupError::new("Could not access the backup job lock"))?;
+    flock(&fd, FlockOperation::NonBlockingLockExclusive)
+        .map_err(|_| BackupError::new("Another backup, restore, or deployment is active"))?;
+    if geteuid().is_root() {
+        rustix::fs::fchown(
+            &fd,
             Some(Uid::from_raw(APP_UID)),
             Some(Gid::from_raw(APP_UID)),
-        );
+        )
+        .map_err(|_| BackupError::new("Could not share the backup job lock"))?;
     }
-    fs::rename(&tmp, path).map_err(|_| BackupError::new("Could not commit backup state"))?;
-    Ok(())
+    Ok(fd)
+}
+
+/// A replay of an already-completed revision does not create a new controller,
+/// so the native launcher takes the same on-volume reservation itself.
+pub(crate) fn fence_replayed_deployment(dir: &Path, commit: &str, acquire: bool) -> Result<(), ()> {
+    let marker = dir.join(DEPLOYMENT_FILE);
+    if !acquire && !present(&marker) {
+        return Ok(());
+    }
+    let _jobs = try_jobs_lock(dir).map_err(|_| ())?;
+    if present(&marker) {
+        if fs::read_to_string(&marker).map_err(|_| ())? != commit {
+            return Err(());
+        }
+        return if acquire {
+            Ok(())
+        } else {
+            remove_control(&marker).map_err(|_| ())
+        };
+    }
+    if !acquire {
+        return Ok(());
+    }
+    if fs::read(dir.join("phase")).map_err(|_| ())? != b"open" || present(&dir.join(JOURNAL_FILE)) {
+        return Err(());
+    }
+    for (file, statuses) in [
+        (
+            "job.json",
+            ["queued", "draining", "capturing", "packaging"].as_slice(),
+        ),
+        (RESTORE_STATUS_FILE, ["verifying", "applying"].as_slice()),
+    ] {
+        let path = dir.join(file);
+        if present(&path) {
+            let state = read_json_file(&path).ok_or(())?;
+            if statuses.contains(&state["status"].as_str().ok_or(())?) {
+                return Err(());
+            }
+        }
+    }
+    atomic_write_bytes(&marker, commit.as_bytes(), 0o600, false).map_err(|_| ())
 }
 
 fn read_json_file(path: &Path) -> Option<Value> {
@@ -573,6 +687,11 @@ impl Broker {
     /// Returns `true` when backup capture or restore holds the internal maintenance fence.
     pub(crate) fn maintenance_active(&self) -> bool {
         self.backup.maintenance.load(Ordering::SeqCst)
+            || self
+                .config
+                .backup
+                .as_ref()
+                .is_some_and(|cfg| present(&cfg.control_dir.join(JOURNAL_FILE)))
     }
 
     pub(crate) fn backup_configured(&self) -> bool {
@@ -650,7 +769,7 @@ impl Broker {
             bytes_total,
         );
         if mirror_restore_status {
-            self.update_restore_status(json!({
+            let _ = self.update_restore_status(json!({
                 "stage": stage,
                 "message": detail,
             }));
@@ -666,19 +785,14 @@ impl Broker {
             return;
         }
         let phase = cfg.control_dir.join("phase");
-        if fs::symlink_metadata(&phase).is_err() {
-            let tmp = cfg.control_dir.join(".phase-init");
-            if let Ok(mut f) = File::create(&tmp) {
-                let _ = f.write_all(b"open").and_then(|()| f.sync_all());
-                let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-                if geteuid().is_root() {
-                    let _ = chown(
-                        &tmp,
-                        Some(Uid::from_raw(APP_UID)),
-                        Some(Gid::from_raw(APP_UID)),
-                    );
-                }
-                let _ = fs::rename(&tmp, &phase);
+        if !present(&phase) {
+            let initial = if present(&cfg.control_dir.join(JOURNAL_FILE)) {
+                b"read-only".as_slice()
+            } else {
+                b"open"
+            };
+            if let Err(err) = atomic_write_bytes(&phase, initial, 0o600, true) {
+                eprintln!("Could not provision backup admission: {}", err.0);
             }
         }
         let _ = fs::set_permissions(&cfg.control_dir, fs::Permissions::from_mode(0o700));
@@ -691,32 +805,174 @@ impl Broker {
         }
     }
 
-    /// On broker startup, recover any services left stopped by an interrupted backup/restore.
+    /// Reconcile before accepting backup requests or starting worker reconciliation.
     pub(crate) async fn recover_backup_on_startup(self: &Arc<Self>) {
         let Some(cfg) = &self.config.backup else {
             return;
         };
-        self.provision_backup_control();
+        let jobs = try_jobs_lock(&cfg.control_dir).ok();
         let journal_path = cfg.control_dir.join(JOURNAL_FILE);
-        let Some(raw) = read_json_file(&journal_path) else {
+        let status = self.read_restore_status();
+        let job_path = cfg.control_dir.join("job.json");
+        let job = read_json_file(&job_path);
+        let interrupted_job = job.as_ref().is_some_and(|job| {
+            matches!(
+                job["status"].as_str(),
+                Some("queued" | "draining" | "capturing" | "packaging")
+            )
+        });
+        let interrupted_restore =
+            matches!(status["status"].as_str(), Some("verifying" | "applying"));
+        if !present(&journal_path) && !interrupted_job && !interrupted_restore {
             return;
-        };
-        let Ok(journal) = serde_json::from_value::<Journal>(raw) else {
-            let _ = fs::remove_file(&journal_path);
-            return;
-        };
-        eprintln!(
-            "Recovering interrupted backup/restore journal for project {}",
-            journal.project
-        );
-        let _lock = self.backup.op_lock.lock().await;
-        if let Err(err) = self
-            .start_recorded_services(&journal.services, START_AFTER_RESTORE, true)
-            .await
-        {
-            eprintln!("Startup backup recovery encountered errors: {}", err.0);
         }
-        let _ = fs::remove_file(&journal_path);
+
+        let result = async {
+            let project = self.backup_project().await?;
+            self.remove_backup_helpers(&project).await?;
+            if let Some(journal) = read_journal(&journal_path)? {
+                if journal.project != project || !journal.safe_to_restart() {
+                    return Err(BackupError::new(
+                        "The backup journal does not authorize restarting writers",
+                    ));
+                }
+                let restore = journal.operation.as_deref() == Some("restore");
+                if restore {
+                    atomic_write_bytes(&cfg.control_dir.join("phase"), b"open", 0o600, true)?;
+                }
+                self.start_recorded_services(
+                    &journal.services,
+                    if restore {
+                        START_AFTER_RESTORE
+                    } else {
+                        START_AFTER_CAPTURE
+                    },
+                    true,
+                    &project,
+                )
+                .await?;
+            }
+            Ok(())
+        }
+        .await;
+        self.clear_progress();
+        if let Err(err) = &result {
+            eprintln!("Startup backup recovery: {}", err.0);
+            if present(&journal_path) && (interrupted_restore || !interrupted_job) {
+                let _ =
+                    atomic_write_bytes(&cfg.control_dir.join("phase"), b"read-only", 0o600, true);
+            }
+        }
+        if interrupted_restore || (result.is_err() && present(&journal_path) && !interrupted_job) {
+            let (status, stage, message) = if result.is_err() {
+                ("failed", "recovery_required", RECOVERY_MESSAGE)
+            } else if status["status"] == "verifying" {
+                (
+                    "verify_failed",
+                    "interrupted",
+                    "Archive verification was interrupted. Verify the archive again.",
+                )
+            } else {
+                (
+                    "failed",
+                    "interrupted",
+                    "Restore was interrupted. Verify the system and the archive before retrying.",
+                )
+            };
+            let _ = self.update_restore_status(json!({"status": status, "stage": stage, "message": message, "error": message, "finished_at": now_secs(), "preview": null}));
+        }
+        if let Some(mut job) = job.filter(|_| interrupted_job && jobs.is_some()) {
+            job["status"] = json!("failed");
+            job["stage_started_at"] = json!(now_secs());
+            job["message"] = json!(if result.is_ok()
+                && fs::read(cfg.control_dir.join("phase")).is_ok_and(|v| v == b"open")
+            {
+                "Backup was interrupted before publication."
+            } else {
+                "Backup was interrupted; the maintenance hold must be reconciled."
+            });
+            if let Err(err) = atomic_write_json(&job_path, &job, 0o600, true) {
+                eprintln!("Could not reconcile interrupted backup job: {}", err.0);
+            }
+        }
+    }
+
+    async fn backup_project(&self) -> BResult<String> {
+        let cfg = self.backup_cfg()?;
+        let own = self
+            .all_container_rows()
+            .await?
+            .into_iter()
+            .find(|row| {
+                service_of(row) == "docker-broker"
+                    && (row["Id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with(&cfg.docker_self))
+                        || row["Name"]
+                            .as_str()
+                            .is_some_and(|name| name.trim_start_matches('/') == cfg.docker_self)
+                        || row["Config"]["Hostname"] == cfg.docker_self)
+            })
+            .ok_or_else(|| BackupError::new("Could not inspect backup broker identity"))?;
+        let project = cfg
+            .project_override
+            .as_deref()
+            .unwrap_or_else(|| project_of(&own));
+        if service_of(&own) != "docker-broker"
+            || !PROJECT_RE.is_match(project)
+            || project_of(&own) != project
+        {
+            return Err(BackupError::new(
+                "Cannot verify the backup broker's Compose project",
+            ));
+        }
+        Ok(project.to_owned())
+    }
+
+    async fn remove_backup_helpers(&self, project: &str) -> BResult<()> {
+        for row in self.all_container_rows().await? {
+            if project_of(&row) == project && row["Config"]["Labels"][HELPER_LABEL] == "true" {
+                let id = row["Id"]
+                    .as_str()
+                    .ok_or_else(|| BackupError::new("Invalid backup helper identity"))?;
+                self.force_remove(id)
+                    .await
+                    .map_err(|_| BackupError::new("Could not stop an interrupted backup helper"))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn require_no_deployment(&self) -> BResult<()> {
+        let cfg = self.backup_cfg()?;
+        if present(&cfg.control_dir.join(DEPLOYMENT_FILE)) {
+            return Err(BackupError::new(
+                "A deployment is in progress or needs reconciliation",
+            ));
+        }
+        Ok(())
+    }
+
+    fn admit_restore(&self) -> BResult<std::os::fd::OwnedFd> {
+        let cfg = self.backup_cfg()?;
+        let jobs = try_jobs_lock(&cfg.control_dir)?;
+        self.require_no_deployment()?;
+        if present(&cfg.control_dir.join(JOURNAL_FILE))
+            || fs::read(cfg.control_dir.join("phase")).ok().as_deref() != Some(b"open")
+        {
+            return Err(BackupError::new(
+                "An interrupted backup or restore requires recovery",
+            ));
+        }
+        if read_json_file(&cfg.control_dir.join("job.json")).is_some_and(|job| {
+            matches!(
+                job["status"].as_str(),
+                Some("queued" | "draining" | "capturing" | "packaging")
+            )
+        }) {
+            return Err(BackupError::new("A backup is queued"));
+        }
+        Ok(jobs)
     }
 
     fn backup_cfg(&self) -> BResult<&BackupConfig> {
@@ -1180,7 +1436,9 @@ impl Broker {
             }
             let labels = &row["Config"]["Labels"];
             if labels[HELPER_LABEL] == "true" && project_of(row) == top.project {
-                continue;
+                return Err(BackupError::new(
+                    "A backup helper from an earlier operation is still active",
+                ));
             }
             if labels[DEPLOYMENT_LABEL] == workflow_ns {
                 return Err(BackupError::new(
@@ -1456,8 +1714,14 @@ impl Broker {
                 )
                 .await
                 .map_err(|_| BackupError::new("Backup helper timed out"));
-            if let Some(handle) = log_follower {
-                let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+            if let Some(mut handle) = log_follower {
+                if tokio::time::timeout(Duration::from_secs(2), &mut handle)
+                    .await
+                    .is_err()
+                {
+                    handle.abort();
+                    let _ = handle.await;
+                }
             }
             let (status, wait_res) = wait_result?;
             if status != StatusCode::OK {
@@ -1507,7 +1771,9 @@ impl Broker {
         }
         .await;
 
-        let _ = self.force_remove(&id).await;
+        self.force_remove(&id)
+            .await
+            .map_err(|_| BackupError::new("Could not remove the backup helper"))?;
         result
     }
 
@@ -1661,7 +1927,9 @@ impl Broker {
                 .map_err(|_| BackupError::new("Invalid pg_controldata log stream"))
         }
         .await;
-        let _ = self.force_remove(&id).await;
+        self.force_remove(&id)
+            .await
+            .map_err(|_| BackupError::new("Could not remove the PostgreSQL verification helper"))?;
         res
     }
 
@@ -1695,9 +1963,9 @@ impl Broker {
         &self,
         top: &StackTopology,
         order: &[&str],
-        progress_op: Option<(&str, Option<&str>)>,
+        operation: &str,
+        job_id: &str,
     ) -> BResult<Vec<RecordedService>> {
-        let cfg = self.backup_cfg()?;
         let mut recorded = Vec::new();
         for &svc in order {
             for (cid, row) in &top.members {
@@ -1718,13 +1986,10 @@ impl Broker {
             phase: "stopping".to_owned(),
             services: recorded.clone(),
             updated_at: now_secs(),
+            operation: Some(operation.to_owned()),
+            safety_snapshot: None,
         };
-        atomic_write_json(
-            &cfg.control_dir.join(JOURNAL_FILE),
-            &serde_json::to_value(&journal).unwrap_or(Value::Null),
-            0o600,
-            false,
-        )?;
+        self.write_journal(&journal)?;
 
         let total_svcs = recorded.len() as u64;
         let stop_res: BResult<()> = async {
@@ -1732,19 +1997,17 @@ impl Broker {
                 self.update_restart_policy(&item.id, NO_RESTART).await?;
             }
             for (idx, item) in recorded.iter().enumerate() {
-                if let Some((op, job_id)) = progress_op {
-                    self.set_progress(
-                        op,
-                        job_id,
-                        "stopping",
-                        format!("Stopping {} ({}/{total_svcs})…", item.service, idx + 1),
-                        Some((idx + 1) as u64),
-                        Some(total_svcs),
-                        None,
-                        None,
-                        None,
-                    );
-                }
+                self.set_progress(
+                    operation,
+                    Some(job_id),
+                    "stopping",
+                    format!("Stopping {} ({}/{total_svcs})…", item.service, idx + 1),
+                    Some((idx + 1) as u64),
+                    Some(total_svcs),
+                    None,
+                    None,
+                    None,
+                );
                 let row = self.inspect_container_req(&item.id).await?;
                 if is_running(&row) {
                     let grace = if item.service == "backend" {
@@ -1784,11 +2047,29 @@ impl Broker {
                 START_AFTER_CAPTURE
             };
             let _ = self
-                .start_recorded_services(&recorded, restart_order, true)
+                .start_recorded_services(&recorded, restart_order, true, &top.project)
                 .await;
             return Err(err);
         }
         Ok(recorded)
+    }
+
+    fn write_journal(&self, journal: &Journal) -> BResult<()> {
+        atomic_write_json(
+            &self.backup_cfg()?.control_dir.join(JOURNAL_FILE),
+            &json!(journal),
+            0o600,
+            false,
+        )
+    }
+
+    fn mark_restore_journal(&self, phase: &str, safety: Option<&str>) -> BResult<()> {
+        let mut journal = read_journal(&self.backup_cfg()?.control_dir.join(JOURNAL_FILE))?
+            .ok_or_else(|| BackupError::new("Missing restore recovery journal"))?;
+        journal.phase = phase.to_owned();
+        journal.safety_snapshot = safety.map(str::to_owned);
+        journal.updated_at = now_secs();
+        self.write_journal(&journal)
     }
 
     async fn start_recorded_services(
@@ -1796,10 +2077,14 @@ impl Broker {
         recorded: &[RecordedService],
         order: &[&str],
         wait_healthy: bool,
+        project: &str,
     ) -> BResult<()> {
         let cfg = self.backup_cfg()?;
         let mut by_svc: HashMap<&str, Vec<&RecordedService>> = HashMap::new();
         for item in recorded {
+            if !order.contains(&item.service.as_str()) {
+                return Err(BackupError::new("Unexpected service in backup journal"));
+            }
             by_svc.entry(item.service.as_str()).or_default().push(item);
         }
         let total_svcs = recorded.len() as u64;
@@ -1828,9 +2113,16 @@ impl Broker {
                     );
                 }
                 let start_res: BResult<()> = async {
-                    let Some(current) = self.inspect_container_opt(&item.id).await? else {
-                        return Ok(());
-                    };
+                    if !valid_docker_id(&item.id) {
+                        return Err(BackupError::new("Invalid recorded service identity"));
+                    }
+                    let current = self.inspect_container_req(&item.id).await?;
+                    if project_of(&current) != project || service_of(&current) != item.service {
+                        return Err(BackupError::new(
+                            "Recorded service no longer belongs to this stack",
+                        ));
+                    }
+                    self.update_restart_policy(&item.id, &item.restart).await?;
                     if !is_running(&current) {
                         self.start_container(&item.id).await?;
                     }
@@ -1868,7 +2160,6 @@ impl Broker {
                 if let Err(err) = start_res {
                     errors.push(format!("{svc}: {}", err.0));
                 }
-                let _ = self.update_restart_policy(&item.id, &item.restart).await;
             }
         }
         if !errors.is_empty() {
@@ -1877,8 +2168,7 @@ impl Broker {
                 errors.join("; ")
             )));
         }
-        let _ = fs::remove_file(cfg.control_dir.join(JOURNAL_FILE));
-        Ok(())
+        remove_control(&cfg.control_dir.join(JOURNAL_FILE))
     }
 
     // --------------------------------------------------- restore status store
@@ -1892,10 +2182,8 @@ impl Broker {
             .unwrap_or_else(|| json!({"status": "idle"}))
     }
 
-    fn update_restore_status(&self, patch: Value) {
-        let Ok(cfg) = self.backup_cfg() else {
-            return;
-        };
+    fn update_restore_status(&self, patch: Value) -> BResult<()> {
+        let cfg = self.backup_cfg()?;
         let _guard = self.backup.status_io.lock().unwrap();
         let path = cfg.control_dir.join(RESTORE_STATUS_FILE);
         let mut current = read_json_file(&path).unwrap_or_else(|| json!({}));
@@ -1905,7 +2193,7 @@ impl Broker {
             }
             dst.insert("updated_at".to_owned(), json!(now_secs()));
         }
-        let _ = atomic_write_json(&path, &current, 0o600, false);
+        atomic_write_json(&path, &current, 0o600, false)
     }
 
     // --------------------------------------------------- backup operations
@@ -1913,7 +2201,8 @@ impl Broker {
     async fn op_inventory(self: &Arc<Self>) -> BResult<Value> {
         let cfg = self.backup_cfg()?;
         let _lock = self.backup.op_lock.lock().await;
-        if cfg.control_dir.join(JOURNAL_FILE).exists() {
+        self.require_no_deployment()?;
+        if present(&cfg.control_dir.join(JOURNAL_FILE)) {
             return Err(BackupError::new(
                 "An interrupted backup or restore requires recovery",
             ));
@@ -1966,11 +2255,12 @@ impl Broker {
         }
         let cfg = self.backup_cfg()?;
         let _lock = self.backup.op_lock.lock().await;
-        if cfg.control_dir.join(JOURNAL_FILE).exists() {
+        if present(&cfg.control_dir.join(JOURNAL_FILE)) {
             return Err(BackupError::new(
                 "An interrupted backup or restore requires recovery",
             ));
         }
+        self.require_no_deployment()?;
         self.verify_backend_admission(job_id, true)?;
 
         // Fence new broker work and wait for any active agent turns to finish.
@@ -1992,7 +2282,7 @@ impl Broker {
         self.assert_no_foreign_writers(&top, &rows)?;
 
         let recorded = self
-            .stop_stack_services(&top, STOP_FOR_CAPTURE, Some(("capture", Some(job_id))))
+            .stop_stack_services(&top, STOP_FOR_CAPTURE, "capture", job_id)
             .await?;
         let snap_rel = format!("snapshots/{job_id}");
         let capture_result: BResult<Value> = async {
@@ -2076,15 +2366,14 @@ impl Broker {
         .await;
 
         if capture_result.is_err() {
-            let _ = self
-                .start_recorded_services(&recorded, START_AFTER_CAPTURE, true)
-                .await;
+            if self.remove_backup_helpers(&top.project).await.is_ok() {
+                let _ = self
+                    .start_recorded_services(&recorded, START_AFTER_CAPTURE, true, &top.project)
+                    .await;
+            }
             self.clear_progress();
         }
-        // NOTE: Keep maintenance fence active until `/backup/release` restarts services if capture succeeded!
-        if capture_result.is_ok() {
-            std::mem::forget(_fence);
-        }
+        // The journal also keeps the maintenance fence held until release.
         capture_result
     }
 
@@ -2092,22 +2381,23 @@ impl Broker {
         let cfg = self.backup_cfg()?;
         let _lock = self.backup.op_lock.lock().await;
         let journal_path = cfg.control_dir.join(JOURNAL_FILE);
-        let res = if let Some(raw) = read_json_file(&journal_path) {
-            if let Ok(journal) = serde_json::from_value::<Journal>(raw) {
-                self.start_recorded_services(&journal.services, START_AFTER_CAPTURE, true)
-                    .await
-            } else {
-                let _ = fs::remove_file(&journal_path);
-                Ok(())
+        if let Some(journal) = read_journal(&journal_path)? {
+            if !journal.safe_to_restart() || journal.operation.as_deref() == Some("restore") {
+                return Err(BackupError::new(
+                    "The restore journal requires operator recovery",
+                ));
             }
-        } else {
-            Ok(())
-        };
-        if res.is_ok() {
-            self.backup.maintenance.store(false, Ordering::SeqCst);
-            self.clear_progress();
+            let project = self.backup_project().await?;
+            if journal.project != project {
+                return Err(BackupError::new(
+                    "Backup journal belongs to another project",
+                ));
+            }
+            self.remove_backup_helpers(&project).await?;
+            self.start_recorded_services(&journal.services, START_AFTER_CAPTURE, true, &project)
+                .await?;
         }
-        res?;
+        self.clear_progress();
         Ok(json!({"ok": true}))
     }
 
@@ -2123,6 +2413,14 @@ impl Broker {
         if !AGE_RECIPIENT_RE.is_match(recipient) {
             return Err(BackupError::new("A native age recipient is required"));
         }
+        let _lock = self.backup.op_lock.lock().await;
+        self.require_no_deployment()?;
+        if present(&self.backup_cfg()?.control_dir.join(JOURNAL_FILE)) {
+            return Err(BackupError::new(
+                "An interrupted backup or restore requires recovery",
+            ));
+        }
+        let (top, _) = self.discover_topology().await?;
         self.set_progress(
             "package",
             Some(job_id),
@@ -2134,7 +2432,6 @@ impl Broker {
             Some(0),
             None,
         );
-        let (top, _) = self.discover_topology().await?;
         let res = self
             .run_backup_helper(
                 &top.project,
@@ -2180,6 +2477,12 @@ impl Broker {
 
     async fn op_discard(self: &Arc<Self>, job_id: Option<&str>) -> BResult<Value> {
         let _lock = self.backup.op_lock.lock().await;
+        self.require_no_deployment()?;
+        if present(&self.backup_cfg()?.control_dir.join(JOURNAL_FILE)) {
+            return Err(BackupError::new(
+                "An interrupted backup or restore requires recovery",
+            ));
+        }
         let (top, _) = self.discover_topology().await?;
         let mut args = vec!["discard".into(), "--staging".into(), "/staging".into()];
         if let Some(id) = job_id
@@ -2352,14 +2655,18 @@ impl Broker {
         secret_key_raw: &str,
         async_mode: bool,
     ) -> BResult<Value> {
-        let cfg = self.backup_cfg()?;
+        let jobs = self.admit_restore()?;
+        let lock = self
+            .backup
+            .op_lock
+            .try_lock()
+            .map_err(|_| BackupError::new("Another backup operation is active"))?;
         let key = extract_secret_key(secret_key_raw)?;
         let (archive_mount_path, source_upload) =
             resolve_archive_mount_path(archive_id, upload_name)?;
         let token = short_token(&archive_mount_path);
 
         if !async_mode {
-            let _lock = self.backup.op_lock.lock().await;
             let prepared = self
                 .prepare_verified_snapshot(&archive_mount_path, &key, &token, source_upload, false)
                 .await;
@@ -2368,76 +2675,57 @@ impl Broker {
             return Ok(json!({"ok": true, "restore_preview": prepared.preview}));
         }
 
-        {
-            let _lock = self.backup.op_lock.lock().await;
-            if cfg.control_dir.join(JOURNAL_FILE).exists() {
-                return Err(BackupError::new(
-                    "Another backup or restore needs recovery first",
-                ));
-            }
-            let current = self.read_restore_status();
-            if matches!(current["status"].as_str(), Some("verifying" | "applying")) {
-                return Err(BackupError::new(
-                    "A restore verification or restore is already in progress",
-                ));
-            }
-            self.update_restore_status(json!({
-                "id": token,
-                "backup_id": Value::Null,
-                "release": Value::Null,
-                "status": "verifying",
-                "stage": "decrypting",
-                "message": "Decrypting and verifying archive checksums…",
-                "started_at": now_secs(),
-                "finished_at": Value::Null,
-                "error": "",
-                "preview": Value::Null,
-            }));
-        }
+        drop(lock);
+        self.update_restore_status(json!({
+            "id": token,
+            "backup_id": Value::Null,
+            "release": Value::Null,
+            "status": "verifying",
+            "stage": "decrypting",
+            "message": "Decrypting and verifying archive checksums…",
+            "started_at": now_secs(),
+            "finished_at": Value::Null,
+            "error": "",
+            "preview": Value::Null,
+        }))?;
 
         let broker = self.clone();
         let token_clone = token.clone();
         tokio::spawn(async move {
-            let res = async {
-                let _lock = broker.backup.op_lock.lock().await;
-                broker
-                    .prepare_verified_snapshot(
-                        &archive_mount_path,
-                        &key,
-                        &token_clone,
-                        source_upload,
-                        true,
-                    )
-                    .await
-            }
-            .await;
+            let _jobs = jobs;
+            let _lock = broker.backup.op_lock.lock().await;
+            let res = broker
+                .prepare_verified_snapshot(
+                    &archive_mount_path,
+                    &key,
+                    &token_clone,
+                    source_upload,
+                    true,
+                )
+                .await;
             broker.clear_progress();
-            match res {
-                Ok(prepared) => {
-                    broker.update_restore_status(json!({
-                        "id": token_clone,
-                        "backup_id": prepared.preview["id"],
-                        "release": prepared.preview["release"],
-                        "status": "verified",
-                        "stage": "verified",
-                        "message": "Archive verified — ready to restore.",
-                        "finished_at": now_secs(),
-                        "error": "",
-                        "preview": prepared.preview,
-                    }));
-                }
-                Err(err) => {
-                    broker.update_restore_status(json!({
-                        "id": token_clone,
-                        "status": "verify_failed",
-                        "stage": "verify_failed",
-                        "message": err.0,
-                        "error": err.0,
-                        "finished_at": now_secs(),
-                        "preview": Value::Null,
-                    }));
-                }
-            }
+            let _ = match res {
+                Ok(prepared) => broker.update_restore_status(json!({
+                    "id": token_clone,
+                    "backup_id": prepared.preview["id"],
+                    "release": prepared.preview["release"],
+                    "status": "verified",
+                    "stage": "verified",
+                    "message": "Archive verified — ready to restore.",
+                    "finished_at": now_secs(),
+                    "error": "",
+                    "preview": prepared.preview,
+                })),
+                Err(err) => broker.update_restore_status(json!({
+                    "id": token_clone,
+                    "status": "verify_failed",
+                    "stage": "verify_failed",
+                    "message": err.0,
+                    "error": err.0,
+                    "finished_at": now_secs(),
+                    "preview": Value::Null,
+                })),
+            };
         });
 
         Ok(json!({"ok": true, "restore": self.read_restore_status()}))
@@ -2479,13 +2767,13 @@ impl Broker {
         skip_safety_snapshot: bool,
     ) -> BResult<Value> {
         let cfg = self.backup_cfg()?;
+        let jobs = self.admit_restore()?;
         let prepared = {
-            let _lock = self.backup.op_lock.lock().await;
-            if cfg.control_dir.join(JOURNAL_FILE).exists() {
-                return Err(BackupError::new(
-                    "Another backup or restore needs recovery first",
-                ));
-            }
+            let _lock = self
+                .backup
+                .op_lock
+                .try_lock()
+                .map_err(|_| BackupError::new("Another backup operation is active"))?;
             if let Some(token) = verify_token.filter(|t| !t.is_empty()) {
                 if !BACKUP_ID_RE.is_match(token) {
                     return Err(BackupError::new("Invalid verification token"));
@@ -2597,11 +2885,13 @@ impl Broker {
             "finished_at": Value::Null,
             "error": "",
             "pause_schedules": pause_schedules,
-        }));
+            "preview": null,
+        }))?;
 
         let broker = self.clone();
         let rid = restore_id.clone();
         tokio::spawn(async move {
+            let _jobs = jobs;
             broker
                 .run_restore_worker(rid, prepared, pause_schedules, skip_safety_snapshot)
                 .await;
@@ -2631,6 +2921,7 @@ impl Broker {
         let safety_id = short_token(&format!("safety-{restore_id}"));
         let mut recorded: Vec<RecordedService> = Vec::new();
         let mut rolled_back = false;
+        let mut data_at_risk = false;
         let mut last_top: Option<StackTopology> = None;
 
         let _lock = self.backup.op_lock.lock().await;
@@ -2643,17 +2934,17 @@ impl Broker {
             let postgres_sql = destination_postgres_sql(&top)?;
             last_top = Some(top.clone());
 
-            self.update_restore_status(json!({
+            let _ = self.update_restore_status(json!({
                 "stage": "stopping",
                 "message": "Stopping services cleanly…",
             }));
             recorded = self
-                .stop_stack_services(&top, STOP_FOR_RESTORE, Some(("restore", Some(&restore_id))))
+                .stop_stack_services(&top, STOP_FOR_RESTORE, "restore", &restore_id)
                 .await?;
 
             let mut has_safety = false;
             if !skip_safety_snapshot {
-                self.update_restore_status(json!({
+                let _ = self.update_restore_status(json!({
                     "stage": "safety_snapshot",
                     "message": "Creating pre-restore safety snapshot…",
                 }));
@@ -2696,13 +2987,23 @@ impl Broker {
                 has_safety = true;
             }
 
-            self.update_restore_status(json!({
-                "stage": "restoring",
-                "message": "Restoring volumes and verifying checksums…",
-            }));
             let target_map = self
                 .ensure_dynamic_volumes(&top, &prepared.manifest)
                 .await?;
+            let safety_snapshot = has_safety.then_some(safety_id.as_str());
+            // Commit the point of no return before launching any writable helper.
+            data_at_risk = true;
+            self.mark_restore_journal("applying", safety_snapshot)?;
+            atomic_write_bytes(
+                &self.backup_cfg()?.control_dir.join("phase"),
+                b"read-only",
+                0o600,
+                true,
+            )?;
+            let _ = self.update_restore_status(json!({
+                "stage": "restoring",
+                "message": "Restoring volumes and verifying checksums…",
+            }));
             let apply_res = self
                 .run_backup_helper(
                     &top.project,
@@ -2725,7 +3026,7 @@ impl Broker {
 
             let apply_res = async {
                 apply_res?;
-                self.update_restore_status(json!({
+                let _ = self.update_restore_status(json!({
                     "stage": "restoring",
                     "message": "Applying destination PostgreSQL credentials…",
                 }));
@@ -2735,7 +3036,8 @@ impl Broker {
 
             if let Err(apply_err) = apply_res {
                 if has_safety {
-                    self.update_restore_status(json!({
+                    self.remove_backup_helpers(&top.project).await?;
+                    let _ = self.update_restore_status(json!({
                         "stage": "rolling_back",
                         "message": "Restore failed; rolling back to pre-restore safety snapshot…",
                     }));
@@ -2761,6 +3063,8 @@ impl Broker {
                         Some(("restore", Some(&restore_id), true)),
                     )
                     .await?;
+                    self.mark_restore_journal("restart_safe", safety_snapshot)?;
+                    data_at_risk = false;
                     rolled_back = true;
                     return Err(BackupError::new(format!(
                         "Restore failed and was safely rolled back to the previous state: {}",
@@ -2773,45 +3077,22 @@ impl Broker {
                 )));
             }
 
-            // Write optional post-restore schedule pause marker and reset phase to `open`.
+            // Write the optional schedule pause before allowing backend startup.
             let cfg = self.backup_cfg()?;
             let pause_marker = cfg.control_dir.join("post-restore-pause-schedules");
             if pause_schedules {
-                if let Ok(mut f) = File::create(&pause_marker) {
-                    let _ = f
-                        .write_all(restore_id.as_bytes())
-                        .and_then(|()| f.sync_all());
-                    let _ = fs::set_permissions(&pause_marker, fs::Permissions::from_mode(0o600));
-                    if geteuid().is_root() {
-                        let _ = chown(
-                            &pause_marker,
-                            Some(Uid::from_raw(APP_UID)),
-                            Some(Gid::from_raw(APP_UID)),
-                        );
-                    }
-                }
+                atomic_write_bytes(&pause_marker, restore_id.as_bytes(), 0o600, true)?;
             } else {
-                let _ = fs::remove_file(&pause_marker);
+                remove_control(&pause_marker)?;
             }
-            let phase_tmp = cfg.control_dir.join(".phase-restore");
-            if let Ok(mut f) = File::create(&phase_tmp) {
-                let _ = f.write_all(b"open").and_then(|()| f.sync_all());
-                let _ = fs::set_permissions(&phase_tmp, fs::Permissions::from_mode(0o600));
-                if geteuid().is_root() {
-                    let _ = chown(
-                        &phase_tmp,
-                        Some(Uid::from_raw(APP_UID)),
-                        Some(Gid::from_raw(APP_UID)),
-                    );
-                }
-                let _ = fs::rename(&phase_tmp, cfg.control_dir.join("phase"));
-            }
-
-            self.update_restore_status(json!({
+            self.mark_restore_journal("restart_safe", safety_snapshot)?;
+            data_at_risk = false;
+            atomic_write_bytes(&cfg.control_dir.join("phase"), b"open", 0o600, true)?;
+            let _ = self.update_restore_status(json!({
                 "stage": "restarting",
                 "message": "Starting restored Denkzeug services…",
             }));
-            self.start_recorded_services(&recorded, START_AFTER_RESTORE, true)
+            self.start_recorded_services(&recorded, START_AFTER_RESTORE, true, &top.project)
                 .await?;
             recorded.clear();
 
@@ -2820,11 +3101,23 @@ impl Broker {
         .await;
 
         let work_res = match work_res {
-            Err(err) if !recorded.is_empty() => {
-                match self
-                    .start_recorded_services(&recorded, START_AFTER_RESTORE, true)
-                    .await
-                {
+            Err(err) if !data_at_risk && !recorded.is_empty() => {
+                let top = last_top
+                    .as_ref()
+                    .expect("recorded services have a topology");
+                let restart = async {
+                    self.remove_backup_helpers(&top.project).await?;
+                    atomic_write_bytes(
+                        &self.backup_cfg()?.control_dir.join("phase"),
+                        b"open",
+                        0o600,
+                        true,
+                    )?;
+                    self.start_recorded_services(&recorded, START_AFTER_RESTORE, true, &top.project)
+                        .await
+                }
+                .await;
+                match restart {
                     Ok(()) => Err(err),
                     Err(restart_err) => Err(BackupError::new(format!(
                         "{} Restart failed: {}",
@@ -2835,7 +3128,27 @@ impl Broker {
             result => result,
         };
         drop(fence);
-        self.update_restore_status(match work_res {
+        let recovery_required = data_at_risk
+            || self
+                .config
+                .backup
+                .as_ref()
+                .is_some_and(|cfg| present(&cfg.control_dir.join(JOURNAL_FILE)));
+        if recovery_required {
+            if let Err(err) = work_res {
+                eprintln!("Restore requires recovery: {}", err.0);
+            }
+            self.clear_progress();
+            if let Some(top) = last_top {
+                let _ = self.remove_backup_helpers(&top.project).await;
+            }
+            let _ = self.update_restore_status(json!({
+                "status": "failed", "stage": "recovery_required", "message": RECOVERY_MESSAGE,
+                "error": RECOVERY_MESSAGE, "finished_at": now_secs(),
+            }));
+            return; // Keep the journal, prepared archive, and any safety snapshot.
+        }
+        let _ = self.update_restore_status(match work_res {
             Ok(()) => json!({
                 "status": "completed",
                 "stage": "done",

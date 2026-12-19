@@ -277,7 +277,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         listener.local_addr()?
     );
-    let (router, shutdown) = managed_broker(config);
+    let (router, shutdown) = managed_broker(config).await;
     let result = axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await;

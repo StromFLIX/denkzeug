@@ -639,6 +639,8 @@ def recover(path: Path, boot: bool = False):
         start(state["stack"])
     elif original:
         write_fence(state["app"], *original)
+    if state.get("backup_fence"):
+        backup_fence(state["stack"], state["commit"], "release")
     state["status"] = "failed"
     state["safe_to_retry"] = True
     # A failed candidate is not an authorization to start either version. Keep
@@ -707,6 +709,8 @@ def abandon_current(path: Path, *, prior_commit: str | None = None, dry_run: boo
         raise RuntimeError("Temporal version or schemas changed after preflight")
     if not dry_run:
         write_fence(app, *fence)
+        if state.get("backup_fence"):
+            backup_fence(stack, candidate, "release")
         state.update(status="failed", safe_to_retry=True, abandoned=True)
         storage.save(path, state)
     return {"status": "verified" if dry_run else "abandoned", "commit": candidate, "running": live}
@@ -714,9 +718,7 @@ def abandon_current(path: Path, *, prior_commit: str | None = None, dry_run: boo
 
 def finish(path: Path):
     state = load(path)
-    if state["status"] == "completed":
-        return
-    if state["status"] not in {"prepared", "current"}:
+    if state["status"] not in {"prepared", "current", "completed"}:
         raise RuntimeError("Temporal migration is not prepared")
     stack = storage.inventory(storage.containers(), state["app"], state["environment"])
     expected = plan(path)["releases"][-1]
@@ -740,8 +742,83 @@ def finish(path: Path):
             if value == "on-failure" and policy.get("MaximumRetryCount"):
                 value += ":" + str(policy["MaximumRetryCount"])
             docker("update", "--restart=" + value, item["id"])
+    if state.get("backup_fence"):
+        backup_fence(stack, state["commit"], "release")
     state["status"] = "completed"
     save(path, state)
+
+
+def backup_fence(stack: dict, commit: str, action: str):
+    # Mount only the verified broker's named volume in a socketless helper.
+    # No assumption about the host Docker data-root or other stacks' volumes.
+    broker = json.loads(docker("inspect", member(stack, "docker-broker")))[0]
+    destination = storage.env(broker).get("BACKUP_CONTROL_DIR")
+    if not destination:
+        return  # In-app backups are not configured on this stack.
+    volume = storage.volume(broker, destination)
+    controller = json.loads(docker("inspect", "nautionette-temporal-" + stack["app"]))[0]
+    labels = storage.labels(controller)
+    if (
+        labels.get("nautionette.temporal.project") != stack["app"]
+        or labels.get("nautionette.temporal.commit") != commit
+    ):
+        raise RuntimeError("Cannot verify the backup fence controller revision")
+    docker(
+        "run",
+        "--rm",
+        "--network=none",
+        "--security-opt=no-new-privileges:true",
+        "--mount",
+        f"type=volume,source={volume},target=/control",
+        controller["Image"],
+        "python",
+        "/opt/maintenance/temporal_deploy_host.py",
+        "backup-fence",
+        action,
+        commit,
+    )
+
+
+def update_backup_fence(directory: Path, action: str, commit: str):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit) or action not in {"acquire", "release"}:
+        raise ValueError("Invalid deployment fence request")
+    marker = directory / ".broker-deployment"
+    fd = os.open(directory / "jobs.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "r+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.geteuid() == 0:
+            os.fchown(lock.fileno(), 10001, 10001)
+        if os.path.lexists(marker):
+            if marker.read_text() != commit:
+                raise RuntimeError("Another deployment still owns the backup fence")
+            if action == "release":
+                marker.unlink()
+        elif action == "acquire":
+            if (directory / "phase").read_text() != "open" or os.path.lexists(
+                directory / ".broker-live-capture.json"
+            ):
+                raise RuntimeError("A backup or restore is active or needs recovery")
+            for name, active in (
+                ("job.json", {"queued", "draining", "capturing", "packaging"}),
+                (".broker-restore-status.json", {"verifying", "applying"}),
+            ):
+                try:
+                    state = json.loads((directory / name).read_text())
+                except FileNotFoundError:
+                    continue
+                if state["status"] in active:
+                    raise RuntimeError("A backup or restore is active or needs recovery")
+            temporary = marker.with_suffix(".tmp")
+            with temporary.open("w") as stream:
+                stream.write(commit)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.replace(marker)
+        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
 
 
 def launch(path: Path, app: str, environment: str, commit: str):
@@ -780,19 +857,26 @@ def launch(path: Path, app: str, environment: str, commit: str):
         refresh = storage.load(storage.ROOT / "runs" / storage.checked_id(refresh_active.read_text().strip()))
         if refresh["status"] not in {"completed", "failed", "launch_failed"}:
             raise RuntimeError("Staging refresh is unfinished")
+    stack = metadata["stack"]
+    if metadata["from"] != target:
+        # Require physical health without demanding our own completion receipt.
+        storage.health(stack, environment, attempts=1, migration_preflight=True)
+        free_space(path, stack)
+    state["original_fence"] = current_fence(stack, app)
+    try:
+        backup_fence(stack, commit, "acquire")
+    except RuntimeError:
+        # No stack mutations. A missing acknowledgement may have left this
+        # candidate's marker; only the same revision can reacquire it.
+        storage.save(path, {**state, "status": "failed", "safe_to_retry": True})
+        raise
+    state["backup_fence"] = True
     if metadata["from"] == target:
-        state["original_fence"] = current_fence(metadata["stack"], app)
         state["status"] = "current"
         save(path, state)
+        active.write_text(path.name)
         print(json.dumps({"status": "current", "target": target, "shards": metadata["shards"]}))
         return
-    # The new controller itself makes the old deployment's receipt pending.
-    # Require all physical services healthy, without circularly demanding that
-    # this migration has already completed before it can begin.
-    storage.health(metadata["stack"], environment, attempts=1, migration_preflight=True)
-    # Reserve conservative backup capacity using the existing volume sizing check.
-    free_space(path, metadata["stack"])
-    state["original_fence"] = current_fence(metadata["stack"], app)
     save(path, state)
     active.write_text(path.name)
     run(path)
@@ -802,6 +886,10 @@ def main():
     if os.geteuid() != 0:
         raise RuntimeError("Maintenance controller requires its scoped root Docker access")
     os.umask(0o077)
+    if sys.argv[1] == "backup-fence":
+        _, action, commit = sys.argv[1:4]
+        update_backup_fence(Path("/control"), action, commit)
+        return
     mode, raw = sys.argv[1:3]
     path = Path(raw)
     if path.parent != ROOT / "runs" or storage.checked_id(path.name) != path.name:

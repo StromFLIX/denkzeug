@@ -500,6 +500,10 @@ class BackupJobs:
 
     def reserve(self, request: BackupJobRequest) -> BackupJob:
         with self._lock():
+            if (self.control / ".broker-deployment").exists():
+                raise BackupJobBusy("A deployment is in progress or needs reconciliation")
+            if (self.control / ".broker-live-capture.json").exists():
+                raise BackupJobBusy("An interrupted backup or restore requires recovery")
             if self.admission.phase() is not BackupPhase.OPEN:
                 raise BackupJobBusy("A backup hold is still active")
             previous = self._job()
@@ -558,6 +562,8 @@ class BackupJobs:
                 persisted = self._job()
                 if persisted is None or persisted.id != job.id or persisted.status != "queued":
                     return
+                if (self.control / ".broker-deployment").exists():
+                    raise BackupStorageError("A deployment is in progress or needs reconciliation.")
                 override = (
                     persisted.override_space_estimate
                     and persisted.trigger == "manual"

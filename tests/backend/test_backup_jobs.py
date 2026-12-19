@@ -190,6 +190,16 @@ def test_manual_override_keeps_low_space_guard_and_cleans_staging(
         assert "reopened" in adapter.events
 
 
+def test_backup_reservation_rejects_deployment_and_restore_recovery(jobs: BackupJobs) -> None:
+    for name in (".broker-deployment", ".broker-live-capture.json"):
+        marker = jobs.control / name
+        marker.touch()
+        with pytest.raises(BackupJobBusy):
+            jobs.reserve(_REQUEST)
+        marker.unlink()
+    assert jobs.reserve(_REQUEST).status == "queued"
+
+
 def test_restart_never_publishes_queued_job(jobs: BackupJobs) -> None:
     job = jobs.reserve(_REQUEST)
     jobs.reconcile_job()

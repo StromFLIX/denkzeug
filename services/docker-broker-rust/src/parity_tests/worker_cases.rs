@@ -304,7 +304,7 @@ async fn managed_lifespan_joins_the_monitor_without_waiting_for_its_poll_interva
     fixture.daemon.lock().unwrap().worker_health = Some("healthy");
     let mut config = fixture.worker_settings();
     config.reconcile_interval = Some(Duration::from_secs(60));
-    let (router, shutdown) = managed_broker(config);
+    let (router, shutdown) = managed_broker(config).await;
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             if fixture

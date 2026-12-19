@@ -469,17 +469,12 @@ impl BrokerShutdown {
     }
 }
 
-pub fn managed_broker(mut config: Config) -> (Router, BrokerShutdown) {
+pub async fn managed_broker(mut config: Config) -> (Router, BrokerShutdown) {
     let interval = config.reconcile_interval.take();
     let telemetry = config.telemetry.clone();
     let state = new_state(config);
     state.provision_backup_control();
-    if state.backup_configured() {
-        let recovery_broker = state.clone();
-        tokio::spawn(async move {
-            recovery_broker.recover_backup_on_startup().await;
-        });
-    }
+    state.recover_backup_on_startup().await;
     let monitor = interval.map(|interval| {
         let weak = Arc::downgrade(&state);
         let (stopping, mut stopped) = tokio::sync::watch::channel(false);

@@ -89,6 +89,38 @@ async fn maintenance_prepare_reuses_same_revision_and_refuses_ambiguous_previous
 }
 
 #[tokio::test]
+async fn completed_revision_replay_still_reserves_the_backup_fence() {
+    let revision = "b".repeat(40);
+    let f = fixture("completed", &revision, false, true).await;
+    let control = f.root.path();
+    f.daemon
+        .lock()
+        .unwrap()
+        .containers
+        .get_mut(&"1".repeat(64))
+        .unwrap()["Config"]["Env"] = json!([format!("BACKUP_CONTROL_DIR={}", control.display())]);
+    std::fs::write(control.join("phase"), "open").unwrap();
+    let job = control.join("job.json");
+    std::fs::write(&job, r#"{"status":"packaging"}"#).unwrap();
+    let prepare = packed(&payload("prepare"));
+    assert!(
+        crate::maintenance::launch(f.settings(), "broker", &prepare)
+            .await
+            .is_err()
+    );
+    std::fs::remove_file(job).unwrap();
+    crate::maintenance::launch(f.settings(), "broker", &prepare)
+        .await
+        .unwrap();
+    let marker = control.join(".broker-deployment");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), revision);
+    crate::maintenance::launch(f.settings(), "broker", &packed(&payload("finish")))
+        .await
+        .unwrap();
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
 async fn maintenance_ownership_and_malformed_payloads_fail_before_mutation() {
     for fault in ["broker", "controller", "revision", "path", "gzip", "limit"] {
         let f = fixture("completed", &"b".repeat(40), false, true).await;

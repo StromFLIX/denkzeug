@@ -36,6 +36,14 @@ You can restore either a **saved backup** (`··· → Restore this backup…`) 
 3. **Safety snapshot & automatic rollback:** After you confirm with `RESTORE` (and recent password confirmation), `docker-broker` engages its internal maintenance fence, stops `backend` first (using double-`SIGTERM` to expedite drain cleanly) followed by all downstream writer services, optionally captures an automatic pre-restore safety snapshot, restores and checksum-verifies every volume via `backup-tools`, and brings the stack back online. If the copy, checksum verification, or PostgreSQL credential update fails and a safety snapshot was captured, Denkzeug automatically rolls back to that snapshot and restarts. It reports success only after the restarted services, including Temporal and its worker, pass their readiness checks.
 4. **Schedule safety:** By default, *"Pause scheduled workflows after restore"* holds managed Temporal schedules until you review them.
 
+## Interrupted jobs and deployments
+
+Managed Coolify deploys refuse to proceed while a backup or restore is active or needs recovery. Their pre-deploy hook reserves the operation until the post-deploy hook verifies the replacement. Do not bypass these hooks with a manual Compose update while a job or recovery hold exists.
+
+On broker restart, an interrupted archive verification or backup is marked failed. The broker stops its orphaned helpers and only restarts recorded services when the journal proves it is safe. If a restore may have overwritten data (including a failed rollback), the broker reports `recovery_required` and keeps writers offline. It preserves `.broker-live-capture.json` and the prepared and safety snapshots, when available. If the backend is offline, the browser cannot read the broker's status: it stops showing continuous progress and directs the administrator to check the broker.
+
+For operator recovery, keep the affected stack offline. Preserve the control volume, staging volume and encrypted archive before making changes. Use the broker logs and journal to identify the affected Compose project, recorded writer services and safety snapshot. Verify and recover from the safety snapshot or a known-good encrypted backup in isolation. Reconcile service restart policies and any paused schedules; clear the journal and admission hold only after verifying the recovery. Do not delete the journal or force a deploy to bring an unverified stack back online.
+
 ## Offline restore on a brand-new server (CLI)
 
 If you are recovering onto an empty host without a running Denkzeug UI, configure the source instance's PostgreSQL username and password before starting the stack. The offline command restores the database files without changing the stored login credentials.

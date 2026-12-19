@@ -1,6 +1,6 @@
 //! Trusted deployment-only launcher. Never registered as an HTTP route.
 //! The controller retains the reviewed Python migration/restore implementation.
-use std::{collections::BTreeMap, io::Read, time::Duration};
+use std::{collections::BTreeMap, io::Read, path::Path, time::Duration};
 
 use axum::{
     body::Bytes,
@@ -439,6 +439,27 @@ impl Launcher {
                 "Temporal hook must run in the target application's broker",
             ));
         }
+        let control = own["Config"]["Env"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find_map(|value| value.strip_prefix("BACKUP_CONTROL_DIR="))
+            .filter(|value| !value.is_empty());
+        let replay_fence = |acquire| {
+            if let Some(dir) = control {
+                let path = Path::new(dir);
+                if !path.is_absolute()
+                    || crate::backup::fence_replayed_deployment(path, &self.payload.commit, acquire)
+                        .is_err()
+                {
+                    return Err(error(
+                        "Deployment blocked by an active backup, restore, or recovery hold",
+                    ));
+                }
+            }
+            Ok(())
+        };
         let name = format!("nautionette-temporal-{}", self.payload.app);
         let existing = self.inspect(&name).await?;
         if self.payload.mode == "finish" {
@@ -467,6 +488,7 @@ impl Launcher {
             if self.state(&id).await?["status"] != "completed" {
                 return Err(error("Temporal post-deployment verification failed"));
             }
+            replay_fence(false)?;
             self.retire(&id).await?;
             println!(
                 "Temporal deployment verified; maintenance controller stopped and receipt retained."
@@ -568,6 +590,9 @@ impl Launcher {
             }
             match state["status"].as_str().unwrap_or_default() {
                 "prepared" | "current" | "completed" => {
+                    if state["status"] == "completed" {
+                        replay_fence(true)?;
+                    }
                     println!(
                         "Temporal pre-deployment checks passed; ready for container replacement."
                     );

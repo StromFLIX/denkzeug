@@ -15,6 +15,10 @@
       </p>
     </div>
 
+    <p v-else-if="restoreStatusUnknown" class="account-error" role="alert">
+      Restore status is unavailable. It may still be running or require recovery. Ask your server administrator to check the backup broker before retrying or restarting services.
+    </p>
+
     <!-- Phase 1: Setup code + archive + key -> Verify -->
     <form v-else-if="!preview" class="account-form" @submit.prevent="verifyRestore">
       <label v-if="!entryToken">
@@ -194,6 +198,7 @@ const skipSafety = ref(false)
 const confirmation = ref('')
 const busy = ref(false)
 const restoring = ref(false)
+const restoreStatusUnknown = ref(false)
 const restoreBannerDetail = ref('Replacing volumes and restarting services. Waiting for server to come back…')
 const error = ref('')
 
@@ -439,7 +444,13 @@ function beginReconnect (startedAt) {
       sawDowntime = true
       restoreBannerDetail.value = 'Denkzeug is restarting with the restored volumes. Waiting for health check…'
     }
-    reconnectTimer = setTimeout(probe, 2500)
+    if (!restoreStatusUnknown.value && Date.now() / 1000 - startedAt >= 120) {
+      restoring.value = false
+      restoreStatusUnknown.value = true
+      emit('restoring', false)
+    }
+    // Keep checking in the background; longer restores can still reach sign-in.
+    reconnectTimer = setTimeout(probe, restoreStatusUnknown.value ? 15000 : 2500)
   }
   reconnectTimer = setTimeout(probe, 2500)
 }

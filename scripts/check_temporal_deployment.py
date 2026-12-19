@@ -79,6 +79,7 @@ async def run():
                 "chat-sessions",
                 "maxio-data",
                 "agentgateway-data",
+                "backup-control",
             )
         }
         fixture.volumes.extend(volumes.values())
@@ -92,7 +93,11 @@ async def run():
                 "/output-storage": "maxio-data",
             },
             "worker": {"/workflows": "workflows", "/artifacts": "artifacts"},
-            "docker-broker": {"/projects": "projects", "/chat-sessions": "chat-sessions"},
+            "docker-broker": {
+                "/projects": "projects",
+                "/chat-sessions": "chat-sessions",
+                "/control": "backup-control",
+            },
             "maxio": {"/data": "maxio-data"},
             "agentgateway": {"/data": "agentgateway-data"},
         }
@@ -191,6 +196,7 @@ time.sleep(36000)
                     "TARGET_NETWORK": internal,
                     "WORKFLOWS_VOLUME": volumes["workflows"],
                     "BROKER_BIND_ADDR": "127.0.0.1",
+                    **({"BACKUP_CONTROL_DIR": "/control"} if service == "docker-broker" else {}),
                 },
                 restart_policy={"Name": "unless-stopped"},
                 **options,
@@ -238,6 +244,8 @@ time.sleep(36000)
                 )
             )
 
+        broker = services["docker-broker"]
+        assert broker.exec_run(["sh", "-c", "printf open >/control/phase"]).exit_code == 0
         native_hook(payload)
         job = client.containers.get(controller)
         assert state(job)["status"] == "prepared"
@@ -248,6 +256,12 @@ time.sleep(36000)
                 if not services["docker-broker"].attrs["State"].get("Paused"):
                     break
                 await asyncio.sleep(0.5)
+        assert (
+            broker.exec_run(
+                ["sh", "-c", 'read -r owner </control/.broker-deployment; test "$owner" = "$APP_VERSION"']
+            ).exit_code
+            == 0
+        )
         old_container = client.containers.get(old)
         assert old_container.status == "exited"
         run_id = next(
@@ -262,6 +276,7 @@ time.sleep(36000)
             container.start()
         native_hook({**payload, "mode": "finish"})
         assert state(job)["status"] == "completed"
+        assert broker.exec_run(["sh", "-c", "test ! -e /control/.broker-deployment"]).exit_code == 0
         job.reload()
         assert job.status == "exited"
         assert job.attrs["HostConfig"]["RestartPolicy"]["Name"] == "no"
@@ -274,6 +289,9 @@ time.sleep(36000)
         native_hook(payload)
         assert client.containers.get(controller).id == job.id
         assert state(job)["status"] == "completed"
+        assert broker.exec_run(["sh", "-c", "test -f /control/.broker-deployment"]).exit_code == 0
+        native_hook({**payload, "mode": "finish"})
+        assert broker.exec_run(["sh", "-c", "test ! -e /control/.broker-deployment"]).exit_code == 0
         # Simulate Coolify failing after a no-op pre-hook and before container
         # replacement. The next candidate must restore the original fence,
         # abandon the stale controller and then create its own proof.

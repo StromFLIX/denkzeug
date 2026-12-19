@@ -45,7 +45,11 @@
       </div>
     </div>
 
-    <template v-if="overview && !restoring">
+    <p v-if="restoreReconnectError || (!restoring && !restoreNeedsRecovery && overview?.restore?.status === 'failed')" class="settings-state settings-state--error backup-callout" role="alert">
+      {{ restoreReconnectError || overview.restore.message || 'Restore did not complete.' }}
+    </p>
+
+    <template v-if="overview && !restoring && !restoreReconnectError">
       <!-- Live 4-stage backup progress card -->
       <div v-if="busy" class="backup-progress-card" role="status" aria-live="polite">
         <div class="backup-progress-card__head">
@@ -81,13 +85,12 @@
         role="status"
       >
         <div>
-          <strong>{{ phase === 'recovery-required' ? 'Backup recovery required' : 'Backups unavailable' }}</strong>
+          <strong>{{ restoreNeedsRecovery ? 'Restore recovery required' : phase === 'recovery-required' ? 'Backup recovery required' : 'Backups unavailable' }}</strong>
           <p>
-            {{
-              phase === 'recovery-required'
-                ? 'An interrupted backup left the write hold active. Check the backup service logs before resuming.'
-                : 'The Compose backup service is not connected yet. Start the backup service in your stack to enable snapshots.'
-            }}
+            {{ restoreNeedsRecovery ? overview.restore.message
+              : phase === 'recovery-required'
+                ? 'An interrupted backup left a maintenance hold active. Check the backup service logs before resuming.'
+                : 'The Compose backup service is not connected yet. Start the backup service in your stack to enable snapshots.' }}
           </p>
         </div>
         <button type="button" class="btn btn--sm btn--outline" :disabled="loading" @click="load">Check again</button>
@@ -137,9 +140,6 @@
           {{ job.message }}
         </p>
         <p v-if="overview.restore?.status === 'completed' && overview.restore?.message" class="settings-state backup-callout backup-callout--ok" role="status">
-          {{ overview.restore.message }}
-        </p>
-        <p v-else-if="overview.restore?.status === 'failed' && overview.restore?.message" class="settings-state settings-state--error backup-callout" role="alert">
           {{ overview.restore.message }}
         </p>
 
@@ -879,6 +879,7 @@ const restoreSkipSafety = ref(false)
 const restoreBusy = ref(false)
 const restoreError = ref('')
 const restoring = ref(false)
+const restoreReconnectError = ref('')
 const restoreStartedAt = ref(0)
 const restoreBannerDetail = ref('Services are stopping to take a safety snapshot, restore volumes, and restart. This page will reconnect automatically.')
 
@@ -897,8 +898,9 @@ const latestBackup = computed(() => backups.value[0] ?? null)
 const hasRecipient = computed(() => isValidAgeRecipient(config.value.recipient))
 const job = computed(() => overview.value?.job ?? null)
 
+const restoreNeedsRecovery = computed(() => overview.value?.restore?.stage === 'recovery_required')
 const phase = computed(() => {
-  if (overview.value?.phase === 'recovery-required') return 'recovery-required'
+  if (restoreNeedsRecovery.value || overview.value?.phase === 'recovery-required') return 'recovery-required'
   if (!overview.value?.available) return 'unavailable'
   if (overview.value.phase === 'read-only') return 'capturing'
   if (overview.value.phase === 'draining') return 'draining'
@@ -1111,7 +1113,7 @@ async function load () {
     overview.value = data
     statusError.value = ''
     if (data?.restore?.status === 'applying') {
-      beginRestoreReconnect(data.restore.started_at || Date.now() / 1000)
+      beginRestoreReconnect(data.restore.started_at || Date.now() / 1000, data.restore.id)
       return
     }
   } catch (err) {
@@ -1520,10 +1522,10 @@ async function applyRestore () {
           pause_schedules: restorePauseSchedules.value,
           skip_safety_snapshot: restoreSkipSafety.value
         }
-    await api.applyBackupRestore(payload, lifetime.signal)
+    const started = await api.applyBackupRestore(payload, lifetime.signal)
     // Keep uploaded file on server — the backup worker cleans it up once restore finishes.
     closeRestoreDialog({ keepUpload: true })
-    beginRestoreReconnect(Date.now() / 1000)
+    beginRestoreReconnect(Date.now() / 1000, started?.id)
   } catch (err) {
     restoreError.value = err.message || 'Could not start restore.'
   } finally {
@@ -1531,7 +1533,7 @@ async function applyRestore () {
   }
 }
 
-function beginRestoreReconnect (startedAt) {
+function beginRestoreReconnect (startedAt, restoreId) {
   restoring.value = true
   restoreStartedAt.value = startedAt
   clearTimeout(pollTimer)
@@ -1543,25 +1545,30 @@ function beginRestoreReconnect (startedAt) {
       await api.health()
       if (sawDowntime || Date.now() / 1000 - startedAt > 12) {
         const data = await api.backups(AbortSignal.timeout(8000)).catch(() => null)
-        if (!data || data.restore?.status !== 'applying') {
-          restoring.value = false
-          if (data) {
+        const status = data?.restore
+        if (status && (!restoreId || status.id === restoreId)) {
+          if (status.status === 'failed' || status.status === 'completed') {
+            restoring.value = false
             overview.value = data
-            if (data.restore?.status === 'completed') {
+            restoreReconnectError.value = ''
+            if (status.status === 'completed') {
               $q.notify({ type: 'positive', message: 'Instance restored successfully' })
             }
-          } else {
-            globalThis.location.reload()
+            return
           }
-          return
+          if (status.status === 'applying' && status.message) restoreBannerDetail.value = status.message
         }
-        if (data.restore?.message) restoreBannerDetail.value = data.restore.message
       }
     } catch {
       sawDowntime = true
       restoreBannerDetail.value = 'Denkzeug is restarting with the restored volumes. Waiting for health check…'
     }
-    reconnectTimer = setTimeout(probe, 3000)
+    // Backend is intentionally offline during writes and may stay offline for recovery.
+    if (Date.now() / 1000 - startedAt >= 120) {
+      restoring.value = false
+      restoreReconnectError.value = 'Restore status is unavailable. It may still be running or require recovery. Ask your server administrator to check the backup broker before retrying or restarting services.'
+    }
+    reconnectTimer = setTimeout(probe, restoreReconnectError.value ? 15000 : 3000)
   }
   reconnectTimer = setTimeout(probe, 2500)
 }

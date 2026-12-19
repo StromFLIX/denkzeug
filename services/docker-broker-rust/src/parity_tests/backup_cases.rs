@@ -197,6 +197,154 @@ async fn get_json(app: &Router, path: &str) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
+async fn startup_recovery_only_restarts_proven_safe_journals() {
+    for case in [
+        "capture",
+        "stopping",
+        "restart_safe",
+        "applying",
+        "legacy",
+        "corrupt",
+        "restart_fails",
+    ] {
+        let f = Fixture::new().await;
+        let (state, control) = backup_fixture(&f, "proj-stage");
+        let id = {
+            let mut d = f.daemon.lock().unwrap();
+            let ids = seed_stack(&mut d, "proj-stage", "staging", "v1.35.0");
+            let svc = if case == "capture" {
+                "postgres"
+            } else {
+                "backend"
+            };
+            let id = ids[svc].clone();
+            d.containers.get_mut(&id).unwrap()["State"] =
+                json!({"Status": "exited", "Running": false, "Health": {"Status": "healthy"}});
+            for project in ["proj-stage", "proj-prod"] {
+                let helper = next_id(&mut d);
+                d.containers.insert(helper.clone(), json!({"Id": helper, "Config": {"Labels": {"com.docker.compose.project": project, "denkzeug.backup.helper": "true"}}}));
+            }
+            if case == "restart_fails" {
+                d.fail
+                    .push(("POST".into(), format!("/containers/{id}/start"), 500, 1));
+            }
+            id
+        };
+        let is_capture = case == "capture";
+        let mut journal = json!({
+            "project": "proj-stage", "operation": if is_capture { "capture" } else { "restore" },
+            "phase": if matches!(case, "applying" | "restart_safe") { case } else { "stopping" },
+            "services": [{"id": id, "service": if is_capture { "postgres" } else { "backend" }, "restart": "unless-stopped", "grace": 90}],
+            "updated_at": 1.0, "safety_snapshot": "safety-id"
+        });
+        if case == "legacy" {
+            journal.as_object_mut().unwrap().remove("operation");
+        }
+        let raw = if case == "corrupt" {
+            "{broken".to_owned()
+        } else {
+            journal.to_string()
+        };
+        let path = control.join(".broker-live-capture.json");
+        std::fs::write(&path, &raw).unwrap();
+        if is_capture {
+            std::fs::write(control.join("job.json"), r#"{"status":"capturing"}"#).unwrap();
+        } else {
+            std::fs::write(
+                control.join(".broker-restore-status.json"),
+                r#"{"id":"restore-id","status":"applying"}"#,
+            )
+            .unwrap();
+        }
+        state.recover_backup_on_startup().await;
+        let app = router_for_state(state.clone());
+        let (_, status) = get_json(&app, "/backup/status").await;
+        let safe = matches!(case, "capture" | "stopping" | "restart_safe");
+        assert_eq!(path.exists(), !safe, "{case}");
+        assert_eq!(status["maintenance"], !safe, "{case}");
+        assert!(status["progress"].is_null(), "{case}");
+        if !safe {
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+            let (_, reply) = post_json(&app, "/backup/release", json!({})).await;
+            assert_eq!(reply["ok"], false);
+            assert_eq!(std::fs::read(control.join("phase")).unwrap(), b"read-only");
+        }
+        if is_capture {
+            let job: Value =
+                serde_json::from_slice(&std::fs::read(control.join("job.json")).unwrap()).unwrap();
+            assert_eq!(job["status"], "failed");
+        } else {
+            assert_eq!(status["restore"]["id"], "restore-id");
+            assert_eq!(status["restore"]["status"], "failed");
+            assert_eq!(
+                status["restore"]["stage"],
+                if safe {
+                    "interrupted"
+                } else {
+                    "recovery_required"
+                }
+            );
+            assert!(status["restore"]["finished_at"].is_number());
+        }
+        let d = f.daemon.lock().unwrap();
+        assert_eq!(d.containers[&id]["State"]["Running"], safe, "{case}");
+        assert_eq!(
+            d.containers
+                .values()
+                .filter(|c| c["Config"]["Labels"]["denkzeug.backup.helper"] == "true")
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn startup_finishes_interrupted_verification_and_packaging_without_a_journal() {
+    let f = Fixture::new().await;
+    seed_stack(
+        &mut f.daemon.lock().unwrap(),
+        "proj-stage",
+        "staging",
+        "v1.35.0",
+    );
+    let (state, control) = backup_fixture(&f, "proj-stage");
+    std::fs::write(
+        control.join(".broker-restore-status.json"),
+        r#"{"status":"verifying"}"#,
+    )
+    .unwrap();
+    std::fs::write(control.join("job.json"), r#"{"status":"packaging"}"#).unwrap();
+    state.recover_backup_on_startup().await;
+    let (_, status) = get_json(&router_for_state(state), "/backup/status").await;
+    assert_eq!(status["restore"]["status"], "verify_failed");
+    let job: Value =
+        serde_json::from_slice(&std::fs::read(control.join("job.json")).unwrap()).unwrap();
+    assert_eq!(job["status"], "failed");
+    assert_eq!(std::fs::read(control.join("phase")).unwrap(), b"open");
+}
+
+#[tokio::test]
+async fn restore_and_capture_reject_a_pending_deployment() {
+    let f = Fixture::new().await;
+    let (state, control) = backup_fixture(&f, "proj-stage");
+    std::fs::write(control.join(".broker-deployment"), "a".repeat(40)).unwrap();
+    let app = router_for_state(state);
+    for (path, body) in [
+        (
+            "/backup/restore/verify",
+            json!({"secret_key": format!("AGE-SECRET-KEY-1{}", "Q".repeat(58))}),
+        ),
+        ("/backup/restore/start", json!({})),
+        ("/backup/capture", json!({"job_id": "a".repeat(32)})),
+    ] {
+        let (_, result) = post_json(&app, path, body).await;
+        assert_eq!(result["ok"], false);
+        assert!(result["message"].as_str().unwrap().contains("deployment"));
+    }
+    assert!(f.daemon.lock().unwrap().calls.is_empty());
+}
+
+#[tokio::test]
 async fn backup_inventory_scopes_strictly_to_own_project_on_shared_host() {
     let f = Fixture::new().await;
     {
@@ -727,15 +875,25 @@ async fn restore_start_stops_backend_first_with_double_sigterm_never_stops_broke
 
 #[tokio::test]
 async fn restore_automatically_rolls_back_to_safety_snapshot_when_apply_fails() {
-    assert_restore_rollback(false).await;
+    assert_restore_rollback(false, false, false).await;
 }
 
 #[tokio::test]
 async fn restore_automatically_rolls_back_when_the_postgres_login_role_cannot_be_updated() {
-    assert_restore_rollback(true).await;
+    assert_restore_rollback(true, false, false).await;
 }
 
-async fn assert_restore_rollback(fail_reconciliation: bool) {
+#[tokio::test]
+async fn an_unrecoverable_apply_keeps_the_journal_and_writers_offline() {
+    assert_restore_rollback(false, true, false).await;
+    assert_restore_rollback(false, false, true).await;
+}
+
+async fn assert_restore_rollback(
+    fail_reconciliation: bool,
+    fail_rollback: bool,
+    skip_safety: bool,
+) {
     let f = Fixture::new().await;
     let backup_id = "f".repeat(32);
     {
@@ -773,8 +931,10 @@ async fn assert_restore_rollback(fail_reconciliation: bool) {
             .push_back("pg_controldata (PostgreSQL) 17.4\n".into());
         d.helper_outputs
             .push_back("Database cluster state:               shut down\n".into());
-        d.helper_outputs
-            .push_back(json!({"ok": true, "manifest": {"id": "e".repeat(32)}}).to_string());
+        if !skip_safety {
+            d.helper_outputs
+                .push_back(json!({"ok": true, "manifest": {"id": "e".repeat(32)}}).to_string());
+        }
         if fail_reconciliation {
             d.helper_outputs.push_back(json!({"ok": true}).to_string());
             d.helper_exits.extend([0, 0, 0, 0, 0, 0, 0, 0, 1]);
@@ -784,12 +944,12 @@ async fn assert_restore_rollback(fail_reconciliation: bool) {
             );
         }
         d.helper_outputs.push_back(
-            json!({"ok": true, "restored": ["backend-data"], "bytes": 2048}).to_string(),
+            json!({"ok": !fail_rollback, "restored": ["backend-data"], "bytes": 2048}).to_string(),
         );
         d.helper_outputs
             .push_back(json!({"ok": true, "removed": []}).to_string());
     }
-    let (state, _control) = backup_fixture(&f, "proj-stage");
+    let (state, control) = backup_fixture(&f, "proj-stage");
     let app = router_for_state(state.clone());
 
     let secret_key = format!("AGE-SECRET-KEY-1{}", "Q".repeat(58));
@@ -806,7 +966,7 @@ async fn assert_restore_rollback(fail_reconciliation: bool) {
     let (_, start_body) = post_json(
         &app,
         "/backup/restore/start",
-        json!({"verify_token": token, "pause_schedules": true, "skip_safety_snapshot": false}),
+        json!({"verify_token": token, "pause_schedules": true, "skip_safety_snapshot": skip_safety}),
     )
     .await;
     assert_eq!(start_body["ok"], true);
@@ -821,6 +981,34 @@ async fn assert_restore_rollback(fail_reconciliation: bool) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(final_status["status"], "failed");
+    if fail_rollback || skip_safety {
+        assert_eq!(final_status["stage"], "recovery_required", "{final_status}");
+        let journal: Value = serde_json::from_slice(
+            &std::fs::read(control.join(".broker-live-capture.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(journal["phase"], "applying");
+        assert_eq!(journal["safety_snapshot"].is_string(), !skip_safety);
+        assert!(control.join(".broker-prepared-restore.json").exists());
+        assert_eq!(std::fs::read(control.join("phase")).unwrap(), b"read-only");
+        assert!(state.maintenance_active());
+        assert!(
+            !f.daemon
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .any(|(method, path, _)| method == "POST"
+                    && path.ends_with("/start")
+                    && journal["services"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|svc| path
+                            == &format!("/containers/{}/start", svc["id"].as_str().unwrap())))
+        );
+        return;
+    }
     assert_eq!(final_status["stage"], "rolled_back", "{final_status}");
     if fail_reconciliation {
         assert!(

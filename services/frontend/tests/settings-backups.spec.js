@@ -370,6 +370,15 @@ test('in-UI restore verifies archive online, requires RESTORE confirmation, and 
     }
   ])
   await expect(page.getByText(/Restoring instance/)).toBeVisible()
+  mock.state.restore = {
+    id: 'r'.repeat(32),
+    status: 'failed',
+    stage: 'recovery_required',
+    message: 'Data may have been overwritten. Contact your server administrator.'
+  }
+  await expect(page.getByText('Restore recovery required', { exact: true })).toBeVisible({ timeout: 20000 })
+  await expect(page.getByRole('button', { name: 'Restore from file…' })).toHaveCount(0)
+  await expect(page.getByText(/Restoring instance/)).toHaveCount(0)
 })
 
 test('restore from uploaded file streams chunks once and reuses verify token on apply', async ({ page }) => {
