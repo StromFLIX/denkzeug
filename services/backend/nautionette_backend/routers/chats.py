@@ -32,13 +32,9 @@ from .. import (
     provenance,
     workflow_task_titles,
 )
-from ..agent import (
-    agent_job,
-    promote_chat,
-    summarise_for_title,
-)
+from ..agent import agent_job, promote_chat
 from ..background import is_draining, spawn
-from ..chat_titles import rewrite_chat_title, title_context, title_messages
+from ..chat_titles import rewrite_chat_title, schedule_initial_title, title_context, title_messages
 from ..config import settings
 from ..conversations import (
     chat_snapshots,
@@ -592,7 +588,6 @@ async def submit_message(
         reason = model_info.get("image_support_reason") or "This model is text-only."
         raise HTTPException(422, f"{reason} Choose an image-capable model/API route to send images.")
 
-    has_history = bool(db.one("SELECT id FROM messages WHERE chat_id = ? LIMIT 1", (chat_id,)))
     message_id = payload.get("message_id") or new_id("trn", 32)
     if not isinstance(message_id, str) or len(message_id) > 128:
         raise HTTPException(status_code=400, detail="message_id must be a string of at most 128 characters")
@@ -626,29 +621,14 @@ async def submit_message(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except sqlite3.IntegrityError as exc:
         raise HTTPException(status_code=409, detail="This chat is still answering; retry shortly.") from exc
-    if (
-        created
-        and chat["title_state"] == "provisional"
-        and chat["title"] in {"New chat", ""}
-        and not has_history
-    ):
+    if created and chat["title_state"] == "provisional" and chat["title"] in {"New chat", ""}:
         workflow = origin.get("workflow") if origin and origin.get("kind") == "workflow" else None
         title_source = text or "File attachment"
+        preview = None
         if workflow:
             preview = workflow_task_titles.fallback_title(workflow)
             title_source = workflow_task_titles.title_input(workflow, title_source)
-        else:
-            preview = summarise_for_title(title_source)
-        changed = db.execute(
-            "UPDATE chats SET title = ? WHERE id = ? AND title_revision = ? AND title_state = 'provisional'",
-            (preview, chat_id, chat["title_revision"]),
-        ).rowcount
-        if changed:
-            spawn(
-                rewrite_chat_title(chat_id, title_source[:12000], effective_model_id, preview),
-                name=f"chat-title-{chat_id}",
-                backup_work=True,
-            )
+        schedule_initial_title(chat_id, message_id, title_source, effective_model_id, preview=preview)
 
     job = agent_job(
         prompt=text,

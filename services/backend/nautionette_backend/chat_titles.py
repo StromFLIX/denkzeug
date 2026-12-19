@@ -10,6 +10,8 @@ import time
 from typing import Any
 
 from . import system_generation
+from .agent import summarise_for_title
+from .background import spawn
 from .backup_write_fence import background_writer
 from .clients import gateway
 from .db import db
@@ -51,6 +53,24 @@ def title_context(messages: list[dict[str, Any]]) -> str:
             text = text[:1000] + "\n[…]\n" + text[-400:]
         context.append({"role": message["role"], "content": text})
     return json.dumps(context, ensure_ascii=False)
+
+
+def schedule_initial_title(
+    chat_id: str, message_id: str, text: str, model: str, *, preview: str | None = None
+) -> None:
+    """Show a fallback on first admission, then generate a title off the turn's hot path."""
+    preview = preview if preview is not None else summarise_for_title(text)
+    changed = db.execute(
+        "UPDATE chats SET title = ? WHERE id = ? AND title_state = 'provisional' "
+        "AND title IN ('New chat', '') AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = ? AND id != ?)",
+        (preview, chat_id, chat_id, message_id),
+    ).rowcount
+    if changed:
+        spawn(
+            rewrite_chat_title(chat_id, text[:12000], model, preview),
+            name=f"chat-title-{chat_id}",
+            backup_work=True,
+        )
 
 
 @background_writer

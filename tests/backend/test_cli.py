@@ -1,9 +1,11 @@
 """External runner contract, tested through the real account boundary and chat store."""
 
+import asyncio
 import base64
 import json
 import time
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import httpx
@@ -86,6 +88,101 @@ def test_scoped_device_and_safe_browser_handoff(client, anonymous, available):
     assert branch["cli"] is None and branch["project_ids"] == [] and branch["pi_session_id"] is None
     copied = client.get(f"/api/chats/{branch['id']}").json()
     assert [message["content"] for message in copied["messages"]] == ["Browser prompt", "From Pi"]
+
+
+@pytest.mark.parametrize("source", ["terminal", "browser"])
+@pytest.mark.parametrize("rename", [False, True])
+async def test_cli_first_prompt_gets_a_background_title(client, available, live, monkeypatch, source, rename):
+    cli_http = external(create(client, ("cli:connect",))["secret"])
+    chat_id, runner, _ = connect(cli_http)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def generate(*_args):
+        started.set()
+        await release.wait()
+        return "Inspect NAS storage"
+
+    title = AsyncMock(side_effect=generate)
+    monkeypatch.setattr(live.gateway, "chat_title", title)
+    text = "Can you help me check the available storage on my NAS?"
+    message_id = uuid4()
+    transport = httpx.ASGITransport(app=main.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://backend.test") as http:
+        browser_headers = dict(client.headers)
+        cli_headers = {**dict(cli_http.headers), "X-Denkzeug-Runner": runner}
+        if source == "terminal":
+            path = f"{BASE}/sessions/{chat_id}/turns"
+            headers, payload, status = cli_headers, {"id": str(message_id), "text": text}, 200
+        else:
+            path = f"/api/chats/{chat_id}/messages"
+            headers, payload, status = browser_headers, {"message_id": message_id.hex, "text": text}, 202
+        chat_path = f"/api/chats/{chat_id}"
+        first = await asyncio.wait_for(http.post(path, headers=headers, json=payload), timeout=2)
+        assert first.status_code == status, first.text
+        task = next(task for task in asyncio.all_tasks() if task.get_name() == f"chat-title-{chat_id}")
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            assert (await http.get(chat_path, headers=browser_headers)).json()["chat"]["title"] == text
+            retry = await http.post(path, headers=headers, json=payload)
+            assert retry.status_code == status and retry.json()["turn_id"] == first.json()["turn_id"]
+            if rename:
+                updated = await http.patch(chat_path, headers=browser_headers, json={"title": "My NAS"})
+                assert updated.status_code == 200, updated.text
+        finally:
+            release.set()
+            await asyncio.wait_for(task, timeout=2)
+        snapshot = (await http.get(chat_path, headers=browser_headers)).json()
+        assert snapshot["chat"]["title"] == ("My NAS" if rename else "Inspect NAS storage")
+        assert [message["content"] for message in snapshot["messages"]] == [text]
+    title.assert_awaited_once()
+    assert title.await_args.args[::2] == (MODEL, text)
+
+
+async def test_cli_title_refines_once_after_three_successful_turns(client, available, db, live, monkeypatch):
+    cli_http = external(create(client, ("cli:connect",))["secret"])
+    chat_id, runner, _ = connect(cli_http)
+    title = AsyncMock(side_effect=["Inspect NAS storage", "Plan NAS storage upgrade"])
+    monkeypatch.setattr(live.gateway, "chat_title", title)
+    spawn = Mock(wraps=cli_sessions.spawn)
+    tasks: list[asyncio.Task[None]] = []
+
+    def track(*args, **kwargs):
+        task = spawn(*args, **kwargs)
+        tasks.append(task)
+        return task
+
+    monkeypatch.setattr(cli_sessions, "spawn", track)
+    headers = {**dict(cli_http.headers), "X-Denkzeug-Runner": runner}
+    transport = httpx.ASGITransport(app=main.app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://backend.test", headers=headers
+    ) as http:
+        for index, flags in enumerate(({}, {"error": True}, {}, {"interrupted": True}, {}, {})):
+            start = await http.post(
+                f"{BASE}/sessions/{chat_id}/turns", json={"id": str(uuid4()), "text": f"Question {index}"}
+            )
+            assert start.is_success, start.text
+            events_path = f"{BASE}/sessions/{chat_id}/turns/{start.json()['turn_id']}/events"
+            events = [
+                {"seq": 1, "type": "delta", "text": f"Reply {index}"},
+                {"seq": 2, "type": "finish", **flags},
+            ]
+            # A lost acknowledgement must not schedule another refinement.
+            for _ in range(2):
+                response = await http.post(events_path, json={"events": events})
+                assert response.json() == {"ack": 2}
+            if tasks:
+                await asyncio.wait_for(asyncio.gather(*tasks), timeout=2)
+                tasks.clear()
+            assert title.await_count == (1 if index < 4 else 2)
+    assert spawn.call_count == 4
+    assert db.get_chat(chat_id)["title"] == "Plan NAS storage upgrade"
+    transcript = json.loads(title.await_args.args[2])
+    assert [entry["content"] for entry in transcript if entry["role"] == "assistant"] == [
+        "Reply 0",
+        "Reply 2",
+        "Reply 4",
+    ]
 
 
 def test_local_tool_previews_survive_live_and_saved_chat_snapshots(client, available):

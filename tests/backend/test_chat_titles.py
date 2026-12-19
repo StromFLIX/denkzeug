@@ -8,7 +8,6 @@ import httpx
 import pytest
 from nautionette_backend import chat_titles, main, model_tiers
 from nautionette_backend.events import bus
-from nautionette_backend.routers import chats
 
 from ..conftest import APP_TOKEN
 
@@ -99,7 +98,7 @@ async def test_slow_title_generation_does_not_block_the_answer(backend, live, mo
             finished.set()
 
     monkeypatch.setattr(live.gateway, "chat_title", generate)
-    monkeypatch.setattr(chats, "rewrite_chat_title", rewrite)
+    monkeypatch.setattr(chat_titles, "rewrite_chat_title", rewrite)
     chat = backend.db.create_chat("New chat", "default", "openai/gpt-4o-mini")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=main.app),

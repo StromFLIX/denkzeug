@@ -15,8 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import access, account_streams, agent_profiles, backup_runtime
 from .agent import Timeline
-from .background import is_draining
+from .background import is_draining, spawn
 from .backup_write_fence import background_writer
+from .chat_titles import refine_chat_title, schedule_initial_title
 from .db import db
 from .events import bus
 from .model_diagnostics import ModelDiagnostic, failure_text
@@ -238,10 +239,7 @@ def accept(
     except (ValueError, sqlite3.IntegrityError) as exc:
         raise HTTPException(409, "This CLI chat is busy, or the message ID is already in use") from exc
     if created:
-        db.execute(
-            "UPDATE chats SET title=?, title_state='manual' WHERE id=? AND title_state='provisional'",
-            (" ".join(text.split())[:72], chat_id),
-        )
+        schedule_initial_title(chat_id, turn_id, text, job["model"] or runtime("default_model"))
         db.record_chat_progress(
             turn_id, {"type": "started", "source": "cli"}, [], "Waiting for CLI" if runner_id is None else ""
         )
@@ -369,7 +367,8 @@ def finish(
 
 def ingest(chat_id: str, runner_id: str, turn_id: str, body: Events) -> int:
     row = db.one(
-        "SELECT r.last_seq,t.state,t.stop_requested FROM cli_turns r JOIN chat_turns t ON t.id=r.turn_id "
+        "SELECT r.last_seq,t.state,t.stop_requested,json_extract(t.job, '$.model') AS model "
+        "FROM cli_turns r JOIN chat_turns t ON t.id=r.turn_id "
         "WHERE r.turn_id=? AND t.chat_id=? AND r.runner_id=?",
         (turn_id, chat_id, runner_id),
     )
@@ -384,16 +383,16 @@ def ingest(chat_id: str, runner_id: str, turn_id: str, body: Events) -> int:
         if item.seq != ack + 1 or row["state"] != "running":
             raise HTTPException(409, "CLI event sequence is out of sync")
         if item.type == "finish":
-            finish(
-                turn_id,
-                seq=item.seq,
-                interrupted=item.interrupted or bool(row["stop_requested"]),
-                error=item.error,
-            )
-            bus.publish(
-                "chat.answered",
-                {"chat_id": chat_id, "ok": not (item.error or item.interrupted or row["stop_requested"])},
-            )
+            interrupted = item.interrupted or bool(row["stop_requested"])
+            finish(turn_id, seq=item.seq, interrupted=interrupted, error=item.error)
+            ok = not (item.error or interrupted)
+            bus.publish("chat.answered", {"chat_id": chat_id, "ok": ok})
+            if ok:
+                spawn(
+                    refine_chat_title(chat_id, row["model"] or runtime("default_model")),
+                    name=f"chat-title-refine-{chat_id}",
+                    backup_work=True,
+                )
             return item.seq
         event: dict[str, Any] = {"type": item.type, "source": "cli"}
         if item.type == "delta":
