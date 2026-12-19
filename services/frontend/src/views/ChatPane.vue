@@ -1,14 +1,14 @@
 <template>
   <div v-if="!chatId && route.query.archive === '1'" class="archive-overview grow">
-    <span class="material-icons" aria-hidden="true">archive</span>
-    <h2>Archived chats</h2>
+    <span class="material-icons" aria-hidden="true">visibility_off</span>
+    <h2>Hidden chats</h2>
     <p>Select a conversation to see its messages and published outputs.</p>
   </div>
   <ChatWelcome v-else-if="!chatId" :key="route.query.welcome === '1'" :busy="starting" :start-label="startLabel" :start-error="startError" @start="start" />
 
   <div v-else class="thread stack grow">
     <header class="pane-head thread__header" data-skin-part="header">
-      <button class="btn btn--icon pane-head__back" :aria-label="route.query.archive === '1' ? 'Back to archived chats' : 'Back to chats'" @click="backTo(chatLocation())">
+      <button class="btn btn--icon pane-head__back" :aria-label="route.query.archive === '1' ? 'Back to hidden chats' : 'Back to chats'" @click="backTo(chatLocation())">
         <span class="material-icons" aria-hidden="true">arrow_back</span>
         <span v-if="draftCount" class="pane-head__badge">{{ draftCount }}</span>
       </button>

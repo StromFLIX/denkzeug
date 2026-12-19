@@ -16,8 +16,8 @@
 
     <RouterLink v-if="section === 'chats' && !archived && !selectedAgent && archivedCount"
       :to="archivedChatsLocation()" class="side__archive">
-      <span class="material-icons" aria-hidden="true">archive</span>
-      <span class="grow">Archived chats</span>
+      <span class="material-icons" aria-hidden="true">visibility_off</span>
+      <span class="grow">Hidden chats</span>
       <span class="side__archive-count" :aria-label="`${archivedCount} chats`">{{ archivedCount }}</span>
       <span class="material-icons" aria-hidden="true">chevron_right</span>
     </RouterLink>
@@ -47,13 +47,13 @@
         <p v-if="readError" class="side__error caption" role="alert">{{ readError }}</p>
         <template v-if="archived">
           <p v-if="archive.error" class="side__error caption" role="alert">{{ archive.error }} <button class="btn btn--sm" type="button" @click="actions.loadArchivedChats()">Retry</button></p>
-          <div v-else-if="archive.offset || archivedCount > ARCHIVE_PAGE_SIZE" class="side__archive-pages" aria-label="Archived chat pages">
+          <div v-else-if="archive.offset || archivedCount > ARCHIVE_PAGE_SIZE" class="side__archive-pages" aria-label="Hidden chat pages">
             <button type="button" class="btn btn--sm" :disabled="archive.loading || !archive.offset" @click="changeArchivePage(-1)">Newer</button>
             <button type="button" class="btn btn--sm" :disabled="archive.loading || archive.offset + ARCHIVE_PAGE_SIZE >= archivedCount" @click="changeArchivePage(1)">Older</button>
           </div>
         </template>
         <p v-if="!filteredChats.length && !(archived && archive.error)" class="side__empty caption" role="status">
-          {{ archived ? (archive.loading ? 'Loading archived chats…' : 'No archived chats.') : 'No chats yet.' }}
+          {{ archived ? (archive.loading ? 'Loading hidden chats…' : 'No hidden chats.') : 'No chats yet.' }}
         </p>
         <p v-else-if="!archived && !visibleCount && !showOlder" class="side__empty caption">
           Nothing active in the last {{ activeLabel }}.
@@ -243,7 +243,7 @@ async function setUnread (chat, unread) {
 }
 
 const selectedAgent = computed(() => section.value === 'chats' ? store.agentNavigation.agents.find(agent => agent.id === route.query.agent) : null)
-const heading = computed(() => archived.value ? 'Archived chats' : selectedAgent.value?.name || ({ chats: 'Chats', workflows: 'Workflows', runs: 'Runs' }[section.value]))
+const heading = computed(() => archived.value ? 'Hidden chats' : selectedAgent.value?.name || ({ chats: 'Chats', workflows: 'Workflows', runs: 'Runs' }[section.value]))
 
 const filteredChats = computed(() => {
   // Partition before building the tree: a visible parent must not pull hidden

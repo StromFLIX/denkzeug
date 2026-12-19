@@ -168,7 +168,7 @@ export const actions = {
     try {
       const data = await guard(() => api.archivedChats(offset, ARCHIVE_PAGE_SIZE))
       if (!current()) return
-      if (!Array.isArray(data?.chats) || !Number.isInteger(data.archived_count)) throw new Error('Could not load archived chats.')
+      if (!Array.isArray(data?.chats) || !Number.isInteger(data.archived_count)) throw new Error('Could not load hidden chats.')
       if (offset > 0 && offset >= data.archived_count) {
         return await actions.loadArchivedChats(Math.max(0, Math.floor((data.archived_count - 1) / ARCHIVE_PAGE_SIZE) * ARCHIVE_PAGE_SIZE))
       }
