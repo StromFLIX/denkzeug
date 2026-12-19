@@ -1952,6 +1952,7 @@ impl Broker {
             "ok": true,
             "datasets": result["datasets"],
             "available_bytes": result["available_bytes"],
+            "guard_space_supported": true,
             "staging_device": result["staging_device"],
             "release": top.release,
             "environment": top.environment,
@@ -1959,7 +1960,7 @@ impl Broker {
         }))
     }
 
-    async fn op_capture(self: &Arc<Self>, job_id: &str) -> BResult<Value> {
+    async fn op_capture(self: &Arc<Self>, job_id: &str, guard_space: bool) -> BResult<Value> {
         if !BACKUP_ID_RE.is_match(job_id) {
             return Err(BackupError::new("Invalid backup job ID"));
         }
@@ -2031,15 +2032,21 @@ impl Broker {
                     None,
                     &vol_map,
                     true,
-                    vec![
-                        "capture".into(),
-                        "--volumes".into(),
-                        "/volumes".into(),
-                        "--target".into(),
-                        format!("/staging/{snap_rel}"),
-                        "--meta".into(),
-                        "/tmp/helper-in/meta.json".into(),
-                    ],
+                    {
+                        let mut args = vec![
+                            "capture".into(),
+                            "--volumes".into(),
+                            "/volumes".into(),
+                            "--target".into(),
+                            format!("/staging/{snap_rel}"),
+                            "--meta".into(),
+                            "/tmp/helper-in/meta.json".into(),
+                        ];
+                        if guard_space {
+                            args.push("--guard-space".into());
+                        }
+                        args
+                    },
                     &[("meta.json", &meta_bytes)],
                     7200,
                     Some(("capture", Some(job_id), false)),
@@ -2104,7 +2111,12 @@ impl Broker {
         Ok(json!({"ok": true}))
     }
 
-    async fn op_package(self: &Arc<Self>, job_id: &str, recipient: &str) -> BResult<Value> {
+    async fn op_package(
+        self: &Arc<Self>,
+        job_id: &str,
+        recipient: &str,
+        guard_space: bool,
+    ) -> BResult<Value> {
         if !BACKUP_ID_RE.is_match(job_id) {
             return Err(BackupError::new("Invalid backup job ID"));
         }
@@ -2130,17 +2142,23 @@ impl Broker {
                 Some((&top.archives_volume, false)),
                 &BTreeMap::new(),
                 true,
-                vec![
-                    "package".into(),
-                    "--staging".into(),
-                    "/staging".into(),
-                    "--archives".into(),
-                    "/archives".into(),
-                    "--job-id".into(),
-                    job_id.to_owned(),
-                    "--recipient".into(),
-                    recipient.to_owned(),
-                ],
+                {
+                    let mut args = vec![
+                        "package".into(),
+                        "--staging".into(),
+                        "/staging".into(),
+                        "--archives".into(),
+                        "/archives".into(),
+                        "--job-id".into(),
+                        job_id.to_owned(),
+                        "--recipient".into(),
+                        recipient.to_owned(),
+                    ];
+                    if guard_space {
+                        args.push("--guard-space".into());
+                    }
+                    args
+                },
                 &[],
                 7200,
                 Some(("package", Some(job_id), false)),
@@ -2909,6 +2927,8 @@ pub(super) async fn inventory(State(broker): State<Arc<Broker>>) -> Response {
 pub(super) struct JobBody {
     #[serde(default)]
     job_id: Option<String>,
+    #[serde(default)]
+    guard_space: bool,
 }
 
 pub(super) async fn capture(
@@ -2918,7 +2938,7 @@ pub(super) async fn capture(
     let Some(job_id) = body.job_id.as_deref() else {
         return respond(Err(BackupError::new("Missing backup job ID")));
     };
-    respond(broker.op_capture(job_id).await)
+    respond(broker.op_capture(job_id, body.guard_space).await)
 }
 
 pub(super) async fn release(State(broker): State<Arc<Broker>>) -> Response {
@@ -2931,6 +2951,8 @@ pub(super) struct PackageBody {
     job_id: Option<String>,
     #[serde(default)]
     recipient: Option<String>,
+    #[serde(default)]
+    guard_space: bool,
 }
 
 pub(super) async fn package(
@@ -2941,7 +2963,7 @@ pub(super) async fn package(
     else {
         return respond(Err(BackupError::new("Missing job ID or recipient")));
     };
-    respond(broker.op_package(job_id, recipient).await)
+    respond(broker.op_package(job_id, recipient, body.guard_space).await)
 }
 
 pub(super) async fn discard(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -40,7 +41,75 @@ def _seed_volumes(root: Path) -> dict[str, str]:
     return core_map
 
 
-def test_volume_helper_inventory_capture_package_verify_and_apply_round_trip(tmp_path: Path) -> None:
+def test_guard_stops_rsync_when_free_space_drops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rsync = shutil.which("rsync")
+    if rsync is None:
+        pytest.skip("rsync binary not installed in sandbox container")
+    monkeypatch.setattr(volume_helper, "_RSYNC", rsync)
+    source, target = tmp_path / "source", tmp_path / "target"
+    source.mkdir()
+    target.mkdir()
+    with (source / "large").open("wb") as stream:
+        stream.truncate(256 * 1024**2)
+    checks = 0
+
+    def fail_during_copy(_path: Path, *, pending_bytes: int = 0) -> None:
+        nonlocal checks
+        assert pending_bytes > 0
+        checks += 1
+        if checks == 2:
+            raise volume_helper.backup_archive.BackupSpaceLow
+
+    monkeypatch.setattr(volume_helper.backup_archive, "check_backup_space", fail_during_copy)
+    with pytest.raises(volume_helper.backup_archive.BackupSpaceLow):
+        volume_helper._rsync(source, target, guard_space=True)
+    assert checks == 2
+    assert not (target / "large").exists()
+    assert (source / "large").stat().st_size == 256 * 1024**2
+
+
+def test_guarded_capture_removes_partial_snapshot_before_returning(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    volumes = tmp_path / "volumes"
+    volumes.mkdir()
+    source = volumes / "projects"
+    source.mkdir()
+    (source / "live").write_bytes(b"original")
+    target = tmp_path / "staging" / "snapshots" / ("a" * 32)
+    other_snapshot = target.with_name("b" * 32)
+    other_snapshot.mkdir(parents=True)
+
+    def fail_copy(_source: Path, dest: Path, **kwargs: object) -> None:
+        assert kwargs["guard_space"] is True
+        (dest / "partial").write_bytes(b"partial")
+        raise volume_helper.backup_archive.BackupSpaceLow
+
+    monkeypatch.setattr(volume_helper, "_rsync_with_progress", fail_copy)
+    monkeypatch.setattr(volume_helper.backup_archive, "check_backup_space", lambda _: None)
+    status = volume_helper.main(
+        [
+            "capture",
+            "--volumes",
+            str(volumes),
+            "--target",
+            str(target),
+            "--guard-space",
+            "--meta-json",
+            json.dumps({"core": {"projects": "fixture"}, "dynamic": {}}),
+        ]
+    )
+    assert status == 1
+    assert "1 GiB free" in capsys.readouterr().err
+    assert not target.exists()
+    assert other_snapshot.exists()
+    assert (source / "live").read_bytes() == b"original"
+
+
+@pytest.mark.parametrize("guard_space", [False, True])
+def test_volume_helper_inventory_capture_package_verify_and_apply_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, guard_space: bool
+) -> None:
     volumes = tmp_path / "volumes"
     volumes.mkdir()
     staging = tmp_path / "staging"
@@ -55,8 +124,11 @@ def test_volume_helper_inventory_capture_package_verify_and_apply_round_trip(tmp
     assert inv["available_bytes"] > 0
     assert isinstance(inv["staging_device"], int)
 
-    if not Path("/usr/bin/rsync").exists():
+    rsync = shutil.which("rsync")
+    if rsync is None:
         pytest.skip("rsync binary not installed in sandbox container")
+    monkeypatch.setattr(volume_helper, "_RSYNC", rsync)
+    monkeypatch.setattr(volume_helper.backup_archive, "MIN_OVERRIDE_FREE_BYTES", 1)
 
     snap_id = "a" * 32
     snap_root = staging / "snapshots" / snap_id
@@ -70,23 +142,26 @@ def test_volume_helper_inventory_capture_package_verify_and_apply_round_trip(tmp
         "dynamic": {},
         "postgres_image": "sha256:" + "1" * 64,
     }
-    captured = volume_helper.cmd_capture(volumes, snap_root, meta)
+    captured = volume_helper.cmd_capture(volumes, snap_root, meta, guard_space=guard_space)
     manifest = captured["manifest"]
     assert manifest["id"] == snap_id
     assert manifest["format"] == 2
     assert set(manifest["datasets"]) == backup_restore.CORE
 
     # Full package -> verify-restore -> apply round trip when `age` is available.
-    if Path("/usr/bin/age").exists() and Path("/usr/bin/age-keygen").exists():
+    age, age_keygen = shutil.which("age"), shutil.which("age-keygen")
+    if age and age_keygen:
+        monkeypatch.setattr(volume_helper, "_AGE", age)
+        monkeypatch.setattr(volume_helper.backup_archive, "_AGE", age)
         keyfile = tmp_path / "age.key"
-        subprocess.run(  # noqa: S603 -- fixed age-keygen binary
-            ["/usr/bin/age-keygen", "-o", str(keyfile)], check=True, capture_output=True
+        subprocess.run(  # noqa: S603 -- age-keygen from test PATH
+            [age_keygen, "-o", str(keyfile)], check=True, capture_output=True
         )
-        recipient = subprocess.check_output(  # noqa: S603 -- fixed age-keygen binary
-            ["/usr/bin/age-keygen", "-y", str(keyfile)], text=True
+        recipient = subprocess.check_output(  # noqa: S603 -- age-keygen from test PATH
+            [age_keygen, "-y", str(keyfile)], text=True
         ).strip()
 
-        packaged = volume_helper.cmd_package(staging, archives, snap_id, recipient)
+        packaged = volume_helper.cmd_package(staging, archives, snap_id, recipient, guard_space=guard_space)
         assert packaged["published_direct"] is True
         archive_path = archives / f"denkzeug-{snap_id}.tar.gz.age"
         assert archive_path.is_file()

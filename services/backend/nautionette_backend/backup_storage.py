@@ -35,6 +35,7 @@ class BackupEstimate(BaseModel):
     target: Headroom
     shared_filesystem: bool
     fits: bool
+    manual_override_min_free_bytes: int | None = None
 
 
 def _available(path: Path) -> int:

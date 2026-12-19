@@ -85,6 +85,7 @@ class Reply(BaseModel):
     model_config = ConfigDict(extra="ignore")
     ok: bool
     published_direct: bool = False
+    guard_space_supported: bool = False
     datasets: list[DatasetSize] = Field(default_factory=list)
     available_bytes: int | None = Field(default=None, ge=0)
     staging_device: int | None = Field(default=None, ge=0)
@@ -132,6 +133,7 @@ class CaptureClient:
         broker_url: str | None = None,
         internal_token: str | None = None,
         direct_publish: bool = False,
+        guard_space: bool = False,
     ) -> None:
         if socket_path is None and not broker_url:
             raise ValueError("CaptureClient requires either socket_path or broker_url")
@@ -140,6 +142,8 @@ class CaptureClient:
         self.internal_token = internal_token if internal_token is not None else settings.internal_token
         self.job_id = job_id
         self.direct_publish = direct_publish
+        self.guard_space = guard_space
+        self.guard_space_supported = False
 
     def _http_request(
         self,
@@ -240,12 +244,15 @@ class CaptureClient:
 
     def capacity(self) -> tuple[list[DatasetSize], int, int]:
         reply = self.inventory()
+        self.guard_space_supported = bool(self.broker_url and reply.guard_space_supported)
+        self._require_space_guard_support()
         if reply.available_bytes is None or reply.staging_device is None:
             raise BackupStorageError("Could not verify private capture storage capacity.")
         return reply.datasets, reply.available_bytes, reply.staging_device
 
     def capture(self) -> None:
-        with self._request("capture"):
+        self._require_space_guard_support()
+        with self._request("capture", extra={"guard_space": True} if self.guard_space else None):
             pass
 
     def release(self) -> None:
@@ -256,10 +263,18 @@ class CaptureClient:
         with self._request("discard"):
             pass
 
+    def _require_space_guard_support(self) -> None:
+        if self.guard_space and not self.guard_space_supported:
+            raise BackupStorageError("This backup service does not support guarded manual backups.")
+
     def package(self, destination: Path, *, recipient: str) -> Reply:
+        self._require_space_guard_support()
         if self.direct_publish or self.broker_url is not None:
             # Socketless `backup-tools` helper writes directly to `backup-archives` with zero duplicate copy!
-            with self._request("package", recipient=recipient, extra={"direct": True}) as (reply, _):
+            extra: dict[str, Any] = {"direct": True}
+            if self.guard_space:
+                extra["guard_space"] = True
+            with self._request("package", recipient=recipient, extra=extra) as (reply, _):
                 if not reply.published_direct:
                     raise BackupStorageError("Backup service did not confirm direct archive publication.")
                 if not destination.is_file() or (

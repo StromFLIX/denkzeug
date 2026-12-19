@@ -18,7 +18,7 @@
           type="button"
           class="btn btn--primary"
           :disabled="!canStartBackup"
-          @click="startBackup"
+          @click="startBackup()"
         >
           <span class="material-icons" aria-hidden="true">download</span>
           {{ starting ? 'Starting…' : busy ? 'Backing up…' : 'Back up now' }}
@@ -320,8 +320,8 @@
           </div>
 
           <p v-if="estimateError" class="settings-state settings-state--error backup-callout" role="alert">{{ estimateError }}</p>
-          <div role="status">
-            <div v-if="capacity" class="backup-estimate-detail">
+          <div v-if="capacity" class="backup-estimate-detail">
+            <div role="status">
               <div class="backup-estimate-detail__head">
                 <strong>Backup space check</strong>
                 <span class="caption" :class="capacity.fits ? 'text-ok' : 'text-danger'">
@@ -341,7 +341,8 @@
               </dl>
               <p class="caption muted">
                 The temporary snapshot and encrypted archive both use disk space while the backup runs.
-                <template v-if="!capacity.fits"> Free up space and check again.</template>
+                <template v-if="!capacity.fits"> This estimate assumes little or no compression savings.</template>
+                <template v-if="!capacity.fits && !canOverrideEstimate"> Free up space and check again.</template>
               </p>
               <strong class="caption">Data to back up: {{ formatBytes(capacity.estimated_bytes) }}</strong>
               <ul class="backup-dataset-list caption muted">
@@ -351,6 +352,15 @@
                 </li>
               </ul>
             </div>
+            <button
+              v-if="canOverrideEstimate"
+              type="button"
+              class="btn btn--sm btn--outline backup-estimate-detail__override"
+              :disabled="!canStartBackup || estimating"
+              @click="confirmSpaceOverride"
+            >
+              Try backup anyway…
+            </button>
           </div>
         </section>
 
@@ -1055,6 +1065,12 @@ const capacityVolumes = computed(() => {
   return volumes.map(row => ({ ...row, shortfall: Math.max(0, row.required - row.available) }))
 })
 
+const canOverrideEstimate = computed(() => {
+  const estimate = capacity.value
+  return estimate && !estimate.fits && estimate.manual_override_min_free_bytes != null &&
+    capacityVolumes.value.every(row => row.available > estimate.manual_override_min_free_bytes)
+})
+
 const scheduleSummary = computed(() => {
   const c = config.value
   const hh = String(c.schedule_hour ?? 3).padStart(2, '0')
@@ -1107,12 +1123,29 @@ async function load () {
   }
 }
 
-async function startBackup () {
+function confirmSpaceOverride () {
+  if (!canOverrideEstimate.value || !canStartBackup.value || estimating.value) return
+  const minimum = formatBytes(capacity.value.manual_override_min_free_bytes)
+  $q.dialog({
+    title: 'Try backup anyway?',
+    message: `This skips the estimate once. The backup monitors disk space to leave at least ${minimum} free on each backup disk. If space runs low, it stops and removes its temporary files without deleting saved backups. Scheduled backups still use the estimate.`,
+    ok: { label: 'Try backup' },
+    cancel: true
+  }).onOk(() => {
+    if (canOverrideEstimate.value && !estimating.value) startBackup(true)
+  })
+}
+
+async function startBackup (overrideSpaceEstimate = false) {
   if (!canStartBackup.value) return
   starting.value = true
   actionError.value = ''
   try {
-    const started = await api.startBackupJob({ destination: 'download' }, lifetime.signal)
+    const started = await api.startBackupJob({
+      destination: 'download',
+      ...(overrideSpaceEstimate ? { override_space_estimate: true } : {})
+    }, lifetime.signal)
+    capacity.value = null
     if (overview.value) overview.value = { ...overview.value, job: started }
     schedulePoll()
   } catch (err) {
@@ -1799,7 +1832,8 @@ onBeforeUnmount(() => {
 .backup-space-list > div { padding-block: var(--space-2); border-top: 1px solid var(--border); }
 .backup-space-list dd { margin: 0; }
 .backup-space-list__shortfall { display: block; }
-.backup-estimate-detail > p { margin: 0 0 var(--space-3); }
+.backup-estimate-detail p { margin: 0 0 var(--space-3); }
+.backup-estimate-detail__override { margin-top: var(--space-3); }
 .backup-dataset-list { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: grid; gap: .3rem; }
 .backup-dataset-list li { display: flex; justify-content: space-between; gap: var(--space-3); }
 

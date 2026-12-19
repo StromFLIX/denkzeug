@@ -188,11 +188,15 @@ class ExecutionAdapter:
             self._await(self._reopen())
 
 
-def capture_client(job_id: str | None = None) -> CaptureClient:
+def capture_client(job_id: str | None = None, *, guard_space: bool = False) -> CaptureClient:
     broker_url, socket_path = _capture_endpoint()
     direct = bool(jobs is not None and jobs.persistent_store)
     if broker_url:
-        return CaptureClient(job_id=job_id, broker_url=broker_url, direct_publish=True)
+        return CaptureClient(
+            job_id=job_id, broker_url=broker_url, direct_publish=True, guard_space=guard_space
+        )
+    if guard_space:
+        raise BackupStorageError("This backup service does not support guarded manual backups.")
     if socket_path:
         return CaptureClient(Path(socket_path), job_id, direct_publish=direct)
     raise BackupStorageError("The capture service is unavailable.")
@@ -203,9 +207,14 @@ def has_capture_transport() -> bool:
     return bool(broker_url or socket_path)
 
 
-def adapter_factory() -> Callable[[str], CaptureAdapter]:
+def adapter_factory() -> Callable[[str, bool], CaptureAdapter]:
     loop = asyncio.get_running_loop()
-    return lambda job_id: ExecutionAdapter(job_id, loop, capture_client(job_id))
+
+    def create(job_id: str, guard_space: bool) -> CaptureAdapter:
+        client = capture_client(job_id, guard_space=True) if guard_space else capture_client(job_id)
+        return ExecutionAdapter(job_id, loop, client)
+
+    return create
 
 
 def phase() -> PhaseStatus:

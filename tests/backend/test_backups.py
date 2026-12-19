@@ -36,7 +36,7 @@ def test_only_human_admin_can_access_backups(anonymous, client, db, controller: 
 
 
 def test_recent_confirmation_validation_and_job_contract(client, db, controller: BackupJobs, monkeypatch):
-    payload = {"destination": "download", "recipient": RECIPIENT}
+    payload = {"destination": "download", "recipient": RECIPIENT, "override_space_estimate": True}
     db.execute("UPDATE auth_sessions SET reauth_at=0 WHERE id='test-session'")
     assert client.post(PATH + "/jobs", json=payload).status_code == 403
     db.execute("UPDATE auth_sessions SET reauth_at=unixepoch() WHERE id='test-session'")
@@ -44,6 +44,7 @@ def test_recent_confirmation_validation_and_job_contract(client, db, controller:
         client.post(PATH + "/jobs", json={"action": "restore", "confirmation": "RESTORE"}).status_code == 422
     )
     assert client.post(PATH + "/jobs", json={**payload, "recipient": "secret-key"}).status_code == 422
+    assert client.post(PATH + "/jobs", json={**payload, "trigger": "scheduled"}).status_code == 422
     monkeypatch.setattr(backups, "validate_recipient", lambda _: None)
     scheduled: list[str] = []
 
@@ -56,6 +57,7 @@ def test_recent_confirmation_validation_and_job_contract(client, db, controller:
     assert response.status_code == 202
     job = BackupJob.model_validate(response.json())
     assert job.status == "queued"
+    assert job.trigger == "manual" and job.override_space_estimate
     assert scheduled == [f"backup-{job.id}"]
     assert client.post(PATH + "/jobs", json=payload).status_code == 409
     assert client.get(PATH + f"/jobs/{job.id}/download").status_code == 404

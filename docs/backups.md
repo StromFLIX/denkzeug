@@ -11,6 +11,10 @@ Backup and restore orchestration lives inside the `FROM scratch` Rust `docker-br
 3. **Automatic schedules & retention:** Configure daily or weekly backups with an IANA timezone and retention count (for example, keep the latest 7 snapshots). Older archives are pruned automatically after each new verified backup succeeds.
 4. **Off-server copies:** Download any encrypted `.tar.gz.age` archive directly from **Settings → Backups** and store it off-host (same-disk backups do not protect against host loss).
 
+### When the space estimate is too high
+
+**Settings → Backups → Check size** budgets for both the temporary snapshot and the encrypted archive. It does not count on compression savings. On Docker broker deployments, **Try backup anyway…** lets an administrator bypass this estimate for one manual backup to the built-in archive volume. Backup writes are monitored to keep at least 1 GiB free on each backup filesystem. If space runs low during capture or encryption, the attempt stops and discards its temporary files without pruning any saved backups. Live data is not rolled back. Scheduled backups and restore checks are unchanged.
+
 ### What is included
 
 Every snapshot captures all 8 core volumes (`backend-data`, `postgres-data`, `maxio-data`, `agentgateway-data`, `workflows`, `artifacts`, `projects`, `chat-sessions`) plus broker-managed extension and creative-app volumes. External `.env` secrets, reverse-proxy/Coolify configuration, and container images are not inside the archive — keep those separately.

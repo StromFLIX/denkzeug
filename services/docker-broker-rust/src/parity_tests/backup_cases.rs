@@ -271,7 +271,12 @@ async fn backup_capture_fences_broker_never_stops_self_and_releases_cleanly() {
     let _leases = lock_control_files(&control, &job_id);
     let app = router_for_state(state.clone());
 
-    let (status, body) = post_json(&app, "/backup/capture", json!({"job_id": job_id})).await;
+    let (status, body) = post_json(
+        &app,
+        "/backup/capture",
+        json!({"job_id": job_id, "guard_space": true}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "capture body: {body}");
     assert_eq!(body["ok"], true, "capture body: {body}");
     assert!(state.maintenance_active());
@@ -317,6 +322,17 @@ async fn backup_capture_fences_broker_never_stops_self_and_releases_cleanly() {
                 "expected {svc} to stop"
             );
         }
+        let capture = d
+            .calls
+            .iter()
+            .find(|(_, path, body)| path == "/containers/create" && body["Cmd"][0] == "capture")
+            .expect("capture helper created");
+        assert!(
+            capture.2["Cmd"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("--guard-space"))
+        );
         // pg_controldata helper MUST run read-only with CapDrop=ALL and CapAdd=[DAC_READ_SEARCH]
         let pg_create = d
             .calls
@@ -865,7 +881,7 @@ async fn backup_status_exposes_live_helper_progress_from_stderr_frames() {
         post_json(
             &app_for_pkg,
             "/backup/package",
-            json!({"job_id": jid, "recipient": format!("age1{}", "q".repeat(58))}),
+            json!({"job_id": jid, "recipient": format!("age1{}", "q".repeat(58)), "guard_space": true}),
         )
         .await
     });
@@ -891,6 +907,20 @@ async fn backup_status_exposes_live_helper_progress_from_stderr_frames() {
     let (status, pkg_body) = pkg_task.await.unwrap();
     assert_eq!(status, StatusCode::OK);
     assert_eq!(pkg_body["ok"], true);
+    {
+        let d = f.daemon.lock().unwrap();
+        let package = d
+            .calls
+            .iter()
+            .find(|(_, path, body)| path == "/containers/create" && body["Cmd"][0] == "package")
+            .expect("package helper created");
+        assert!(
+            package.2["Cmd"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("--guard-space"))
+        );
+    }
     let (_, after) = get_json(&app, "/backup/status").await;
     assert!(after["progress"].is_null());
 }

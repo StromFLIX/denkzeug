@@ -21,10 +21,10 @@ from typing import Annotated, BinaryIO, Literal, Protocol
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .backup_admission import BackupAdmission, BackupDrainTimeout, BackupPhase, BackupRecoveryRequired
-from .backup_archive import validate_recipient
+from .backup_archive import MIN_OVERRIDE_FREE_BYTES, validate_recipient
 from .backup_capture_client import BackupProgress, RestoreState
 from .backup_storage import (
     BackupEstimate,
@@ -98,6 +98,15 @@ class BackupJobRequest(BaseModel):
     destination: Destination = "download"
     recipient: str | None = Field(default=None, pattern=r"^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$")
     trigger: TriggerKind = "manual"
+    override_space_estimate: bool = False
+
+    @model_validator(mode="after")
+    def validate_override(self) -> BackupJobRequest:
+        if self.override_space_estimate and (self.trigger != "manual" or self.destination != "download"):
+            raise ValueError(
+                "The space estimate can only be overridden for a manual backup to the archive volume"
+            )
+        return self
 
 
 class BackupJob(BaseModel):
@@ -109,6 +118,7 @@ class BackupJob(BaseModel):
     bytes: int | None = None
     message: str = ""
     trigger: TriggerKind = "manual"
+    override_space_estimate: bool = False
     release: str = ""
     sha256: str = ""
     stage_started_at: float | None = None
@@ -513,6 +523,7 @@ class BackupJobs:
                 status="queued",
                 created_at=now,
                 trigger=request.trigger,
+                override_space_estimate=request.override_space_estimate,
                 stage_started_at=now,
             )
             _save_job(self._job_path, job)
@@ -520,21 +531,45 @@ class BackupJobs:
                 self._path(previous.id).unlink(missing_ok=True)
             return job
 
-    def run(self, job: BackupJob, recipient: str, adapter_factory: Callable[[str], CaptureAdapter]) -> None:
+    @staticmethod
+    def _check_capacity(capacity: BackupEstimate, *, override: bool, after_drain: bool = False) -> None:
+        if override:
+            if (
+                min(capacity.scratch.available_bytes, capacity.target.available_bytes)
+                <= MIN_OVERRIDE_FREE_BYTES
+            ):
+                raise BackupStorageError(
+                    "A manual backup needs more than 1 GiB free on each backup filesystem."
+                )
+        elif not capacity.fits:
+            message = (
+                "Free space changed during the drain"
+                if after_drain
+                else "There is not enough space for this backup"
+            )
+            raise BackupStorageError(message)
+
+    def run(
+        self, job: BackupJob, recipient: str, adapter_factory: Callable[[str, bool], CaptureAdapter]
+    ) -> None:
         with self._lock():
             adapter: CaptureAdapter | None = None
             try:
                 persisted = self._job()
                 if persisted is None or persisted.id != job.id or persisted.status != "queued":
                     return
+                override = (
+                    persisted.override_space_estimate
+                    and persisted.trigger == "manual"
+                    and persisted.destination == "download"
+                )
                 validate_recipient(recipient)
-                adapter = adapter_factory(job.id)
+                adapter = adapter_factory(job.id, override)
                 with self._target(job.destination) as target:
                     capacity = estimate_storage(
                         *adapter.capacity(), target, direct_publish=self.persistent_store
                     )
-                    if not capacity.fits:
-                        raise BackupStorageError("There is not enough space for this backup")
+                    self._check_capacity(capacity, override=override)
                     self._update(job, "draining")
                     try:
                         with self.admission.snapshot(
@@ -544,16 +579,21 @@ class BackupJobs:
                             before_reopen=adapter.release,
                         ):
                             self._update(job, "capturing")
-                            if not estimate_storage(
-                                *adapter.capacity(), target, direct_publish=self.persistent_store
-                            ).fits:
-                                raise BackupStorageError("Free space changed during the drain")
+                            self._check_capacity(
+                                estimate_storage(
+                                    *adapter.capacity(), target, direct_publish=self.persistent_store
+                                ),
+                                override=override,
+                                after_drain=True,
+                            )
                             adapter.capture()
                     finally:
                         if self.admission.phase() is BackupPhase.OPEN:
                             adapter.reopened()
                     self._update(job, "packaging")
-                    require_target_space(target, capacity.target.required_bytes)
+                    require_target_space(
+                        target, MIN_OVERRIDE_FREE_BYTES if override else capacity.target.required_bytes
+                    )
                     archive = target / self._path(job.id).name
                     package_meta = adapter.package(archive, recipient=recipient)
                     job.bytes = archive.stat().st_size

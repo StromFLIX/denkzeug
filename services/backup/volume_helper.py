@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess  # noqa: S404 -- fixed system tools; no shell
@@ -104,6 +105,7 @@ def _rsync_with_progress(
     dataset: str,
     base_bytes: int,
     total_bytes: int | None,
+    guard_space: bool = False,
 ) -> None:
     """Run rsync while polling copied bytes in target every 1.2s for live progress."""
     stop = threading.Event()
@@ -124,7 +126,7 @@ def _rsync_with_progress(
     thread = threading.Thread(target=_watcher, daemon=True)
     thread.start()
     try:
-        _rsync(source, target, excludes=excludes, delete=delete)
+        _rsync(source, target, excludes=excludes, delete=delete, guard_space=guard_space)
     finally:
         stop.set()
         thread.join(timeout=2.0)
@@ -153,7 +155,7 @@ def extract_secret_key(raw: str) -> str:
     raise backup_restore.Rejected("Enter a valid AGE-SECRET-KEY-1… recovery key.")
 
 
-def _sqlite_copy(source: Path, target: Path) -> None:
+def _sqlite_copy(source: Path, target: Path, *, guard_space: bool = False) -> None:
     """Create a standalone, integrity-checked copy of a quiescent SQLite WAL database.
 
     When the source volume is mounted read-only (as in our `--network=none` helper),
@@ -179,12 +181,28 @@ def _sqlite_copy(source: Path, target: Path) -> None:
                 continue
             if not candidate.is_file() or candidate.is_symlink():
                 raise backup_restore.Rejected(f"SQLite file is invalid: {candidate.name}")
-            shutil.copyfile(candidate, stage / candidate.name)
+            if guard_space:
+                with candidate.open("rb") as src, (stage / candidate.name).open("wb") as dst:
+                    while chunk := src.read(1024 * 1024):
+                        backup_archive.check_backup_space(stage, pending_bytes=len(chunk))
+                        dst.write(chunk)
+            else:
+                shutil.copyfile(candidate, stage / candidate.name)
         with (
             closing(sqlite3.connect(stage / source.name)) as origin,
             closing(sqlite3.connect(target)) as copy,
         ):
-            origin.backup(copy)
+            if guard_space:
+                pages = 128
+                page_size = int(origin.execute("PRAGMA page_size").fetchone()[0])
+
+                def check_space(_status: int, remaining: int, _total: int) -> None:
+                    backup_archive.check_backup_space(stage, pending_bytes=min(pages, remaining) * page_size)
+
+                backup_archive.check_backup_space(stage, pending_bytes=page_size * pages)
+                origin.backup(copy, pages=pages, progress=check_space)
+            else:
+                origin.backup(copy)
             if copy.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise backup_restore.Rejected("SQLite integrity check failed")
 
@@ -192,14 +210,56 @@ def _sqlite_copy(source: Path, target: Path) -> None:
     shutil.copystat(source, target)
 
 
-def _rsync(source: Path, target: Path, *, excludes: tuple[str, ...] = (), delete: bool = False) -> None:
+def _rsync(
+    source: Path,
+    target: Path,
+    *,
+    excludes: tuple[str, ...] = (),
+    delete: bool = False,
+    guard_space: bool = False,
+) -> None:
     args = [_RSYNC, "-aHAXS", "--numeric-ids"]
+    if guard_space:
+        # Bound writes between checks even for a large single file. A concurrently
+        # writing workload can still change free space independently of the backup.
+        args.append("--bwlimit=128M")
     if delete:
         args.append("--delete")
     for pattern in excludes:
         args.append(f"--exclude={pattern}")
     args.extend(["--", f"{source}/", f"{target}/"])
-    _run(*args, timeout=7200)
+    if not guard_space:
+        _run(*args, timeout=7200)
+        return
+    # Leave a buffer for writes made before the monitor can stop the receiver.
+    poll_buffer = 64 * 1024**2
+    backup_archive.check_backup_space(target, pending_bytes=poll_buffer)
+    with subprocess.Popen(  # noqa: S603 -- same fixed command as _run, in its own process group
+        args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=_ENV, start_new_session=True
+    ) as copier:
+        try:
+            deadline = time.monotonic() + 7200
+            while True:
+                try:
+                    code = copier.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    backup_archive.check_backup_space(target, pending_bytes=poll_buffer)
+                    if time.monotonic() >= deadline:
+                        raise backup_restore.Rejected("Snapshot copy timed out") from None
+                else:
+                    backup_archive.check_backup_space(target)
+                    if code:
+                        raise backup_restore.Rejected("Could not copy backup data to temporary storage")
+                    break
+        except BaseException:
+            # rsync also forks local receiver processes; stop the whole copy, not
+            # just the parent, before anyone deletes its partial snapshot.
+            if copier.returncode is None:
+                try:
+                    os.killpg(copier.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            raise
 
 
 def _clear_directory(target: Path) -> None:
@@ -271,13 +331,17 @@ def _backend_stamp(base: Path) -> tuple[str, dict[str, tuple[int, ...]]]:
     return signature.hexdigest(), sqlite_meta
 
 
-def cmd_capture(volumes_dir: Path, target_root: Path, meta: dict[str, Any]) -> dict[str, Any]:
+def cmd_capture(
+    volumes_dir: Path, target_root: Path, meta: dict[str, Any], *, guard_space: bool = False
+) -> dict[str, Any]:
     """Copy every mounted volume into target_root/datasets/<key> and verify tree-v1 fingerprints."""
     if target_root.exists():
         shutil.rmtree(target_root)
     target_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     datasets_dir = target_root / "datasets"
     datasets_dir.mkdir(mode=0o700, exist_ok=True)
+    if guard_space:
+        backup_archive.check_backup_space(target_root)
 
     digests: dict[str, dict[str, str | int]] = {}
     keys = sorted(set(meta["core"]) | set(meta["dynamic"]))
@@ -323,6 +387,7 @@ def cmd_capture(volumes_dir: Path, target_root: Path, meta: dict[str, Any]) -> d
                 dataset=key,
                 base_bytes=done_bytes,
                 total_bytes=total_bytes,
+                guard_space=guard_space,
             )
             _emit_progress(
                 stage="copying",
@@ -333,7 +398,7 @@ def cmd_capture(volumes_dir: Path, target_root: Path, meta: dict[str, Any]) -> d
                 bytes_done=done_bytes,
                 bytes_total=total_bytes,
             )
-            _sqlite_copy(source / "nautionette.db", dest / "nautionette.db")
+            _sqlite_copy(source / "nautionette.db", dest / "nautionette.db", guard_space=guard_space)
             after_sig, after_sqlite = _backend_stamp(source)
             if before_sig != after_sig or before_sqlite != after_sqlite:
                 raise backup_restore.Rejected("Backend data changed while sealing snapshot")
@@ -361,6 +426,7 @@ def cmd_capture(volumes_dir: Path, target_root: Path, meta: dict[str, Any]) -> d
                 dataset=key,
                 base_bytes=done_bytes,
                 total_bytes=total_bytes,
+                guard_space=guard_space,
             )
             _emit_progress(
                 stage="hashing",
@@ -414,6 +480,8 @@ def cmd_capture(volumes_dir: Path, target_root: Path, meta: dict[str, Any]) -> d
         stream.flush()
         os.fsync(stream.fileno())
     tmp.replace(target_root / "manifest.json")
+    if guard_space:
+        backup_archive.check_backup_space(target_root)
     os.sync()
 
     # Self-verify manifest structure and PostgreSQL shutdown markers without re-hashing
@@ -422,7 +490,9 @@ def cmd_capture(volumes_dir: Path, target_root: Path, meta: dict[str, Any]) -> d
     return {"manifest": verified}
 
 
-def cmd_package(staging_dir: Path, archives_dir: Path, job_id: str, recipient: str) -> dict[str, Any]:
+def cmd_package(
+    staging_dir: Path, archives_dir: Path, job_id: str, recipient: str, *, guard_space: bool = False
+) -> dict[str, Any]:
     """Stream `tar | pigz | age --encrypt` from sealed snapshot straight into archives_dir."""
     if not BACKUP_ID.fullmatch(job_id):
         raise backup_restore.Rejected("Invalid backup job ID")
@@ -434,7 +504,6 @@ def cmd_package(staging_dir: Path, archives_dir: Path, job_id: str, recipient: s
     dataset_count = len(manifest.get("datasets", {}))
     archives_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     destination = archives_dir / f"denkzeug-{job_id}.tar.gz.age"
-    destination.unlink(missing_ok=True)
 
     _emit_progress(
         stage="encrypting",
@@ -454,7 +523,7 @@ def cmd_package(staging_dir: Path, archives_dir: Path, job_id: str, recipient: s
         )
 
     sha256 = backup_archive.package_snapshot(
-        snapshot, destination, recipient=recipient, on_progress=_on_written
+        snapshot, destination, recipient=recipient, on_progress=_on_written, guard_space=guard_space
     )
     if os.geteuid() == 0:
         os.chown(destination, APP_UID, APP_UID)
@@ -786,12 +855,14 @@ def main(argv: list[str] | None = None) -> int:
     cap.add_argument("--target", type=Path, required=True)
     cap.add_argument("--meta", type=Path, default=None)
     cap.add_argument("--meta-json", default=None)
+    cap.add_argument("--guard-space", action="store_true")
 
     pkg = sub.add_parser("package")
     pkg.add_argument("--staging", type=Path, required=True)
     pkg.add_argument("--archives", type=Path, required=True)
     pkg.add_argument("--job-id", required=True)
     pkg.add_argument("--recipient", required=True)
+    pkg.add_argument("--guard-space", action="store_true")
 
     dsc = sub.add_parser("discard")
     dsc.add_argument("--staging", type=Path, required=True)
@@ -826,9 +897,17 @@ def main(argv: list[str] | None = None) -> int:
                 meta = json.loads(args.meta.read_text(encoding="utf-8"))
             else:
                 meta = json.loads(sys.stdin.read())
-            out = cmd_capture(args.volumes, args.target, meta)
+            try:
+                out = cmd_capture(args.volumes, args.target, meta, guard_space=args.guard_space)
+            except Exception:
+                # Free partial snapshot space before the broker restarts writers.
+                if args.guard_space and args.target.is_dir():
+                    shutil.rmtree(args.target)
+                raise
         elif args.cmd == "package":
-            out = cmd_package(args.staging, args.archives, args.job_id, args.recipient)
+            out = cmd_package(
+                args.staging, args.archives, args.job_id, args.recipient, guard_space=args.guard_space
+            )
         elif args.cmd == "discard":
             out = cmd_discard(
                 args.staging,

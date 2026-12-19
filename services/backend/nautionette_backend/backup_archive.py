@@ -18,6 +18,20 @@ from typing import BinaryIO
 _AGE = "/usr/bin/age"
 _TAR = "/usr/bin/tar"
 _PIGZ = "/usr/bin/pigz"
+MIN_OVERRIDE_FREE_BYTES = 1024**3
+
+
+class BackupSpaceLow(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("Backup stopped to keep at least 1 GiB free. Free up disk space and try again.")
+
+
+def check_backup_space(path: Path, *, pending_bytes: int = 0) -> None:
+    space = os.statvfs(path)
+    if space.f_bavail * space.f_frsize < MIN_OVERRIDE_FREE_BYTES + pending_bytes:
+        raise BackupSpaceLow
+
+
 # Native X25519 is a 32-byte Bech32 payload with a six-character checksum.
 # Excluding a second separator also rules out Bech32 plugin recipients.
 _NATIVE_RECIPIENT = re.compile(r"age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}")
@@ -82,6 +96,7 @@ def package_snapshot(
     *,
     recipient: str,
     on_progress: Callable[[int], None] | None = None,
+    guard_space: bool = False,
 ) -> str:
     """Publish a private .tar.gz.age file, streaming with no plaintext tar on disk.
 
@@ -97,6 +112,8 @@ def package_snapshot(
     if _NATIVE_RECIPIENT.fullmatch(recipient) is None:
         raise ValueError("A native age recipient is required")
 
+    if guard_space:
+        check_backup_space(destination.parent)
     digest = hashlib.sha256()
     written = 0
     last_report = time.monotonic()
@@ -136,6 +153,8 @@ def package_snapshot(
                 assert age.stdout is not None
                 with age.stdout:
                     while chunk := age.stdout.read(1024 * 1024):
+                        if guard_space:
+                            check_backup_space(destination.parent, pending_bytes=len(chunk))
                         digest.update(chunk)
                         output.write(chunk)
                         written += len(chunk)
@@ -152,6 +171,9 @@ def package_snapshot(
             raise
         if tar.wait() != 0 or age_rc != 0:
             raise BackupArchiveError("Snapshot packaging or age encryption failed")
+        if guard_space:
+            output.flush()
+            check_backup_space(destination.parent)
     return digest.hexdigest()
 
 

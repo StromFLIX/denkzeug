@@ -106,6 +106,34 @@ def test_reject_archive_destination_inside_snapshot(tmp_path):
         backup_archive.package_snapshot(tmp_path, tmp_path / "backup.age", recipient="age1test")
 
 
+def test_archive_space_guard_removes_partial_ciphertext(tmp_path, age_keygen, monkeypatch):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "data").write_bytes(os.urandom(2 * 1024**2))
+    recipient = _identity(age_keygen, tmp_path / "identity")
+    previous = tmp_path / "previous.age"
+    previous.write_bytes(b"saved backup")
+    destination = tmp_path / "new.age"
+    writes = 0
+
+    def check_space(path, *, pending_bytes=0):
+        nonlocal writes
+        assert path == tmp_path
+        if pending_bytes:
+            writes += 1
+            if writes == 2:
+                (partial,) = list(tmp_path.glob(".backup-partial-*"))
+                assert partial.stat().st_size > 0
+                raise backup_archive.BackupSpaceLow
+
+    monkeypatch.setattr(backup_archive, "check_backup_space", check_space)
+    with pytest.raises(backup_archive.BackupSpaceLow, match="1 GiB free"):
+        backup_archive.package_snapshot(snapshot, destination, recipient=recipient, guard_space=True)
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".backup-partial-*"))
+    assert previous.read_bytes() == b"saved backup"
+
+
 def test_archive_never_exposes_a_partial_file_after_writer_error(tmp_path):
     destination = tmp_path / "backup.age"
     with pytest.raises(OSError, match="disk full"), backup_archive._new_private_file(destination) as stream:

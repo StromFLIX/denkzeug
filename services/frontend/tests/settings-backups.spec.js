@@ -266,7 +266,45 @@ test('space check shows the combined requirement and shortfall on a shared volum
   await expect(row).toContainText('Short by 1.5 GiB')
   await expect(spaceCheck.getByText('Data to back up: 18 GiB')).toBeVisible()
   await expect(spaceCheck.locator('dl > div')).toHaveCount(1)
-  expect(await spaceCheck.locator('.backup-estimate-detail').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(await spaceCheck.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(page.getByRole('button', { name: 'Try backup anyway…' })).toHaveCount(0)
+})
+
+test('manual space override requires confirmation and is sent for only one run', async ({ page }) => {
+  const gib = 1024 ** 3
+  await page.setViewportSize({ width: 390, height: 844 })
+  const mock = await mockBackups(page, { config: defaultConfig({ recipient, schedule_enabled: true }) }, {
+    estimate: route => route.fulfill({
+      json: {
+        ...estimate,
+        fits: false,
+        shared_filesystem: true,
+        manual_override_min_free_bytes: gib,
+        scratch: { required_bytes: 20 * gib, available_bytes: 26 * gib },
+        target: { required_bytes: 21 * gib, available_bytes: 26 * gib }
+      }
+    }),
+    start: (route, state, body) => {
+      state.job = job('failed', { message: body.override_space_estimate ? 'Backup stopped to keep at least 1 GiB free.' : 'There is not enough space for this backup' })
+      return route.fulfill({ status: 202, json: state.job })
+    }
+  })
+  await page.goto('/settings/backups')
+  await page.getByRole('button', { name: 'Check size' }).click()
+  const override = page.getByRole('button', { name: 'Try backup anyway…' })
+  await override.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Scheduled backups still use the estimate.')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(mock.starts).toEqual([])
+  await override.click()
+  await dialog.getByRole('button', { name: 'Try backup', exact: true }).click()
+  await expect(page.getByText('Backup stopped to keep at least 1 GiB free.', { exact: true })).toBeVisible()
+  await expect(override).toHaveCount(0)
+  await page.getByRole('button', { name: 'Back up now' }).click()
+  await expect(page.getByText('There is not enough space for this backup', { exact: true })).toBeVisible()
+  expect(mock.starts).toEqual([{ destination: 'download', override_space_estimate: true }, { destination: 'download' }])
+  expect(mock.configSaves).toEqual([])
 })
 
 test('free archive space cannot cover a shortfall on a separate snapshot volume', async ({ page }) => {

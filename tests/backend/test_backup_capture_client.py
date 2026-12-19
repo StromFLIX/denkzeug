@@ -49,7 +49,10 @@ def test_truncated_transfer_leaves_no_artifact(tmp_path: Path) -> None:
     assert not list(tmp_path.glob(".backup-partial-*"))
 
 
-def test_http_broker_transport_sends_internal_token_and_maps_routes(tmp_path: Path) -> None:
+@pytest.mark.parametrize("guard_space", [False, True])
+def test_http_broker_transport_sends_internal_token_and_maps_routes(
+    tmp_path: Path, guard_space: bool
+) -> None:
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     received: list[tuple[str, str, str | None, dict[str, object] | None]] = []
@@ -94,6 +97,7 @@ def test_http_broker_transport_sends_internal_token_and_maps_routes(tmp_path: Pa
                         "datasets": [{"name": "backend-data", "bytes": 128, "entries": 2}],
                         "available_bytes": 10_000_000,
                         "staging_device": 7,
+                        "guard_space_supported": True,
                     }
                 )
 
@@ -126,7 +130,11 @@ def test_http_broker_transport_sends_internal_token_and_maps_routes(tmp_path: Pa
             broker_url=f"http://127.0.0.1:{port}",
             internal_token="secret-internal",
             direct_publish=True,
+            guard_space=guard_space,
         )
+        if guard_space:
+            with pytest.raises(BackupStorageError, match="does not support"):
+                client.capture()
         assert client.ping() is True
         restore_state, progress = client.status()
         assert restore_state.status == "idle"
@@ -147,6 +155,11 @@ def test_http_broker_transport_sends_internal_token_and_maps_routes(tmp_path: Pa
         server.server_close()
 
     assert all(tok == "secret-internal" for _, _, tok, _ in received)
+    for _, path, _, body in received:
+        if path in {"/backup/capture", "/backup/package"}:
+            assert body is not None
+            assert body.get("guard_space", False) is guard_space
+            assert ("guard_space" in body) is guard_space
     assert [path for _, path, _, _ in received] == [
         "/backup/status",
         "/backup/status",

@@ -30,7 +30,7 @@ from .. import auth, backup_controller
 from ..auth_store import fail, throttle
 from ..background import run_blocking, spawn
 from ..backup_admission import BackupRecoveryRequired
-from ..backup_archive import validate_recipient
+from ..backup_archive import MIN_OVERRIDE_FREE_BYTES, validate_recipient
 from ..backup_capture_client import BackupProgress, RestorePreview, RestoreState
 from ..backup_jobs import (
     BackupConfig,
@@ -274,7 +274,11 @@ async def estimate(response: Response, destination: Destination = "download") ->
     response.headers.update(_PRIVATE)
     jobs = _require_jobs()
     try:
-        return await run_blocking(jobs.estimate, backup_controller.capture_client(), destination)
+        client = backup_controller.capture_client()
+        result = await run_blocking(jobs.estimate, client, destination)
+        if destination == "download" and client.guard_space_supported:
+            result.manual_override_min_free_bytes = MIN_OVERRIDE_FREE_BYTES
+        return result
     except BackupStorageError as exc:
         raise HTTPException(409, str(exc)) from None
     except OSError:
@@ -301,11 +305,9 @@ async def queue_job(request: BackupJobRequest, response: Response) -> BackupJob:
     try:
         # Keep reservation and task ownership in the same event-loop turn:
         # cancellation cannot strand a reserved job between these operations.
+        factory = backup_controller.adapter_factory()
         job = jobs.reserve(request)
-        spawn(
-            run_blocking(jobs.run, job, recipient, backup_controller.adapter_factory()),
-            name=f"backup-{job.id}",
-        )
+        spawn(run_blocking(jobs.run, job, recipient, factory), name=f"backup-{job.id}")
     except (BackupJobBusy, BackupStorageError) as exc:
         raise HTTPException(409, str(exc)) from None
     except (OSError, BackupRecoveryRequired):
