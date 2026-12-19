@@ -35,7 +35,7 @@ async function installLauncher (bin, node, entry, windows) {
   return shim
 }
 
-export async function install (source, runtime = '', instance = '') {
+export async function install (source, runtime = '', instance = '', { launch = false } = {}) {
   const ui = terminal()
   ui.heading('CLI setup')
   const { serverOrigin } = await import('../src/client.mjs')
@@ -82,6 +82,7 @@ export async function install (source, runtime = '', instance = '') {
   const command = onPath ? 'denkzeug' : '"$HOME/.local/bin/denkzeug"'
   ui.write('')
   ui.success('Installed Denkzeug CLI')
+  if (launch) return ui.write('')
   ui.write(`  Location: ${terminalText(shim)}`, '',
     `  ${ui.strong(origin ? 'Open Pi and connect' : 'Sign in with an API key')}`,
     ...(origin ? [`  Instance: ${origin}`] : []),

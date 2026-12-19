@@ -36,6 +36,7 @@ function showHelp () {
   ])
   group('Account', [
     ['denkzeug login <instance-url>', 'Sign in or switch instances with an API key'],
+    ['  with --open', 'Open Pi after signing in'],
     ['denkzeug logout', 'Remove the active instance’s local key'],
     ['denkzeug agents', 'List saved agents you can use']
   ])
@@ -92,20 +93,24 @@ async function connectTo (origin, { resume = false, interactive = false } = {}) 
 
 async function main (args) {
   if (args[0] === '--help' || args[0] === '-h') return showHelp()
-  if (args[0] === 'login' && args.length === 2) {
+  const open = args.length === 3 && args[2] === '--open'
+  if (args[0] === 'login' && (args.length === 2 || open)) {
     const origin = serverOrigin(args[1])
     const interactive = process.stdin.isTTY
+    if (open && (!interactive || !process.stdout.isTTY)) throw new Error('Run login --open in an interactive terminal.')
     if (interactive) {
       err.heading('Sign in with an API key')
       err.write(`  Instance: ${origin}`, '  Use a key with CLI permissions from Settings > API keys.', '')
     }
     const key = await readKey()
     if (interactive) err.step('Verifying access')
-    await makeClient({ origin, key })('/agents')
-    await saveCredentials({ origin, key }, { activate: true })
+    const connection = { origin, key }
+    const info = await makeClient(connection)('/agents')
+    await saveCredentials(connection, { activate: true })
     if (!interactive || !process.stdout.isTTY) return console.log(`Connected to ${origin}. Run denkzeug to start.`)
     out.write('')
     out.success('Signed in')
+    if (open) return startSession([], { connection, info })
     return out.write(`  Next: ${out.strong('denkzeug')}`, '')
   }
   if (args[0] === 'logout' && args.length === 1) {
@@ -127,6 +132,10 @@ async function main (args) {
     const { listen } = await import('../src/listener.mjs')
     return listen({ connection, name: values.name, shareToolDetails, onStatus: message => out.write(terminalText(message)) })
   }
+  return startSession(args)
+}
+
+async function startSession (args, signedIn) {
   const { values } = parseArgs({ args, options: {
     agent: { type: 'string' }, resume: { type: 'string' },
     'no-browser': { type: 'boolean' }, 'allow-browser': { type: 'boolean' },
@@ -146,12 +155,12 @@ async function main (args) {
       throw error
     }
   }
-  const origin = original ? serverOrigin(original.origin) : await activeOrigin()
-  const connection = await connectTo(origin, { resume: Boolean(original), interactive: true })
+  const origin = signedIn?.connection.origin ?? (original ? serverOrigin(original.origin) : await activeOrigin())
+  const connection = signedIn?.connection ?? await connectTo(origin, { resume: Boolean(original), interactive: true })
   if (original) process.chdir(original.cwd)
   let agentId = original?.agent_id
   const info = (values.agent || (!values['no-browser'] && !values['allow-browser']))
-    ? await makeClient(connection)('/agents') : null
+    ? signedIn?.info ?? await makeClient(connection)('/agents') : null
   const browser = browserPrompts(values, info?.browser_prompts !== false)
   if (values.agent) {
     const { agents } = info

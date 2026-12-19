@@ -1,5 +1,5 @@
 # Denkzeug CLI installer for Windows PowerShell. No administrator rights needed.
-param([switch]$NoPath)
+param([switch]$NoPath, [switch]$Launch)
 & {
   $ErrorActionPreference = 'Stop'
   if ($env:OS -ne 'Windows_NT') { throw 'Use install.sh on macOS and Linux.' }
@@ -52,20 +52,23 @@ param([switch]$NoPath)
 '@
     $programPath = Join-Path $work 'bootstrap.mjs'
     [System.IO.File]::WriteAllText($programPath, $program, [System.Text.UTF8Encoding]::new($false))
-    & $node $programPath $work $runtime
+    $mode = if ($Launch) { '--launch' } else { 'install' }
+    & $node $programPath $work $mode $runtime
     if ($LASTEXITCODE -ne 0) { throw 'Denkzeug CLI installation failed.' }
 
     $bin = Join-Path $userHome '.denkzeug-cli\bin'
-    if ($NoPath) { return }
-    try {
-      $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-      if (($userPath -split ';') -notcontains $bin) {
-        $updated = if ($userPath) { "$userPath;$bin" } else { $bin }
-        [Environment]::SetEnvironmentVariable('Path', $updated, 'User')
-      }
-      if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$env:Path;$bin" }
-    } catch { Write-Warning "Add $bin to your user Path to run denkzeug from any directory." }
+    if (-not $NoPath) {
+      try {
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        if (($userPath -split ';') -notcontains $bin) {
+          $updated = if ($userPath) { "$userPath;$bin" } else { $bin }
+          [Environment]::SetEnvironmentVariable('Path', $updated, 'User')
+        }
+        if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$env:Path;$bin" }
+      } catch { Write-Warning "Add $bin to your user Path to run denkzeug from any directory." }
+    }
   } finally {
     Remove-Item -LiteralPath $work -Force -Recurse -ErrorAction SilentlyContinue
   }
+  if ($Launch) { & (Join-Path $bin 'denkzeug.cmd') }
 }

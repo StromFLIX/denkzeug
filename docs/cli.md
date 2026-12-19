@@ -6,19 +6,17 @@ Run Pi in your terminal on Linux, macOS, or Windows. Models and permitted tools 
 
 **Linux and macOS**
 ```sh
-curl -fsSL https://your-instance.example/install.sh | sh
-denkzeug
+curl -fsSL 'https://your-instance.example/install.sh' | sh -s -- --launch
 ```
 
-Use your self-hosted **app** URL. The instance serves the CLI built from its own version and embeds its configured `DENKZEUG_PUBLIC_URL`. The convenience URL `https://stage.denkzeug.ai/install.sh` redirects to the staging app’s installer. If your shell doesn’t already include `~/.local/bin` on `PATH`, use the command shown at the end of setup or add that directory to `PATH`.
+Use your self-hosted **app** URL. The instance serves the CLI built from its own version and embeds its configured `DENKZEUG_PUBLIC_URL`. The convenience URL `https://stage.denkzeug.ai/install.sh` redirects to the staging app’s installer. For later launches, add `~/.local/bin` to `PATH` or run `~/.local/bin/denkzeug` directly.
 
 **Windows (PowerShell)**
 ```powershell
-& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://your-instance.example/install.ps1).Content))
-denkzeug
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://your-instance.example/install.ps1').Content)) -Launch
 ```
 
-You can download and inspect either script first. The installer uses Node.js 22.19+ and npm or downloads a checksum-verified Node.js build for x64 or ARM64. It installs without administrator rights and keeps credentials and sessions on update. For a manual install, download the matching package from a [Denkzeug release](https://github.com/StromFLIX/denkzeug/releases) or [CLI build](https://github.com/StromFLIX/denkzeug/actions/workflows/cli.yml), then run `npm install --global --ignore-scripts ./stromflix-denkzeug-cli-<version>.tgz` with the actual filename. The package is not on the public npm registry.
+Run the command from the directory you want Denkzeug to work in. It installs the CLI and opens it immediately. On first launch, approve the device code in your browser. Omit `--launch` (use `| sh`) or `-Launch` for installation without opening the CLI. You can download and inspect either script first. The installer uses Node.js 22.19+ and npm or downloads a checksum-verified Node.js build for x64 or ARM64. It installs without administrator rights and keeps credentials and sessions on update. For a manual install, download the matching package from a [Denkzeug release](https://github.com/StromFLIX/denkzeug/releases) or [CLI build](https://github.com/StromFLIX/denkzeug/actions/workflows/cli.yml), then run `npm install --global --ignore-scripts ./stromflix-denkzeug-cli-<version>.tgz` with the actual filename. The package is not on the public npm registry.
 
 ## Connect
 
@@ -30,7 +28,7 @@ On first launch, `denkzeug` prints a one-time device code and your instance’s 
 
 The code expires after 10 minutes and cannot retrieve the credential by itself. After approval, the credential goes directly to the waiting terminal, which opens Pi without another command. The device credential lasts 90 days and is listed in **Settings → CLI access**, where it can be revoked. Use `NO_COLOR=1` for plain setup output.
 
-The installer sets the initial instance. To switch instances without reinstalling, run `denkzeug login https://your-instance.example` and enter a CLI-scoped API key from that instance. After successful verification, new chats, `denkzeug agents`, and new listeners use that instance. Existing sessions and listeners stay connected to their original instance. `denkzeug --resume <session-id>` uses the original instance and still requires the original credential. `denkzeug logout` removes only the active instance’s local key; it does not revoke the key on the server or change the active instance.
+The installer sets the initial instance. To switch instances without reinstalling, run `denkzeug login https://your-instance.example` and enter a CLI-scoped API key from that instance. Add `--open` to open the CLI immediately after sign-in. After successful verification, new chats, `denkzeug agents`, and new listeners use that instance. Existing sessions and listeners stay connected to their original instance. `denkzeug --resume <session-id>` uses the original instance and still requires the original credential. `denkzeug logout` removes only the active instance’s local key; it does not revoke the key on the server or change the active instance.
 
 Run the CLI in the directory you want Pi to work in. Use `denkzeug agents` to list saved agents, `denkzeug --agent "Code review"` to select one, or `denkzeug --resume <session-id>` to continue a session. In Pi, use `/agent` to select a saved agent for a new chat without leaving the terminal. The previous chat is unchanged. Use `/model` to change only the model and `/denkzeug-tools` to see which remote tools the current agent can use. On Windows the model’s shell tool is PowerShell; Pi's manual `!` shortcut still requires Bash. Install `rg` and `fd` if you want Pi’s native search utilities in offline startup mode.
 

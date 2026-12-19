@@ -58,6 +58,31 @@ test('piped API-key login stays plain and does not print the credential', async 
   assert.deepEqual(await run(home, ['agents']), { status: 0, stdout: 'First\tFirst\n', stderr: '' })
 })
 
+test('login --open requires a terminal and starts a session after sign-in', async t => {
+  const home = await fixture(t)
+  const { origin, requests } = await instance(t, key, 'First')
+  const args = ['login', origin, '--open']
+  const piped = await run(home, args, { input: key })
+  assert.equal(piped.status, 1)
+  assert.match(piped.stderr, /interactive terminal/)
+  assert.deepEqual(requests, [])
+  const refused = await run(home, args, { input: 'dz_key_wrongfixture000000000000', interactive: true })
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /Key rejected/)
+  assert.deepEqual(requests.splice(0), [{ path: '/api/cli/v1/agents', authorized: false }])
+  // The fixture rejects session creation, so no real Pi UI or model is needed.
+  const opened = await run(home, args, { input: key, interactive: true })
+  assert.equal(opened.status, 1)
+  assert.match(opened.stdout, /Signed in/)
+  assert.doesNotMatch(opened.stdout, /Next:/)
+  assert.match(opened.stderr, /Stopped before opening Pi/)
+  assert.deepEqual(requests, [
+    { path: '/api/cli/v1/agents', authorized: true },
+    { path: '/api/cli/v1/sessions', authorized: true }
+  ])
+  assert.equal((await run(home, ['agents'])).stdout, 'First\tFirst\n')
+})
+
 test('an installed CLI switches only after verification and resumes on the original instance', async t => {
   const home = await fixture(t)
   const first = await instance(t, key, 'Installer default')

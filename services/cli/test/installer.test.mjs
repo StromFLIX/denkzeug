@@ -71,6 +71,38 @@ test('installer works in a home with spaces and updates only its managed launche
     const binding = await readFile(join(home, '.denkzeug-cli', 'install', deployed[0], 'instance.json'), 'utf8')
     assert.deepEqual(JSON.parse(binding), { origin })
     assert.ok(!installs.some(name => name.startsWith('.setup.')))
+    // Replace only the installed entry, leaving the real installer and launcher
+    // in place. This tests handoff without contacting an instance or opening Pi.
+    const entry = join(home, '.denkzeug-cli', 'install', deployed[0], 'bin', 'denkzeug.mjs')
+    await writeFile(entry, `import { readdirSync } from 'node:fs';
+      const temporary = readdirSync(new URL('../../', import.meta.url)).some(name => name.startsWith('.setup.'));
+      console.log(JSON.stringify({ cwd: process.cwd(), stdin: !!process.stdin.isTTY, stdout: !!process.stdout.isTTY, temporary }));
+      process.exitCode = 7;
+    `)
+    if (windows) {
+      const launched = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        '& ([scriptblock]::Create([IO.File]::ReadAllText($env:INSTALLER_FIXTURE))) -NoPath -Launch; exit $LASTEXITCODE'],
+      { cwd: home, env: { ...env, INSTALLER_FIXTURE: fixture } })
+      assert.equal(launched.status, 7, launched.stderr)
+      assert.doesNotMatch(launched.stdout, /Open Pi and connect/)
+      assert.deepEqual(JSON.parse(launched.stdout.trim().split(/\r?\n/).at(-1)),
+        { cwd: home, stdin: false, stdout: false, temporary: false })
+    } else {
+      const withoutTerminal = run('sh', ['-s', '--', '--launch'], { env, input: script })
+      assert.equal(withoutTerminal.status, 1)
+      assert.match(withoutTerminal.stderr, /Open a terminal and run/)
+      assert.doesNotMatch(withoutTerminal.stdout, /"stdin"/)
+      if (process.platform === 'linux') {
+        await writeFile(fixture, script)
+        const launched = run('script', ['-qec', 'cat "$INSTALLER_FIXTURE" | sh -s -- --launch', '/dev/null'],
+          { cwd: home, env: { ...env, INSTALLER_FIXTURE: fixture } })
+        assert.equal(launched.status, 7, launched.stderr)
+        assert.doesNotMatch(launched.stdout, /Open Pi and connect/)
+        const result = JSON.parse(launched.stdout.trim().split(/\r?\n/).at(-1))
+        const { realpath } = await import('node:fs/promises')
+        assert.deepEqual(result, { cwd: await realpath(home), stdin: true, stdout: true, temporary: false })
+      }
+    }
     await writeFile(launcher, 'existing unmanaged command')
     const refused = install()
     assert.notEqual(refused.status, 0)

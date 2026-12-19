@@ -37,7 +37,7 @@ const program = `import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-const [work, runtime] = process.argv.slice(2);
+const [work, mode, runtime] = process.argv.slice(2);
 const origin = Buffer.from('${instanceTemplate ? '@@INSTANCE_ORIGIN@@' : ''}', 'base64').toString('utf8');
 const source = join(work, 'cli');
 const files = JSON.parse(gunzipSync(Buffer.from(\`
@@ -49,7 +49,7 @@ try {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, content, { flag: 'wx' });
   }
-  await (await import(pathToFileURL(join(source, 'installer/install.mjs')))).install(source, runtime, origin);
+  await (await import(pathToFileURL(join(source, 'installer/install.mjs')))).install(source, runtime, origin, { launch: mode === '--launch' });
 } catch (error) {
   console.error('Denkzeug installer: ' + error.message);
   process.exitCode = 1;

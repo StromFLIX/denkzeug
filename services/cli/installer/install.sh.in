@@ -55,9 +55,24 @@ denkzeug_install() (
       mv "$work/$runtime" "$root/" || [ -x "$node" ]
     fi
   fi
-  "$node" --input-type=module - "$work" "$runtime" <<'DENKZEUG_INSTALLER'
+  "$node" --input-type=module - "$work" "${1:-install}" "$runtime" <<'DENKZEUG_INSTALLER'
 @@PROGRAM@@
 DENKZEUG_INSTALLER
 )
 
-denkzeug_install
+case "${1-}" in
+  '') ;; # Install only, for automation and manual updates.
+  --launch) ;;
+  *) printf '%s\n' 'Usage: install.sh [--launch]' >&2; exit 2 ;;
+esac
+# Check separately: `||` on the installer function would suppress its `set -e`.
+denkzeug_install "${1-}"
+status=$?
+[ "$status" -eq 0 ] || exit "$status"
+if [ "${1-}" = '--launch' ]; then
+  if [ -t 1 ] && ( : </dev/tty ) 2>/dev/null; then
+    exec "$HOME/.local/bin/denkzeug" </dev/tty
+  fi
+  printf '%s\n' 'Open a terminal and run "$HOME/.local/bin/denkzeug" to connect.' >&2
+  exit 1
+fi
