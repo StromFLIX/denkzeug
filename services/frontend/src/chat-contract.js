@@ -30,6 +30,7 @@ const turn = z.looseObject({ id, chat_id: id, user_id: id, state: z.literal('run
   stop_requested: z.literal([0, 1]), steps: z.array(step), status: z.string(), chat_activity: z.boolean(),
   context: object.nullable(), timing: object.nullable(), origin: object.nullable(), sender_agent: object.nullable(),
   model_tier: object.nullable() })
+const cliEffort = z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 const chat = z.looseObject({ id, title: z.string(), agent_set: z.string(), created_at: z.number(), updated_at: z.number(),
   agent_id: id.nullish(), agent_name: z.string().nullish(), model: z.string().nullish(), project_ids: strings.optional(),
   agent_customized: z.boolean().optional(), timeout_exempt: z.boolean().optional(),
@@ -40,9 +41,9 @@ const chat = z.looseObject({ id, title: z.string(), agent_set: z.string(), creat
   cli: z.object({ connected: z.boolean(), browser_enabled: z.boolean(), device_name: z.string().nullish(),
     session_id: z.string().nullish(), runtime_current: z.boolean().optional(),
     selection_pending: z.boolean().optional(), selection_error: z.boolean().optional(),
-    runtime: z.object({ model: id, reasoning: id, tool_previews: z.boolean(), tools: strings,
+    runtime: z.object({ model: id, reasoning: cliEffort, tool_previews: z.boolean(), tools: strings,
       device_host: z.string().nullish(), server_host: z.string().nullish(),
-      models: z.array(z.object({ id, name: z.string(), efforts: strings, images: z.boolean() }))
+      models: z.array(z.object({ id, name: z.string(), efforts: z.array(cliEffort), images: z.boolean() }))
     }).nullish()
   }).nullish(),
   workflow_run: z.object({ workflow: id, workflow_id: id, status: id, attempt: z.int() }).nullish(),
