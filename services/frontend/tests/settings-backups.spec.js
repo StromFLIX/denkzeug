@@ -225,7 +225,10 @@ test('protected view renders saved backups, checks size, downloads archive, and 
   await expect(page.getByText('Latest', { exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Check size' }).click()
-  await expect(page.getByText('Fits on backup volume')).toBeVisible()
+  const spaceCheck = page.getByRole('status').filter({ hasText: 'Backup space check' })
+  await expect(spaceCheck.getByText('Enough free space', { exact: true })).toBeVisible()
+  await expect(spaceCheck.locator('dl > div').filter({ hasText: 'Temporary snapshot volume' })).toContainText('4 MiB needed · 16 MiB free')
+  await expect(spaceCheck.locator('dl > div').filter({ hasText: 'Encrypted archive volume' })).toContainText('4 MiB needed · 8 MiB free')
   expect(mock.estimates).toEqual(['download'])
 
   const downloaded = page.waitForEvent('download')
@@ -236,6 +239,50 @@ test('protected view renders saved backups, checks size, downloads archive, and 
   // Verify responsive 390px mobile layout has zero horizontal overflow
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('space check shows the combined requirement and shortfall on a shared volume', async ({ page }) => {
+  const gib = 1024 ** 3
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockBackups(page, { config: defaultConfig({ recipient }) }, {
+    estimate: route => route.fulfill({
+      json: {
+        datasets: [{ name: 'projects', bytes: 18 * gib, entries: 196608 }],
+        estimated_bytes: 18 * gib,
+        fits: false,
+        shared_filesystem: true,
+        scratch: { required_bytes: 19.5 * gib, available_bytes: 38.5 * gib },
+        target: { required_bytes: 20.5 * gib, available_bytes: 39 * gib }
+      }
+    })
+  })
+
+  await page.goto('/settings/backups')
+  await page.getByRole('button', { name: 'Check size' }).click()
+  const spaceCheck = page.getByRole('status').filter({ hasText: 'Backup space check' })
+  await expect(spaceCheck.getByText('Not enough free space', { exact: true })).toBeVisible()
+  const row = spaceCheck.locator('dl > div').filter({ hasText: 'Shared backup volume' })
+  await expect(row).toContainText('40 GiB needed · 38.5 GiB free')
+  await expect(row).toContainText('Short by 1.5 GiB')
+  await expect(spaceCheck.getByText('Data to back up: 18 GiB')).toBeVisible()
+  await expect(spaceCheck.locator('dl > div')).toHaveCount(1)
+  expect(await spaceCheck.locator('.backup-estimate-detail').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+})
+
+test('free archive space cannot cover a shortfall on a separate snapshot volume', async ({ page }) => {
+  const mib = 1024 ** 2
+  await mockBackups(page, { config: defaultConfig({ recipient }) }, {
+    estimate: route => route.fulfill({
+      json: { ...estimate, fits: false, scratch: { required_bytes: 4 * mib, available_bytes: 3 * mib } }
+    })
+  })
+
+  await page.goto('/settings/backups')
+  await page.getByRole('button', { name: 'Check size' }).click()
+  const spaceCheck = page.getByRole('status').filter({ hasText: 'Backup space check' })
+  await expect(spaceCheck.getByText('Not enough free space', { exact: true })).toBeVisible()
+  await expect(spaceCheck.locator('dl > div').filter({ hasText: 'Temporary snapshot volume' })).toContainText('Short by 1 MiB')
+  await expect(spaceCheck.locator('dl > div').filter({ hasText: 'Encrypted archive volume' })).not.toContainText('Short by')
 })
 
 test('in-UI restore verifies archive online, requires RESTORE confirmation, and starts restore', async ({ page }) => {

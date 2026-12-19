@@ -306,9 +306,8 @@
                   <strong>Storage</strong>
                 </div>
                 <p class="caption muted">
-                  Backup volume
-                  <template v-if="overview.storage?.free_bytes"> · {{ formatBytes(overview.storage.free_bytes) }} free</template>
-                  <template v-if="capacity"> · Estimated next snapshot ~{{ formatBytes(capacity.estimated_bytes) }}</template>
+                  Archive volume
+                  <template v-if="overview.storage?.free_bytes != null"> · {{ formatBytes(overview.storage.free_bytes) }} free</template>
                   · Download a copy off-server regularly
                 </p>
               </div>
@@ -321,19 +320,37 @@
           </div>
 
           <p v-if="estimateError" class="settings-state settings-state--error backup-callout" role="alert">{{ estimateError }}</p>
-          <div v-if="capacity" class="backup-estimate-detail">
-            <div class="backup-estimate-detail__head">
-              <strong>Latest size estimate ({{ formatBytes(capacity.estimated_bytes) }})</strong>
-              <span class="caption" :class="capacity.fits ? 'text-ok' : 'text-danger'">
-                {{ capacity.fits ? 'Fits on backup volume' : 'Not enough free space' }}
-              </span>
+          <div role="status">
+            <div v-if="capacity" class="backup-estimate-detail">
+              <div class="backup-estimate-detail__head">
+                <strong>Backup space check</strong>
+                <span class="caption" :class="capacity.fits ? 'text-ok' : 'text-danger'">
+                  {{ capacity.fits ? 'Enough free space' : 'Not enough free space' }}
+                </span>
+              </div>
+              <dl class="backup-space-list caption">
+                <div v-for="row in capacityVolumes" :key="row.label">
+                  <dt>{{ row.label }}</dt>
+                  <dd>
+                    {{ formatBytes(row.required) }} needed · {{ formatBytes(row.available) }} free
+                    <span v-if="row.shortfall" class="backup-space-list__shortfall text-danger">
+                      Short by {{ formatBytes(row.shortfall) }}
+                    </span>
+                  </dd>
+                </div>
+              </dl>
+              <p class="caption muted">
+                The temporary snapshot and encrypted archive both use disk space while the backup runs.
+                <template v-if="!capacity.fits"> Free up space and check again.</template>
+              </p>
+              <strong class="caption">Data to back up: {{ formatBytes(capacity.estimated_bytes) }}</strong>
+              <ul class="backup-dataset-list caption muted">
+                <li v-for="ds in capacity.datasets" :key="ds.name">
+                  <span>{{ datasetLabel(ds.name) }}</span>
+                  <span class="mono">{{ formatBytes(ds.bytes) }}</span>
+                </li>
+              </ul>
             </div>
-            <ul class="backup-dataset-list caption muted">
-              <li v-for="ds in capacity.datasets" :key="ds.name">
-                <span>{{ datasetLabel(ds.name) }}</span>
-                <span class="mono">{{ formatBytes(ds.bytes) }}</span>
-              </li>
-            </ul>
           </div>
         </section>
 
@@ -1015,12 +1032,27 @@ const statusSubline = computed(() => {
   } else {
     parts.push('Automatic backups paused')
   }
-  if (capacity.value) {
-    parts.push(`Estimated snapshot ~${formatBytes(capacity.value.estimated_bytes)}`)
-  } else if (latestBackup.value) {
+  if (latestBackup.value) {
     parts.push(`Latest archive ${formatBytes(latestBackup.value.bytes)}`)
   }
   return parts.join(' · ')
+})
+
+const capacityVolumes = computed(() => {
+  if (!capacity.value) return []
+  const { scratch, target, shared_filesystem } = capacity.value
+  // Match the backend preflight: on a shared filesystem both allocations compete for the same free space.
+  const volumes = shared_filesystem
+    ? [{
+        label: 'Shared backup volume',
+        required: scratch.required_bytes + target.required_bytes,
+        available: Math.min(scratch.available_bytes, target.available_bytes)
+      }]
+    : [
+        { label: 'Temporary snapshot volume', required: scratch.required_bytes, available: scratch.available_bytes },
+        { label: 'Encrypted archive volume', required: target.required_bytes, available: target.available_bytes }
+      ]
+  return volumes.map(row => ({ ...row, shortfall: Math.max(0, row.required - row.available) }))
 })
 
 const scheduleSummary = computed(() => {
@@ -1755,8 +1787,20 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
-.backup-estimate-detail__head { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-2); }
-.backup-dataset-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
+.backup-estimate-detail__head,
+.backup-space-list > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+.backup-space-list { margin: var(--space-2) 0; font-variant-numeric: tabular-nums; }
+.backup-space-list > div { padding-block: var(--space-2); border-top: 1px solid var(--border); }
+.backup-space-list dd { margin: 0; }
+.backup-space-list__shortfall { display: block; }
+.backup-estimate-detail > p { margin: 0 0 var(--space-3); }
+.backup-dataset-list { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: grid; gap: .3rem; }
 .backup-dataset-list li { display: flex; justify-content: space-between; gap: var(--space-3); }
 
 /* Disclosures */
