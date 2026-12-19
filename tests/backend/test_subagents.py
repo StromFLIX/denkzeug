@@ -6,13 +6,17 @@ from contextlib import contextmanager
 
 import pytest
 from fastapi import HTTPException
-from nautionette_backend import chat_outputs, model_tiers, subagents
+from nautionette_backend import chat_outputs, chat_titles, model_tiers, subagents
 from nautionette_backend.routers import chats
 
 
 @pytest.fixture
 def scope(client, db, monkeypatch):
-    monkeypatch.setattr(chats, "spawn", lambda coroutine, **kwargs: coroutine.close())
+    def skip_task(coroutine, **kwargs):
+        coroutine.close()
+
+    monkeypatch.setattr(chats, "spawn", skip_task)
+    monkeypatch.setattr(chat_titles, "spawn", skip_task)
     child = client.post("/api/agents", json={"name": "Research"}).json()
     root = client.post("/api/agents", json={"name": "Lead", "allowed_subagents": [child["id"]]}).json()
     chat = client.post("/api/chats", json={"agent_id": root["id"], "title": "Delegator"}).json()
