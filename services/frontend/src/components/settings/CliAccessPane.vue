@@ -230,7 +230,9 @@ fieldset { margin: .7rem 0 0; border: 0; padding: 0; min-width: 0; }
   .cli-access__devices td:nth-child(3), .cli-access__devices td:nth-child(4) { grid-column: 1 / -1; display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: .5rem; }
   .cli-access__devices td.cli-access__actions { grid-row: 1; grid-column: 2; }
   .cli-access__mobile-label { display: inline; color: var(--text-muted); }
-  .cli-access__tabs :deep(.q-tab) { min-height: 44px; padding-inline: .4rem; }
-  .cli-access__tabs :deep(.q-tab__label) { font-size: .8rem; }
+  .cli-access__tabs :deep(.q-tabs__content) { display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr)); }
+  .cli-access__tabs :deep(.q-tab) { min-height: 44px; min-width: 0; padding-inline: 0; }
+  .cli-access__tabs :deep(.q-tab:first-child) { white-space: normal; }
+  .cli-access__tabs :deep(.q-tab__label) { font-size: clamp(.66rem, 3.4vw, .8rem); line-height: 1.2; text-align: center; }
 }
 </style>
