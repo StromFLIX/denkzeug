@@ -502,6 +502,45 @@ fn make_helper_input_tar(files: &[(&str, &[u8])]) -> BResult<Vec<u8>> {
         .map_err(|_| BackupError::new("Could not finalize helper payload"))
 }
 
+/// Keep the SQL on one line (single-user input framing) and treat both values
+/// strictly as data, including quotes, backslashes and newlines in passwords.
+fn postgres_restore_sql(user: &str, password: &str) -> String {
+    format!(
+        "DO $restore$ DECLARE target text := convert_from(decode('{}', 'hex'), 'UTF8'); \
+         BEGIN IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = target AND rolcanlogin) \
+         THEN RAISE EXCEPTION 'Destination PostgreSQL login role is missing from the backup'; END IF; \
+         EXECUTE format('ALTER ROLE %I PASSWORD %L', target, convert_from(decode('{}', 'hex'), 'UTF8')); \
+         END $restore$;\n",
+        hex::encode(user),
+        hex::encode(password),
+    )
+}
+
+fn destination_postgres_sql(top: &StackTopology) -> BResult<String> {
+    let env = |service| {
+        top.members
+            .values()
+            .find(|row| service_of(row) == service)
+            .map(parse_env)
+            .unwrap_or_default()
+    };
+    let postgres = env("postgres");
+    let temporal = env("temporal");
+    let user = postgres.get("POSTGRES_USER").filter(|s| !s.is_empty());
+    let password = postgres.get("POSTGRES_PASSWORD").filter(|s| !s.is_empty());
+    match (user, password) {
+        (Some(user), Some(password))
+            if temporal.get("POSTGRES_USER") == Some(user)
+                && temporal.get("POSTGRES_PWD") == Some(password) =>
+        {
+            Ok(postgres_restore_sql(user, password))
+        }
+        _ => Err(BackupError::new(
+            "Destination PostgreSQL and Temporal must have matching configured credentials before restore",
+        )),
+    }
+}
+
 fn resolve_archive_mount_path(
     archive_id: Option<&str>,
     upload_name: Option<&str>,
@@ -1394,27 +1433,7 @@ impl Broker {
                 // shadowed by a runtime-only tmpfs mount) as a root-only 0700 `helper-in/`
                 // directory; the container is force-removed immediately on exit and
                 // `volume_helper.py` unlinks secret files right after reading them.
-                let tar_data = make_helper_input_tar(ephemeral_files)?;
-                let query = form_urlencoded::Serializer::new(String::new())
-                    .append_pair("path", "/tmp")
-                    .finish();
-                let (status, _) = self
-                    .docker_payload(
-                        Method::PUT,
-                        &format!("{API}/containers/{id}/archive?{query}"),
-                        tar_data.into(),
-                        Some("application/x-tar"),
-                        1024,
-                        self.config.deadline,
-                    )
-                    .await
-                    .map_err(|_| BackupError::new("Could not deliver helper input"))?;
-                if status != StatusCode::OK {
-                    return Err(BackupError::new(format!(
-                        "Docker rejected helper input delivery (HTTP {})",
-                        status.as_u16()
-                    )));
-                }
+                self.upload_helper_input(&id, ephemeral_files).await?;
             }
             self.start_container(&id).await?;
             let log_follower = progress_ctx.map(|(op, job_id, mirror)| {
@@ -1489,6 +1508,87 @@ impl Broker {
         .await;
 
         let _ = self.force_remove(&id).await;
+        result
+    }
+
+    async fn upload_helper_input(&self, id: &str, files: &[(&str, &[u8])]) -> BResult<()> {
+        let data = make_helper_input_tar(files)?;
+        let (status, _) = self
+            .docker_payload(
+                Method::PUT,
+                &format!("{API}/containers/{id}/archive?path=%2Ftmp"),
+                data.into(),
+                Some("application/x-tar"),
+                1024,
+                self.config.deadline,
+            )
+            .await
+            .map_err(|_| BackupError::new("Could not deliver helper input"))?;
+        if status != StatusCode::OK {
+            return Err(BackupError::new(format!(
+                "Docker rejected helper input delivery (HTTP {})",
+                status.as_u16()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The normal server is stopped. Single-user mode touches only the restored
+    /// volume, listens on no sockets, and does not change pg_hba.conf. Do not
+    /// collect logs: a PostgreSQL error can include the failing SQL statement.
+    async fn reconcile_postgres_password(&self, top: &StackTopology, sql: &str) -> BResult<()> {
+        let body = json!({
+            "Image": top.postgres_image,
+            "Entrypoint": ["/bin/sh", "-ceu"],
+            "Cmd": [concat!(
+                "exec </tmp/helper-in/restore.sql; rm -f /tmp/helper-in/restore.sql; ",
+                "exec gosu postgres postgres --single -D \"$PGDATA\" ",
+                "-c exit_on_error=on -c logging_collector=off -c log_destination=stderr ",
+                "-c password_encryption=scram-sha-256 -c search_path=pg_catalog template1"
+            )],
+            "Labels": {
+                (PROJECT_LABEL): top.project,
+                (ONEOFF_LABEL): "True",
+                (HELPER_LABEL): "true",
+            },
+            "HostConfig": {
+                "Mounts": [{
+                    "Type": "volume",
+                    "Source": top.core_volumes["postgres-data"],
+                    "Target": "/var/lib/postgresql/data",
+                }],
+                "NetworkMode": "none",
+                "SecurityOpt": ["no-new-privileges:true"],
+                "LogConfig": {"Type": "none"},
+            },
+        });
+        let id = self.create_helper(body).await.map_err(|_| {
+            BackupError::new("Could not create the PostgreSQL credential reconciliation helper")
+        })?;
+        let result = async {
+            self.upload_helper_input(&id, &[("restore.sql", sql.as_bytes())])
+                .await?;
+            self.start_container(&id).await?;
+            let (status, response) = self
+                .docker_json(
+                    Method::POST,
+                    &format!("{API}/containers/{id}/wait?condition=not-running"),
+                    Value::Null,
+                    Duration::from_secs(120),
+                )
+                .await
+                .map_err(|_| BackupError::new("PostgreSQL credential reconciliation timed out"))?;
+            if status != StatusCode::OK || response["StatusCode"].as_i64() != Some(0) {
+                return Err(BackupError::new(
+                    "Could not reconcile restored PostgreSQL credentials. Check that the destination login role exists in the backup.",
+                ));
+            }
+            Ok(())
+        }
+        .await;
+        self.force_remove(&id)
+            .await
+            .map_err(|_| BackupError::new("Could not remove the PostgreSQL restore helper"))?;
         result
     }
 
@@ -1734,12 +1834,18 @@ impl Broker {
                     if !is_running(&current) {
                         self.start_container(&item.id).await?;
                     }
-                    if wait_healthy && matches!(svc, "postgres" | "temporal" | "maxio" | "backend")
+                    let wait_for_worker = svc == "worker" && order.contains(&"backend");
+                    if wait_healthy
+                        && (wait_for_worker
+                            || matches!(svc, "postgres" | "temporal" | "maxio" | "backend"))
                     {
                         let deadline = Instant::now() + Duration::from_secs(180);
                         loop {
                             let state = self.inspect_container_req(&item.id).await?;
-                            if is_healthy(&state) {
+                            if is_healthy(&state)
+                                && (!wait_for_worker
+                                    || state["State"]["Health"]["Status"] == "healthy")
+                            {
                                 break;
                             }
                             if !is_running(&state) {
@@ -2509,13 +2615,14 @@ impl Broker {
         let mut rolled_back = false;
         let mut last_top: Option<StackTopology> = None;
 
+        let _lock = self.backup.op_lock.lock().await;
+        let fence = MaintenanceGuard::acquire(&self);
         let work_res: BResult<()> = async {
-            let _lock = self.backup.op_lock.lock().await;
-            let _fence = MaintenanceGuard::acquire(&self);
             self.wait_for_active_turns(120).await?;
 
             let (top, rows) = self.discover_topology().await?;
             self.assert_no_foreign_writers(&top, &rows)?;
+            let postgres_sql = destination_postgres_sql(&top)?;
             last_top = Some(top.clone());
 
             self.update_restore_status(json!({
@@ -2575,7 +2682,9 @@ impl Broker {
                 "stage": "restoring",
                 "message": "Restoring volumes and verifying checksums…",
             }));
-            let target_map = self.ensure_dynamic_volumes(&top, &prepared.manifest).await?;
+            let target_map = self
+                .ensure_dynamic_volumes(&top, &prepared.manifest)
+                .await?;
             let apply_res = self
                 .run_backup_helper(
                     &top.project,
@@ -2596,11 +2705,21 @@ impl Broker {
                 )
                 .await;
 
+            let apply_res = async {
+                apply_res?;
+                self.update_restore_status(json!({
+                    "stage": "restoring",
+                    "message": "Applying destination PostgreSQL credentials…",
+                }));
+                self.reconcile_postgres_password(&top, &postgres_sql).await
+            }
+            .await;
+
             if let Err(apply_err) = apply_res {
                 if has_safety {
                     self.update_restore_status(json!({
                         "stage": "rolling_back",
-                        "message": "Restore copy failed; rolling back to pre-restore safety snapshot…",
+                        "message": "Restore failed; rolling back to pre-restore safety snapshot…",
                     }));
                     let mut safety_vols = top.core_volumes.clone();
                     for name in top.dynamic_volumes.keys() {
@@ -2641,7 +2760,9 @@ impl Broker {
             let pause_marker = cfg.control_dir.join("post-restore-pause-schedules");
             if pause_schedules {
                 if let Ok(mut f) = File::create(&pause_marker) {
-                    let _ = f.write_all(restore_id.as_bytes()).and_then(|()| f.sync_all());
+                    let _ = f
+                        .write_all(restore_id.as_bytes())
+                        .and_then(|()| f.sync_all());
                     let _ = fs::set_permissions(&pause_marker, fs::Permissions::from_mode(0o600));
                     if geteuid().is_root() {
                         let _ = chown(
@@ -2676,31 +2797,42 @@ impl Broker {
                 .await?;
             recorded.clear();
 
-            self.update_restore_status(json!({
+            Ok(())
+        }
+        .await;
+
+        let work_res = match work_res {
+            Err(err) if !recorded.is_empty() => {
+                match self
+                    .start_recorded_services(&recorded, START_AFTER_RESTORE, true)
+                    .await
+                {
+                    Ok(()) => Err(err),
+                    Err(restart_err) => Err(BackupError::new(format!(
+                        "{} Restart failed: {}",
+                        err.0, restart_err.0
+                    ))),
+                }
+            }
+            result => result,
+        };
+        drop(fence);
+        self.update_restore_status(match work_res {
+            Ok(()) => json!({
                 "status": "completed",
                 "stage": "done",
                 "message": "Instance restored and verified.",
                 "finished_at": now_secs(),
                 "error": "",
-            }));
-            Ok(())
-        }
-        .await;
-
-        if let Err(err) = work_res {
-            if !recorded.is_empty() {
-                let _ = self
-                    .start_recorded_services(&recorded, START_AFTER_RESTORE, true)
-                    .await;
-            }
-            self.update_restore_status(json!({
+            }),
+            Err(err) => json!({
                 "status": "failed",
                 "stage": if rolled_back { "rolled_back" } else { "failed" },
                 "message": err.0,
                 "error": err.0,
                 "finished_at": now_secs(),
-            }));
-        }
+            }),
+        });
 
         // Cleanup staged prepared restore + safety snapshot + optional temporary uploaded file.
         if let Ok(cfg) = self.backup_cfg() {

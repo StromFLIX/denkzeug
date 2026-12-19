@@ -21,7 +21,7 @@ When booting a brand-new server that does not have an administrator yet, click *
 
 1. Paste the single-use setup code (or link) from the backend startup logs (or run `docker compose exec backend python -m nautionette_backend.auth_cli setup-token`).
 2. Select your encrypted `.tar.gz.age` archive and provide the `AGE-SECRET-KEY-1…` recovery key.
-3. Verify the archive online, type `RESTORE`, and confirm. Denkzeug restores all volumes, restarts, and returns directly to the sign-in screen for your restored accounts.
+3. Verify the archive online, type `RESTORE`, and confirm. Use the same `POSTGRES_USER` as on the source instance. The password can differ: Denkzeug applies the destination's configured `POSTGRES_PASSWORD` to the restored login before starting Temporal. Sign in with one of your restored Denkzeug accounts.
 
 ## Restore directly in Settings
 
@@ -29,12 +29,12 @@ You can restore either a **saved backup** (`··· → Restore this backup…`) 
 
 1. Provide your `AGE-SECRET-KEY-1…` recovery key (paste or load `denkzeug-recovery-key.txt`). The key is uploaded into a root-only `0700` `/tmp/helper-in` directory inside the `--network=none` `backup-tools` container, unlinked immediately upon read, and piped via `/dev/fd/N` to `age --decrypt` — never passed in env vars, CLI args, logs, or persistent volumes.
 2. **Online verification first:** While Denkzeug stays completely online, `docker-broker` spawns a socketless `backup-tools` helper to stream-decrypt (`age -d | tar -xz`), verify every `tree-v1` SHA-256 checksum, check PostgreSQL major version compatibility, and check free staging space for a safety snapshot. A wrong key or damaged archive fails immediately with zero downtime.
-3. **Safety snapshot & automatic rollback:** After you confirm with `RESTORE` (and recent password confirmation), `docker-broker` engages its internal maintenance fence, stops `backend` first (using double-`SIGTERM` to expedite drain cleanly) followed by all downstream writer services, optionally captures an automatic pre-restore safety snapshot, restores and checksum-verifies every volume via `backup-tools`, and brings the stack back online. If any error occurs mid-copy, it automatically rolls back to the safety snapshot and restarts Denkzeug.
+3. **Safety snapshot & automatic rollback:** After you confirm with `RESTORE` (and recent password confirmation), `docker-broker` engages its internal maintenance fence, stops `backend` first (using double-`SIGTERM` to expedite drain cleanly) followed by all downstream writer services, optionally captures an automatic pre-restore safety snapshot, restores and checksum-verifies every volume via `backup-tools`, and brings the stack back online. If the copy, checksum verification, or PostgreSQL credential update fails and a safety snapshot was captured, Denkzeug automatically rolls back to that snapshot and restarts. It reports success only after the restarted services, including Temporal and its worker, pass their readiness checks.
 4. **Schedule safety:** By default, *"Pause scheduled workflows after restore"* holds managed Temporal schedules until you review them.
 
 ## Offline restore on a brand-new server (CLI)
 
-If you are recovering onto an empty host without a running Denkzeug UI:
+If you are recovering onto an empty host without a running Denkzeug UI, configure the source instance's PostgreSQL username and password before starting the stack. The offline command restores the database files without changing the stored login credentials.
 
 1. Decrypt and extract the archive into a private root-owned directory:
    ```sh

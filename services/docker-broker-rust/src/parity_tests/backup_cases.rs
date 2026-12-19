@@ -4,6 +4,8 @@ use super::*;
 use crate::backup::BackupConfig;
 use std::path::Path;
 
+const DESTINATION_PASSWORD: &str = "destination ' \\ password\nwith unicode ä";
+
 fn seed_stack(
     d: &mut Daemon,
     project: &str,
@@ -62,6 +64,15 @@ fn seed_stack(
         ];
         if svc == "backend" {
             env.push("BACKUP_SCRATCH_DIR=/var/lib/denkzeug-backup/archives".into());
+        }
+        if matches!(svc, "postgres" | "temporal") {
+            env.push("POSTGRES_USER=temporal".into());
+            let key = if svc == "postgres" {
+                "POSTGRES_PASSWORD"
+            } else {
+                "POSTGRES_PWD"
+            };
+            env.push(format!("{key}={DESTINATION_PASSWORD}"));
         }
         let hostname = if svc == "docker-broker" {
             format!("{project}-broker")
@@ -628,6 +639,59 @@ async fn restore_start_stops_backend_first_with_double_sigterm_never_stops_broke
             .iter()
             .any(|(m, p, _)| m == "POST" && p == &format!("/containers/{broker_id}/stop"))
     );
+    let helper_create = d
+        .calls
+        .iter()
+        .position(|(_, p, body)| {
+            p == "/containers/create"
+                && body["Cmd"][0]
+                    .as_str()
+                    .is_some_and(|cmd| cmd.contains("postgres --single"))
+        })
+        .expect("credential helper created");
+    let (_, _, helper) = &d.calls[helper_create];
+    assert_eq!(helper["HostConfig"]["NetworkMode"], "none");
+    assert_eq!(helper["HostConfig"]["LogConfig"]["Type"], "none");
+    assert_eq!(helper["HostConfig"]["Mounts"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        helper["HostConfig"]["Mounts"][0]["Source"],
+        "proj-stage-postgres-data"
+    );
+    let index = |action: &str, id: &str| {
+        d.calls
+            .iter()
+            .position(|(_, p, _)| p == &format!("/containers/{id}/{action}"))
+            .unwrap()
+    };
+    assert!(index("stop", &stage_ids["postgres"]) < helper_create);
+    let apply = d
+        .calls
+        .iter()
+        .position(|(_, p, body)| p == "/containers/create" && body["Cmd"][0] == "apply")
+        .unwrap();
+    assert!(apply < helper_create);
+    let wait = d.calls[helper_create..]
+        .iter()
+        .position(|(_, p, _)| p.ends_with("/wait"))
+        .unwrap()
+        + helper_create;
+    assert!(wait < index("start", &stage_ids["postgres"]));
+    assert!(index("start", &stage_ids["postgres"]) < index("start", &stage_ids["temporal"]));
+    let sql_archive = d.archives.last().unwrap();
+    let mut archive = tar::Archive::new(sql_archive.as_slice());
+    let mut sql_file = archive.entries().unwrap().nth(1).unwrap().unwrap();
+    assert_eq!(
+        sql_file.path().unwrap().as_ref(),
+        Path::new("helper-in/restore.sql")
+    );
+    assert_eq!(sql_file.header().mode().unwrap(), 0o600);
+    let mut sql = String::new();
+    std::io::Read::read_to_string(&mut sql_file, &mut sql).unwrap();
+    assert!(sql.contains(&hex::encode(DESTINATION_PASSWORD)));
+    assert!(!d.calls.iter().any(|(_, _, body)| {
+        body.to_string()
+            .contains(&hex::encode(DESTINATION_PASSWORD))
+    }));
     for svc in [
         "postgres",
         "temporal",
@@ -647,6 +711,15 @@ async fn restore_start_stops_backend_first_with_double_sigterm_never_stops_broke
 
 #[tokio::test]
 async fn restore_automatically_rolls_back_to_safety_snapshot_when_apply_fails() {
+    assert_restore_rollback(false).await;
+}
+
+#[tokio::test]
+async fn restore_automatically_rolls_back_when_the_postgres_login_role_cannot_be_updated() {
+    assert_restore_rollback(true).await;
+}
+
+async fn assert_restore_rollback(fail_reconciliation: bool) {
     let f = Fixture::new().await;
     let backup_id = "f".repeat(32);
     {
@@ -686,8 +759,14 @@ async fn restore_automatically_rolls_back_to_safety_snapshot_when_apply_fails() 
             .push_back("Database cluster state:               shut down\n".into());
         d.helper_outputs
             .push_back(json!({"ok": true, "manifest": {"id": "e".repeat(32)}}).to_string());
-        d.helper_outputs
-            .push_back(json!({"ok": false, "error": "checksum mismatch on workflows"}).to_string());
+        if fail_reconciliation {
+            d.helper_outputs.push_back(json!({"ok": true}).to_string());
+            d.helper_exits.extend([0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        } else {
+            d.helper_outputs.push_back(
+                json!({"ok": false, "error": "checksum mismatch on workflows"}).to_string(),
+            );
+        }
         d.helper_outputs.push_back(
             json!({"ok": true, "restored": ["backend-data"], "bytes": 2048}).to_string(),
         );
@@ -726,7 +805,15 @@ async fn restore_automatically_rolls_back_to_safety_snapshot_when_apply_fails() 
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(final_status["status"], "failed");
-    assert_eq!(final_status["stage"], "rolled_back");
+    assert_eq!(final_status["stage"], "rolled_back", "{final_status}");
+    if fail_reconciliation {
+        assert!(
+            final_status["error"]
+                .as_str()
+                .unwrap()
+                .contains("Could not reconcile restored PostgreSQL credentials")
+        );
+    }
     assert!(
         final_status["error"]
             .as_str()

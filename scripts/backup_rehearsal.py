@@ -168,7 +168,7 @@ class Drill:
             "AGENT_IMAGE_REGISTRY_PREFIX": "ghcr.io/stromflix/denkzeug/pi-",
         }
         self.snapshots.mkdir(mode=0o700)
-        self.env_file.write_text("".join(f"{key}={value}\n" for key, value in self.values.items()))
+        self.write_env()
         self.compose_args = [
             "compose",
             "--file",
@@ -179,7 +179,10 @@ class Drill:
             self.project,
         ]
 
-    def docker(self, *args: str, capture: bool = True, timeout: int = 240) -> str:
+    def write_env(self) -> None:
+        self.env_file.write_text("".join(f"{key}={value}\n" for key, value in self.values.items()))
+
+    def docker(self, *args: str, capture: bool = True, timeout: int = 240, stdin: str | None = None) -> str:
         operation = " ".join(args[:2])
         args = ("/usr/bin/docker", "--host", "unix:///var/run/docker.sock", *args)
         try:
@@ -189,6 +192,7 @@ class Drill:
                 check=True,
                 capture_output=capture,
                 text=True,
+                input=stdin,
                 timeout=timeout,
                 env={
                     "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -328,7 +332,7 @@ class Drill:
             names.append(name)
         return names
 
-    def capture(self) -> Path:
+    def capture(self) -> tuple[Path, str]:
         overview = self.api(BACKUPS)
         check(overview["available"], "In-app capture is not configured in this Compose deployment")
         self.api("/api/auth/reauth", "POST", {"password": self.password})
@@ -412,12 +416,33 @@ class Drill:
         point.chmod(0o700)
         return point, point_id
 
-    def rehearse_in_ui_restore(self, point_id: str, chat: str) -> None:
-        """Verify and execute in-UI restore after mutating live state, confirming rollback of the mutation."""
+    def rehearse_in_ui_restore(self, point_id: str, chat: str, run: str) -> None:
+        """Restore a physical backup whose PostgreSQL verifier differs from the destination's."""
         secret_key = self.identity.read_text(encoding="utf-8")
         # Mutate live state after capture so we prove in-UI restore actually reverts it.
         extra_chat = self.api("/api/chats", "POST", {"title": "Post-backup chat that should disappear"})["id"]
         check(bool(extra_chat), "Could not create post-backup probe chat")
+
+        # Simulate another install: same role, different database password.
+        # The URL-safe fixture password contains no SQL delimiters; send it over stdin.
+        destination_password = secrets.token_urlsafe(36)
+        self.compose(
+            "exec",
+            "-T",
+            "postgres",
+            "psql",
+            "-X",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            "temporal",
+            "-d",
+            "temporal",
+            stdin=f"ALTER ROLE temporal PASSWORD '{destination_password}';\n",
+        )
+        self.values["POSTGRES_PASSWORD"] = destination_password
+        self.write_env()
+        self.wait_compose("restart with destination PostgreSQL credentials", "postgres", "temporal")
 
         self.api("/api/auth/reauth", "POST", {"password": self.password})
         preview = self.api(
@@ -464,7 +489,20 @@ class Drill:
         chat_ids = {c["id"] for c in chats}
         check(chat in chat_ids, "Seeded chat missing after in-UI restore")
         check(extra_chat not in chat_ids, "Post-backup mutation was not reverted by in-UI restore")
-        print("In-UI restore verified: live mutation reverted and instance came back healthy", flush=True)
+        self.run_history(run)
+        self.run_workflow()
+
+        def broker_ready() -> bool:
+            try:
+                self.compose("exec", "-T", "docker-broker", "/broker", "healthcheck", timeout=10)
+            except RuntimeError:
+                return False
+            return True
+
+        until("broker readiness after cross-password restore", broker_ready, bool)
+        print(
+            "In-UI restore verified with destination credentials, old history and a new workflow", flush=True
+        )
 
     def cleanup_volumes(self) -> None:
         self.compose("down", "--volumes", "--remove-orphans", "--timeout", "60")
@@ -559,7 +597,8 @@ class Drill:
         snapshot, point_id = self.capture()
         workflow = self.api("/api/workflows/backup_rehearsal")
         check(not workflow["schedule"]["paused"], "Capture did not resume the source schedule")
-        self.rehearse_in_ui_restore(point_id, chat)
+        source_password = self.values["POSTGRES_PASSWORD"]
+        self.rehearse_in_ui_restore(point_id, chat, run)
         manifest = backup_restore.verify(snapshot)
         check(set(manifest["dynamic"]) == set(dynamic), "Broker volumes not captured")
         image = f"{self.project}/postgres:dev"
@@ -575,6 +614,9 @@ class Drill:
             raise RuntimeError("Live restore guard did not detect the original deployment")
         print("In-app capture succeeded; removing only the disposable deployment and its volumes", flush=True)
         self.cleanup_volumes()
+        # Offline recovery does not reconcile credentials.
+        self.values["POSTGRES_PASSWORD"] = source_password
+        self.write_env()
         live = backup_restore.inventory_volumes()
         check(
             not live.keys() & backup_restore.requested_volumes(manifest).keys(),
