@@ -1,19 +1,13 @@
 <template>
-  <div class="cli-session">
-    <div class="cli-session__identity">
-      <span class="material-icons" aria-hidden="true">terminal</span>
-      <div class="cli-session__labels">
-        <div class="cli-session__device" :title="deviceLabel">
-          <strong>{{ deviceLabel }}</strong>
-          <span class="dim"> · {{ status }}</span>
-        </div>
-        <div class="cli-session__description dim" :title="description">{{ description }}</div>
-      </div>
-    </div>
-    <button class="btn btn--sm" type="button" aria-label="CLI session settings" aria-haspopup="dialog" @click="showSettings">
-      <span class="material-icons" aria-hidden="true">tune</span><span class="cli-session__button-label">Settings</span>
-    </button>
-  </div>
+  <button class="btn cli-session" type="button" aria-label="CLI session settings" aria-haspopup="dialog"
+    :aria-description="`${deviceLabel} · ${status} · ${description}`" :disabled="disabled" @click="showSettings">
+    <span class="material-icons" aria-hidden="true">tune</span>
+    <span class="cli-session__labels" aria-hidden="true">
+      <span class="cli-session__label"><strong>{{ deviceLabel }}</strong> <span class="dim">· {{ status }}</span></span>
+      <span class="cli-session__label dim">{{ description }}</span>
+    </span>
+    <q-tooltip>CLI session settings · {{ deviceLabel }} · {{ status }} · {{ description }}</q-tooltip>
+  </button>
   <q-dialog v-model="open" aria-labelledby="cli-settings-title">
     <div class="cli-settings scroll-y">
       <header class="cli-settings__heading">
@@ -64,7 +58,7 @@
 import { computed, ref, watch } from 'vue'
 import { server } from '../api'
 
-const props = defineProps({ cli: { type: Object, required: true }, agent: String, busy: Boolean })
+const props = defineProps({ cli: { type: Object, required: true }, agent: String, busy: Boolean, disabled: Boolean })
 const emit = defineEmits(['apply'])
 const open = ref(false)
 const model = ref('')
@@ -74,7 +68,7 @@ const models = computed(() => runtime.value?.models ?? [])
 const host = computed(() => runtime.value?.server_host || new URL(server.url || location.href).host)
 const deviceLabel = computed(() => props.cli.device_name || runtime.value?.device_host || 'CLI device')
 const activeModel = computed(() => models.value.find(item => item.id === runtime.value?.model))
-const description = computed(() => [host.value, props.agent, activeModel.value?.name || runtime.value?.model].filter(Boolean).join(' · '))
+const description = computed(() => [props.agent, activeModel.value?.name || runtime.value?.model].filter(Boolean).join(' · '))
 const status = computed(() => props.cli.connected ? props.cli.browser_enabled ? 'Connected' : 'Browser off' : 'Offline')
 const efforts = computed(() => models.value.find(item => item.id === model.value)?.efforts || [])
 const editable = computed(() => props.cli.connected && props.cli.browser_enabled && props.cli.runtime_current && !props.cli.selection_pending && !props.busy)
@@ -108,12 +102,11 @@ watch(() => [runtime.value?.model, runtime.value?.reasoning], sync)
 </script>
 
 <style scoped>
-.cli-session { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding-block: var(--space-1) var(--space-2); }
-.cli-session__identity { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.cli-session__identity > .material-icons { font-size: 18px; color: var(--color-text-muted, currentColor); }
-.cli-session__labels { min-width: 0; }
-.cli-session__device, .cli-session__description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; }
-.cli-session > button { flex: none; min-inline-size: 44px; min-block-size: 44px; }
+.cli-session { min-inline-size: 0; min-block-size: 44px; justify-content: flex-start; padding-inline: var(--space-2); text-align: start; color: var(--text-muted); }
+.cli-session > .material-icons { flex: none; font-size: 1.1875rem; }
+.cli-session__labels { min-inline-size: 0; }
+.cli-session__label { display: block; overflow: hidden; text-overflow: ellipsis; font-size: .75rem; }
+.cli-session strong { color: var(--text); }
 .cli-settings { width: min(100%, 34rem); padding: var(--space-4); background: var(--surface-panel, var(--surface-app)); border-radius: 12px; }
 .cli-settings__heading, .cli-settings__actions { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
 .cli-settings h2 { font-size: 1.125rem; line-height: 1.3; margin: 0; }
@@ -125,5 +118,4 @@ watch(() => [runtime.value?.model, runtime.value?.reasoning], sync)
 .cli-settings__form select { min-width: 0; width: 100%; min-height: 36px; padding-inline: var(--space-2); border: 1px solid var(--border); border-radius: 6px; background: var(--surface-app); color: inherit; }
 .cli-settings__actions p { margin: 0; }
 .cli-settings__resume code { display: block; overflow-wrap: anywhere; user-select: all; }
-@media (max-width: 420px) { .cli-session__button-label { display: none; } }
 </style>

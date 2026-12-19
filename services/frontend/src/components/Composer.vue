@@ -40,7 +40,7 @@
 
     </div>
     <input ref="fileInput" type="file" :accept="imagesOnly ? IMAGE_TYPES.join(',') : undefined" :disabled="busy" multiple hidden @change="chooseFiles" />
-    <div class="composer__bar" :inert="readOnly && !showStop" :class="{ 'composer__bar--paused': readOnly && !showStop }">
+    <div class="composer__bar" :inert="readOnly && !showStop && !externalRunner" :class="{ 'composer__bar--paused': readOnly && !showStop && !externalRunner }">
       <button v-if="allowAttachments" class="pick pick--icon" type="button" :disabled="busy" :title="attachmentNotice" :aria-label="imagesOnly ? 'Attach images' : 'Attach files'" @click="fileInput?.click()">
         <span class="material-icons" aria-hidden="true">add</span>
         <q-tooltip>{{ attachmentNotice }}</q-tooltip>
@@ -60,9 +60,10 @@
         <AgentPicker :model-value="agentId" :customized="customConfiguration" @update:model-value="$emit('update:agentId', $event)" />
         <q-tooltip>{{ profileLabel }} · change agent or reset defaults</q-tooltip>
       </button>
+      <div v-if="externalRunner && $slots.runner" class="composer__runner"><slot name="runner" :disabled="voiceActive" /></div>
       <div v-if="$slots.target" class="composer__target"><slot name="target" :disabled="voiceActive || configurationOpen" :compact="narrow" /></div>
       <span class="grow" />
-      <div class="composer__actions" :class="{ 'composer__actions--recording': voiceActive }">
+      <div class="composer__actions" :class="{ 'composer__actions--recording': voiceActive, 'composer__bar--paused': externalRunner && readOnly && !showStop }">
       <VoiceControl v-if="!readOnly" v-model="voiceDraft" :disabled="configurationBusy || !configurationReady" :language="preferences.dictationLanguage"
         @active="voiceActive = $event" @notice="voiceNotice = $event" />
       <span class="composer__divider" aria-hidden="true" />
@@ -396,7 +397,7 @@ defineExpose({
 .composer__bar { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; padding: 8px 12px 12px; }
 .composer__quick-agent { flex: 0 1 200px; }
 .composer__quick-agent .composer__agent-avatar { flex: none; }
-.composer__target { display: flex; min-width: 0; }
+.composer__target, .composer__runner { display: flex; min-width: 0; }
 .composer__bar:where(:has(.composer__target)) .composer__quick-agent { flex: 0 1 auto; min-width: 0; }
 @media (max-width: 900px) {
   .composer--welcome .composer__quick-agent {
@@ -467,7 +468,7 @@ defineExpose({
 @media (max-width: 640px) {
   .composer__bar { padding: 6px 8px 10px; gap: 3px; }
   .composer--docked:has(.composer__attachments) .composer__bar { padding-block: var(--attachment-bar-padding, 2px 4px); }
-  .composer__bar:has(.composer__actions--recording) > :is(.pick, .composer__target) { display: none; }
+  .composer__bar:has(.composer__actions--recording) > :is(.pick, .composer__target, .composer__runner) { display: none; }
   .composer:not(.composer--welcome) .composer__quick-agent .composer__agent-avatar { display: none; }
   .composer__input, .composer--welcome .composer__input { padding: 10px 14px 6px; }
   .composer--docked .composer__input { min-height: 44px; }

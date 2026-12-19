@@ -139,9 +139,6 @@
       <ProjectChanges v-if="chatId && chat?.project_ids?.length" :key="chatId"
         :chat-id="chatId" :project-ids="chat.project_ids" :running="streaming" />
       <p v-if="workflowRunning" class="caption dim workflow-chat-note" role="status">Follow-up messages open when the run ends.</p>
-      <CliChatSettings v-if="chat?.cli" :key="chatId" :cli="chat.cli" :agent="chat.agent_name || 'Default agent'"
-        :busy="streaming || sendingDraft || settingsPending > 0 || hasPendingDelivery"
-        @apply="patch({ cli_selection: $event })" />
       <div v-if="chat?.cli && (!chat.cli.connected || !chat.cli.browser_enabled)" class="thread__cli-note" role="status">
         <p>{{ chat.cli.connected ? 'Browser prompts are off for this CLI.' : 'The CLI is offline.' }} <span class="dim">Continue in a hosted branch without local files, or reopen the terminal session with browser prompts enabled.</span></p>
         <button class="btn btn--outline btn--sm" type="button" :disabled="streaming || branchBusy" @click="branch">{{ branchBusy ? 'Creating branch…' : 'Continue in hosted branch' }}</button>
@@ -184,7 +181,13 @@
         @update:packages="patch({ packages: $event })"
         @send="send"
         @stop="stopResponse"
-      />
+      >
+        <template v-if="chat?.cli" #runner="{ disabled }">
+          <CliChatSettings :key="chatId" :cli="chat.cli" :agent="chat.agent_name || 'Default agent'"
+            :disabled="disabled" :busy="streaming || sendingDraft || settingsPending > 0 || hasPendingDelivery"
+            @apply="patch({ cli_selection: $event })" />
+        </template>
+      </Composer>
     </div>
   </div>
 </template>
