@@ -1714,14 +1714,13 @@ impl Broker {
                 )
                 .await
                 .map_err(|_| BackupError::new("Backup helper timed out"));
-            if let Some(mut handle) = log_follower {
-                if tokio::time::timeout(Duration::from_secs(2), &mut handle)
+            if let Some(mut handle) = log_follower
+                && tokio::time::timeout(Duration::from_secs(2), &mut handle)
                     .await
                     .is_err()
-                {
-                    handle.abort();
-                    let _ = handle.await;
-                }
+            {
+                handle.abort();
+                let _ = handle.await;
             }
             let (status, wait_res) = wait_result?;
             if status != StatusCode::OK {
