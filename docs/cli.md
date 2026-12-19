@@ -4,8 +4,7 @@ Run Pi in your terminal on Linux, macOS, or Windows. Models and permitted tools 
 
 ## Install
 
-**Linux and macOS:**
-
+**Linux and macOS**
 ```sh
 curl -fsSL https://your-instance.example/install.sh | sh
 denkzeug
@@ -13,8 +12,7 @@ denkzeug
 
 Use your self-hosted **app** URL. The instance serves the CLI built from its own version and embeds its configured `DENKZEUG_PUBLIC_URL`. The convenience URL `https://stage.denkzeug.ai/install.sh` redirects to the staging app’s installer. If your shell doesn’t already include `~/.local/bin` on `PATH`, use the command shown at the end of setup or add that directory to `PATH`.
 
-**Windows (PowerShell):**
-
+**Windows (PowerShell)**
 ```powershell
 & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://your-instance.example/install.ps1).Content))
 denkzeug
@@ -34,14 +32,7 @@ The code expires after 10 minutes and cannot retrieve the credential by itself. 
 
 The installer sets the initial instance. To switch instances without reinstalling, run `denkzeug login https://your-instance.example` and enter a CLI-scoped API key from that instance. After successful verification, new chats, `denkzeug agents`, and new listeners use that instance. Existing sessions and listeners stay connected to their original instance. `denkzeug --resume <session-id>` uses the original instance and still requires the original credential. `denkzeug logout` removes only the active instance’s local key; it does not revoke the key on the server or change the active instance.
 
-```sh
-denkzeug agents
-denkzeug --agent "Code review"
-denkzeug --resume <session-id>
-denkzeug --no-browser
-```
-
-Start a session in the directory you want Pi to work in. In Pi, use `/agent` to select a saved agent for a new chat without leaving the terminal. The previous chat is unchanged. Use `/model` to change only the model and `/denkzeug-tools` to see which remote tools the current agent can use. On Windows the model’s shell tool is PowerShell; Pi's manual `!` shortcut still requires Bash. Install `rg` and `fd` if you want Pi’s native search utilities in offline startup mode.
+Run the CLI in the directory you want Pi to work in. Use `denkzeug agents` to list saved agents, `denkzeug --agent "Code review"` to select one, or `denkzeug --resume <session-id>` to continue a session. In Pi, use `/agent` to select a saved agent for a new chat without leaving the terminal. The previous chat is unchanged. Use `/model` to change only the model and `/denkzeug-tools` to see which remote tools the current agent can use. On Windows the model’s shell tool is PowerShell; Pi's manual `!` shortcut still requires Bash. Install `rg` and `fd` if you want Pi’s native search utilities in offline startup mode.
 
 ## Continue from the browser
 
@@ -49,9 +40,7 @@ New and resumed terminal sessions accept browser prompts from the **same signed-
 
 The chat keeps its CLI device, Denkzeug host, and agent visible even when the terminal goes offline. Open **CLI session settings** to see the last model, reasoning level, active tools, and preview-sharing state reported by your CLI. On an updated, connected CLI with browser prompts enabled, you can change the model and reasoning while the session is idle. An image-capable model also accepts up to four browser images per message (5 MiB each), including image-only messages. Browser images are saved as chat attachments and sent to Pi as model input; they aren't written to the CLI working directory. Browser-started CLI chats begin with a text prompt.
 
-The chat is tied to its native session, device key, and agent. To change the machine or agent, start a new session. Hosted projects and packages do not configure a local process; continue in a hosted branch if you need those settings without access to local files.
-
-Keep Pi open to continue in that process. If it disconnects, reopen the local session with the original device key, or use **Continue in hosted branch**. The branch copies the saved transcript, not the native Pi session, local files, or unpublished changes. Existing Workspace outputs remain accessible in the original chat. Interrupted commands aren't replayed.
+Keep Pi open to continue in that process. If it disconnects, resume with the original device key or choose **Continue in hosted branch** to use hosted projects and packages. A branch copies the transcript, not the Pi session, local files, or unpublished changes. Workspace outputs stay in the original chat, and interrupted commands aren't replayed. To change the CLI machine or agent, start a new session.
 
 **Model failure?** Use **Copy diagnostic ID** in the browser chat and pass it to `backend_inspect_chat_session_events` as `session_id`. The `model_diagnostic` event records where the request failed, the model and thinking settings, provider error details when available, and whether tools started. It never includes prompts, tool arguments, or raw provider errors. For a `400`, try a different model; check completed work before retrying if tools had started.
 
