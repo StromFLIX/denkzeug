@@ -23,6 +23,8 @@ struct Driver {
     fail_stage: bool,
     fail_kill: bool,
     image_wait: bool,
+    artcraft_delay: Duration,
+    storage_delay: Duration,
     exit_code: i64,
     oom_killed: bool,
 }
@@ -44,6 +46,14 @@ impl RunnerEngine for Driver {
                 .map_err(|_| "closed".to_owned())?;
             std::future::pending::<()>().await;
         }
+        Ok(())
+    }
+    async fn prepare_artcraft(&self) -> Result<(), String> {
+        tokio::time::sleep(self.artcraft_delay).await;
+        Ok(())
+    }
+    async fn prepare(&self) -> Result<(), &'static str> {
+        tokio::time::sleep(self.storage_delay).await;
         Ok(())
     }
     async fn create(&self) -> Result<String, ()> {
@@ -134,6 +144,18 @@ async fn launch_stages_before_start_and_closes_after_removal_and_claim_release()
         ]
     );
     assert!(registry.inventory("").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn cold_artcraft_preparation_does_not_consume_the_storage_budget() {
+    let (registry, key, spec) = setup();
+    let driver = Arc::new(Driver {
+        artcraft_delay: spec.operation_budget * 2,
+        storage_delay: spec.operation_budget / 2,
+        ..Driver::default()
+    });
+    let events = drain(run_turn(registry, key, driver, spec)).await;
+    assert_eq!(events[1], json!({"type":"text","text":"hi"}));
 }
 
 #[tokio::test(start_paused = true)]

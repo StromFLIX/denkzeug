@@ -89,6 +89,7 @@ jobs:
           DENKZEUG_SMOKE_PASSWORD: ${{ secrets.DENKZEUG_SMOKE_PASSWORD }}
         run: uv run --no-project --with httpx python -m scripts.check_gateway_deployment
       - name: Creative-app artifact readiness diagnostics (staging only)
+        if: ${{ !cancelled() }}
         env:
           APP_URL: ${{ vars.APP_URL }}
           INTERNAL_TOKEN: ${{ secrets.INTERNAL_TOKEN }}

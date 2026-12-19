@@ -396,7 +396,45 @@ fn archive_release(mut release: File) -> std::io::Result<File> {
     Ok(staging)
 }
 
+// A mount verifier must not see a volume between creation and publication
+// of its manifest. Hold the same per-volume lease for installs and verifies.
+struct ArtifactLease {
+    broker: Arc<Broker>,
+    name: String,
+}
+
+impl Drop for ArtifactLease {
+    fn drop(&mut self) {
+        self.broker
+            .installing_artcraft
+            .lock()
+            .unwrap()
+            .remove(&self.name);
+        self.broker.artcraft_changed.notify_waiters();
+    }
+}
+
 impl Broker {
+    async fn artcraft_lease(self: &Arc<Self>, name: String) -> ArtifactLease {
+        loop {
+            let changed = self.artcraft_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self
+                .installing_artcraft
+                .lock()
+                .unwrap()
+                .insert(name.clone())
+            {
+                return ArtifactLease {
+                    broker: self.clone(),
+                    name,
+                };
+            }
+            changed.await;
+        }
+    }
+
     async fn artcraft_volume(
         &self,
         id: &str,
@@ -472,6 +510,14 @@ impl Broker {
             }
             let (exit, reply) = self.helper_output(&helper).await?;
             if exit != 0 || serde_json::to_value(spec).map_err(|_| ())? != reply {
+                // Do not emit native stdout/stderr; report only the pinned app
+                // identity, Docker exit code and which safe check failed.
+                eprintln!(
+                    "ArtCraft {} {} {} failed (exit {exit})",
+                    spec.app,
+                    spec.version,
+                    if verify { "verification" } else { "install" }
+                );
                 return Err(InstallerError::Invalid(
                     "ArtCraft release failed checksum/extraction/headless MCP verification",
                 ));
@@ -489,58 +535,60 @@ impl Broker {
     pub(crate) async fn artcraft_mounts(
         self: &Arc<Self>,
         items: &[(String, Release)],
-    ) -> Result<Vec<Value>, &'static str> {
+    ) -> Result<Vec<Value>, String> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let bundled = defaults().map_err(str::to_owned)?;
         let mut mounts = Vec::new();
         for (id, spec) in items {
-            let existing = self
+            let name = volume(&self.config.workflows_volume, id);
+            let lease = self.artcraft_lease(name.clone()).await;
+            let error = |err| {
+                let reason = match err {
+                    InstallerError::Invalid(message) => message,
+                    InstallerError::Daemon => "Docker or release service unavailable or timed out",
+                };
+                format!(
+                    "Could not prepare ArtCraft {} {}: {reason}",
+                    spec.app, spec.version
+                )
+            };
+            let exists = self
                 .artcraft_volume(id, spec)
                 .await
-                .map_err(|_| "ArtCraft artifact ownership/release mismatch")?;
-            let name = match existing {
-                Some(name) => name,
-                None if *id == spec.id() && defaults()?.contains(spec) => {
-                    // A selected bundled app may not have been installed yet (including
-                    // legacy installs after a pin changes). Never prepare unselected apps.
-                    let broker = self.clone();
-                    let (install_id, release) = (id.clone(), spec.clone());
-                    tokio::spawn(async move {
-                        let image = broker.get_pinned_image("default").await?;
-                        broker.install_artcraft(&install_id, &release, image).await
-                    })
-                    .await
-                    .map_err(|_| "ArtCraft installation interrupted")?
-                    .map_err(|_| "Could not prepare selected ArtCraft app")?;
-                    volume(&self.config.workflows_volume, id)
+                .map_err(error)?
+                .is_some();
+            if !exists || !self.verified_artcraft.lock().unwrap().contains(&name) {
+                if !exists {
+                    self.verified_artcraft.lock().unwrap().remove(&name);
                 }
-                None => return Err("ArtCraft artifact unavailable"),
-            };
-            let verified = self.verified_artcraft.lock().unwrap().contains(&name);
-            if !verified {
+                let repairable = *id == spec.id() && bundled.contains(spec);
+                if !exists && !repairable {
+                    return Err(error(InstallerError::Invalid(
+                        "ArtCraft artifact unavailable",
+                    )));
+                }
                 let broker = self.clone();
-                let (id, spec, verified_name) = (id.clone(), spec.clone(), name.clone());
-                // The caller can time out while verification is running. It
-                // must not abandon the helper before its Docker cleanup.
+                let (id, spec) = (id.clone(), spec.clone());
+                let slot = self
+                    .artcraft_slots
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| error(InstallerError::Daemon))?;
+                // Detach only after taking the lease and slot. The helper must
+                // finish Docker cleanup even if the turn stops or times out.
                 tokio::spawn(async move {
-                    let _slot = broker.artcraft_slots.try_acquire().map_err(
-                        |_| "Two ArtCraft validations are already running; retry shortly",
-                    )?;
-                    let image = broker
-                        .get_pinned_image("default")
-                        .await
-                        .map_err(|_| "ArtCraft verifier image unavailable")?;
+                    let _slot = slot;
+                    let image = broker.get_pinned_image("default").await?;
                     broker
-                        .artcraft_helper(&id, &spec, image, true)
+                        .prepare_artcraft(&id, &spec, image, &lease.name, exists, repairable)
                         .await
-                        .map_err(|_| "ArtCraft artifact verification failed")?;
-                    broker
-                        .verified_artcraft
-                        .lock()
-                        .unwrap()
-                        .insert(verified_name);
-                    Ok::<_, &'static str>(())
                 })
                 .await
-                .map_err(|_| "ArtCraft artifact verification failed")??;
+                .map_err(|_| error(InstallerError::Invalid("ArtCraft preparation interrupted")))?
+                .map_err(error)?;
             }
             mounts.push(json!({"Type":"volume","Source":name,"Target":format!("/opt/artcraft/{}",spec.app),"ReadOnly":true}));
         }
@@ -564,7 +612,7 @@ impl Broker {
     }
 
     pub(crate) async fn prepare_artcraft_defaults(
-        &self,
+        self: &Arc<Self>,
         image: &str,
     ) -> Result<(), InstallerError> {
         let _warm = self.artcraft_warm.lock().await;
@@ -588,33 +636,41 @@ impl Broker {
     }
 
     async fn install_artcraft(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         spec: &Release,
         image: &str,
     ) -> Result<(), InstallerError> {
-        let name = volume(&self.config.workflows_volume, id);
+        let lease = self
+            .artcraft_lease(volume(&self.config.workflows_volume, id))
+            .await;
         let _slot = self.artcraft_slots.try_acquire().map_err(|_| {
             InstallerError::Invalid("Two ArtCraft installations are already running; retry shortly")
         })?;
-        if !self
-            .installing_artcraft
-            .lock()
-            .unwrap()
-            .insert(name.clone())
-        {
-            return Err(InstallerError::Invalid(
-                "This ArtCraft artifact is already being prepared; retry shortly",
-            ));
-        }
+        let exists = self.artcraft_volume(id, spec).await?.is_some();
+        self.prepare_artcraft(id, spec, image, &lease.name, exists, true)
+            .await
+    }
+
+    // Call with the volume lease and a helper slot held. Never replace an
+    // owned custom installation on the implicit runtime path.
+    async fn prepare_artcraft(
+        &self,
+        id: &str,
+        spec: &Release,
+        image: &str,
+        name: &str,
+        exists: bool,
+        repairable: bool,
+    ) -> Result<(), InstallerError> {
+        self.verified_artcraft.lock().unwrap().remove(name);
         let mut created = false;
         let result = async {
-            if self.artcraft_volume(id, spec).await?.is_some() {
+            if exists {
                 match self.artcraft_helper(id, spec, image, true).await {
                     Ok(()) => return Ok(()),
-                    Err(InstallerError::Invalid(_)) => {
-                        self.delete_volume(&name).await?;
-                        self.verified_artcraft.lock().unwrap().remove(&name);
+                    Err(InstallerError::Invalid(_)) if repairable => {
+                        self.delete_volume(name).await?;
                     }
                     Err(err) => return Err(err),
                 }
@@ -644,18 +700,20 @@ impl Broker {
                     "ArtCraft artifact storage limit reached; reclaim unused installations first",
                 ));
             }
-            self.create_volume(&name, &spec.labels(id, &self.config.workflows_volume))
+            self.create_volume(name, &spec.labels(id, &self.config.workflows_volume))
                 .await?;
             created = true;
             self.artcraft_helper(id, spec, image, false).await
         }
         .await;
         if result.is_ok() {
-            self.verified_artcraft.lock().unwrap().insert(name.clone());
+            self.verified_artcraft
+                .lock()
+                .unwrap()
+                .insert(name.to_owned());
         } else if created {
-            let _ = self.delete_volume(&name).await;
+            let _ = self.delete_volume(name).await;
         }
-        self.installing_artcraft.lock().unwrap().remove(&name);
         result
     }
 

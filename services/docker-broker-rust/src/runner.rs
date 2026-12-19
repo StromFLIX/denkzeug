@@ -24,6 +24,9 @@ pub trait RunnerEngine: Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), String>> + Send {
         async { Ok(()) }
     }
+    fn prepare_artcraft(&self) -> impl Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
     fn prepare(&self) -> impl Future<Output = Result<(), &'static str>> + Send {
         async { Ok(()) }
     }
@@ -162,6 +165,17 @@ async fn drive(
     }
     let budget = options.operation_budget;
     let trace = options.startup_trace.as_ref();
+    // Unlike storage prep, this holds no chat/worktree claim and detaches
+    // any running Docker helper to finish cleanup if the turn is stopped.
+    let artifacts = tokio::select! {
+        biased;
+        _ = owner.wait_for_stop() => return None,
+        _ = send.closed() => return None,
+        result = startup_stage(trace, "broker.startup.artcraft", driver.prepare_artcraft()) => result,
+    };
+    if let Err(message) = artifacts {
+        return active().then(|| json!({"type":"error","message":message}));
+    }
     let prepared = startup_stage(trace, "broker.startup.prepare", async {
         timeout(budget, driver.prepare())
             .await

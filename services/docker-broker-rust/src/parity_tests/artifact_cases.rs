@@ -300,6 +300,106 @@ async fn artifacts_are_pinned_readonly_and_defaults_reverify_after_restart() {
 }
 
 #[tokio::test]
+async fn concurrent_turn_waits_for_artifact_publication_instead_of_verifying_partial_volume() {
+    let fixture = Fixture::new().await;
+    let (id, spec, name) = artifact(&fixture, 0);
+    let gate = Arc::new(tokio::sync::Barrier::new(2));
+    {
+        let mut d = fixture.daemon.lock().unwrap();
+        d.images.insert("fixture-agent:v1".into());
+        d.volumes.remove(&name);
+        d.wait_gate = Some(gate.clone());
+    }
+    let state = fixture.state(fixture.settings());
+    let selected =
+        artcraft::selection(json!([{"app":spec["app"],"release":spec,"installation_id":id}]))
+            .unwrap();
+    let first = tokio::spawn({
+        let (state, selected) = (state.clone(), selected.clone());
+        async move { state.artcraft_mounts(&selected).await }
+    });
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let started = fixture
+                .daemon
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .any(|(method, path, _)| method == "POST" && path.ends_with("/start"));
+            if started {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let second = state.artcraft_mounts(&selected);
+    tokio::pin!(second);
+    assert!(futures_util::poll!(&mut second).is_pending());
+    assert_eq!(state.artcraft_slots.available_permits(), 1);
+    let (_, first, second) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(gate.wait(), first, second)
+    })
+    .await
+    .unwrap();
+    assert_eq!(first.unwrap().unwrap(), second.unwrap());
+    let d = fixture.daemon.lock().unwrap();
+    assert_eq!(
+        d.calls
+            .iter()
+            .filter(|(_, p, _)| p == "/containers/create")
+            .count(),
+        1
+    );
+    assert!(d.containers.is_empty());
+}
+
+#[tokio::test]
+async fn runtime_repairs_invalid_bundled_artifact_but_never_replaces_custom_artifact() {
+    for bundled in [true, false] {
+        let fixture = Fixture::new().await;
+        let (id, spec, name) = artifact(&fixture, 0);
+        let (id, name) = if bundled {
+            (id, name)
+        } else {
+            let custom_id = "a".repeat(32);
+            let mut daemon = fixture.daemon.lock().unwrap();
+            let mut volume = daemon.volumes.remove(&name).unwrap();
+            volume["Labels"]["nautionette.artcraft"] = json!(custom_id);
+            let custom_name = format!("{}-{custom_id}", name.rsplit_once('-').unwrap().0);
+            daemon.volumes.insert(custom_name.clone(), volume);
+            (custom_id, custom_name)
+        };
+        {
+            let mut d = fixture.daemon.lock().unwrap();
+            d.images.insert("fixture-agent:v1".into());
+            d.helper_exits.extend([1, 0]);
+        }
+        let state = fixture.state(fixture.settings());
+        let selected =
+            artcraft::selection(json!([{"app":spec["app"],"release":spec,"installation_id":id}]))
+                .unwrap();
+        let result = state.artcraft_mounts(&selected).await;
+        assert_eq!(result.is_ok(), bundled, "{result:?}");
+        if let Err(message) = result {
+            assert!(message.contains("headless MCP verification"), "{message}");
+        }
+        let d = fixture.daemon.lock().unwrap();
+        assert_eq!(
+            d.calls
+                .iter()
+                .filter(|(method, p, _)| method == "DELETE" && p.starts_with("/volumes/"))
+                .count(),
+            usize::from(bundled)
+        );
+        assert!(d.volumes.contains_key(&name));
+    }
+}
+
+#[tokio::test]
 async fn package_failure_reaps_all_unpublished_resources_and_rejects_overwrite() {
     for failure in ["exit", "metadata", "wait", "success"] {
         let fixture = Fixture::new().await;

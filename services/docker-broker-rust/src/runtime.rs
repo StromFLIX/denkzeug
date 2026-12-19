@@ -52,6 +52,8 @@ const API: &str = "/v1.45";
 const DEPLOYMENT: &str = "nautionette.deployment";
 const WAIT: Duration = Duration::from_secs(30);
 const PREPARE: Duration = Duration::from_secs(45);
+// A cold turn may download, extract and probe several pinned releases.
+const PREPARE_ARTCRAFT: Duration = Duration::from_secs(300);
 const EXECS: Duration = Duration::from_secs(8);
 const STEER: &str = "const net = require('node:net');const client = net.connect('/tmp/nautionette-chat.sock');client.setTimeout(5000, () => process.exit(1));client.on('error', () => process.exit(1));client.on('connect', () => client.write(process.argv[1] + '\\n'));client.on('data', chunk => process.stdout.write(chunk));";
 
@@ -398,9 +400,22 @@ impl RunnerEngine for Driver {
         self.broker.ensure_image_for_turn(&self.image, output).await
     }
 
+    async fn prepare_artcraft(&self) -> Result<(), String> {
+        if !self.artcraft.is_empty() {
+            let mounts = tokio::time::timeout(
+                PREPARE_ARTCRAFT,
+                self.broker.artcraft_mounts(&self.artcraft),
+            )
+            .await
+            .map_err(|_| "Selected ArtCraft apps did not become ready in five minutes")??;
+            *self.extra_mounts.lock().unwrap() = mounts;
+        }
+        Ok(())
+    }
+
     async fn prepare(&self) -> Result<(), &'static str> {
         let mut extra = self.broker.package_mounts(&self.package_ids).await?;
-        extra.extend(self.broker.artcraft_mounts(&self.artcraft).await?);
+        extra.append(&mut self.extra_mounts.lock().unwrap());
         let Some(turn) = &self.turn else {
             *self.extra_mounts.lock().unwrap() = extra;
             return Ok(());
