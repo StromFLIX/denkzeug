@@ -69,7 +69,12 @@ def test_chat_startup_exports_stages_once_and_uses_only_bounded_metric_labels(mo
 
 
 def test_activity_counts_all_chats_and_only_current_agent_membership(client, db):
-    assert client.get("/api/chats").json()["activity"] == {"running": 0, "queued": 0, "agents": {}}
+    assert client.get("/api/chats").json()["activity"] == {
+        "running": 0,
+        "queued": 0,
+        "unread": 0,
+        "agents": {},
+    }
     chats = [
         db.create_chat("Ada one", "default", agent_id="ada"),
         db.create_chat("Ada two", "default", agent_id="ada"),
@@ -90,7 +95,11 @@ def test_activity_counts_all_chats_and_only_current_agent_membership(client, db)
     assert response["activity"] == {
         "running": 5,
         "queued": 5,
-        "agents": {"ada": {"running": 3, "queued": 3}, "grace": {"running": 1, "queued": 1}},
+        "unread": 0,
+        "agents": {
+            "ada": {"running": 3, "queued": 3, "unread": 0},
+            "grace": {"running": 1, "queued": 1, "unread": 0},
+        },
     }
     db.update_chat(chats[0]["id"], {"agent_id": "grace"})
     db.update_chat(chats[1]["id"], {"agent_customized": True})
@@ -98,7 +107,50 @@ def test_activity_counts_all_chats_and_only_current_agent_membership(client, db)
     assert activity == {
         "running": 5,
         "queued": 5,
-        "agents": {"ada": {"running": 2, "queued": 2}, "grace": {"running": 2, "queued": 2}},
+        "unread": 0,
+        "agents": {
+            "ada": {"running": 2, "queued": 2, "unread": 0},
+            "grace": {"running": 2, "queued": 2, "unread": 0},
+        },
+    }
+
+
+def test_unread_counts_chats_outside_the_recent_list_and_respects_read_state(client, db):
+    direct = db.create_chat("Ada", "default", agent_id="ada")["id"]
+    db.add_message(direct, "assistant", "First reply")
+    reply = db.add_message(direct, "assistant", "Second reply")
+    delegated = db.create_chat("Delegated", "default", agent_id="grace")["id"]
+    db.execute("UPDATE chats SET delegated_parent_chat_id=? WHERE id=?", (direct, delegated))
+    db.add_message(delegated, "assistant", "Internal reply")
+    workflow = db.create_chat("Workflow", "default")["id"]
+    db.add_message(workflow, "assistant", "Activity log", {"workflow_activity": True})
+    unassigned = db.create_chat("Unassigned", "default")["id"]
+    db.add_message(unassigned, "assistant", "Reply")
+    latest = db.create_chat("Newest", "default")["id"]
+
+    def activity():
+        response = client.get("/api/chats?limit=1").json()
+        assert [chat["id"] for chat in response["chats"]] == [latest]
+        return response["activity"]
+
+    assert activity() == {
+        "running": 0,
+        "queued": 0,
+        "unread": 2,
+        "agents": {"ada": {"running": 0, "queued": 0, "unread": 1}},
+    }
+    response = client.patch(
+        f"/api/chats/{direct}/read-state", json={"message_id": reply["id"], "revision": 0}
+    )
+    assert response.json()["unread"] is False
+    assert activity() == {"running": 0, "queued": 0, "unread": 1, "agents": {}}
+    response = client.patch(f"/api/chats/{delegated}/read-state", json={"unread": True})
+    assert response.json()["unread"] is True
+    assert activity() == {
+        "running": 0,
+        "queued": 0,
+        "unread": 2,
+        "agents": {"grace": {"running": 0, "queued": 0, "unread": 1}},
     }
 
 
@@ -137,11 +189,11 @@ def test_activity_tracks_steering_pause_resume_discard_and_completion(client, db
         db.accept_chat_message(chat_id, message_id, message_id, queue=True)
         db.execute("UPDATE chat_turns SET job = '{}' WHERE id = ?", (message_id,))
 
-    def check(running, queued):
-        counts = {"running": running, "queued": queued}
+    def check(running, queued, unread=0):
+        counts = {"running": running, "queued": queued, "unread": unread}
         assert client.get("/api/chats").json()["activity"] == {
             **counts,
-            "agents": {"ada": counts} if running or queued else {},
+            "agents": {"ada": counts} if running or queued or unread else {},
         }
 
     check(1, 3)
@@ -151,15 +203,15 @@ def test_activity_tracks_steering_pause_resume_discard_and_completion(client, db
     # Stop requested is still running until the agent actually finishes cleanup.
     check(1, 2)
     db.finish_chat_turn("active", "Stopped", {})
-    check(0, 2)
+    check(0, 2, 1)
     assert client.delete(f"/api/chats/{chat_id}/queue/discard").status_code == 200
     assert events[-1] == ("chat.queue.changed", {"chat_id": chat_id})
-    check(0, 1)
+    check(0, 1, 1)
     assert client.post(f"/api/chats/{chat_id}/queue/resume").status_code == 200
     assert spawned and events[-1] == ("chat.queue.changed", {"chat_id": chat_id})
-    check(1, 0)
+    check(1, 0, 1)
     db.finish_chat_turn("next", "Done", {})
-    check(0, 0)
+    check(0, 0, 1)
     db.delete_chat(chat_id)
     check(0, 0)
 
@@ -178,7 +230,8 @@ async def test_consumed_input_refreshes_other_clients_without_waiting_for_progre
         assert db.chat_activity() == {
             "running": 1,
             "queued": 0,
-            "agents": {"ada": {"running": 1, "queued": 0}},
+            "unread": 1,
+            "agents": {"ada": {"running": 1, "queued": 0, "unread": 1}},
         }
         assert ("chat.queue.changed", {"chat_id": chat_id}) in events
         yield {"type": "input_consumed", "id": "steer"}  # duplicate acknowledgement
@@ -187,7 +240,12 @@ async def test_consumed_input_refreshes_other_clients_without_waiting_for_progre
 
     monkeypatch.setattr(conversations, "stream_agent", agent)
     await conversations.run_turn("active", chat_id, {"prompt": "Run"})
-    assert db.chat_activity() == {"running": 0, "queued": 0, "agents": {}}
+    assert db.chat_activity() == {
+        "running": 0,
+        "queued": 0,
+        "unread": 1,
+        "agents": {"ada": {"running": 0, "queued": 0, "unread": 1}},
+    }
     done = db.one("SELECT payload FROM chat_turn_events WHERE turn_id = 'active' ORDER BY seq DESC")
     startup = json.loads(done["payload"])["message"]["meta"]["startup_ms"]
     assert 0 <= startup["reconciled"] <= startup["input_ready"] <= startup["worktrees_ready"]

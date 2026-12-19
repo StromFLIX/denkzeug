@@ -141,6 +141,9 @@ def test_chat_archive_pages_are_private_and_do_not_crowd_out_visible_chats(clien
     second = db.create_chat("Newer hidden chat", "default", owner_user_id="member", agent_id=agent_id)
     db.execute("UPDATE chats SET delegated_parent_chat_id=? WHERE id=?", (root["id"], first["id"]))
     other = db.create_chat("Other account", "default", agent_id=agent_id)
+    db.set_chat_read_state(first["id"], unread=True)
+    db.add_message(second["id"], "assistant", "Hidden reply")
+    db.add_message(other["id"], "assistant", "Other user's reply")
     path = f"/api/agents/{agent_id}/visibility"
     assert member.put(path, json={"hidden": True}).status_code == 200
 
@@ -150,14 +153,20 @@ def test_chat_archive_pages_are_private_and_do_not_crowd_out_visible_chats(clien
 
     main_list = member.get("/api/chats?limit=1")
     assert main_list.json()["archived_count"] == 2
+    assert main_list.json()["activity"]["unread"] == 0
     assert ids(main_list) == [root["id"]]
     assert ids(member.get("/api/chats?archived=true&limit=1")) == [second["id"]]
     assert ids(member.get("/api/chats?archived=true&limit=1&offset=1")) == [first["id"]]
     assert ids(client.get("/api/chats?archived=true")) == []
-    assert ids(client.get("/api/chats")) == [other["id"]]
+    other_list = client.get("/api/chats")
+    assert ids(other_list) == [other["id"]]
+    assert other_list.json()["activity"]["unread"] == 1
     assert member.get(f"/api/chats/{first['id']}").status_code == 200
     assert member.put(path, json={"hidden": False}).status_code == 200
-    assert set(ids(member.get("/api/chats"))) == {root["id"], first["id"], second["id"]}
+    visible_list = member.get("/api/chats")
+    assert set(ids(visible_list)) == {root["id"], first["id"], second["id"]}
+    assert visible_list.json()["activity"]["unread"] == 2
+    assert visible_list.json()["activity"]["agents"][agent_id]["unread"] == 2
     assert ids(member.get("/api/chats?archived=true")) == []
 
 

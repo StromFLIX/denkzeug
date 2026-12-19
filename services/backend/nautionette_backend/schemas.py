@@ -594,11 +594,10 @@ class ChatRecord(BaseModel):
 class AgentActivityCountsResponse(BaseModel):
     running: int
     queued: int
+    unread: int
 
 
-class ChatActivityResponse(BaseModel):
-    running: int
-    queued: int
+class ChatActivityResponse(AgentActivityCountsResponse):
     agents: dict[str, AgentActivityCountsResponse] = Field(default_factory=dict)
 
 

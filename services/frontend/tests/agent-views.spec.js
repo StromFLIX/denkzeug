@@ -280,18 +280,54 @@ for (const width of [1440, 390, 320]) {
   })
 }
 
+test('unread badges update on replies and read events without changing the selected agent', async ({ page, context }) => {
+  const { state, research, writer } = await fixture(context)
+  await page.goto(`/chats?agent=${writer.id}`)
+  const ada = page.getByRole('button', { name: 'Chats with Ada', exact: true })
+  const grace = page.getByRole('button', { name: 'Chats with Grace', exact: true })
+  const badge = button => button.locator('.agent-activity__badge--unread')
+  await expect(grace).toHaveAttribute('aria-pressed', 'true')
+  await expect(badge(all(page))).toHaveCount(0)
+
+  state.chats.alpha.chat.unread = true
+  state.chats.global.chat.unread = true
+  state.chatActivity = { running: 0, queued: 0, unread: 2, agents: { [research.id]: { running: 0, queued: 0, unread: 1 } } }
+  state.pendingEvents.push('chat.answered')
+  await expect(badge(all(page))).toHaveText('2')
+  await expect(badge(ada)).toHaveText('1')
+  await expect(badge(grace)).toHaveCount(0)
+  await ada.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Ada · 1 unread chat · 0 agents running · 0 messages waiting')
+
+  // Acknowledging Ada's reply on another client removes only her unread count.
+  state.chats.alpha.chat.unread = false
+  state.chatActivity = { running: 0, queued: 0, unread: 1, agents: {} }
+  state.pendingEvents.push('chat.read')
+  await expect(badge(ada)).toHaveCount(0)
+  await expect(badge(all(page))).toHaveText('1')
+  await expect(grace).toHaveAttribute('aria-pressed', 'true')
+})
+
 for (const width of [1440, 320]) {
   test(`minimal activity counters follow every theme and stay inside the rail at ${width}px`, async ({ page, context }) => {
     const { state, research, writer } = await fixture(context)
-    state.chatActivity = { running: 124, queued: 123, agents: { [research.id]: { running: 1, queued: 0 }, [writer.id]: { running: 123, queued: 123 } } }
+    state.chatActivity = { running: 124, queued: 123, unread: 125, agents: {
+      [research.id]: { running: 1, queued: 0, unread: 1 },
+      [writer.id]: { running: 123, queued: 123, unread: 124 }
+    } }
     await page.setViewportSize({ width, height: 900 })
     const rgb = hex => `rgb(${[1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16)).join(', ')})`
     const verify = async tokens => {
       const rail = page.getByRole('navigation', { name: 'Chats by agent' })
       const running = all(page).locator('.agent-activity__badge--running')
       const queued = all(page).locator('.agent-activity__badge--queued')
+      const unread = all(page).locator('.agent-activity__badge--unread')
       await expect(running).toHaveText('99+')
       await expect(queued).toHaveText('99+')
+      await expect(unread).toHaveText('99+')
+      await expect(unread).toHaveCSS('background-color', rgb(tokens.text))
+      await expect(unread).toHaveCSS('color', rgb(tokens['surface-panel']))
+      expect(contrastRatio(tokens.text, tokens['surface-panel'])).toBeGreaterThanOrEqual(4.5)
       await expect(running).toHaveCSS('background-color', rgb(tokens.accent))
       await expect(running).toHaveCSS('color', rgb(tokens['accent-text']))
       await expect(queued).toHaveCSS('background-color', rgb(tokens['surface-raised']))
@@ -313,9 +349,11 @@ for (const width of [1440, 320]) {
         expect(box.y + box.height).toBeLessThanOrEqual(button.y + button.height)
       }
       const runningBox = await running.boundingBox(), queuedBox = await queued.boundingBox()
+      const unreadBox = await unread.boundingBox()
       expect(queuedBox.y + queuedBox.height).toBeLessThan(runningBox.y)
-      await expect(all(page)).toHaveAccessibleDescription('124 agents running · 123 messages waiting')
-      await expect(page.getByRole('button', { name: 'Chats with Ada', exact: true })).toHaveAccessibleDescription('1 agent running · 0 messages waiting')
+      expect(unreadBox.x + unreadBox.width + 2).toBeLessThanOrEqual(queuedBox.x)
+      await expect(all(page)).toHaveAccessibleDescription('125 unread chats · 124 agents running · 123 messages waiting')
+      await expect(page.getByRole('button', { name: 'Chats with Ada', exact: true })).toHaveAccessibleDescription('1 unread chat · 1 agent running · 0 messages waiting')
     }
     for (const theme of THEMES) {
       await page.goto('/settings/appearance/themes')

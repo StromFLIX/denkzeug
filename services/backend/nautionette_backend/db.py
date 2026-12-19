@@ -14,7 +14,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 from nautionette.ids import new_id
 
@@ -66,7 +66,7 @@ _CHAT_UNREAD = """(marked_unread = 1 OR (delegated_parent_chat_id IS NULL AND EX
     SELECT 1 FROM messages m WHERE m.chat_id = chats.id AND m.role = 'assistant'
     AND json_extract(m.meta, '$.workflow_activity') IS NULL
     AND m.rowid > COALESCE((SELECT rowid FROM messages WHERE id = chats.last_read_message_id), 0)
-))) AS unread"""
+)))"""
 
 
 def _dump_tools(tools: list[str] | None) -> str | None:
@@ -77,11 +77,10 @@ def _dump_tools(tools: list[str] | None) -> str | None:
 class AgentActivityCounts(TypedDict):
     running: int
     queued: int
+    unread: int
 
 
-class ChatActivity(TypedDict):
-    running: int
-    queued: int
+class ChatActivity(AgentActivityCounts):
     agents: dict[str, AgentActivityCounts]
 
 
@@ -345,7 +344,7 @@ class Database:
 
     def get_chat(self, chat_id: str) -> dict[str, Any] | None:
         row = self.one(
-            f"SELECT *, {_CHAT_UNREAD} FROM chats WHERE id = ?",  # noqa: S608
+            f"SELECT *, {_CHAT_UNREAD} AS unread FROM chats WHERE id = ?",  # noqa: S608
             (chat_id,),
         )
         if row:
@@ -428,7 +427,8 @@ class Database:
             raise ValueError("An archive view requires a chat owner")
         if archived:
             rows = self.query(
-                f"SELECT *, {_CHAT_UNREAD} FROM chats WHERE owner_user_id=? AND {self._ARCHIVED_CHAT} "  # noqa: S608
+                f"SELECT *, {_CHAT_UNREAD} AS unread FROM chats WHERE owner_user_id=? "  # noqa: S608
+                f"AND {self._ARCHIVED_CHAT} "
                 "ORDER BY last_activity_at DESC, id LIMIT ? OFFSET ?",
                 (owner_user_id, limit, offset),
             )
@@ -446,7 +446,7 @@ class Database:
                 "WHERE c.delegated_parent_chat_id IS NOT NULL), "
                 "family(id) AS (SELECT id FROM ancestors UNION "
                 "SELECT c.id FROM chats c JOIN family f ON c.delegated_parent_chat_id = f.id) "
-                f"SELECT *, {_CHAT_UNREAD} FROM chats WHERE id IN (SELECT id FROM family) "
+                f"SELECT *, {_CHAT_UNREAD} AS unread FROM chats WHERE id IN (SELECT id FROM family) "
                 + ("AND owner_user_id = ? " if owner_user_id is not None else "")
                 + visible_clause
                 + " ORDER BY last_activity_at DESC, id",
@@ -530,39 +530,49 @@ class Database:
         )
 
     def chat_activity(self, *, owner_user_id: str | None = None) -> ChatActivity:
-        """Count live turns across all chats, not just the recent sidebar page.
+        """Count live turns and unread chats beyond the recent sidebar page.
 
         Agent membership follows the saved selection, including customized chats.
         Unassigned chats belong to All only. Each running turn is one active agent; each queued turn is one
         waiting message, including paused queues. Steered/completed turns are not
-        waiting, even when their user messages remain in history.
+        waiting, even when their user messages remain in history. Unread counts
+        exclude archived chats, which aren't reachable from the agent buttons.
         """
-        activity: ChatActivity = {"running": 0, "queued": 0, "agents": {}}
+        activity: ChatActivity = {"running": 0, "queued": 0, "unread": 0, "agents": {}}
+
+        def add_count(
+            agent_id: str | None, metric: Literal["running", "queued", "unread"], count: int
+        ) -> None:
+            activity[metric] += count
+            if agent_id:
+                agent = activity["agents"].setdefault(agent_id, {"running": 0, "queued": 0, "unread": 0})
+                agent[metric] += count
+
+        owner_params = (owner_user_id,) if owner_user_id is not None else ()
         for row in self.query(
             "SELECT c.agent_id, t.state, COUNT(*) AS n "
             "FROM chat_turns t JOIN chats c ON c.id = t.chat_id "
             "WHERE t.state IN ('running', 'queued') "
             + ("AND c.owner_user_id = ? " if owner_user_id is not None else "")
             + "GROUP BY c.agent_id, t.state",
-            (owner_user_id,) if owner_user_id is not None else (),
+            owner_params,
         ):
             state = row["state"]
             if state == "running":
-                activity["running"] += row["n"]
+                add_count(row["agent_id"], "running", row["n"])
             elif state == "queued":
-                activity["queued"] += row["n"]
-            if row["agent_id"]:
-                counts = activity["agents"].setdefault(row["agent_id"], {"running": 0, "queued": 0})
-                if state == "running":
-                    counts["running"] += row["n"]
-                elif state == "queued":
-                    counts["queued"] += row["n"]
+                add_count(row["agent_id"], "queued", row["n"])
         for row in self.active_workflow_chats():
             if owner_user_id is not None and row["owner_user_id"] != owner_user_id:
                 continue
-            activity["running"] += 1
-            if row["agent_id"]:
-                activity["agents"].setdefault(row["agent_id"], {"running": 0, "queued": 0})["running"] += 1
+            add_count(row["agent_id"], "running", 1)
+        for row in self.query(
+            f"SELECT agent_id, COUNT(*) AS n FROM chats WHERE NOT {self._ARCHIVED_CHAT} "  # noqa: S608
+            + ("AND owner_user_id = ? " if owner_user_id is not None else "")
+            + f"AND {_CHAT_UNREAD} GROUP BY agent_id",
+            owner_params,
+        ):
+            add_count(row["agent_id"], "unread", row["n"])
         return activity
 
     def set_chat_read_state(
