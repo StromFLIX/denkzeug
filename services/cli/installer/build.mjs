@@ -49,7 +49,11 @@ try {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, content, { flag: 'wx' });
   }
-  await (await import(pathToFileURL(join(source, 'installer/install.mjs')))).install(source, runtime, origin, { launch: mode === '--launch' });
+  const launch = mode === '--launch';
+  const entry = await (await import(pathToFileURL(join(source, 'installer/install.mjs')))).install(source, runtime, origin, { launch });
+  if (launch && process.platform === 'win32') {
+    await writeFile(join(work, 'entry.txt'), entry, { flag: 'wx' });
+  }
 } catch (error) {
   console.error('Denkzeug installer: ' + error.message);
   process.exitCode = 1;

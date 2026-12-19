@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import test from 'node:test'
@@ -74,32 +74,34 @@ test('installer works in a home with spaces and updates only its managed launche
     // Replace only the installed entry, leaving the real installer and launcher
     // in place. This tests handoff without contacting an instance or opening Pi.
     const entry = join(home, '.denkzeug-cli', 'install', deployed[0], 'bin', 'denkzeug.mjs')
-    await writeFile(entry, `import { readdirSync } from 'node:fs';
+    const resultFile = join(sandbox, 'launch-result.json')
+    await writeFile(entry, `import { readdirSync, realpathSync, writeFileSync } from 'node:fs';
       const temporary = readdirSync(new URL('../../', import.meta.url)).some(name => name.startsWith('.setup.'));
-      console.log(JSON.stringify({ cwd: process.cwd(), stdin: !!process.stdin.isTTY, stdout: !!process.stdout.isTTY, temporary }));
+      const result = JSON.stringify({ cwd: realpathSync(process.cwd()), stdin: !!process.stdin.isTTY, stdout: !!process.stdout.isTTY, temporary });
+      writeFileSync(process.env.INSTALLER_RESULT, result);
       process.exitCode = 7;
     `)
+    const launchEnv = { ...env, INSTALLER_FIXTURE: fixture, INSTALLER_RESULT: resultFile }
     if (windows) {
       const launched = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
         '& ([scriptblock]::Create([IO.File]::ReadAllText($env:INSTALLER_FIXTURE))) -NoPath -Launch; exit $LASTEXITCODE'],
-      { cwd: home, env: { ...env, INSTALLER_FIXTURE: fixture } })
-      assert.equal(launched.status, 7, launched.stderr)
+      { cwd: home, env: launchEnv })
+      assert.equal(launched.status, 7, `${launched.stdout}\n${launched.stderr}`)
       assert.doesNotMatch(launched.stdout, /Open Pi and connect/)
-      assert.deepEqual(JSON.parse(launched.stdout.trim().split(/\r?\n/).at(-1)),
-        { cwd: home, stdin: false, stdout: false, temporary: false })
+      const { cwd, temporary } = JSON.parse(await readFile(resultFile, 'utf8'))
+      assert.deepEqual({ cwd, temporary }, { cwd: await realpath(home), temporary: false })
     } else {
-      const withoutTerminal = run('sh', ['-s', '--', '--launch'], { env, input: script })
+      const withoutTerminal = run('sh', ['-s', '--', '--launch'], { env: launchEnv, input: script })
       assert.equal(withoutTerminal.status, 1)
       assert.match(withoutTerminal.stderr, /Open a terminal and run/)
-      assert.doesNotMatch(withoutTerminal.stdout, /"stdin"/)
+      await assert.rejects(readFile(resultFile), { code: 'ENOENT' })
       if (process.platform === 'linux') {
         await writeFile(fixture, script)
         const launched = run('script', ['-qec', 'cat "$INSTALLER_FIXTURE" | sh -s -- --launch', '/dev/null'],
-          { cwd: home, env: { ...env, INSTALLER_FIXTURE: fixture } })
-        assert.equal(launched.status, 7, launched.stderr)
+          { cwd: home, env: launchEnv })
+        assert.equal(launched.status, 7, `${launched.stdout}\n${launched.stderr}`)
         assert.doesNotMatch(launched.stdout, /Open Pi and connect/)
-        const result = JSON.parse(launched.stdout.trim().split(/\r?\n/).at(-1))
-        const { realpath } = await import('node:fs/promises')
+        const result = JSON.parse(await readFile(resultFile, 'utf8'))
         assert.deepEqual(result, { cwd: await realpath(home), stdin: true, stdout: true, temporary: false })
       }
     }

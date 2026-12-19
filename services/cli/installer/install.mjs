@@ -82,11 +82,12 @@ export async function install (source, runtime = '', instance = '', { launch = f
   const command = onPath ? 'denkzeug' : '"$HOME/.local/bin/denkzeug"'
   ui.write('')
   ui.success('Installed Denkzeug CLI')
-  if (launch) return ui.write('')
-  ui.write(`  Location: ${terminalText(shim)}`, '',
+  if (launch) ui.write('')
+  else ui.write(`  Location: ${terminalText(shim)}`, '',
     `  ${ui.strong(origin ? 'Open Pi and connect' : 'Sign in with an API key')}`,
     ...(origin ? [`  Instance: ${origin}`] : []),
     `    ${ui.strong(origin ? command : `${command} login https://your-instance.example`)}`, '')
+  return entry
 }
 
 async function sourceFiles (source) {

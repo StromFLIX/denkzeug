@@ -55,6 +55,7 @@ param([switch]$NoPath, [switch]$Launch)
     $mode = if ($Launch) { '--launch' } else { 'install' }
     & $node $programPath $work $mode $runtime
     if ($LASTEXITCODE -ne 0) { throw 'Denkzeug CLI installation failed.' }
+    if ($Launch) { $entry = [IO.File]::ReadAllText((Join-Path $work 'entry.txt')) }
 
     $bin = Join-Path $userHome '.denkzeug-cli\bin'
     if (-not $NoPath) {
@@ -70,5 +71,6 @@ param([switch]$NoPath, [switch]$Launch)
   } finally {
     Remove-Item -LiteralPath $work -Force -Recurse -ErrorAction SilentlyContinue
   }
-  if ($Launch) { & (Join-Path $bin 'denkzeug.cmd') }
+  # Run Node directly so PowerShell hands over the console without a cmd.exe wrapper.
+  if ($Launch) { & $node $entry }
 }
