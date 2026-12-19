@@ -552,6 +552,11 @@
     "authentication": "account",
     "resource": null
   },
+  "GET /api/settings/cli": {
+    "scope": "settings:read",
+    "authentication": "session",
+    "resource": null
+  },
   "GET /api/settings/usage": {
     "scope": "settings:read",
     "authentication": "session",
@@ -1443,6 +1448,11 @@
   },
   "PUT /api/settings/backups/restore/uploads/{upload_id}": {
     "scope": "system:control",
+    "authentication": "session",
+    "resource": null
+  },
+  "PUT /api/settings/cli": {
+    "scope": "settings:write",
     "authentication": "session",
     "resource": null
   },

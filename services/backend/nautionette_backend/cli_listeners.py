@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from . import backup_runtime, cli_sessions
+from . import backup_runtime, cli_preferences, cli_sessions
 from .background import is_draining
 from .db import db
 from .security import Principal
@@ -62,6 +62,8 @@ class Completion(cli_sessions.Form):
 
 
 def targets(who: Principal, origin: str) -> Targets:
+    if not cli_preferences.enabled(who.user_id):
+        return Targets(origin=origin, devices=[])
     now = time.time()
     rows = db.query(
         """
@@ -106,6 +108,7 @@ def request_launch(who: Principal, device_id: str, body: LaunchRequest) -> Launc
     now = time.time()
     launch_id = uuid4().hex
     with db.transaction() as conn:
+        cli_preferences.require_enabled(who.user_id, conn)
         conn.execute("DELETE FROM cli_launches WHERE expires_at<=?", (now,))
         listener = conn.execute(
             "SELECT r.* FROM cli_listeners r JOIN api_keys k ON k.id=r.device_id "
@@ -143,7 +146,8 @@ def launch_status(who: Principal, launch_id: str) -> LaunchStatus:
         raise HTTPException(404, "CLI session request not found")
     now = time.time()
     if (
-        row["state"] == "failed"
+        not cli_preferences.enabled(who.user_id)
+        or row["state"] == "failed"
         or row["revoked_at"] is not None
         or (row["key_expires"] is not None and row["key_expires"] <= now)
     ):
@@ -164,6 +168,7 @@ def poll(who: Principal, runner: UUID, body: Heartbeat) -> Work | None:
     device_id, listener_id = who.token_id, str(runner)
     now = time.time()
     with db.transaction() as conn:
+        cli_preferences.require_enabled(who.user_id, conn)
         changed = conn.execute(
             "INSERT INTO cli_listeners(device_id,runner_id,name,last_seen_at,connected_until,available) "
             "VALUES(?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET runner_id=excluded.runner_id, "

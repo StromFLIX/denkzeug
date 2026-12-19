@@ -119,6 +119,8 @@ export const api = {
   system: (refresh = false) => request(refresh ? '/api/system?refresh=true' : '/api/system'),
   catalog: (refresh = false) => request(`/api/catalog${refresh ? '?refresh=true' : ''}`, { signal: AbortSignal.timeout(refresh ? 90000 : 30000) }),
   events: () => request('/api/events/recent', { signal: AbortSignal.timeout(20000) }),
+  cliSettings: () => request('/api/settings/cli'),
+  updateCliSettings: preferences => request('/api/settings/cli', { method: 'PUT', ...json(preferences) }),
   reviewCliDevice: userCode => request('/api/cli/v1/device/review', { method: 'POST', ...json({ user_code: userCode }) }),
   decideCliDevice: (userCode, approve, toolNames) => request('/api/cli/v1/device/decide', { method: 'POST', ...json({ user_code: userCode, approve, tool_names: toolNames }) }),
   tokenCatalog: () => request('/api/tokens/catalog'),

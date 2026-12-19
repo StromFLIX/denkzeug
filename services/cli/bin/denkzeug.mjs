@@ -9,6 +9,8 @@ import { pairDevice } from '../src/pairing.mjs'
 import { browserPrompts, connectSession, disconnectSession, resumeCommand, sessionDirectory, toolDetailOptions, toolDetailsEnabled } from '../src/sessions.mjs'
 import { terminal, terminalText } from '../src/terminal.mjs'
 
+const previewOverride = values => values['no-share-tool-details'] ? false : values['share-tool-details'] ? true : undefined
+
 const out = terminal()
 const err = terminal(process.stderr)
 
@@ -43,12 +45,12 @@ function showHelp () {
     ['/denkzeug-tools', 'List available Denkzeug tools']
   ])
   out.write(`  ${out.strong('--no-browser')}`,
-    '  Turn off browser prompts for this session. By default,',
-    '  the same signed-in account can send prompts that use',
-    '  your local tools. Use only on a trusted machine.', '',
+    '  Turn off browser prompts for this session. Use --allow-browser',
+    '  to turn them on. Otherwise, your account default applies.',
+    '  Browser prompts can use local tools. Only enable on trusted machines.', '',
     `  ${out.strong('--no-share-tool-details')}`,
     '  Keep local tool argument and output previews out of Denkzeug chat.',
-    '  By default, terminal and listener sessions share previews that may contain sensitive data.', '')
+    '  Use --share-tool-details to enable previews for this run. They may contain sensitive data.', '')
 }
 
 async function readKey () {
@@ -125,10 +127,10 @@ async function main (args) {
   }
   if (args[0] === 'listen') {
     const { values } = parseArgs({ args: args.slice(1), options: { name: { type: 'string' }, ...toolDetailOptions } })
-    const shareToolDetails = !values['no-share-tool-details']
+    const shareToolDetails = previewOverride(values)
     const connection = await connectTo(pinned, { interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) })
     out.write('Your signed-in account can start chats that use local tools from this directory.')
-    if (shareToolDetails) out.write('On supported instances, tool previews are saved in chat and may contain sensitive data. Use --no-share-tool-details to turn off.')
+    if (shareToolDetails !== false) out.write('Depending on your settings, tool previews may be saved in chat. Use --no-share-tool-details to turn off.')
     const { listen } = await import('../src/listener.mjs')
     return listen({ connection, name: values.name, shareToolDetails, onStatus: message => out.write(terminalText(message)) })
   }
@@ -137,7 +139,7 @@ async function main (args) {
     'no-browser': { type: 'boolean' }, 'allow-browser': { type: 'boolean' },
     ...toolDetailOptions
   } })
-  const browser = browserPrompts(values)
+  browserPrompts(values) // Validate conflicting flags before connecting.
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Start Denkzeug in an interactive terminal.')
   if (values.agent && values.resume) throw new Error('A resumed session keeps its original agent.')
   if (values.resume && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(values.resume)) {
@@ -155,14 +157,17 @@ async function main (args) {
     process.chdir(original.cwd)
   }
   let agentId = original?.agent_id
+  const info = (values.agent || (!values['no-browser'] && !values['allow-browser']))
+    ? await makeClient(connection)('/agents') : null
+  const browser = browserPrompts(values, info?.browser_prompts !== false)
   if (values.agent) {
-    const { agents } = await makeClient(connection)('/agents')
+    const { agents } = info
     const matches = agents.filter(item => item.id === values.agent || item.name.toLowerCase() === values.agent.toLowerCase())
     if (matches.length !== 1) throw new Error('Use an unambiguous agent ID from denkzeug agents.')
     agentId = matches[0].id
   }
   const session = await connectSession({ connection, id: values.resume, cwd: process.cwd(), agentId,
-    resume: Boolean(original), browser, shareToolDetails: !values['no-share-tool-details'] })
+    resume: Boolean(original), browser, shareToolDetails: previewOverride(values) })
   try {
     out.heading(original ? 'Resume session' : 'New session')
     out.write(`  ${out.strong('Session:')}  ${session.id}`,

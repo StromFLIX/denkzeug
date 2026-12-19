@@ -6,11 +6,13 @@ import { home, makeClient, savePrivate } from './client.mjs'
 
 export const sessionDirectory = id => join(home(), 'sessions', id)
 
-export function browserPrompts (options) {
+export function browserPrompts (options, defaultValue = true) {
   if (options['allow-browser'] && options['no-browser']) {
     throw new Error('Use either --allow-browser or --no-browser, not both.')
   }
-  return !options['no-browser']
+  if (options['no-browser']) return false
+  if (options['allow-browser']) return true
+  return defaultValue
 }
 
 export const toolDetailOptions = {
@@ -25,7 +27,7 @@ export const toolDetailsEnabled = ({ shareToolDetails = true, bootstrap }) =>
 export const resumeCommand = ({ id, browser, shareToolDetails = true }) =>
   `denkzeug --resume ${id}${browser ? '' : ' --no-browser'}${shareToolDetails ? '' : ' --no-share-tool-details'}`
 
-export async function connectSession ({ connection, id = randomUUID(), cwd, agentId, resume = false, browser = false, shareToolDetails = true, deviceName = hostname() }) {
+export async function connectSession ({ connection, id = randomUUID(), cwd, agentId, resume = false, browser = false, shareToolDetails, deviceName = hostname() }) {
   const runner = randomUUID()
   const directory = sessionDirectory(id)
   const agentDir = join(home(), 'pi')
@@ -37,7 +39,7 @@ export async function connectSession ({ connection, id = randomUUID(), cwd, agen
     body: { session_id: id, runner_id: runner, agent_id: agentId ?? null, resume, browser, device_name: deviceName.slice(0, 100) || 'Denkzeug CLI' }
   })
   const sessionPath = `/sessions/${encodeURIComponent(bootstrap.chat_id)}`
-  const session = { id, directory, agentDir, connection, runner, request, bootstrap, sessionPath, cwd, resume, browser, shareToolDetails }
+  const session = { id, directory, agentDir, connection, runner, request, bootstrap, sessionPath, cwd, resume, browser, shareToolDetails: shareToolDetails ?? (bootstrap.share_tool_details !== false) }
   try {
     await savePrivate(join(directory, 'connection.json'), { origin: connection.origin, cwd, agent_id: bootstrap.agent_id })
     return session

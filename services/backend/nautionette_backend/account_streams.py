@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Callable
 from typing import TYPE_CHECKING, Any
 
 from . import access
@@ -83,7 +83,9 @@ def visible(event: dict[str, Any], who: Principal | None) -> bool:
     )
 
 
-async def guarded[T](source: AsyncIterable[T], who: Principal | None) -> AsyncIterator[T]:
+async def guarded[T](
+    source: AsyncIterable[T], who: Principal | None, *, allowed: Callable[[], bool] | None = None
+) -> AsyncIterator[T]:
     """Check every frame and at least every five seconds, even while source waits."""
     iterator = source.__aiter__()
     pending: asyncio.Task[T] | None = None
@@ -91,8 +93,11 @@ async def guarded[T](source: AsyncIterable[T], who: Principal | None) -> AsyncIt
     async def next_item() -> T:
         return await anext(iterator)
 
+    def authorized() -> bool:
+        return live(who) and (allowed is None or allowed())
+
     try:
-        while live(who):
+        while authorized():
             if pending is None:
                 pending = asyncio.create_task(next_item())
             done, _ = await asyncio.wait({pending}, timeout=5)
@@ -103,7 +108,7 @@ async def guarded[T](source: AsyncIterable[T], who: Principal | None) -> AsyncIt
             except StopAsyncIteration:
                 return
             pending = None
-            if not live(who):
+            if not authorized():
                 return
             yield value
     finally:

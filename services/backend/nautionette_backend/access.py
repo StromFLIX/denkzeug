@@ -471,11 +471,17 @@ async def authorize_request(request: Request, who: Principal) -> None:
         return  # Nonsecret browser configuration; no application authority.
     if path == "/api/apps" or path.startswith("/api/apps/"):
         return  # Registry handlers enforce acting-account ownership, even for admins.
+    if path == "/api/settings/cli":
+        return  # Session-only; the handlers operate on the signed-in account.
     if path.startswith("/api/cli/v1/") and (
         who.token_id
         or path.startswith(("/api/cli/v1/device/", "/api/cli/v1/launches/"))
         or path == "/api/cli/v1/targets"
     ):
+        if who.token_id:
+            from .cli_preferences import require_enabled
+
+            require_enabled(who.user_id)
         return  # The manifest and CLI handlers enforce device, session and chat ownership.
     if path.startswith("/api/tokens"):
         return  # Key metadata/history handlers enforce ownership, even for admins.

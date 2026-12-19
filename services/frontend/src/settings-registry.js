@@ -21,6 +21,15 @@ const sections = [
       entry('api-keys', 'Webhook tokens', 'Manage expiring workflow trigger links created from a workflow.', 'automation revoke expiry URL')
     ]
   },
+  {
+    key: 'cli', label: 'CLI access', icon: 'terminal', group: 'Account & workspace', scope: 'Your account',
+    load: () => import('./components/settings/CliAccessPane.vue'),
+    entries: [
+      entry('cli-access', 'CLI access', 'Allow or pause terminal access and choose session defaults.', 'disable enable agent browser prompts tool previews'),
+      entry('cli-devices', 'CLI devices', 'Review connections and revoke device keys.', 'connected offline terminal history revoke'),
+      entry('cli-setup', 'Set up the CLI', 'Install on your operating system and pair a device.', 'macOS Linux Windows powershell terminal command listener login')
+    ]
+  },
   ...[
     ['users', 'Users', 'group', 'account-users', 'Manage accounts and issue one-time password reset codes.'],
     ['invitations', 'Invitations', 'vpn_key', 'account-invitations', 'Create copy/paste invitation codes. No email required.'],
@@ -268,7 +277,7 @@ const navigation = {
   }
 }
 
-const memberKeys = new Set(['account', 'api-keys', 'appearance', 'workspace', 'usage', 'apps', 'agents'])
+const memberKeys = new Set(['account', 'api-keys', 'cli', 'appearance', 'workspace', 'usage', 'apps', 'agents'])
 export const SETTINGS_SECTIONS = sections.map(section => ({
   ...section,
   ...navigation[section.key],

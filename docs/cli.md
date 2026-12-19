@@ -24,9 +24,13 @@ You can download and inspect either script first. The installer uses Node.js 22.
 
 ## Connect
 
+Open **Settings → CLI access** for setup tabs for macOS/Linux, Windows, API-key login, and browser listeners. The page also shows your CLI key history, connection status and expiry. You can revoke an individual key or pause CLI access for your account without revoking keys. Pausing blocks pairing and server requests; it does not stop a local command that is already running.
+
+Under **Access & defaults**, choose a default agent and whether updated CLI sessions accept browser prompts and share local tool previews by default. These defaults apply when starting or resuming, not to sessions already open. The agent supplies the model, reasoning and tools. Use `--agent`, `--allow-browser` / `--no-browser`, and `--share-tool-details` / `--no-share-tool-details` to override the matching defaults. An explicitly started listener still accepts browser-launched chats.
+
 On first launch, `denkzeug` prints a one-time device code and your instance’s `/cli/connect` link. Open the link, sign in, enter the terminal code, and review the permissions. `cli:connect` allows the device to run accessible agents and sync its own chats. Eligible remote tools, hosted subagent tools and Workspace actions are initially selected, with their groups collapsed. Expand a group or search to review individual tools, deselect a whole group, or clear all tools for a connection-only credential. Selection can include tools that write to connected systems. Approval saves only the selected names in `cli:tools`; tools added later are not automatically granted. This is a device-wide selection, so it can include tools that aren’t enabled for the current agent. The account and active agent must still allow each tool when the device calls it.
 
-The code expires after 10 minutes and cannot retrieve the credential by itself. After approval, the credential goes directly to the waiting terminal, which opens Pi without another command. The device credential lasts 90 days and is listed in **Settings → API keys**, where it can be revoked. `denkzeug logout` only removes the local copy. Use `denkzeug login https://your-instance.example` for manual API-key login, or `NO_COLOR=1` for plain setup output.
+The code expires after 10 minutes and cannot retrieve the credential by itself. After approval, the credential goes directly to the waiting terminal, which opens Pi without another command. The device credential lasts 90 days and is listed in **Settings → CLI access**, where it can be revoked. `denkzeug logout` only removes the local copy. Use `denkzeug login https://your-instance.example` for manual API-key login, or `NO_COLOR=1` for plain setup output.
 
 ```sh
 denkzeug agents

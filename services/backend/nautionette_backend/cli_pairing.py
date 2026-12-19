@@ -11,7 +11,7 @@ from typing import Annotated, Literal, cast
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
-from . import api_keys, cli_tools
+from . import api_keys, cli_preferences, cli_tools
 from .api_policy import CLI_TOOL_GRANT_LIMIT, CLI_TOOL_NAME_LIMIT, SCOPES
 from .auth_store import audit, digest, fail, secret, store, throttle
 from .cli_sessions import Form
@@ -122,6 +122,7 @@ async def review(body: Code, who: Browser, request: Request) -> PairingDetails:
     throttle(f"cli-pairing-review:{who.user_id}", 20, window=600)
     throttle(f"cli-pairing-review-ip:{source(request)}", 60, window=600)
     with store().transaction() as conn:
+        cli_preferences.require_enabled(who.user_id, conn)
         row = pending(conn, body.user_code)
     tools, unavailable = await cli_tools.pairing_inventory(who)
     if len(tools) > CLI_TOOL_GRANT_LIMIT:
@@ -131,6 +132,7 @@ async def review(body: Code, who: Browser, request: Request) -> PairingDetails:
             "Too many available tools to review for this device. Contact your administrator.",
         )
     with store().transaction() as conn:
+        cli_preferences.require_enabled(who.user_id, conn)
         pending(conn, body.user_code)
     return PairingDetails(
         name=row["name"],
@@ -151,6 +153,7 @@ async def decide(body: Decision, who: Browser, request: Request) -> dict[str, bo
     requested: list[dict[str, str | list[str] | None]] = []
     if body.approve:
         with store().transaction() as conn:
+            cli_preferences.require_enabled(who.user_id, conn)
             pending(conn, body.user_code)
         requested.append({"scope": "cli:connect", "resources": None})
         selected = set(body.tool_names)
@@ -169,6 +172,8 @@ async def decide(body: Decision, who: Browser, request: Request) -> dict[str, bo
     grants = api_keys.validate_grants(requested, who) if requested else []
     with store().transaction() as conn:
         row = pending(conn, body.user_code)
+        if body.approve:
+            cli_preferences.require_enabled(who.user_id, conn)
         state = "approved" if body.approve else "denied"
         conn.execute(
             "UPDATE cli_pairings SET state=?,session_id=?,user_id=?,role=?,grants=? WHERE device_hash=?",
@@ -207,7 +212,11 @@ def token(body: Poll) -> PollResult:
             (row["session_id"], row["user_id"], row["role"], now, now, now - 86400),
         ).fetchone()
         grants = json.loads(row["grants"])
-        if not valid or any(g["scope"] == "cli:tools" and g["resources"] is None for g in grants):
+        if (
+            not valid
+            or not cli_preferences.enabled(row["user_id"], conn)
+            or any(g["scope"] == "cli:tools" and g["resources"] is None for g in grants)
+        ):
             # In-flight approvals from the old picker may still have wildcard grants.
             return PollResult(status="denied")
         device = api_keys.issue(

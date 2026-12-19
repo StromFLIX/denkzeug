@@ -25,6 +25,8 @@ test('launcher and Pi adapter import on this platform', () => {
 test('browser prompts default on for new and resumed sessions with an explicit opt-out', () => {
   for (const options of [{}, { resume: 'session' }]) {
     assert.equal(browserPrompts(options), true)
+    assert.equal(browserPrompts(options, false), false)
+    assert.equal(browserPrompts({ ...options, 'allow-browser': true }, false), true)
     assert.equal(browserPrompts({ ...options, 'allow-browser': true }), true)
     assert.equal(browserPrompts({ ...options, 'no-browser': true }), false)
     assert.throws(() => browserPrompts({ ...options, 'allow-browser': true, 'no-browser': true }), /not both/)

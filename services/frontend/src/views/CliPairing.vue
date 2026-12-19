@@ -42,7 +42,7 @@
             </div>
           </div>
         </div>
-        <p class="cli-pairing__fine">Access expires in {{ details.credential_days }} days.<br />Revoke anytime in <RouterLink to="/settings/api-keys">Settings → API keys</RouterLink>.</p>
+        <p class="cli-pairing__fine">Access expires in {{ details.credential_days }} days.<br />Revoke anytime in <RouterLink to="/settings/cli">Settings → CLI access</RouterLink>.</p>
       </template>
       <template v-else>
         <form class="cli-pairing__card cli-pairing__body" @submit.prevent="review()">

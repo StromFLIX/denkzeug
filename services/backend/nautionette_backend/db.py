@@ -273,6 +273,12 @@ class Database:
         now = time.time()
         chat_id = chat_id or new_id("ch")
         with self.transaction() as conn:
+            if cli is not None:
+                from .cli_preferences import require_enabled
+
+                if owner_user_id is None:
+                    raise ValueError("A CLI chat requires an account owner")
+                require_enabled(owner_user_id, conn)
             conn.execute(
                 "INSERT INTO chats (id, title, agent_set, model, tools, reasoning_effort,"
                 " created_at, updated_at, title_state, project_ids, agent_id, agent_name, packages,"
@@ -355,14 +361,16 @@ class Database:
             if runner := self.one(
                 "SELECT r.browser_enabled, r.connected_until, k.revoked_at, k.expires_at, k.id, "
                 "COALESCE(r.device_name,k.name) AS name, r.session_id, r.runner_id, "
-                "r.runtime_config, r.browser_selection "
-                "FROM cli_chats r LEFT JOIN api_keys k ON k.id=r.device_id WHERE r.chat_id=?",
+                "r.runtime_config, r.browser_selection, COALESCE(p.enabled,1) AS access_enabled "
+                "FROM cli_chats r LEFT JOIN api_keys k ON k.id=r.device_id "
+                "LEFT JOIN cli_preferences p ON p.user_id=k.owner_user_id WHERE r.chat_id=?",
                 (chat_id,),
             ):
                 report = json.loads(runner["runtime_config"] or "{}")
                 selection = json.loads(runner["browser_selection"] or "{}")
                 row["cli"] = {
                     "connected": bool(runner["id"])
+                    and bool(runner["access_enabled"])
                     and runner["connected_until"] > now
                     and runner["revoked_at"] is None
                     and (runner["expires_at"] is None or runner["expires_at"] > now),
@@ -797,10 +805,22 @@ class Database:
                     "SELECT 1 FROM cli_chats r JOIN api_keys k ON k.id=r.device_id "
                     "WHERE r.chat_id=? AND r.runner_id=? AND r.browser_enabled=1 AND r.connected_until>? "
                     "AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>?) "
+                    "AND NOT EXISTS (SELECT 1 FROM cli_preferences p "
+                    "WHERE p.user_id=k.owner_user_id AND p.enabled=0) "
                     "AND (r.browser_selection IS NULL OR json_extract(r.browser_selection, '$.failed')=1)",
                     (chat_id, cli_browser_runner, time.time(), time.time()),
                 ).fetchone():
                     raise ValueError("The CLI disconnected or has a pending settings change")
+            elif cli_runner is not None:
+                self._conn.execute("BEGIN IMMEDIATE")
+                if not self._conn.execute(
+                    "SELECT 1 FROM cli_chats r JOIN chats c ON c.id=r.chat_id "
+                    "WHERE r.chat_id=? AND r.runner_id=? AND r.connected_until>? "
+                    "AND NOT EXISTS (SELECT 1 FROM cli_preferences p "
+                    "WHERE p.user_id=c.owner_user_id AND p.enabled=0)",
+                    (chat_id, cli_runner, time.time()),
+                ).fetchone():
+                    raise ValueError("The CLI disconnected")
             attachments = []
             for image_id in attachment_ids or []:
                 image = self._conn.execute(

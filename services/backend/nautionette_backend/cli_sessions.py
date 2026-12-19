@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from nautionette.ids import new_id
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import access, account_streams, agent_profiles, backup_runtime, chat_attachments
+from . import access, account_streams, agent_profiles, backup_runtime, chat_attachments, cli_preferences
 from .agent import Timeline
 from .background import is_draining, spawn
 from .backup_write_fence import background_writer
@@ -119,6 +119,7 @@ def connect(who: Principal, body: Connect) -> tuple[str, dict[str, Any]]:
             raise HTTPException(409, "Resume using the original agent, or start a new session")
         config = profile(who, chat.get("agent_id"))
         with db.transaction() as conn:
+            cli_preferences.require_enabled(who.user_id, conn)
             changed = conn.execute(
                 "UPDATE cli_chats SET runner_id=?,connected_until=?,browser_enabled=?, "
                 "device_name=COALESCE(device_name,?),last_seen_at=?,browser_selection=NULL "
@@ -159,8 +160,11 @@ def connect(who: Principal, body: Connect) -> tuple[str, dict[str, Any]]:
         agent_id = body.agent_id
         if agent_id is None and launch is None:
             candidates = profiles(who)
-            default = runtime("default_agent_id")
-            agent_id = next((a["id"] for a in candidates if a["id"] == default), None)
+            preferred = cli_preferences.get(who.user_id).default_agent_id
+            by_id = {a["id"] for a in candidates}
+            agent_id = preferred if preferred in by_id else runtime("default_agent_id")
+            if agent_id not in by_id:
+                agent_id = None
             if who.role != "admin" and agent_id is None and candidates:
                 agent_id = candidates[0]["id"]
         config = profile(who, agent_id)
@@ -193,6 +197,7 @@ def connect(who: Principal, body: Connect) -> tuple[str, dict[str, Any]]:
 def device(who: Principal, chat_id: str, runner_id: str, *, renew: bool = False) -> dict[str, Any]:
     if not who.token_id or not account_streams.live(who):
         raise HTTPException(401, "The CLI device key is no longer active")
+    cli_preferences.require_enabled(who.user_id)
     row = db.one(
         "SELECT r.runner_id,r.connected_until,c.agent_id FROM cli_chats r JOIN chats c ON c.id=r.chat_id "
         "WHERE c.id=? AND c.owner_user_id=? AND r.device_id=?",
@@ -205,8 +210,9 @@ def device(who: Principal, chat_id: str, runner_id: str, *, renew: bool = False)
     config = profile(who, row["agent_id"])
     if renew:
         renewed = db.execute(
-            "UPDATE cli_chats SET connected_until=?,last_seen_at=? WHERE chat_id=? AND runner_id=?",
-            (time.time() + LEASE_SECONDS, time.time(), chat_id, runner_id),
+            "UPDATE cli_chats SET connected_until=?,last_seen_at=? WHERE chat_id=? AND runner_id=? "
+            "AND NOT EXISTS (SELECT 1 FROM cli_preferences WHERE user_id=? AND enabled=0)",
+            (time.time() + LEASE_SECONDS, time.time(), chat_id, runner_id, who.user_id),
         ).rowcount
         if not renewed:
             raise HTTPException(409, "This process no longer owns the CLI chat")
@@ -221,7 +227,8 @@ def key_inactive(turn_id: str, *, conn: sqlite3.Connection | None = None) -> boo
         "SELECT 1 FROM cli_turns ct JOIN chat_turns t ON t.id=ct.turn_id "
         "JOIN cli_chats c ON c.chat_id=t.chat_id LEFT JOIN api_keys k ON k.id=c.device_id "
         "WHERE ct.turn_id IN (?,(SELECT root_turn_id FROM agent_calls WHERE child_turn_id=?)) "
-        "AND (k.id IS NULL OR k.revoked_at IS NOT NULL OR k.expires_at<=?)"
+        "AND (k.id IS NULL OR k.revoked_at IS NOT NULL OR k.expires_at<=? "
+        "OR EXISTS (SELECT 1 FROM cli_preferences p WHERE p.user_id=k.owner_user_id AND p.enabled=0))"
     )
     params = (turn_id, turn_id, time.time())
     return (conn.execute(sql, params).fetchone() if conn is not None else db.one(sql, params)) is not None
@@ -286,6 +293,7 @@ def browser_connection(chat_id: str) -> tuple[Principal, dict[str, Any]]:
     if not who or not who.session_id or who.token_id or who.service:
         raise HTTPException(403, "Only a signed-in chat owner may control a CLI")
     access.require_chat(chat_id, who)
+    cli_preferences.require_enabled(who.user_id)
     info = db.one(
         "SELECT r.runner_id, r.connected_until, r.browser_enabled, r.runtime_config, "
         "k.revoked_at, k.expires_at FROM cli_chats r "
@@ -377,8 +385,9 @@ def browser_prompt(chat_id: str, payload: dict[str, Any]) -> dict[str, Any]:
 def poll(chat_id: str, runner_id: str, *, idle: bool, heartbeat: Heartbeat | None = None) -> dict[str, Any]:
     with db.transaction() as conn:
         runner = conn.execute(
-            "SELECT runtime_config, browser_enabled, browser_selection FROM cli_chats "
-            "WHERE chat_id=? AND runner_id=?",
+            "SELECT r.runtime_config, r.browser_enabled, r.browser_selection FROM cli_chats r "
+            "JOIN api_keys k ON k.id=r.device_id WHERE r.chat_id=? AND r.runner_id=? "
+            "AND NOT EXISTS (SELECT 1 FROM cli_preferences WHERE user_id=k.owner_user_id AND enabled=0)",
             (chat_id, runner_id),
         ).fetchone()
         if not runner:
@@ -576,7 +585,8 @@ async def _reap_once() -> None:
     for row in db.query(
         "SELECT t.id,t.chat_id FROM chat_turns t JOIN cli_chats c ON c.chat_id=t.chat_id "
         "LEFT JOIN api_keys k ON k.id=c.device_id WHERE t.state='running' AND "
-        "(c.connected_until<=? OR k.id IS NULL OR k.revoked_at IS NOT NULL OR k.expires_at<=?)",
+        "(c.connected_until<=? OR k.id IS NULL OR k.revoked_at IS NOT NULL OR k.expires_at<=? "
+        "OR EXISTS (SELECT 1 FROM cli_preferences p WHERE p.user_id=k.owner_user_id AND p.enabled=0))",
         (now - RECOVERY_SECONDS, now),
     ):
         finish(row["id"], interrupted=True, disconnected=True)

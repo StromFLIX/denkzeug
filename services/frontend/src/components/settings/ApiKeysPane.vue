@@ -8,12 +8,7 @@
     <p v-if="notice" role="status" class="api-keys__notice">{{ notice }}</p>
     <p v-if="catalog?.warnings?.length" role="status" class="caption api-keys__warning">{{ catalog.warnings.join(' ') }}</p>
     <div v-if="!route.query.token" id="api-keys" class="api-keys__inventory">
-      <SettingsDisclosure v-if="catalog?.scopes.some(scope => scope.scope === 'cli:connect')" title="Connect Denkzeug CLI">
-        <p>Install from this instance, then run <code>denkzeug</code> to get a device code.</p>
-        <pre class="api-keys__install"><code>curl -fsSL {{ instanceOrigin }}/install.sh | sh</code></pre>
-        <RouterLink class="btn btn--outline btn--sm" to="/cli/connect">Enter device code</RouterLink>
-        <a class="btn btn--sm" :href="`${instanceOrigin}/install.ps1`">Windows installer</a>
-      </SettingsDisclosure>
+      <p v-if="catalog?.scopes.some(scope => scope.scope === 'cli:connect')" class="caption muted">Setting up a terminal? <RouterLink to="/settings/cli#cli-setup">Go to CLI setup</RouterLink>.</p>
       <div class="api-keys__toolbar">
         <label class="grow">Find a key<input v-model="query" type="search" class="field" placeholder="Name or prefix" /></label>
         <label>Status<select v-model="filter" class="field"><option value="all">All keys</option><option value="Active">Active</option><option value="Expired">Expired</option><option value="Revoked">Revoked</option></select></label>
@@ -124,7 +119,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
-import { api, server } from '../../api.js'
+import { api } from '../../api.js'
 import { dailyTokenUsage, tokenDate, tokenExpiry, tokenExpiryDate, tokenPayload, tokenState } from '../../api-keys.js'
 import TokenSecretDialog from '../TokenSecretDialog.vue'
 import SettingsActionsMenu from './SettingsActionsMenu.vue'
@@ -133,7 +128,6 @@ import SettingsPageHeader from './SettingsPageHeader.vue'
 import { backTo } from '../../router.js'
 import { useSettingsEditor } from '../../settings-destination.js'
 const route = useRoute(), router = useRouter(), $q = useQuasar()
-const instanceOrigin = computed(() => server.url || window.location.origin)
 const catalog = ref(null), tokens = ref([]), loading = ref(true), busy = ref(false), error = ref(''), notice = ref('')
 const query = ref(''), filter = ref('all'), creating = ref(false), name = ref(''), days = ref(90), selected = reactive({}), scopeQuery = ref(''), createError = ref(''), secret = ref(null)
 const expiryMode = ref('days'), expiryDate = ref('')
@@ -299,7 +293,6 @@ onUnmounted(() => { disposed = true; ++detailVersion; secret.value = null })
 .api-keys__form p, .api-keys__form h3 { margin: 0; }
 .api-keys__form h3 { font-size: 1rem; font-weight: 600; }
 .api-keys__form > .api-keys__actions { justify-content: end; margin-top: 1.5rem; }
-.api-keys__install { white-space: pre-wrap; overflow-wrap: anywhere; }
 .api-keys__scope { border-top: 1px solid var(--border); padding-top: .75rem; }
 .api-keys__check { display: flex; align-items: start; gap: .75rem; cursor: pointer; min-height: 44px; }
 .api-keys__check input { margin-top: .3rem; width: 1rem; height: 1rem; accent-color: var(--accent); flex-shrink: 0; }

@@ -16,7 +16,16 @@ from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import account_streams, catalog, chat_outputs, cli_listeners, cli_sessions, cli_tools, model_tiers
+from .. import (
+    account_streams,
+    catalog,
+    chat_outputs,
+    cli_listeners,
+    cli_preferences,
+    cli_sessions,
+    cli_tools,
+    model_tiers,
+)
 from ..auth_store import throttle
 from ..clients.agentgateway import gateway
 from ..clients.http import shared
@@ -110,9 +119,10 @@ async def resolved_config(
 @router.get("/agents")
 async def agents(who: User) -> dict[str, Any]:
     return {
+        "browser_prompts": cli_preferences.get(who.user_id).browser_prompts,
         "agents": [
             {key: value[key] for key in ("id", "name", "description")} for value in cli_sessions.profiles(who)
-        ]
+        ],
     }
 
 
@@ -175,6 +185,7 @@ async def connect(body: cli_sessions.Connect, who: User) -> dict[str, Any]:
         "tools": tools,
         "output_actions": output_actions,
         "supports_tool_details": True,
+        "share_tool_details": cli_preferences.get(who.user_id).share_tool_details,
     }
 
 
@@ -335,7 +346,9 @@ async def messages(
     async def stream() -> AsyncIterator[bytes]:
         terminal = False
         try:
-            async for line in account_streams.guarded(upstream.aiter_lines(), who):
+            async for line in account_streams.guarded(
+                upstream.aiter_lines(), who, allowed=lambda: cli_preferences.enabled(who.user_id)
+            ):
                 if not line.startswith("data: "):
                     continue
                 try:
