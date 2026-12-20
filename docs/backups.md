@@ -11,27 +11,19 @@ Backup and restore orchestration lives inside the `FROM scratch` Rust `docker-br
 3. **Automatic schedules & retention:** Configure daily or weekly backups with an IANA timezone and retention count (for example, keep the latest 7 snapshots). Older archives are pruned automatically after each new verified backup succeeds.
 4. **Off-server copies:** Download any encrypted `.tar.gz.age` archive directly from **Settings → Backups** and store it off-host (same-disk backups do not protect against host loss).
 
-### When the space estimate is too high
+**Space estimates.** **Check size** budgets for both the temporary snapshot and encrypted archive without assuming compression savings. On Docker broker deployments, **Try backup anyway…** bypasses the estimate for one manual backup to the built-in archive volume. Writes are monitored to keep 1 GiB free per backup filesystem. If space runs low, the attempt discards temporary files without pruning saved backups or rolling back live data. Scheduled backup and restore checks are unchanged.
 
-**Settings → Backups → Check size** budgets for both the temporary snapshot and the encrypted archive. It does not count on compression savings. On Docker broker deployments, **Try backup anyway…** lets an administrator bypass this estimate for one manual backup to the built-in archive volume. Backup writes are monitored to keep at least 1 GiB free on each backup filesystem. If space runs low during capture or encryption, the attempt stops and discards its temporary files without pruning any saved backups. Live data is not rolled back. Scheduled backups and restore checks are unchanged.
-
-### What is included
-
-Every snapshot captures all 8 core volumes (`backend-data`, `postgres-data`, `maxio-data`, `agentgateway-data`, `workflows`, `artifacts`, `projects`, `chat-sessions`) plus broker-managed extension and creative-app volumes. External `.env` secrets, reverse-proxy/Coolify configuration, and container images are not inside the archive — keep those separately.
+**What is included.** Every snapshot captures all 8 core volumes (`backend-data`, `postgres-data`, `maxio-data`, `agentgateway-data`, `workflows`, `artifacts`, `projects`, `chat-sessions`) plus broker-managed extension and creative-app volumes. Keep external `.env` secrets, reverse-proxy/Coolify configuration, and container images separately.
 
 ## Restore on a fresh instance (no temporary admin)
 
-When booting a brand-new server that does not have an administrator yet, click **Restore from backup** right on the initial setup screen (or follow the setup link from backend logs and switch to **Restore from backup instead**):
-
-1. Paste the single-use setup code (or link) from the backend startup logs (or run `docker compose exec backend python -m nautionette_backend.auth_cli setup-token`).
+1. On the initial setup screen, choose **Restore from backup** (or follow the setup link from the backend logs and select **Restore from backup instead**). Paste the single-use code or link from the logs or `docker compose exec backend python -m nautionette_backend.auth_cli setup-token`.
 2. Select your encrypted `.tar.gz.age` archive and provide the `AGE-SECRET-KEY-1…` recovery key.
 3. Verify the archive online, type `RESTORE`, and confirm. Use the same `POSTGRES_USER` as on the source instance. The password can differ: Denkzeug applies the destination's configured `POSTGRES_PASSWORD` to the restored login before starting Temporal. Sign in with one of your restored Denkzeug accounts.
 
 ## Restore directly in Settings
 
-You can restore either a **saved backup** (`··· → Restore this backup…`) or an **uploaded `.tar.gz.age` file** (`Restore from file…`, using proxy-safe 16 MiB chunked uploads):
-
-1. Provide your `AGE-SECRET-KEY-1…` recovery key (paste or load `denkzeug-recovery-key.txt`). The key is uploaded into a root-only `0700` `/tmp/helper-in` directory inside the `--network=none` `backup-tools` container, unlinked immediately upon read, and piped via `/dev/fd/N` to `age --decrypt` — never passed in env vars, CLI args, logs, or persistent volumes.
+1. Choose a saved backup (`··· → Restore this backup…`) or upload a `.tar.gz.age` archive (`Restore from file…`, using 16 MiB chunks). Paste your `AGE-SECRET-KEY-1…` key or load `denkzeug-recovery-key.txt`. The networkless helper reads and immediately unlinks the key from root-only `/tmp/helper-in`, then pipes it to `age --decrypt`; it never goes in env vars, CLI args, logs, or persistent volumes.
 2. **Online verification first:** While Denkzeug stays completely online, `docker-broker` spawns a socketless `backup-tools` helper to stream-decrypt (`age -d | tar -xz`), verify every `tree-v1` SHA-256 checksum, check PostgreSQL major version compatibility, and check free staging space for a safety snapshot. A wrong key or damaged archive fails immediately with zero downtime.
 3. **Safety snapshot & automatic rollback:** After you confirm with `RESTORE` (and recent password confirmation), `docker-broker` engages its internal maintenance fence, stops `backend` first (using double-`SIGTERM` to expedite drain cleanly) followed by all downstream writer services, optionally captures an automatic pre-restore safety snapshot, restores and checksum-verifies every volume via `backup-tools`, and brings the stack back online. If the copy, checksum verification, or PostgreSQL credential update fails and a safety snapshot was captured, Denkzeug automatically rolls back to that snapshot and restarts. It reports success only after the restarted services, including Temporal and its worker, pass their readiness checks.
 4. **Schedule safety:** By default, *"Pause scheduled workflows after restore"* holds managed Temporal schedules until you review them.
