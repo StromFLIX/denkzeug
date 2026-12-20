@@ -57,6 +57,55 @@ for (const width of [1440, 390]) {
     await expect(tags).toHaveCount(1)
   })
 }
+for (const [width, side] of [[1440, 'left'], [390, 'left'], [320, 'right']]) {
+  test(`a busy two-line chat list stays compact at ${width}px with the tile on the ${side}`, async ({ page, context }, testInfo) => {
+    const state = await fixture(context, { theme: 'denkzeug-night', interfaceSize: 125, sideWidth: 520,
+      chatGroupBy: 'none', chatStatusPosition: side, chatRowLayout: 'details' })
+    const chats = [
+      ['Prepare Denkzeug release 19 Dec 18:47', { source_workflow: 'digest' }],
+      ['Prepare Denkzeug release 19 Dec 17:44', { source_workflow: 'digest' }],
+      ['General conversation', { agent_name: 'Leonard - Questions', unread: true }],
+      ['Diagnose failing GitHub Actions verification', { agent_name: 'Marvin - Denkzeug', answering: true }],
+      ['Fix Denkzeug’s PostgreSQL credential reset', { agent_name: 'Marvin - Denkzeug', cli_origin: { device_host: 'home-server-1' } }],
+      ['Add configurable chat list tags', { agent_name: 'Marvin - Denkzeug', workspace_file_count: 6 }],
+      ['Daily Hacker News Digest', {}],
+      ['Run backups on staging', { agent_name: 'Marvin - Denkzeug', workspace_file_count: 12,
+        cli_origin: { device_host: 'backup-host' }, source_workflow: 'digest' }]
+    ].map(([title, metadata], i) => ({ ...state.data.chat, ...metadata, title, id: `busy-${i}`,
+      created_at: state.data.chat.created_at - i * 60, updated_at: state.data.chat.updated_at - i * 60 }))
+    await context.route('**/api/chats', route => route.fulfill({ json: { chats } }))
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/chats')
+    await expect(chatRow(page)).toHaveCount(chats.length)
+    await page.evaluate(() => document.fonts.ready)
+    const rows = await chatRow(page).evaluateAll(items => items.map(row => {
+      const box = selector => row.querySelector(selector)?.getBoundingClientRect()
+      const tag = row.querySelector('.chat-list-item__tag')
+      const fileCount = row.querySelector('.chat-list-item__tag--count .truncate')
+      return { height: row.getBoundingClientRect().height, titleX: box('.row-item__title').left,
+        titleY: box('.row-item__title').top, statusY: box('.chat-status').top,
+        tagX: box('.chat-list-item__tags')?.left, tagY: box('.chat-list-item__tags')?.top,
+        tagBackground: tag && getComputedStyle(tag).backgroundColor,
+        fileCountClipped: fileCount && fileCount.scrollWidth > fileCount.clientWidth + 1,
+        overflow: row.scrollWidth > row.clientWidth }
+    }))
+    for (const row of rows) {
+      expect(row.overflow).toBe(false)
+      if (width < 901) expect(row.height).toBeGreaterThanOrEqual(44)
+      if (row.tagY !== undefined) {
+        expect(row.height).toBeLessThanOrEqual(55)
+        expect(row.tagX).toBeCloseTo(row.titleX)
+        expect(row.tagY).toBeGreaterThan(row.titleY)
+        expect(row.statusY).toBeLessThan(row.tagY)
+        expect(row.tagBackground).toBe('rgba(0, 0, 0, 0)')
+        expect(row.fileCountClipped).not.toBe(true)
+      }
+    }
+    if (side === 'left') expect(new Set(rows.map(row => row.titleX)).size).toBe(1)
+    await page.locator('.side__list--chats').screenshot({ path: testInfo.outputPath(`dense-chat-list-${width}.png`) })
+  })
+}
+
 test('workflow chat list short name saves and can be cleared', async ({ page, context }) => {
   const state = await fixture(context)
   await context.route('**/api/workflows/digest/settings', async route => {
@@ -393,6 +442,35 @@ test.describe('touch actions', () => {
       expect(box.height).toBeGreaterThanOrEqual(44)
     }
   })
+  for (const side of ['left', 'right']) {
+    test(`two-line tree controls stay aligned and tappable with the tile on the ${side}`, async ({ page, context }) => {
+      const chats = await alignmentFixture(page, context, { chatStatusPosition: side, chatRowLayout: 'details' })
+      chats.forEach(chat => { chat.workspace_file_count = 5 })
+      await page.setViewportSize({ width: 390, height: 900 })
+      await page.goto('/chats')
+      const list = chatRow(page)
+      await expect(list).toHaveCount(6)
+      const metrics = await list.evaluateAll(rows => rows.map(row => {
+        const box = selector => row.querySelector(selector)?.getBoundingClientRect()
+        const square = box('.chat-status'), time = box('.row-item__time'), tree = box('.chat-list-item__tree')
+        return { squareX: square.x, squareY: square.y + square.height / 2, timeY: time.y + time.height / 2,
+          treeHeight: tree?.height, treeWidth: tree?.width }
+      }))
+      for (const row of metrics) {
+        expect(row.squareX).toBeCloseTo(metrics[0].squareX)
+        expect(row.squareY).toBeCloseTo(row.timeY)
+        if (row.treeWidth) {
+          expect(row.treeWidth).toBeGreaterThanOrEqual(44)
+          expect(row.treeHeight).toBeGreaterThanOrEqual(44)
+        }
+      }
+      const row = page.locator('a[href="/chats/aligned-1"]').locator('..')
+      await row.getByRole('button', { name: /^Expand agent chats/ }).tap()
+      await expect(list).toHaveCount(7)
+      await expect(page).toHaveURL(/\/chats$/)
+    })
+  }
+
   test('quick taps navigate, scrolling and cancelled holds do not open actions', async ({ page, context, browserName }) => {
     await fixture(context)
     await page.setViewportSize({ width: 390, height: 900 })

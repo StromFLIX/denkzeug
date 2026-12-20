@@ -5,12 +5,12 @@ import { mockDesign } from './design-fixture.js'
 import { setChatListPreferences } from './helpers.js'
 const titles = page => page.locator('.side__list .row-item__title')
 
-async function fixture (context) {
+async function fixture (context, { agingSeconds = 3300 } = {}) {
   await mockDesign(context)
   const now = Date.now() / 1000
   const chats = [
     { id: 'recent', title: 'Recent project chat', project_ids: ['project'], updated_at: now - 60 },
-    { id: 'aging', title: 'Nearly an hour old', project_ids: ['project'], updated_at: now - 3590 },
+    { id: 'aging', title: 'Nearly an hour old', project_ids: ['project'], updated_at: now - agingSeconds },
     { id: 'old', title: 'Old project chat', project_ids: ['project'], updated_at: now - 7200 },
     { id: 'other', title: 'Other project chat', project_ids: ['other'], updated_at: now - 120 },
     { id: 'unread', title: 'Unread old chat', project_ids: [], updated_at: now - 10800, unread: true },
@@ -217,15 +217,18 @@ test('project grouping and activity filtering survive navigation, reload and bro
 
 for (const resume of ['visibilitychange', 'focus', 'pageshow', 'navigation', 'interval']) {
   test(`activity window stays current after ${resume} without reselecting the filter`, async ({ page, context }) => {
-    await fixture(context)
-    await page.clock.install()
+    const now = new Date()
+    await page.clock.install({ time: now })
+    const chats = await fixture(context, { agingSeconds: 3590 })
+    const agingAt = new Date(chats.find(chat => chat.id === 'aging').updated_at * 1000)
     await page.goto('/chats')
     await selectView(page)
+    await page.clock.setSystemTime(new Date(agingAt.getTime() + 3590000))
     await expect(titles(page)).toContainText(['Nearly an hour old'])
     // A background/suspended tab may resume before its next interval callback.
     if (resume === 'interval') await page.clock.runFor(30000)
     else {
-      await page.clock.setSystemTime(Date.now() + 20000)
+      await page.clock.setSystemTime(new Date(agingAt.getTime() + 3610000))
       if (resume === 'navigation') {
         const nav = page.getByRole('navigation', { name: 'Main navigation' })
         await nav.getByRole('link', { name: 'Workflows', exact: true }).click()

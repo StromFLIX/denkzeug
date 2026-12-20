@@ -30,6 +30,7 @@ const open = computed(() => props.node.children.length > 0 && props.expanded.has
 
 <style scoped>
 .chat-tree {
+  --chat-detail-title-height: max(1.5rem, calc(1.25rem + .3 * var(--list-padding)));
   --tree-indent: 20px;
   --tree-rail: color-mix(in srgb, var(--accent) 35%, var(--border-strong));
   --tree-row-mid: calc((2 * var(--list-padding) * .6 + 1.25rem) / 2);
@@ -74,5 +75,8 @@ const open = computed(() => props.node.children.length > 0 && props.expanded.has
 .chat-tree--deep > .chat-tree__children { margin-inline-start: 4px; }
 @media (max-width: 900px), (pointer: coarse) {
   .chat-tree { --tree-row-mid: 22px; }
+}
+.chat-tree:has(> :deep(.chat-list-item--has-tags)) {
+  --tree-row-mid: calc(var(--chat-detail-title-height) / 2);
 }
 </style>
