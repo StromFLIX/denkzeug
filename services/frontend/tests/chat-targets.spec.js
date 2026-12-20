@@ -106,7 +106,8 @@ for (const width of [1280, 390, 320]) {
       await page.locator('.chat-heading__trigger').click()
       const details = page.getByRole('dialog', { name: 'Chat details' })
       await expect(details.getByText('CLI device', { exact: true })).toBeVisible()
-      await expect(details.getByText('home-server-1 · Connected', { exact: true })).toBeVisible()
+      await expect(details.getByText('home-server-1', { exact: true })).toBeVisible()
+      await expect(details.getByText('Connected · Browser prompts enabled', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: 'Close chat details' }).click()
       await expect.poll(() => state.sent.map(message => message.text)).toEqual(['Where are you running?'])
       const cli = state.chats['cli-chat']
@@ -120,7 +121,7 @@ for (const width of [1280, 390, 320]) {
       await expect(page.getByRole('button', { name: /^Run on:/ })).toHaveCount(0)
       await page.reload()
       await page.locator('.chat-heading__trigger').click()
-      await expect(details.getByText('home-server-1 · Connected', { exact: true })).toBeVisible()
+      await expect(details.getByText('home-server-1', { exact: true })).toBeVisible()
     })
   })
 }
@@ -193,7 +194,7 @@ for (const width of [1280, 390]) {
 }
 
 for (const width of [1280, 390]) {
-  test(`CLI identity, live settings, and image delivery at ${width}px`, async ({ page, context }) => {
+  test(`CLI chats reuse the composer and preferences at ${width}px`, async ({ page, context }) => {
     await page.setViewportSize({ width, height: 844 })
     const state = await mockAgents(context)
     const cli = {
@@ -205,11 +206,17 @@ for (const width of [1280, 390]) {
       ], tools: ['read'], tool_previews: false, device_host: 'lab-01', server_host: 'app.denkzeug.ai' }
     }
     state.data.chat = { ...state.data.chat, agent_name: 'Marvin', cli }
-    let selection
+    if (process.env.TARGET_PREVIEWS) await page.addInitScript(() => {
+      localStorage.setItem('nautionette.preferences.v1', JSON.stringify({ theme: 'nebula' }))
+    })
+    const selections = []
     await context.route('**/api/chats/alpha', async route => {
       if (route.request().method() !== 'PATCH') return route.fallback()
-      selection = route.request().postDataJSON().cli_selection
+      const payload = route.request().postDataJSON()
+      expect(Object.keys(payload)).toEqual(['cli_selection'])
+      selections.push(payload.cli_selection)
       cli.selection_pending = true
+      cli.selection_error = false
       return route.fulfill({ json: state.data.chat })
     })
     await context.route('**/api/chats/alpha/attachments?*', route => route.fulfill({ json: {
@@ -217,38 +224,89 @@ for (const width of [1280, 390]) {
     } }))
     await page.goto('/chats/alpha')
     const toolbar = page.locator('.composer .composer__bar')
-    const identity = toolbar.getByRole('button', { name: 'CLI session settings' })
-    await expect(identity).toContainText('Lab · Connected')
-    await expect(identity).toContainText('Marvin · Plain')
-    await expect(page.getByRole('button', { name: 'Attach images' })).toHaveCount(0)
-    await identity.click()
-    const dialog = page.getByRole('dialog', { name: 'CLI session settings' })
-    await expect(dialog).toBeVisible()
-    await expect(dialog.getByText('Lab (lab-01)')).toBeVisible()
-    await expect(dialog.getByText('app.denkzeug.ai', { exact: true })).toBeVisible()
-    await expect(dialog.getByText('Not shared')).toBeVisible()
-    await dialog.getByLabel('Model', { exact: true }).selectOption('test/vision')
-    await dialog.getByLabel('Reasoning', { exact: true }).selectOption('low')
-    await dialog.getByRole('button', { name: 'Apply' }).click()
-    await expect(dialog.getByRole('status')).toHaveText('Waiting for the CLI to apply changes…')
-    expect(selection).toEqual({ model: 'test/vision', reasoning: 'low' })
-    Object.assign(cli.runtime, selection)
+    const settings = toolbar.getByRole('button', { name: 'Chat configuration' })
+    const agent = toolbar.getByRole('button', { name: 'Select agent' })
+    await expect(agent).toContainText('Marvin')
+    await expect(agent).toBeDisabled()
+    await expect(toolbar.getByRole('button', { name: 'Attach images' })).toBeDisabled()
+    if (process.env.TARGET_PREVIEWS) await page.locator('.composer').screenshot({ path: `/workspace/cli-composer-${width}.png` })
+    await settings.click()
+    const panel = page.getByRole('region', { name: 'Chat preferences' })
+    const model = panel.getByRole('button', { name: 'Select model' })
+    const reasoning = panel.getByRole('button', { name: 'Reasoning effort' })
+    await expect(panel).toContainText('Lab · Connected')
+    await expect(model).toContainText('Plain')
+    for (const name of ['Select agent', 'Select agent set', 'Select tools', 'Select projects', 'Select extensions']) {
+      await expect(panel.getByRole('button', { name, exact: true })).toBeDisabled()
+    }
+    await expect(reasoning).toContainText('Off')
+    await expect(reasoning).toBeDisabled()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    if (process.env.TARGET_PREVIEWS) await page.locator('.composer').screenshot({ path: `/workspace/cli-preferences-${width}.png` })
+    await model.click()
+    const search = page.getByPlaceholder('Search models')
+    await expect(search).toBeFocused()
+    await search.fill(state.catalog.models[0].id)
+    await expect(page.getByText('No model matches that.')).toBeVisible()
+    await search.fill('Vision')
+    await search.press('Enter')
+    await expect(panel.getByRole('status')).toHaveText('Waiting for the CLI to apply changes…')
+    await expect(model).toBeDisabled()
+    await expect(reasoning).toBeDisabled()
+    expect(selections).toEqual([{ model: 'test/vision', reasoning: 'off' }])
+    Object.assign(cli.runtime, selections[0])
     cli.selection_pending = false
-    await expect(dialog.getByRole('status')).toHaveText('The current model accepts images.')
-    await dialog.getByRole('button', { name: 'Close CLI session settings' }).click()
+    await expect(model).toContainText('Vision')
+    await reasoning.click()
+    await expect(page.getByRole('menuitemradio', { name: 'Provider default' })).toHaveCount(0)
+    await page.getByRole('menuitemradio', { name: 'Low' }).click()
+    await expect(panel.getByRole('status')).toHaveText('Waiting for the CLI to apply changes…')
+    expect(selections[1]).toEqual({ model: 'test/vision', reasoning: 'low' })
+    cli.selection_pending = false
+    cli.selection_error = true
+    await expect(panel.getByRole('status')).toContainText('could not apply those settings')
+    await expect(reasoning).toContainText('Off')
+    await reasoning.click()
+    await page.getByRole('menuitemradio', { name: 'Low' }).click()
+    await expect(panel.getByRole('status')).toHaveText('Waiting for the CLI to apply changes…')
+    expect(selections[2]).toEqual({ model: 'test/vision', reasoning: 'low' })
+    Object.assign(cli.runtime, selections[2])
+    cli.selection_pending = false
+    await expect(reasoning).toContainText('Low')
+
+    // The CLI requires an explicit level; changing to Plain cannot carry over Low.
+    await model.click()
+    await search.fill('Plain')
+    await search.press('Enter')
+    await expect(panel.getByRole('status')).toHaveText('Waiting for the CLI to apply changes…')
+    expect(selections[3]).toEqual({ model: 'test/plain', reasoning: 'off' })
+    cli.selection_pending = false
+    cli.runtime.models = cli.runtime.models.filter(item => item.id === cli.runtime.model)
+    await expect(model).toContainText('Vision')
+    await expect(model).toBeDisabled()
+    await expect(reasoning).toBeEnabled()
+    await panel.getByRole('button', { name: 'Close chat preferences' }).click()
+    await expect(settings).toBeFocused()
     await expect(page.getByRole('button', { name: 'Attach images' })).toBeVisible()
     await page.locator('.composer input[type=file]').setInputFiles({ name: 'test.png', mimeType: 'image/png', buffer: Buffer.from([1]) })
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
     await expect.poll(() => state.sent.map(message => [message.text, message.attachment_ids])).toEqual([['', ['img_test']]])
     cli.connected = false
-    await expect(identity).toContainText('Lab · Offline')
-    await expect(identity).toContainText('Marvin · Vision')
     await expect(page.getByRole('textbox', { name: 'Message' })).not.toBeEditable()
     await expect(page.getByRole('button', { name: 'Continue in hosted branch' })).toBeVisible()
     await expect(toolbar.getByRole('button', { name: 'Send message' })).toBeDisabled()
-    await identity.click()
-    await expect(dialog.getByLabel('Model', { exact: true })).toBeDisabled()
-    await expect(dialog.getByText(`denkzeug --resume ${cli.session_id} --no-share-tool-details`)).toBeVisible()
+    await settings.click()
+    await expect(panel).toContainText('Lab · Offline')
+    await expect(model).toContainText('Vision')
+    await expect(model).toBeDisabled()
+    await expect(reasoning).toBeDisabled()
+    await page.getByRole('button', { name: /— chat details/ }).click()
+    const details = page.getByRole('dialog', { name: 'Chat details' })
+    await expect(details.getByText('Lab (lab-01)')).toBeVisible()
+    await expect(details.getByText('app.denkzeug.ai', { exact: true })).toBeVisible()
+    await expect(details.getByText('read', { exact: true })).toBeVisible()
+    await expect(details.getByText('Not shared')).toBeVisible()
+    await expect(details.getByText(`denkzeug --resume ${cli.session_id} --no-share-tool-details`)).toBeVisible()
   })
 }
 

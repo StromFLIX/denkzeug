@@ -73,7 +73,7 @@
       </template>
 
       <p v-if="!groups.length && !tierGroups.length" class="picker__note caption">
-        {{ query ? 'No model matches that.' : 'The gateway offered no models.' }}
+        {{ query ? 'No model matches that.' : props.models ? 'The CLI offered no models.' : 'The gateway offered no models.' }}
       </p>
     </div>
   </q-menu>
@@ -89,7 +89,8 @@ const RECENT_KEY = 'nautionette.recentModels'
 const QUICK_COUNT = 5
 
 const props = defineProps({
-  modelValue: { type: String, default: '' }
+  modelValue: { type: String, default: '' },
+  models: { type: Array, default: null }
 })
 const emit = defineEmits(['select'])
 
@@ -99,8 +100,8 @@ const search = ref(null)
 const opened = ref(new Set())
 const recent = ref(JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'))
 
-const models = computed(() => store.catalog.models || [])
-const modelTiers = computed(() => store.catalog.model_tiers || [])
+const models = computed(() => props.models ?? store.catalog.models ?? [])
+const modelTiers = computed(() => props.models ? [] : store.catalog.model_tiers || [])
 
 const tierGroups = computed(() => groupTierOptions(modelTiers.value, query.value))
 
@@ -136,7 +137,7 @@ const groups = computed(() => {
 })
 
 const quick = computed(() => {
-  const preferred = [...recent.value, store.catalog.default_model, props.modelValue]
+  const preferred = props.models ? [props.modelValue] : [...recent.value, store.catalog.default_model, props.modelValue]
   // Top up with the always-latest aliases, which is what most people want anyway.
   const fallback = models.value
     .filter((model) => model.alias)
@@ -211,8 +212,11 @@ function toggle (gateway, provider) {
 }
 
 function choose (id) {
-  recent.value = [id, ...recent.value.filter((item) => item !== id)].slice(0, QUICK_COUNT)
-  localStorage.setItem(RECENT_KEY, JSON.stringify(recent.value))
+  if (props.models) menu.value?.hide()
+  else {
+    recent.value = [id, ...recent.value.filter((item) => item !== id)].slice(0, QUICK_COUNT)
+    localStorage.setItem(RECENT_KEY, JSON.stringify(recent.value))
+  }
   emit('select', { model: id })
 }
 

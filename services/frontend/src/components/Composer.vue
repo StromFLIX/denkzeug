@@ -12,7 +12,7 @@
     </div>
     <!-- Keep the draft area clean while startup auth is still checking. -->
     <p v-if="!configurationReady && account.user" class="composer__notice caption" role="status">Loading chat defaults…</p>
-    <p v-else-if="account.user && !readOnly && !externalRunner && !canSendWithoutModel && !effectiveModelId" class="composer__notice caption" role="status">Choose a model to send a message. If none are listed, connect a model provider in Settings.</p>
+    <p v-else-if="account.user && !readOnly && !cli && !canSendWithoutModel && !effectiveModelId" class="composer__notice caption" role="status">Choose a model to send a message. If none are listed, connect a model provider in Settings.</p>
     <p v-if="imageError" class="composer__notice caption" role="alert">{{ imageError }}</p>
     <p v-if="voiceNotice" class="composer__notice caption" role="status">{{ voiceNotice }}</p>
     <p v-if="imageSupport !== true && hasImages" class="composer__notice caption" role="status">{{ imageNotice }}</p>
@@ -39,31 +39,30 @@
       @focus="focused = true" @blur="focused = false" @keydown="onKeydown" />
 
     </div>
-    <input ref="fileInput" type="file" :accept="imagesOnly ? IMAGE_TYPES.join(',') : undefined" :disabled="busy" multiple hidden @change="chooseFiles" />
-    <div class="composer__bar" :inert="readOnly && !showStop && !externalRunner" :class="{ 'composer__bar--paused': readOnly && !showStop && !externalRunner }">
-      <button v-if="allowAttachments" class="pick pick--icon" type="button" :disabled="busy" :title="attachmentNotice" :aria-label="imagesOnly ? 'Attach images' : 'Attach files'" @click="fileInput?.click()">
+    <input ref="fileInput" type="file" :accept="cli ? IMAGE_TYPES.join(',') : undefined" :disabled="busy || !allowAttachments" multiple hidden @change="chooseFiles" />
+    <div class="composer__bar" :inert="readOnly && !showStop && !cli" :class="{ 'composer__bar--paused': readOnly && !showStop && !cli }">
+      <button v-if="!textOnly" class="pick pick--icon" type="button" :disabled="busy || !allowAttachments" :title="attachmentNotice" :aria-label="cli ? 'Attach images' : 'Attach files'" @click="fileInput?.click()">
         <span class="material-icons" aria-hidden="true">add</span>
         <q-tooltip>{{ attachmentNotice }}</q-tooltip>
       </button>
-      <button v-if="!externalRunner && !textOnly && account.user?.role === 'admin'" ref="configurationToggle" class="pick pick--icon composer__config-toggle" type="button"
+      <button v-if="!textOnly && (cli || account.user?.role === 'admin')" ref="configurationToggle" class="pick pick--icon composer__config-toggle" type="button"
         aria-label="Chat configuration" :aria-expanded="configurationOpen" :aria-controls="configurationId"
         :disabled="voiceActive" @click="openConfiguration">
         <span class="material-icons" aria-hidden="true">tune</span>
         <span v-if="customConfiguration && !configurationOpen" class="composer__configured" aria-label="Custom configuration" />
         <q-tooltip>Chat settings · model, reasoning, tools, projects & extensions{{ customConfiguration ? ' · customized' : '' }}</q-tooltip>
       </button>
-      <button v-if="!externalRunner && !configurationOpen && (account.user?.role === 'admin' || variant === 'welcome')" class="pick composer__quick-agent" type="button" aria-label="Select agent" :aria-description="`Current agent: ${profileLabel}`"
-        :disabled="configurationBusy || configurationSaving || voiceActive || !configurationReady" aria-haspopup="menu">
+      <button v-if="!configurationOpen && (cli || account.user?.role === 'admin' || variant === 'welcome')" class="pick composer__quick-agent" type="button" aria-label="Select agent" :aria-description="`Current agent: ${profileLabel}`"
+        :disabled="Boolean(cli) || configurationBusy || configurationSaving || voiceActive || !configurationReady" :aria-haspopup="cli ? undefined : 'menu'">
         <AgentAvatar :agent="selectedAgent" class="composer__agent-avatar" />
         <span class="composer__quick-agent-label truncate">{{ profileLabel }}</span>
-        <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
-        <AgentPicker :model-value="agentId" :customized="customConfiguration" @update:model-value="$emit('update:agentId', $event)" />
-        <q-tooltip>{{ profileLabel }} · change agent or reset defaults</q-tooltip>
+        <span v-if="!cli" class="material-icons pick__caret" aria-hidden="true">expand_more</span>
+        <AgentPicker v-if="!cli" :model-value="agentId" :customized="customConfiguration" @update:model-value="$emit('update:agentId', $event)" />
+        <q-tooltip>{{ profileLabel }} · {{ cli ? 'set by the CLI session' : 'change agent or reset defaults' }}</q-tooltip>
       </button>
-      <div v-if="externalRunner && $slots.runner" class="composer__runner"><slot name="runner" :disabled="voiceActive" /></div>
       <div v-if="$slots.target" class="composer__target"><slot name="target" :disabled="voiceActive || configurationOpen" :compact="narrow" /></div>
       <span class="grow" />
-      <div class="composer__actions" :class="{ 'composer__actions--recording': voiceActive, 'composer__bar--paused': externalRunner && readOnly && !showStop }">
+      <div class="composer__actions" :class="{ 'composer__actions--recording': voiceActive, 'composer__bar--paused': cli && readOnly && !showStop }">
       <VoiceControl v-if="!readOnly" v-model="voiceDraft" :disabled="configurationBusy || !configurationReady" :language="preferences.dictationLanguage"
         @active="voiceActive = $event" @notice="voiceNotice = $event" />
       <span class="composer__divider" aria-hidden="true" />
@@ -84,7 +83,8 @@
       <header class="composer__configuration-head">
         <div>
           <h2 :id="`${configurationId}-title`">Chat preferences</h2>
-          <p>All settings for this chat, in one place.</p>
+          <p v-if="cli">{{ cli.device_name || cli.runtime?.device_host || 'CLI device' }} · {{ cliStatus }}</p>
+          <p v-else>All settings for this chat, in one place.</p>
         </div>
         <button ref="configurationClose" class="pick pick--icon" type="button" aria-label="Close chat preferences" @click="closeConfiguration">
           <span class="material-icons" aria-hidden="true">close</span>
@@ -92,10 +92,10 @@
       </header>
       <div class="composer__configuration-body scroll-y">
       <div class="composer__profile">
-        <button class="pick composer__profile-picker" type="button" aria-label="Select agent" :disabled="configurationBusy">
+        <button class="pick composer__profile-picker" type="button" aria-label="Select agent" :disabled="Boolean(cli) || configurationBusy">
           <AgentAvatar :agent="selectedAgent" class="composer__agent-avatar" /><span class="truncate">{{ profileLabel }}</span>
-          <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
-          <AgentPicker :model-value="agentId" @update:model-value="$emit('update:agentId', $event)" />
+          <span v-if="!cli" class="material-icons pick__caret" aria-hidden="true">expand_more</span>
+          <AgentPicker v-if="!cli" :model-value="agentId" @update:model-value="$emit('update:agentId', $event)" />
         </button>
         <span v-if="customConfiguration" class="caption dim">{{ profileDefaults ? 'Customized' : 'Agent removed' }}</span>
         <button v-if="customConfiguration && profileDefaults" class="pick pick--icon" type="button" aria-label="Reapply agent defaults" :disabled="configurationBusy" @click="$emit('update:agentId', agentId)">
@@ -105,21 +105,21 @@
       <div class="composer__options">
         <div class="composer__option">
           <span class="composer__option-label">Model</span>
-          <button class="pick" type="button" :disabled="configurationBusy" aria-label="Select model">
+          <button class="pick" type="button" :disabled="configurationBusy || cliModelLocked" aria-label="Select model">
             <span class="material-icons pick__icon" aria-hidden="true">memory</span>
             <span class="truncate">{{ shortModel }}</span>
-            <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
-            <ModelPicker :model-value="model" @select="$emit('selectModel', $event)" />
+            <span v-if="!cliModelLocked" class="material-icons pick__caret" aria-hidden="true">expand_more</span>
+            <ModelPicker v-if="!cliModelLocked" :model-value="cli ? cli.runtime?.model : model" :models="cliSelectableModels" @select="selectModel" />
             <q-tooltip>Model for this chat</q-tooltip>
           </button>
         </div>
         <div class="composer__option">
           <span class="composer__option-label">Environment</span>
-          <button class="pick" type="button" aria-label="Select agent set" :disabled="configurationBusy">
+          <button class="pick" type="button" aria-label="Select agent set" :disabled="Boolean(cli) || configurationBusy">
             <span class="material-icons pick__icon" aria-hidden="true">smart_toy</span>
-            <span class="truncate">{{ agentSet || 'default' }}</span>
-            <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
-            <q-menu anchor="top left" self="bottom left" class="pick-menu">
+            <span class="truncate">{{ cli ? 'Local CLI' : agentSet || 'default' }}</span>
+            <span v-if="!cli" class="material-icons pick__caret" aria-hidden="true">expand_more</span>
+            <q-menu v-if="!cli" anchor="top left" self="bottom left" class="pick-menu">
               <div class="pick-menu__label section-label">Agent set</div>
               <button v-for="set in agentSets" :key="set.name" v-close-popup class="pick-menu__item" @click="$emit('update:agentSet', set.name)">
                 <span class="grow truncate">{{ set.name }}</span><span v-if="!set.ready" class="chip chip--warning">building</span>
@@ -131,41 +131,43 @@
         </div>
         <div class="composer__option">
           <span class="composer__option-label">Reasoning</span>
-          <ReasoningPicker :model-value="reasoningEffort" :capabilities="selectedModel" :busy="configurationBusy" @update:model-value="$emit('update:reasoningEffort', $event)" />
+          <ReasoningPicker :model-value="cli ? cli.runtime?.reasoning || null : reasoningEffort" :capabilities="selectedModel" :explicit="Boolean(cli)"
+            :busy="configurationBusy || Boolean(cli && !cliEditable)" @update:model-value="selectReasoning" />
         </div>
         <div class="composer__option">
           <span class="composer__option-label">Tools</span>
-          <button class="pick" :class="{ 'pick--quiet': !toolCount }" type="button" aria-label="Select tools" :disabled="configurationBusy">
-            <span class="material-icons pick__icon" aria-hidden="true">extension</span><span class="truncate">{{ toolLabel }}</span>
-            <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
-            <ToolPicker :model-value="tools" @update:model-value="$emit('update:tools', $event)" />
+          <button class="pick" :class="{ 'pick--quiet': !toolCount }" type="button" aria-label="Select tools" :disabled="Boolean(cli) || configurationBusy">
+            <span class="material-icons pick__icon" aria-hidden="true">extension</span><span class="truncate">{{ cli ? cliToolLabel : toolLabel }}</span>
+            <span v-if="!cli" class="material-icons pick__caret" aria-hidden="true">expand_more</span>
+            <ToolPicker v-if="!cli" :model-value="tools" @update:model-value="$emit('update:tools', $event)" />
             <q-tooltip>MCP tools this chat may call</q-tooltip>
           </button>
         </div>
         <div class="composer__option">
           <span class="composer__option-label">Projects</span>
-          <button class="pick" type="button" aria-label="Select projects" :class="{ 'pick--quiet': !projectIds.length }" :disabled="configurationBusy">
+          <button class="pick" type="button" aria-label="Select projects" :class="{ 'pick--quiet': !projectIds.length }" :disabled="Boolean(cli) || configurationBusy">
             <span class="material-icons pick__icon" aria-hidden="true">folder_open</span>
-            <span class="truncate">{{ projectIds.length ? `${projectIds.length} project${projectIds.length === 1 ? '' : 's'}` : 'Projects' }}</span>
-            <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
-            <ProjectPicker :model-value="projectIds" @update:model-value="$emit('update:projectIds', $event)" />
+            <span class="truncate">{{ cli ? 'Local files' : projectIds.length ? `${projectIds.length} project${projectIds.length === 1 ? '' : 's'}` : 'Projects' }}</span>
+            <span v-if="!cli" class="material-icons pick__caret" aria-hidden="true">expand_more</span>
+            <ProjectPicker v-if="!cli" :model-value="projectIds" @update:model-value="$emit('update:projectIds', $event)" />
             <q-tooltip>Writable projects for the next message</q-tooltip>
           </button>
         </div>
         <div class="composer__option">
           <span class="composer__option-label">Extensions</span>
-          <button class="pick" type="button" aria-label="Select extensions" :class="{ 'pick--quiet': !packages.length }" :disabled="configurationBusy || configurationSaving">
+          <button class="pick" type="button" aria-label="Select extensions" :class="{ 'pick--quiet': !packages.length }" :disabled="Boolean(cli) || configurationBusy || configurationSaving">
             <span class="material-icons pick__icon" aria-hidden="true">widgets</span>
-            <span class="truncate">{{ packages.length ? `${packages.length} selected` : 'Extensions' }}</span>
-            <span class="material-icons pick__caret" aria-hidden="true">expand_more</span>
-            <PackagePicker :model-value="packages" :disabled="configurationBusy || configurationSaving" @update:model-value="$emit('update:packages', $event)" />
+            <span class="truncate">{{ cli ? 'CLI managed' : packages.length ? `${packages.length} selected` : 'Extensions' }}</span>
+            <span v-if="!cli" class="material-icons pick__caret" aria-hidden="true">expand_more</span>
+            <PackagePicker v-if="!cli" :model-value="packages" :disabled="configurationBusy || configurationSaving" @update:model-value="$emit('update:packages', $event)" />
             <q-tooltip>Extensions, skills and prompts for the next message</q-tooltip>
           </button>
         </div>
       </div>
       <p v-if="!configurationReady" class="composer__configuration-notice caption" role="status">Loading chat defaults…</p>
-      <p v-if="imageSupport !== true" class="composer__configuration-notice caption" role="status">{{ imageNotice }}</p>
-      <div class="composer__configuration-foot"><span>{{ meter.label }}</span><RouterLink to="/settings/workspace">Workspace preferences<span class="material-icons" aria-hidden="true">arrow_outward</span></RouterLink></div>
+      <p v-if="cliSettingsNotice" class="composer__configuration-notice caption" role="status">{{ cliSettingsNotice }}</p>
+      <p v-else-if="imageSupport !== true" class="composer__configuration-notice caption" role="status">{{ imageNotice }}</p>
+      <div class="composer__configuration-foot"><span>{{ meter.label }}</span><RouterLink v-if="!cli" to="/settings/workspace">Workspace preferences<span class="material-icons" aria-hidden="true">arrow_outward</span></RouterLink></div>
       </div>
     </section>
   </div>
@@ -193,7 +195,7 @@ import { contextMeter, modelContextWindow } from '../context'
 const props = defineProps({
   modelValue: { type: String, default: '' }, attachments: { type: Array, default: () => [] },
   agentId: { type: String, default: null }, agentName: { type: String, default: '' },
-  readOnly: Boolean, externalRunner: Boolean, cliImages: Boolean, imagesOnly: Boolean, textOnly: Boolean, sendDisabled: Boolean, agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
+  readOnly: Boolean, cli: { type: Object, default: null }, cliDeliveryPending: Boolean, textOnly: Boolean, sendDisabled: Boolean, agentCustomized: Boolean, systemPrompt: { type: String, default: '' },
   agentSet: { type: String, default: '' }, model: { type: String, default: '' },
   reasoningEffort: { type: String, default: null }, tools: { type: Array, default: null },
   toolExposure: { type: Object, default: null },
@@ -203,7 +205,7 @@ const props = defineProps({
   context: { type: Object, default: null }, variant: { type: String, default: 'docked' },
   placeholder: { type: String, default: 'Message…' }, configurationReady: { type: Boolean, default: true }, configurationSaving: Boolean, canSendWithoutModel: Boolean
 })
-const emit = defineEmits(['update:attachments', 'update:modelValue', 'update:agentId', 'update:agentSet', 'selectModel', 'update:reasoningEffort', 'update:tools', 'update:projectIds', 'update:packages', 'send', 'stop'])
+const emit = defineEmits(['update:attachments', 'update:modelValue', 'update:agentId', 'update:agentSet', 'selectModel', 'update:reasoningEffort', 'update:tools', 'update:projectIds', 'update:packages', 'selectCliSettings', 'send', 'stop'])
 const input = ref(null)
 const focused = ref(false)
 const narrowMedia = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 900px)') : null
@@ -228,7 +230,7 @@ const selectedAgent = computed(() => store.catalog.agents?.find(agent => agent.i
 const configurationToggle = ref(null)
 const configurationClose = ref(null)
 function openConfiguration () {
-  if (voiceActive.value || props.readOnly || props.externalRunner) return
+  if (voiceActive.value || (props.readOnly && !props.cli)) return
   configurationOpen.value = true
   nextTick(() => configurationClose.value?.focus({ preventScroll: true }))
 }
@@ -237,35 +239,77 @@ function closeConfiguration () {
   nextTick(() => configurationToggle.value?.focus({ preventScroll: true }))
 }
 const profileDefaults = computed(() => agentConfig(store.catalog, props.agentId))
-const profileLabel = computed(() => props.agentId ? (profileDefaults.value?.agent_name || props.agentName || 'Removed agent') : 'Global defaults')
-const customConfiguration = computed(() => props.agentCustomized || !sameConfig(profileDefaults.value, {
+const profileLabel = computed(() => {
+  if (props.cli) return props.agentName || profileDefaults.value?.agent_name || 'Default agent'
+  return props.agentId ? profileDefaults.value?.agent_name || props.agentName || 'Removed agent' : 'Global defaults'
+})
+const customConfiguration = computed(() => !props.cli && (props.agentCustomized || !sameConfig(profileDefaults.value, {
   agent_set: props.agentSet || 'default', model: props.model || store.catalog.default_model,
   reasoning_effort: props.reasoningEffort, tools: props.tools, tool_exposure: props.toolExposure,
   project_ids: props.projectIds, packages: props.packages, system_prompt: props.systemPrompt
-}))
+})))
+const cliModels = computed(() => props.cli ? (props.cli.runtime?.models ?? []).map(model => ({
+  id: model.id, name: model.name, gateway: 'CLI', provider: model.id.split('/')[0],
+  supports_images: model.images, reasoning_efforts: model.efforts
+})) : null)
+const cliStatus = computed(() => !props.cli?.connected ? 'Offline' : props.cli.browser_enabled ? 'Connected' : 'Browser prompts off')
+const cliToolLabel = computed(() => props.cli?.runtime ? props.cli.runtime.tools.join(', ') || 'No tools' : 'Not reported')
+const cliSettingsPending = computed(() => props.cli?.selection_pending || props.configurationSaving)
+const cliEditable = computed(() => Boolean(props.cli?.connected && props.cli.browser_enabled && props.cli.runtime_current &&
+  !props.readOnly && !cliSettingsPending.value && !props.running && !props.busy && !props.cliDeliveryPending))
+const cliSelectableModels = computed(() => cliModels.value?.filter(model => model.reasoning_efforts.length) ?? null)
+const cliModelLocked = computed(() => Boolean(props.cli && (!cliEditable.value ||
+  !cliSelectableModels.value.some(model => model.id !== props.cli.runtime?.model))))
+const cliSettingsNotice = computed(() => {
+  if (!props.cli) return ''
+  if (!props.cli.connected) return props.cli.runtime ? 'Last reported settings from this CLI.' : 'No settings were reported by this CLI.'
+  if (!props.cli.browser_enabled) return 'Change model and reasoning in the terminal.'
+  if (!props.cli.runtime_current) return 'Update and reconnect the CLI to change its live settings.'
+  if (cliSettingsPending.value) return 'Waiting for the CLI to apply changes…'
+  if (props.cli.selection_error) return 'The CLI could not apply those settings. Try again or use the terminal.'
+  if (!cliEditable.value) return 'The CLI must be idle to change model or reasoning.'
+  return ''
+})
+function selectModel (selection) {
+  if (!props.cli) return emit('selectModel', selection)
+  const efforts = cliModels.value.find(model => model.id === selection.model)?.reasoning_efforts ?? []
+  const current = props.cli.runtime?.reasoning
+  selectCliSettings(selection.model, efforts.includes(current) ? current : efforts.includes('off') ? 'off' : efforts[0])
+}
+function selectReasoning (effort) {
+  if (!props.cli) return emit('update:reasoningEffort', effort)
+  selectCliSettings(props.cli.runtime?.model, effort)
+}
+function selectCliSettings (model, reasoning) {
+  if (!cliEditable.value || !cliModels.value.find(item => item.id === model)?.reasoning_efforts.includes(reasoning)) return
+  if (model === props.cli.runtime?.model && reasoning === props.cli.runtime?.reasoning) return
+  emit('selectCliSettings', { model, reasoning })
+}
 const selectedModel = computed(() => {
+  if (props.cli) return cliModels.value.find(model => model.id === props.cli.runtime?.model)
   const id = props.model || store.catalog.default_model
   return (store.catalog.model_tiers || []).find(t => t.id === id) || store.catalog.models?.find(m => m.id === id)
 })
-const allowAttachments = computed(() => !props.textOnly && (!props.externalRunner || props.cliImages))
-const imageSupport = computed(() => props.externalRunner ? props.cliImages : selectedModel.value?.supports_images)
+const cliImages = computed(() => Boolean(props.cli?.runtime_current && !props.readOnly && selectedModel.value?.supports_images))
+const allowAttachments = computed(() => !props.textOnly && (!props.cli || cliImages.value))
+const imageSupport = computed(() => props.cli ? cliImages.value : selectedModel.value?.supports_images)
 const hasImages = computed(() => props.attachments.some(isImage))
 const hasDraft = computed(() => Boolean(props.modelValue.trim() || props.attachments.length))
-const showStop = computed(() => props.running && (props.externalRunner || !hasDraft.value))
+const showStop = computed(() => props.running && (props.cli || !hasDraft.value))
 // Preparing a new chat gates server-dependent actions, never typing or attachments.
 const configurationBusy = computed(() => props.busy)
 const effectiveModelId = computed(() => props.model || store.catalog.default_model)
-const canSubmit = computed(() => !props.sendDisabled && !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && ((props.externalRunner || props.textOnly) ? !props.running && (props.cliImages ? hasDraft.value && props.attachments.every(isImage) : Boolean(props.modelValue.trim()) && !props.attachments.length) : (Boolean(effectiveModelId.value) || props.canSendWithoutModel) && hasDraft.value && !(hasImages.value && imageSupport.value === false)))
+const canSubmit = computed(() => !props.sendDisabled && !props.readOnly && !voiceActive.value && !configurationBusy.value && props.configurationReady && ((props.cli || props.textOnly) ? !props.running && (cliImages.value ? hasDraft.value && props.attachments.every(isImage) : Boolean(props.modelValue.trim()) && !props.attachments.length) : (Boolean(effectiveModelId.value) || props.canSendWithoutModel) && hasDraft.value && !(hasImages.value && imageSupport.value === false)))
 const imageNotice = computed(() => {
-  if (props.externalRunner && !props.cliImages) return 'Select an image-capable model on the connected CLI, or remove the images.'
+  if (props.cli && !cliImages.value) return 'Images require a connected CLI using an image-capable model.'
   if (imageSupport.value === true) return selectedModel.value?.image_support_reason || 'Image input supported.'
   if (imageSupport.value === false) return `${selectedModel.value?.image_support_reason || 'Image input is unavailable for this model/API route.'} Choose another model${hasImages.value ? ' or remove the images' : ''}.`
   return 'Image support unverified for this model/API route. Images may not be understood.'
 })
-const attachmentNotice = computed(() => props.imagesOnly ? 'Paste, drop or attach images · up to 4, 5 MiB each.' : `Paste, drop or attach files · up to 4, 5 MiB each.${imageSupport.value === true ? '' : ` ${imageNotice.value} Other files remain available.`}`)
+const attachmentNotice = computed(() => props.cli ? (cliImages.value ? 'Paste, drop or attach images · up to 4, 5 MiB each.' : imageNotice.value) : `Paste, drop or attach files · up to 4, 5 MiB each.${imageSupport.value === true ? '' : ` ${imageNotice.value} Other files remain available.`}`)
 function attach (files) {
   if (props.busy || !allowAttachments.value || !files?.length) return
-  if (props.imagesOnly && !Array.from(files).every(isImage)) { imageError.value = 'Only images can be attached to a CLI chat.'; return }
+  if (props.cli && !Array.from(files).every(isImage)) { imageError.value = 'Only images can be attached to a CLI chat.'; return }
   if (imageSupport.value === false && Array.from(files).some(isImage)) { imageError.value = imageNotice.value; return }
   try { emit('update:attachments', addAttachments(props.attachments, files)); imageError.value = '' }
   catch (error) { imageError.value = error.message }
@@ -289,13 +333,16 @@ const agentSets = computed(() => store.catalog.agent_sets || [])
 const allTools = computed(() => store.catalog.tools || [])
 const toolCount = computed(() => props.tools === null ? allTools.value.length : props.tools.length)
 const toolLabel = computed(() => props.tools === null ? `${allTools.value.length} tools` : `${props.tools.length}/${allTools.value.length} tools`)
-const meter = computed(() => contextMeter(props.context, modelContextWindow(store.catalog, props.context?.model || props.model)))
-const shortModel = computed(() => selectedModel.value?.name || tierLabelForId(props.model || store.catalog.default_model, store.catalog.model_tiers) || (props.model || store.catalog.default_model || 'Choose model').split('/').pop())
+const meter = computed(() => contextMeter(props.context, modelContextWindow(store.catalog, props.context?.model || props.cli?.runtime?.model || props.model)))
+const shortModel = computed(() => {
+  if (props.cli) return selectedModel.value?.name || props.cli.runtime?.model || 'Not reported'
+  return selectedModel.value?.name || tierLabelForId(effectiveModelId.value, store.catalog.model_tiers) || (effectiveModelId.value || 'Choose model').split('/').pop()
+})
 const commandId = useId()
 const commandList = ref(null)
 const activeCommand = ref(0)
 const commandsDismissed = ref(false)
-const commandPickerOpen = computed(() => !props.readOnly && !props.externalRunner && !props.textOnly && !props.busy && !voiceActive.value && !commandsDismissed.value && /^\/[^\s]*$/.test(props.modelValue))
+const commandPickerOpen = computed(() => !props.readOnly && !props.cli && !props.textOnly && !props.busy && !voiceActive.value && !commandsDismissed.value && /^\/[^\s]*$/.test(props.modelValue))
 const chatCommands = computed(() => [
   { name: 'compact', description: 'Summarize older context without deleting history. Optionally add what to keep.' },
   ...props.commands.filter(command => !['compact', 'llama'].includes(command.name)).map(command => command.name === 'mcp'
@@ -397,7 +444,7 @@ defineExpose({
 .composer__bar { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; padding: 8px 12px 12px; }
 .composer__quick-agent { flex: 0 1 200px; }
 .composer__quick-agent .composer__agent-avatar { flex: none; }
-.composer__target, .composer__runner { display: flex; min-width: 0; }
+.composer__target { display: flex; min-width: 0; }
 .composer__bar:where(:has(.composer__target)) .composer__quick-agent { flex: 0 1 auto; min-width: 0; }
 @media (max-width: 900px) {
   .composer--welcome .composer__quick-agent {
@@ -468,7 +515,7 @@ defineExpose({
 @media (max-width: 640px) {
   .composer__bar { padding: 6px 8px 10px; gap: 3px; }
   .composer--docked:has(.composer__attachments) .composer__bar { padding-block: var(--attachment-bar-padding, 2px 4px); }
-  .composer__bar:has(.composer__actions--recording) > :is(.pick, .composer__target, .composer__runner) { display: none; }
+  .composer__bar:has(.composer__actions--recording) > :is(.pick, .composer__target) { display: none; }
   .composer:not(.composer--welcome) .composer__quick-agent .composer__agent-avatar { display: none; }
   .composer__input, .composer--welcome .composer__input { padding: 10px 14px 6px; }
   .composer--docked .composer__input { min-height: 44px; }

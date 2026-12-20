@@ -28,13 +28,26 @@
           </template>
           <template v-if="chat?.cli">
             <dt>CLI device</dt>
-            <dd>{{ chat.cli.device_name ? `${chat.cli.device_name} · ` : '' }}{{ chat.cli.connected ? 'Connected' : 'Offline' }}</dd>
+            <dd>{{ cliDevice }}<template v-if="chat.cli.runtime?.device_host && chat.cli.runtime.device_host !== cliDevice"> ({{ chat.cli.runtime.device_host }})</template></dd>
+            <dt>Connection</dt>
+            <dd>{{ chat.cli.connected ? 'Connected' : 'Offline' }} · Browser prompts {{ chat.cli.browser_enabled ? 'enabled' : 'disabled' }}</dd>
+            <dt>Denkzeug host</dt>
+            <dd>{{ cliHost }}</dd>
+            <template v-if="chat.cli.runtime">
+              <dt>CLI tools</dt>
+              <dd class="thread__cli-tools">{{ chat.cli.runtime.tools.join(', ') || 'None' }}</dd>
+              <dt>Tool previews</dt>
+              <dd>{{ chat.cli.runtime.tool_previews ? 'Shared with this chat' : 'Not shared' }}</dd>
+            </template>
           </template>
           <template v-if="chat?.timeout_exempt">
             <dt>Timeout</dt>
             <dd>No agent timeout</dd>
           </template>
         </template>
+        <p v-if="cliResume" class="caption dim thread__cli-resume">
+          Resume on the original machine with the original device key: <code>{{ cliResume }}</code>
+        </p>
         <p v-if="chat?.parent_chat_id" class="caption dim" role="note">
           Branched from <RouterLink :to="chatLocation(chat.parent_chat_id)">{{ chat.parent_chat_title || 'original chat' }}</RouterLink>.
           Messages and project work are independent. Earlier outputs remain in the original chat.
@@ -145,11 +158,10 @@
       </div>
       <Composer
         :key="composerKey"
-        :placeholder="chat?.cli ? 'Message the connected CLI…' : chat?.workflow_run ? 'Ask about this run…' : 'Message…'"
+        :placeholder="chat?.workflow_run ? 'Ask about this run…' : 'Message…'"
         :read-only="workflowRunning || cliReadOnly"
-        :external-runner="Boolean(chat?.cli)"
-        :images-only="Boolean(chat?.cli)"
-        :cli-images="cliImages"
+        :cli="chat?.cli"
+        :cli-delivery-pending="hasPendingDelivery"
         :send-disabled="Boolean(chat?.cli && (chat.cli.selection_pending || settingsPending > 0))"
         ref="composer"
         v-model="draft"
@@ -179,15 +191,10 @@
         @update:tools="patch({ tools: $event })"
         @update:project-ids="patch({ project_ids: $event })"
         @update:packages="patch({ packages: $event })"
+        @select-cli-settings="patch({ cli_selection: $event })"
         @send="send"
         @stop="stopResponse"
-      >
-        <template v-if="chat?.cli" #runner="{ disabled }">
-          <CliChatSettings :key="chatId" :cli="chat.cli" :agent="chat.agent_name || 'Default agent'"
-            :disabled="disabled" :busy="streaming || sendingDraft || settingsPending > 0 || hasPendingDelivery"
-            @apply="patch({ cli_selection: $event })" />
-        </template>
-      </Composer>
+      />
     </div>
   </div>
 </template>
@@ -202,7 +209,6 @@ import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 
 import ChatWelcome from '../components/ChatWelcome.vue'
 import ChatMenuItems from '../components/ChatMenuItems.vue'
 import Composer from '../components/Composer.vue'
-import CliChatSettings from '../components/CliChatSettings.vue'
 import ChatHeading from '../components/ChatHeading.vue'
 import ProjectChanges from '../components/ProjectChanges.vue'
 import MessageBubble from '../components/MessageBubble.vue'
@@ -214,7 +220,7 @@ import { uploadAttachments } from '../attachments'
 import { chatDrafts, useChatDraft } from '../chat-drafts'
 import { backTo, chatLocation, newChatTargetLocation } from '../router'
 import { actions, chatSettings, draftCount, onLiveEvent, store } from '../store'
-import { api, chatStream } from '../api'
+import { api, chatStream, server } from '../api'
 import { account, clearAccount } from '../auth-session.js'
 import { delivery, onDelivery, pendingMessages } from '../delivery'
 import { contextMeter, latestContext, modelContextWindow } from '../context'
@@ -247,9 +253,12 @@ const workflowStatus = computed(() => {
 })
 const workflowRunning = computed(() => ['running', 'healing', 'finishing'].includes(chat.value?.workflow_run?.status))
 const cliReadOnly = computed(() => Boolean(chat.value?.cli && (!chat.value.cli.connected || !chat.value.cli.browser_enabled)))
-const cliImages = computed(() => {
+const cliDevice = computed(() => chat.value?.cli?.device_name || chat.value?.cli?.runtime?.device_host || 'CLI device')
+const cliHost = computed(() => chat.value?.cli?.runtime?.server_host || new URL(server.url || location.href).host)
+const cliResume = computed(() => {
   const cli = chat.value?.cli
-  return Boolean(cli?.runtime_current && !cliReadOnly.value && cli.runtime?.models.some(model => model.id === cli.runtime.model && model.images))
+  if (!cli?.session_id || cli.connected) return ''
+  return `denkzeug --resume ${cli.session_id}${cli.browser_enabled ? '' : ' --no-browser'}${cli.runtime?.tool_previews ? '' : ' --no-share-tool-details'}`
 })
 const { branch, branchBusy } = useChatBranch(() => chat.value)
 const activeTab = ref('chat')
@@ -714,6 +723,8 @@ onUnmounted(() => {
 .workflow-chat-note { margin: 0 4px 6px; }
 .thread__cli-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; }
 .thread__cli-note p { flex: 1 1 22rem; margin: 0; font-size: .875rem; }
+.thread__cli-tools { overflow-wrap: anywhere; }
+.thread__cli-resume code { display: block; overflow-wrap: anywhere; user-select: all; }
 .msg--search-match { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-sm); scroll-margin: 24px; }
 .thread__queued-images { display: flex; flex-wrap: wrap; gap: 8px; }
 .thread {
