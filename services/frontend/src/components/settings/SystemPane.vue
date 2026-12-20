@@ -26,7 +26,6 @@
       <div><dt>Server version</dt><dd class="mono"><BuildVersion :system="store.system" /></dd></div>
       <div><dt>Authentication</dt><dd>{{ flag(store.system.auth_enabled, 'Enabled', 'Disabled') }}</dd></div>
       <div><dt>Default model</dt><dd class="mono">{{ store.system.model || 'Not configured' }}</dd></div>
-      <div><dt>Model credentials</dt><dd>{{ flag(store.system.model_key_present, 'Available', 'Not detected') }}</dd></div>
     </dl>
     <BuildVersionPill :client-system="clientBuildInfo" :server-system="store.system" />
 

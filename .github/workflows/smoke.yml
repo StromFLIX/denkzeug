@@ -62,7 +62,6 @@ jobs:
             echo "MAXIO_SECRET_KEY=$(openssl rand -hex 32)"
             echo "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}"
             echo "AGENT_MODEL=${AGENT_MODEL}"
-            echo "MODEL_KEY_PRESENT=1"
           } >> .env
 
       - name: Build and start the stack

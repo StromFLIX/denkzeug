@@ -76,19 +76,26 @@ def route_for_model(model_id: str, config: Mapping[str, Any]) -> dict[str, Any] 
     return winner
 
 
-async def model_catalog(config: Mapping[str, Any], *, strict: bool = False) -> list[dict[str, Any]]:
-    """Models the gateway will serve, tagged with who owns them and who fronts them."""
-    listed = await (gateway.models() if strict else attempt(gateway.models(), []))
+class ModelInventory(TypedDict):
+    models: list[dict[str, Any]]
+    complete: bool
+
+
+async def model_catalog(config: Mapping[str, Any] | None, *, strict: bool = False) -> ModelInventory:
+    """Discover routable models, distinguishing an empty inventory from a failed lookup."""
+    listed = await (gateway.models() if strict else attempt(gateway.models(), None))
     await sync_providers()
+    config_known = config is not None
+    config = config if config is not None else EMPTY_CONFIG
     instances = configured_instances(config)
-    discoveries = await asyncio.gather(*(attempt(discover_models(instance), []) for instance in instances))
+    discoveries = await asyncio.gather(*(attempt(discover_models(instance), None) for instance in instances))
     # Metadata from a losing integration must not certify the winning route.
     by_instance = {
-        instance: {m["id"]: m for m in models}
+        instance: {m["id"]: m for m in models or []}
         for instance, models in zip(instances, discoveries, strict=True)
     }
     merged: dict[str, dict[str, Any]] = {}
-    for model in [*({"id": item["id"]} for item in listed), *(m for d in discoveries for m in d)]:
+    for model in [*({"id": item["id"]} for item in listed or []), *(m for d in discoveries if d for m in d)]:
         merged.setdefault(model["id"], {}).update(model)
 
     out = []
@@ -116,7 +123,10 @@ async def model_catalog(config: Mapping[str, Any], *, strict: bool = False) -> l
                 "alias": alias,
             }
         )
-    return sorted(out, key=lambda model: (model["gateway"], model["provider"], model["id"]))
+    return {
+        "models": sorted(out, key=lambda model: (model["gateway"], model["provider"], model["id"])),
+        "complete": config_known and listed is not None and all(d is not None for d in discoveries),
+    }
 
 
 class ToolServerSummary(TypedDict):
@@ -251,11 +261,11 @@ async def tool_catalog(
 async def _discover(generation: int, *, strict: bool) -> dict[str, Any]:
     with contextlib.suppress(HTTPException):
         await ensure_defaults()
-    config = await (gateway.config() if strict else attempt(gateway.config(), dict(EMPTY_CONFIG)))
+    config = await (gateway.config() if strict else attempt(gateway.config(), None))
     agent_sets_res, models_res, tools_res = await asyncio.gather(
         attempt(broker.agent_sets(), []),
         model_catalog(config, strict=strict),
-        tool_catalog(config, strict=strict, generation=generation),
+        tool_catalog(config if config is not None else EMPTY_CONFIG, strict=strict, generation=generation),
         return_exceptions=True,
     )
     if isinstance(agent_sets_res, BaseException):
@@ -265,13 +275,14 @@ async def _discover(generation: int, *, strict: bool) -> dict[str, Any]:
     if isinstance(tools_res, BaseException):
         raise tools_res
     agent_sets = agent_sets_res
-    models = models_res
+    models = models_res["models"]
     tools, servers = tools_res
     tiers = await model_tiers.tier_options(catalog_models=models)
     return {
         "agent_sets": agent_sets or [{"name": settings.default_agent_set, "ready": True}],
         "default_agent_set": runtime("default_agent_set"),
         "models": models,
+        "model_discovery_complete": models_res["complete"],
         "model_tiers": tiers,
         "default_model": runtime("default_model"),
         "gateways": sorted({model["gateway"] for model in models}),
@@ -335,8 +346,8 @@ async def model_info(model: str | None) -> dict[str, Any]:
     if available is None:
         with contextlib.suppress(HTTPException):
             await ensure_defaults()
-        config = await attempt(gateway.config(), dict(EMPTY_CONFIG))
-        available = cache_models(await model_catalog(config))
+        config = await attempt(gateway.config(), None)
+        available = cache_models((await model_catalog(config))["models"])
     if model_tiers.is_tier_selection(model):
         try:
             resolved = await model_tiers.resolve_selection(str(model), catalog_models=available)
@@ -349,8 +360,10 @@ async def model_info(model: str | None) -> dict[str, Any]:
 
 async def reset_default_model(excluded: str | None = None) -> bool:
     """Point the default at something that still exists. True when it had to move."""
-    config = await attempt(gateway.config(), dict(EMPTY_CONFIG))
-    models = [model for model in await model_catalog(config) if model.get("integration") != excluded]
+    config = await attempt(gateway.config(), None)
+    models = [
+        model for model in (await model_catalog(config))["models"] if model.get("integration") != excluded
+    ]
     ids = {model["id"] for model in models}
     if str(runtime("default_model") or "") in ids:
         return False

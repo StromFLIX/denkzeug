@@ -28,7 +28,7 @@ for (const width of [1440, 320]) {
       await expect(pill.locator('.version-pill__segment--client')).toHaveCount(different ? 1 : 0)
       await expect(page.getByRole('dialog', { name: 'Build version details' })).not.toBeVisible()
       await expect(page.locator('.system-health__config .build-version')).toHaveText([client.label, label])
-      await expect(page.locator('.system-health__config dt')).toContainText(['Client version', 'Server version', 'Authentication', 'Default model', 'Model credentials'])
+      await expect(page.locator('.system-health__config dt')).toContainText(['Client version', 'Server version', 'Authentication', 'Default model'])
       const surface = page.locator('.system-health__config > div:nth-child(2) .build-version')
       if (linked) await expect(surface).toHaveAttribute('href', `${brand.repository}/commit/${commit}`)
       else await expect(surface).not.toHaveAttribute('href')

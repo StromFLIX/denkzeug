@@ -4,7 +4,7 @@ async function mockSystem (context) {
   const state = {
     fail: false,
     payload: {
-      version: '0.9.0', auth_enabled: true, model: 'provider/model-with-a-long-name', model_key_present: false,
+      version: '0.9.0', auth_enabled: true, model: 'provider/model-with-a-long-name',
       components: [
         { name: 'temporal', status: 'ok', detail: 'temporal:7233' },
         { name: 'broker', status: 'degraded', detail: {
@@ -65,7 +65,7 @@ for (const width of [1440, 320]) {
     await expect(workflowMcp.getByText('/data/drafts', { exact: true })).toBeVisible()
     await expect(page.locator('.system-health__agent').filter({ hasText: 'research' })).toContainText('Missing')
     await page.getByText('Raw system response', { exact: true }).click()
-    await expect(page.locator('.system-health__raw pre')).toContainText('"model_key_present": false')
+    await expect(page.locator('.system-health__raw pre')).toContainText('"auth_enabled": true')
     expect(await page.locator('.system-health').evaluate(element => [...element.querySelectorAll('*')].every(child => child.getBoundingClientRect().right <= innerWidth))).toBe(true)
     await page.getByText('Raw system response', { exact: true }).click()
     await page.locator('.settings__body').evaluate(element => { element.scrollTop = 0 })
@@ -96,7 +96,6 @@ test('refresh preserves old diagnostics on failure and recovers', async ({ page,
   state.fail = false
   state.payload.components = [{ name: 'temporal', status: 'ok', detail: 'temporal:7233' }]
   state.payload.auth_enabled = false
-  state.payload.model_key_present = true
   await refresh.click()
   await expect(page.getByText('All services healthy', { exact: true })).toBeVisible()
   await expect(page.getByText('Disabled', { exact: true })).toBeVisible()

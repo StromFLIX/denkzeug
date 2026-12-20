@@ -34,7 +34,7 @@ from .clients import broker
 from .db import db
 from .events import SSE_HEARTBEAT, bus, sse
 from .project_credentials import TurnCredentials
-from .runtime import remember_agent_result, runtime
+from .runtime import runtime
 from .schemas import ChatSnapshotEvent
 
 CHAT_PROGRESS_NOTICE_INTERVAL = 1.0
@@ -538,7 +538,6 @@ async def _run_turn(turn_id: str, chat_id: str, job: dict[str, Any]) -> None:
                 failure = event.get("message")
             elif kind == "result":
                 received_result = True
-                remember_agent_result(bool(event.get("ok")))
                 if not event.get("ok") and not failure:
                     failure = (
                         event.get("message")

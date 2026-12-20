@@ -27,7 +27,7 @@ async function mockProjects (context) {
     const data = () => route.request().postDataJSON()
     const reply = (json, status = 200) => route.fulfill({ status, json })
     if (path === '/api/events') return sse(route, () => ': connected\n\n')
-    if (path === '/api/system') return reply({ components: [], agent_sets: [], model_key_present: true })
+    if (path === '/api/system') return reply({ components: [], agent_sets: [] })
     if (path === '/api/catalog') return reply({ models: [], tools: [], agent_sets: [], default_model: 'test/model' })
     if (path === '/api/workflows') return reply({ workflows: [] })
     if (path === '/api/drafts') return reply({ drafts: [] })

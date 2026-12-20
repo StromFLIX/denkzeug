@@ -17,7 +17,9 @@ def configured(backend, monkeypatch, tmp_path):
         {"id": "test/other", "gateway": "test", "reasoning_efforts": ["low", "high"]},
         {"id": "test/plain", "gateway": "test", "reasoning_efforts": []},
     ]
-    monkeypatch.setattr(catalog, "model_catalog", AsyncMock(return_value=models))
+    monkeypatch.setattr(
+        catalog, "model_catalog", AsyncMock(return_value={"models": models, "complete": True})
+    )
     monkeypatch.setattr(projects, "PROJECTS_DIR", tmp_path)
     monkeypatch.setattr(projects, "agent_credentials", AsyncMock(return_value=[]))
     project_id = "a" * 32

@@ -37,7 +37,9 @@ def stocked(backend):
 
 
 def test_models_are_labelled_with_the_integration_that_serves_them(client, stocked):
-    models = client.get("/api/catalog").json()["models"]
+    payload = client.get("/api/catalog").json()
+    assert payload["model_discovery_complete"] is True
+    models = payload["models"]
     assert [model["id"] for model in models] == ["openai/gpt-4o", "openai/gpt-4o-mini"]
     assert {model["gateway"] for model in models} == {"OpenAI"}
     assert {model["integration"] for model in models} == {"openai"}
@@ -214,7 +216,7 @@ async def test_failed_catalog_refresh_keeps_snapshot_and_backs_off(db, monkeypat
     assert await catalog.build() == previous
 
 
-def test_a_gateway_that_cannot_be_reached_yields_an_empty_picker(client, stocked, live, monkeypatch):
+def test_a_gateway_that_cannot_be_reached_yields_an_incomplete_picker(client, stocked, live, monkeypatch):
     async def refuse(*_args, **_kwargs):
         raise RuntimeError("gateway is down")
 
@@ -222,7 +224,23 @@ def test_a_gateway_that_cannot_be_reached_yields_an_empty_picker(client, stocked
     monkeypatch.setattr(live.gateway, "models", refuse)
     payload = client.get("/api/catalog").json()
     assert payload["models"] == []
+    assert payload["model_discovery_complete"] is False
     assert payload["agent_sets"] == [{"name": "default", "image": "pi-agent:test", "ready": True}]
+
+
+def test_empty_model_catalog_distinguishes_provider_failure(client, stocked, monkeypatch):
+    async def refuse(_instance):
+        raise RuntimeError("provider is down")
+
+    monkeypatch.setattr(catalog, "discover_models", refuse)
+    payload = client.get("/api/catalog").json()
+    assert payload["models"] == []
+    assert payload["model_discovery_complete"] is False
+
+    stocked.gateway.resources["llm.model"].clear()
+    payload = client.get("/api/catalog", params={"refresh": "true"}).json()
+    assert payload["models"] == []
+    assert payload["model_discovery_complete"] is True
 
 
 def test_the_context_block_tells_a_client_how_to_do_the_same_arithmetic(client, stocked):

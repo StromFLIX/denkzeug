@@ -53,10 +53,6 @@ _catalog_generation = 0
 _catalog_cache: tuple[float, dict[str, Any]] | None = None
 _model_catalog_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
-# Flipped by the first agent call that comes back clean, so the status page can
-# say "a model answered" without anyone configuring a second flag.
-_agent_answered = False
-
 
 def defaults() -> dict[str, Any]:
     legacy = db.get_setting("legacy_install_defaults", False)
@@ -146,16 +142,3 @@ def forget_catalog() -> None:
         _catalog_generation += 1
         _catalog_cache = None
         _model_catalog_cache.update(at=0.0, value=None)
-
-
-# --------------------------------------------------------- has a model answered
-
-
-def remember_agent_result(ok: bool) -> None:
-    global _agent_answered
-    if ok:
-        _agent_answered = True
-
-
-def agent_has_answered() -> bool:
-    return _agent_answered

@@ -40,7 +40,7 @@ export async function mockDesign (context) {
     const reply = json => route.fulfill({ json })
     if (path === '/api/events') return sse(route, () => ': connected\n\n')
     if (path === '/api/events/recent') return reply({ events: [{ kind: 'workflow.completed', at: now, workflow: 'digest' }] })
-    if (path === '/api/system') return reply({ version: 'test', components: [{ name: 'temporal', status: 'ok', detail: 'temporal:7233' }], agent_sets: catalog.agent_sets, model_key_present: true, auth_enabled: true })
+    if (path === '/api/system') return reply({ version: 'test', components: [{ name: 'temporal', status: 'ok', detail: 'temporal:7233' }], agent_sets: catalog.agent_sets, auth_enabled: true })
     if (path === '/api/catalog') return reply(catalog)
     if (path === '/api/pi-packages/search') return reply({ packages: [], next_offset: null })
     if (path === '/api/pi-packages/installations') return reply({ installations: [] })

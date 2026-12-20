@@ -17,7 +17,7 @@ from ..clients import authoring, broker, gateway, temporal
 from ..config import settings
 from ..db import db
 from ..events import bus
-from ..runtime import agent_has_answered, runtime
+from ..runtime import runtime
 from ..schemas import (
     ComponentHealth,
     HealthzResponse,
@@ -102,7 +102,6 @@ def status_payload(snapshot: dict[str, Any], *, stale: bool = False) -> SystemSt
         environment=settings.environment,
         auth_enabled=settings.auth_enabled,
         model=runtime("default_model") or "",
-        model_key_present=settings.model_key_present or agent_has_answered(),
         components=[ComponentHealth.model_validate(c) for c in snapshot["components"]],
         agent_sets=snapshot["agent_sets"],
         checked_at=snapshot["checked_at"],

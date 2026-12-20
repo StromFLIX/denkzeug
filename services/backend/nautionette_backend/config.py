@@ -91,7 +91,6 @@ class Settings:
         self.default_agent_set = os.environ.get("DEFAULT_AGENT_SET", "default")
         self.agent_model = os.environ.get("AGENT_MODEL", "").strip()
         self.bootstrap_openrouter = _flag("BOOTSTRAP_OPENROUTER", False)
-        self.model_key_present = bool(os.environ.get("MODEL_KEY_PRESENT", "").strip())
         self.public_demo = _flag("PUBLIC_DEMO", False)
         # Keep the raw revision for telemetry/deployed-commit verification.
         self.version = os.environ.get("APP_VERSION", "dev")

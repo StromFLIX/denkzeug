@@ -17,7 +17,7 @@ from ..db import db
 from ..deployment import WorkflowSource, deploy
 from ..events import bus
 from ..gateway_config import attempt
-from ..runtime import remember_agent_result, runtime
+from ..runtime import runtime
 from ..schemas import WorkflowDeleteResponse
 from ..security import require_internal
 from ..workflow_admission import verify
@@ -120,7 +120,6 @@ async def _internal_agent_call(payload: dict[str, Any]) -> AgentCallResult:
     try:
         result = await call_agent(job, on_event=observe)
         status = "completed" if result.get("ok") else "failed"
-        remember_agent_result(bool(result.get("ok")))
         return result
     finally:
         save(status)

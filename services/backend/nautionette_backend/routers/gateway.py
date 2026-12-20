@@ -15,7 +15,7 @@ from ..events import bus
 from ..fields import normalise
 from ..integrations import copilot_login
 from ..integrations.registry import integration_fields, integration_spec, integration_type
-from ..runtime import forget_catalog, remember_agent_result, runtime
+from ..runtime import forget_catalog, runtime
 from ..schemas import (
     CopilotLoginStartRequest,
     McpProbeResponse,
@@ -152,7 +152,6 @@ async def delete_model_integration(instance: str) -> dict[str, Any]:
 )
 async def test_model_integration(instance: str) -> ModelTestResponse:
     result = await integrations.test(instance)
-    remember_agent_result(bool(result["ok"]))
     bus.publish("model.integration.test", {"integration": instance, "ok": result["ok"]})
     return ModelTestResponse.model_validate(result)
 

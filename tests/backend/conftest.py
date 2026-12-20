@@ -124,7 +124,6 @@ def db(monkeypatch: pytest.MonkeyPatch):
     background._running.clear()
     background._chat_turns.clear()
     monkeypatch.setattr(background, "_draining", False)
-    monkeypatch.setattr(runtime, "_agent_answered", False)
     monkeypatch.setattr(system, "_snapshot", None)
     monkeypatch.setattr(system, "_refresh_task", None)
     try:

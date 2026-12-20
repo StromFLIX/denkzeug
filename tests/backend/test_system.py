@@ -125,12 +125,6 @@ def test_temporal_being_down_carries_its_last_error(client, live, temporal, monk
     }
 
 
-def test_a_model_answering_once_is_remembered(client, internal_headers):
-    assert client.get("/api/system").json()["model_key_present"] is False
-    client.post("/internal/agent/call", json={"prompt": "hi"}, headers=internal_headers)
-    assert client.get("/api/system").json()["model_key_present"] is True
-
-
 def test_recent_events_are_replayed_to_a_new_client(client):
     bus.publish("system.test", {"detail": "noted"})
     events = client.get("/api/events/recent").json()["events"]

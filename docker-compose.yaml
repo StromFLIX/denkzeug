@@ -86,7 +86,6 @@ services:
       BOOTSTRAP_OPENROUTER: ${BOOTSTRAP_OPENROUTER:-false}
       # Set to any non-empty value when a provider key is configured; the app
       # also flips it on by itself after the first agent call that works.
-      MODEL_KEY_PRESENT: ${MODEL_KEY_PRESENT:-}
       BACKUP_CONTROL_DIR: /var/lib/denkzeug-backup/control
       BACKUP_SCRATCH_DIR: /var/lib/denkzeug-backup/archives
       BACKUP_CAPTURE_URL: http://docker-broker:9100

@@ -14,6 +14,63 @@ function deferred () {
   return { promise, resolve }
 }
 
+test('welcome offers provider setup for a confirmed empty model catalog', async ({ page, context }) => {
+  const state = await mockAgents(context)
+  state.catalog.models = []
+  state.catalog.model_discovery_complete = true
+  await page.goto('/')
+  await expect(page.getByText('No chat models found.', { exact: false })).toBeVisible()
+  await page.getByRole('link', { name: 'Model providers' }).click()
+  await expect(page).toHaveURL('/settings/agents/providers')
+
+  state.catalog.models = [{ id: 'test/plain', name: 'Plain' }]
+  await page.goto('/')
+  await message(page).fill('Ready to chat')
+  await expect(send(page)).toBeEnabled()
+  await expect(page.getByText('No chat models found.', { exact: false })).toHaveCount(0)
+})
+
+test('welcome does not ask users to connect a model while discovery is pending or incomplete', async ({ page, context }) => {
+  const state = await mockAgents(context)
+  state.catalog.models = []
+  state.catalog.model_discovery_complete = false
+  const gate = deferred()
+  state.catalogGate = gate.promise
+  const notice = page.getByText('No chat models found.', { exact: false })
+  try {
+    await page.goto('/')
+    await expect.poll(() => state.catalogReads).toBeGreaterThan(0)
+    await expect(notice).toHaveCount(0)
+  } finally {
+    gate.resolve()
+  }
+  await message(page).fill('A draft')
+  await expect(send(page)).toBeEnabled()
+  await expect(notice).toHaveCount(0)
+  await expect(page.getByText('Couldn’t check which chat models are available.')).toBeVisible()
+
+  state.catalog.model_discovery_complete = true
+  await page.getByRole('button', { name: 'Retry model check' }).click()
+  await expect(notice).toBeVisible()
+  await expect(message(page)).toHaveValue('A draft')
+})
+
+test('welcome does not require a server model when a CLI is selected', async ({ page, context }) => {
+  const state = await mockAgents(context)
+  state.catalog.models = []
+  state.catalog.model_discovery_complete = true
+  await context.route('**/api/cli/v1/targets', route => route.fulfill({ json: { origin: '', devices: [
+    { id: 'home', name: 'home-server', connected: true, can_start: true, last_seen_at: Date.now() / 1000 }
+  ] } }))
+  await page.goto('/')
+  const notice = page.getByText('No chat models found.', { exact: false })
+  await expect(notice).toBeVisible()
+  await page.getByRole('button', { name: /^Run on: Denkzeug/ }).click()
+  await page.getByRole('dialog', { name: 'Where this chat runs' }).getByRole('button', { name: /home-server/ }).click()
+  await expect(page.getByRole('button', { name: 'Run on: CLI · home-server' })).toBeVisible()
+  await expect(notice).toHaveCount(0)
+})
+
 async function pauseCreations (context) {
   const requests = []
   await context.route('**/api/chats', async route => {

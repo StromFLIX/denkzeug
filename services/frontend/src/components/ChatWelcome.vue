@@ -41,10 +41,16 @@
         <p v-if="draftError" class="caption" role="alert">{{ draftError }}</p>
         <p v-if="account.user && !store.catalogLoaded && store.catalogError" class="caption" role="alert">{{ store.catalogError }} <button class="btn btn--sm" @click="actions.loadCatalog(true)">Retry defaults</button></p>
 
-        <div v-if="store.ready && store.system.model_key_present === false" class="welcome__warn" role="status">
+        <div v-if="showModelNotice" class="welcome__warn" role="status">
           <span class="material-icons" aria-hidden="true">info_outline</span>
-          <span class="grow">Connect a model to start chatting.</span>
-          <button class="btn btn--sm btn--outline" @click="actions.openSettings('agents')">Connect model<span class="material-icons" aria-hidden="true">arrow_outward</span></button>
+          <template v-if="store.catalog.model_discovery_complete && !store.catalogLoading && !store.catalogError">
+            <span class="grow">No chat models found. Add or check a provider to start chatting here.</span>
+            <RouterLink class="btn btn--sm btn--outline" to="/settings/agents/providers">Model providers<span class="material-icons" aria-hidden="true">arrow_outward</span></RouterLink>
+          </template>
+          <template v-else>
+            <span class="grow">{{ store.catalogLoading ? 'Checking for chat models…' : 'Couldn’t check which chat models are available.' }}</span>
+            <button type="button" class="btn btn--sm btn--outline" :disabled="store.catalogLoading" @click="actions.loadCatalog(true)">Retry model check</button>
+          </template>
         </div>
       </div>
     </div>
@@ -158,6 +164,8 @@ watch(() => route.query.agent, id => {
   }
 })
 const isMember = computed(() => account.user?.role === 'member')
+const showModelNotice = computed(() => account.user?.role === 'admin' && !selectedTarget.value &&
+  store.catalogLoaded && typeof store.catalog.model_discovery_complete === 'boolean' && store.catalog.models?.length === 0)
 const hiddenIds = computed(() => store.agentNavigation.hiddenIds)
 const availableAgents = computed(() => (store.catalogLoaded ? store.catalog.agents || [] : store.agentNavigation.agents)
   .filter(agent => !agent.system && !hiddenIds.value.has(agent.id)))

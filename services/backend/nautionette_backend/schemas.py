@@ -47,7 +47,6 @@ class SystemStatusResponse(BaseModel):
     environment: str
     auth_enabled: bool
     model: str
-    model_key_present: bool
     components: list[ComponentHealth]
     agent_sets: list[dict[str, Any]]
     checked_at: str
@@ -1474,6 +1473,7 @@ class CatalogResponse(BaseModel):
     agent_sets: list[dict[str, Any]]
     default_agent_set: str | None = None
     models: list[dict[str, Any]]
+    model_discovery_complete: bool = False
     model_tiers: list[dict[str, Any]] = Field(default_factory=list)
     default_model: str | None = None
     gateways: list[str] = Field(default_factory=list)
