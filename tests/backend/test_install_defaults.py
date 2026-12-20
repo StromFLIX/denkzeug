@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from nautionette.artcraft import architecture
 from nautionette_backend import artcraft, model_tiers, runtime
 from nautionette_backend.config import settings
 from nautionette_backend.db import Database
@@ -74,6 +75,11 @@ async def test_no_feed_is_contacted_until_enabled_and_manual_groups_work_offline
 @pytest.mark.asyncio
 async def test_enabling_one_app_queues_only_its_pinned_artifact(db, monkeypatch):
     db.set_setting("legacy_install_defaults", False)
+    spec = {"app": "cadcraft", "arch": architecture(), "version": "1.0.0", "sha256": "a" * 64}
+    db.set_setting(
+        artcraft._CATALOG_KEY,
+        {"offers": {"cadcraft": {"name": "CADCraft", "description": "", "release": spec}}},
+    )
     pending = await artcraft.configure("cadcraft", {"enabled": True})
     assert pending and pending["app"] == "cadcraft"
     assert artcraft.for_run() == []

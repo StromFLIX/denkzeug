@@ -162,7 +162,7 @@ def main():
             CRATE / "tests/parity-map.json",
             ROOT / "images/source-fingerprints.json",
             ROOT / "scripts/image_context.py",
-            ROOT / "images/pi-base/artcraft/catalog.json",
+            ROOT / "tests/fixtures/artcraft-catalog.json",
             ROOT / "services/docker-broker-rust/runtime/artcraft_offline.py",
             CRATE / "tests/reference-inventory.json",
             CRATE / "tests/shared-tests.json",

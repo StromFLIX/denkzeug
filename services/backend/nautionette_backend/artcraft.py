@@ -7,21 +7,23 @@ import json
 import logging
 import sqlite3
 import time
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 import httpx
+from cryptography.exceptions import InvalidSignature
 from fastapi import HTTPException
 from nautionette.artcraft import (
+    MAX_ARCHIVE_BYTES,
     app_id,
     architecture,
     asset_name,
-    bundled_selection,
-    catalog,
     release,
+    release_installation_id,
     version,
 )
 from nautionette.ids import new_id
 
+from . import artcraft_catalog
 from .backup_write_fence import background_writer
 from .clients import broker
 from .clients.http import shared
@@ -30,6 +32,8 @@ from .events import bus
 
 _PREFIX = "artcraft.app."
 _releases: dict[str, tuple[float, list[ArtcraftReleaseItem]]] = {}
+_catalog_lock = asyncio.Lock()
+_CATALOG_KEY = "artcraft.catalog"
 
 
 class ArtcraftReleaseItem(TypedDict):
@@ -50,13 +54,11 @@ class ArtcraftAppSummary(TypedDict):
     name: str
     description: str
     repository: str
-    bundled_version: str
-    version: str
+    version: str | None
     latest_version: str | None
     update_available: bool
     update_error: str
     checked_at: float | None
-    bundled: bool
     enabled: bool
     revision: int
     status: str
@@ -75,7 +77,7 @@ def updates(conn: Any = None) -> dict[str, Any]:
     else:
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (_UPDATE_KEY,)).fetchone()
         value = json.loads(row[0]) if row else {}
-    return {"revision": 0, "automatic": False, "checking": False, "checked_at": None, "latest": {}, **value}
+    return {"revision": 0, "automatic": False, "checking": False, "checked_at": None, **value}
 
 
 def _write_updates(conn: Any, state: dict[str, Any]) -> None:
@@ -91,11 +93,48 @@ def _version_key(value: str) -> tuple[int | bool, ...]:
     return (*map(int, base.split(".")), not bool(suffix))
 
 
-def _legacy_defaults(conn: sqlite3.Connection | None = None) -> bool:
-    if conn is None:
-        return bool(db.get_setting("legacy_install_defaults", False))
-    row = conn.execute("SELECT value FROM settings WHERE key = 'legacy_install_defaults'").fetchone()
-    return row is not None and bool(row[0] == "true")
+class CatalogState(TypedDict, total=False):
+    offers: dict[str, artcraft_catalog.Offer]
+    error: str
+    attempted_at: float
+
+
+def _catalog_state() -> CatalogState:
+    # This settings row is written only by refresh_catalog after verification.
+    return cast(CatalogState, db.get_setting(_CATALOG_KEY, {}))
+
+
+def catalog() -> dict[str, artcraft_catalog.Offer]:
+    return _catalog_state().get("offers", {})
+
+
+def _configured_apps(conn: sqlite3.Connection) -> list[str]:
+    rows = conn.execute("SELECT key FROM settings WHERE key GLOB 'artcraft.app.*' ORDER BY key")
+    return [row[0].removeprefix(_PREFIX) for row in rows]
+
+
+def known(app: str) -> bool:
+    return app in catalog() or bool(db.get_setting(_PREFIX + app))
+
+
+@background_writer
+async def refresh_catalog(*, force: bool = False) -> None:
+    # Cache the last verified result for display, even when the feed is offline.
+    # Fresh offers are needed to start new installs, not to use pinned artifacts.
+    async with _catalog_lock:
+        state = _catalog_state()
+        if not force and time.time() - state.get("attempted_at", 0) < 300:
+            return
+        try:
+            state = {"offers": await artcraft_catalog.discover(), "error": ""}
+        except (httpx.HTTPError, InvalidSignature, ValueError):
+            log.warning("Could not refresh signed ArtCraft catalog", exc_info=True)
+            state["error"] = "Could not load the ArtCraft catalog. Installed apps are unchanged."
+        db.set_setting(_CATALOG_KEY, {**state, "attempted_at": time.time()})
+
+
+def catalog_error() -> str:
+    return _catalog_state().get("error", "")
 
 
 def _read(app: str, conn: Any = None) -> dict[str, Any]:
@@ -106,7 +145,7 @@ def _read(app: str, conn: Any = None) -> dict[str, Any]:
         value = json.loads(row[0]) if row else {}
     return {
         "revision": 0,
-        "enabled": _legacy_defaults(conn),
+        "enabled": False,
         "active": None,
         "pending": None,
         "installing": False,
@@ -125,31 +164,32 @@ def _write(conn: Any, app: str, state: dict[str, Any]) -> None:
 
 def apps() -> list[ArtcraftAppSummary]:
     result: list[ArtcraftAppSummary] = []
-    discovery = updates()
-    for app, item in catalog().items():
-        state = _read(app)
+    discovery = _catalog_state()
+    offers = discovery.get("offers", {})
+    with db.transaction() as conn:
+        states = {app: _read(app, conn) for app in dict.fromkeys([*offers, *_configured_apps(conn)])}
+    for app, state in states.items():
+        offer = offers.get(app)
         active = state["active"]
-        current_version = active["release"]["version"] if active else item["version"]
-        latest = discovery["latest"].get(app, {})
-        latest_version = latest.get("release", {}).get("version")
+        current_version = active["release"]["version"] if active else None
+        latest_version = offer["release"]["version"] if offer else None
         result.append(
             {
                 "id": app,
-                "name": item["name"],
-                "description": item["description"],
+                "name": offer["name"] if offer else app,
+                "description": offer["description"] if offer else "",
                 "repository": f"https://github.com/storytold/{app}",
-                "bundled_version": item["version"],
                 "version": current_version,
                 "latest_version": latest_version,
                 "update_available": bool(
-                    latest_version
-                    and not latest.get("error")
+                    current_version
+                    and latest_version
+                    and not discovery.get("error")
                     and _version_key(latest_version) > _version_key(current_version)
                 ),
-                "update_error": latest.get("error", ""),
-                "checked_at": latest.get("checked_at"),
-                "bundled": active is None or active == bundled_selection(app),
-                "enabled": state["enabled"],
+                "update_error": "",
+                "checked_at": discovery.get("attempted_at"),
+                "enabled": bool(active and state["enabled"]),
                 "revision": state["revision"],
                 "status": ("installing" if state["installing"] else "queued")
                 if state["pending"]
@@ -166,22 +206,24 @@ def for_run() -> list[dict[str, Any]]:
     # settings never replaces files already mounted by an active turn.
     with db.transaction() as conn:
         result = []
-        for app in catalog():
+        for app in _configured_apps(conn):
             state = _read(app, conn)
-            if state["enabled"] and (state["active"] or _legacy_defaults(conn)):
-                result.append(state["active"] or bundled_selection(app))
+            if state["enabled"] and state["active"]:
+                result.append(state["active"])
         return result
 
 
 def _asset(app: str, data: dict[str, Any]) -> dict[str, str]:
     selected = version(str(data.get("tag_name", "")).removeprefix("v"))
     arch = architecture()
-    name = asset_name(app, selected, arch)
-    asset = next((item for item in data.get("assets", []) if item.get("name") == name), {})
-    digest = str(asset.get("digest", ""))
-    if not digest.startswith("sha256:"):
-        raise ValueError("Release has no SHA-256-verified native CLI for this server architecture")
-    return release({"app": app, "version": selected, "arch": arch, "sha256": digest[7:]})
+    assets = {item.get("name"): item for item in data.get("assets", [])}
+    for cli in (True, False):
+        name = asset_name(app, selected, arch, cli=cli)
+        asset = assets.get(name, {})
+        digest = str(asset.get("digest", ""))
+        if digest.startswith("sha256:") and 0 < asset.get("size", 0) <= MAX_ARCHIVE_BYTES:
+            return release({"app": app, "version": selected, "arch": arch, "sha256": digest[7:]})
+    raise ValueError("Release has no SHA-256-verified native CLI for this server architecture")
 
 
 async def releases(app: str, refresh: bool = False) -> list[ArtcraftReleaseItem]:
@@ -217,11 +259,14 @@ async def releases(app: str, refresh: bool = False) -> list[ArtcraftReleaseItem]
 
 
 async def resolve(app: str, selected: str) -> dict[str, str]:
-    for item in await releases(app):
-        if item["version"] == selected:
-            release = item["release"]
-            return {str(k): str(v) for k, v in release.items()}
-    # Support older pins without an unbounded release-list scan.
+    offer = catalog().get(app)
+    if offer and offer["release"]["version"] == selected:
+        if catalog_error():
+            raise HTTPException(
+                503, "The ArtCraft catalog could not be refreshed; retry before installing this release"
+            )
+        return offer["release"]
+    # Look up older exact pins without a release-list scan.
     try:
         response = await shared().get(
             f"https://api.github.com/repos/storytold/{app}/releases/tags/v{selected}",
@@ -246,66 +291,66 @@ async def resolve(app: str, selected: str) -> dict[str, str]:
 
 async def configure(app: str, payload: dict[str, Any]) -> dict[str, Any] | None:
     app_id(app)
-    if not payload.keys() & {"enabled", "version"} or payload.keys() - {
+    if not payload.keys() & {"enabled", "version", "reinstall"} or payload.keys() - {
         "enabled",
         "version",
+        "reinstall",
         "expected_revision",
     }:
-        raise HTTPException(422, "Provide enabled and/or version, with optional expected_revision")
+        raise HTTPException(422, "Provide enabled, version, or reinstall, with optional expected_revision")
+    if "reinstall" in payload and (payload["reinstall"] is not True or "version" in payload):
+        raise HTTPException(422, "To reinstall the active version, provide reinstall: true without a version")
     if "enabled" in payload and type(payload["enabled"]) is not bool:
         raise HTTPException(422, "enabled must be a boolean")
     if "expected_revision" in payload and type(payload["expected_revision"]) is not int:
         raise HTTPException(422, "expected_revision must be an integer")
-    selected = payload.get("version")
-    if "version" in payload and selected is None:
-        raise HTTPException(422, "version must be an exact release version or 'bundled'")
     spec = None
-    if selected is not None and selected != "bundled":
+    current = _read(app)
+    if payload.get("reinstall"):
+        if not current["active"]:
+            raise HTTPException(422, "This app has no installed version to repair")
+        spec = current["active"]["release"]
+    elif "version" in payload:
         try:
-            version(selected)
+            selected = version(payload["version"])
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        current = _read(app)
         if not current["active"] or current["active"]["release"]["version"] != selected:
             spec = await resolve(app, selected)
+    elif payload.get("enabled") and not current["active"]:
+        offer = catalog().get(app)
+        if not offer or catalog_error():
+            raise HTTPException(
+                503, "No verified stable release available. Retry loading the ArtCraft catalog."
+            )
+        spec = offer["release"]
     with db.transaction() as conn:
         state = _read(app, conn)
-        if "expected_revision" in payload and state["revision"] != payload["expected_revision"]:
+        if state["revision"] != payload.get("expected_revision", current["revision"]):
             raise HTTPException(409, "App settings changed; reload before saving")
         if state["pending"]:
             raise HTTPException(409, "This app update is still being verified; wait before changing it")
         if spec:
             state["pending"] = {"app": app, "release": spec, "installation_id": new_id("art")}
             state["installing"] = False
-        enabled = payload.get("enabled", state["enabled"])
-        if selected == "bundled" and not enabled:
-            state["active"] = None
-        if (
-            not spec
-            and enabled
-            and (selected == "bundled" or not state["active"])
-            and not _legacy_defaults(conn)
-        ):
-            state.update(pending=bundled_selection(app), installing=False)
-        elif selected == "bundled" and _legacy_defaults(conn):
-            state["active"] = None
-        state.update(enabled=enabled, error="", revision=state["revision"] + 1)
+        state.update(
+            enabled=payload.get("enabled", state["enabled"]), error="", revision=state["revision"] + 1
+        )
         _write(conn, app, state)
     bus.publish("artcraft.changed", {"app": app})
     return state["pending"]
 
 
 def retained_installation_ids() -> list[str]:
-    """Return every bundled, active and pending installation ID to preserve."""
+    """Return every active and pending installation ID to preserve."""
     keep: set[str] = set()
     with db.transaction() as conn:
-        for app in catalog():
-            keep.add(str(bundled_selection(app)["installation_id"]))
+        for app in _configured_apps(conn):
             state = _read(app, conn)
             for key in ("active", "pending"):
                 entry = state.get(key)
-                if isinstance(entry, dict) and entry.get("installation_id"):
-                    keep.add(str(entry["installation_id"]))
+                if isinstance(entry, dict):
+                    keep.add(entry.get("installation_id") or release_installation_id(entry["release"]))
     return sorted(keep)
 
 
@@ -411,7 +456,7 @@ def recover_installations() -> None:
         discovery = updates(conn)
         discovery["checking"] = False
         _write_updates(conn, discovery)
-        for app in catalog():
+        for app in _configured_apps(conn):
             state = _read(app, conn)
             if state["pending"]:
                 # The fixed broker installer can verify/reuse a completed volume
@@ -431,46 +476,22 @@ def begin_check() -> bool:
 
 
 @background_writer
-async def check_updates(*, enabled_only: bool = False) -> None:
-    """Called after begin_check. Persist partial results; outages are not 'up to date'."""
-    slots = asyncio.Semaphore(3)
-
-    async def check(app: str) -> None:
-        async with slots:
-            error, spec = "", None
-            try:
-                available = await releases(app, refresh=True)
-                if not available:
-                    raise ValueError("No verified stable releases")
-                spec = available[0]["release"]
-            except (HTTPException, ValueError):
-                error = (
-                    "Could not check verified stable releases. "
-                    "Upstream may be unavailable or rate-limited; retry later."
-                )
-            with db.transaction() as conn:
-                state = updates(conn)
-                previous = state["latest"].get(app, {})
-                state["latest"][app] = {
-                    **previous,
-                    **({"release": spec} if spec else {}),
-                    "checked_at": time.time(),
-                    "error": error,
-                }
-                _write_updates(conn, state)
-            bus.publish("artcraft.changed", {"app": app})
-
+async def check_updates() -> None:
+    """Called after begin_check. Refresh the single signed feed."""
     try:
-        await asyncio.gather(*(check(app) for app in catalog() if not enabled_only or _read(app)["enabled"]))
+        await refresh_catalog(force=True)
     finally:
         with db.transaction() as conn:
             state = updates(conn)
             state.update(checking=False, checked_at=time.time())
             _write_updates(conn, state)
+        bus.publish("artcraft.changed", {})
     # Re-read the preference: disabling auto-update while discovery is running
     # must not enqueue new updates. Already queued work intentionally continues.
     enqueue_updates(automatic_only=True)
     await process_queue()
+    if catalog_error():
+        return
     try:
         await cleanup_unused()
     except HTTPException:
@@ -495,22 +516,25 @@ def configure_updates(payload: dict[str, Any]) -> None:
 
 def enqueue_updates(*, automatic_only: bool = False) -> list[str]:
     queued = []
+    offers = catalog()
+    if catalog_error():
+        return queued
     with db.transaction() as conn:
-        discovery = updates(conn)
-        if automatic_only and not discovery["automatic"]:
+        if automatic_only and not updates(conn)["automatic"]:
             return queued
-        for app in catalog():
-            latest = discovery["latest"].get(app, {})
-            spec = latest.get("release")
-            if not spec or latest.get("error"):
-                continue
+        for app in _configured_apps(conn):
+            offer = offers.get(app)
             state = _read(app, conn)
-            current = (state["active"] or bundled_selection(app))["release"]["version"]
             if (
-                (automatic_only and not state["enabled"])
+                not offer
+                or not state["active"]
                 or state["pending"]
-                or _version_key(spec["version"]) <= _version_key(current)
+                or (automatic_only and not state["enabled"])
             ):
+                continue
+            spec = offer["release"]
+            current = state["active"]["release"]["version"]
+            if _version_key(spec["version"]) <= _version_key(current):
                 continue
             state.update(
                 pending={"app": app, "release": spec, "installation_id": new_id("art")},
@@ -530,7 +554,7 @@ async def process_queue() -> None:
     while True:
         selected = []
         with db.transaction() as conn:
-            states = [(app, _read(app, conn)) for app in catalog()]
+            states = [(app, _read(app, conn)) for app in _configured_apps(conn)]
             capacity = 2 - sum(bool(state["installing"]) for _, state in states)
             for app, state in states:
                 if len(selected) >= capacity:
@@ -553,11 +577,11 @@ async def _maintain_once() -> None:
         state = updates()
         if (
             not state["checking"]
-            and (_legacy_defaults() or any(app["enabled"] for app in apps()))
+            and bool(for_run())
             and (not state["checked_at"] or time.time() - state["checked_at"] >= CHECK_INTERVAL)
             and begin_check()
         ):
-            await check_updates(enabled_only=True)
+            await check_updates()
         await process_queue()
     except Exception:
         log.exception("Creative-app maintenance failed; will retry")

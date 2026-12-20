@@ -1,13 +1,14 @@
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { CRAFT_TOOL_NAMES, loadCraftConfig, registerCraftTools } from '../../images/agent-sets/default/extensions/nautionette/artcraft.ts'
 
-const catalogFile = fileURLToPath(new URL('../../images/pi-base/artcraft/catalog.json', import.meta.url))
-const config = loadCraftConfig({ catalogFile, selection: undefined })
+const catalog = JSON.parse(readFileSync(new URL('../fixtures/artcraft-catalog.json', import.meta.url), 'utf8'))
+const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
+const config = loadCraftConfig({ selection: JSON.stringify(Object.entries(catalog).map(([app, item]) => ({ app, release: { app, arch, version: item.version, sha256: item.sha256[arch] } }))) })
 const parse = result => JSON.parse(result.content[0].text)
 const cli = `#!/usr/bin/env node
 const { createInterface } = require('node:readline');
@@ -52,14 +53,14 @@ async function fixture(t, options = {}) {
   return { cwd, root, call, hooks, selected }
 }
 
-test('catalog has all 13 apps, strict turn pins, and an explicit empty selection disables tools', () => {
+test('only explicit validated turn pins expose creative tools', () => {
   assert.equal(config.length, 13)
   assert.deepEqual([...CRAFT_TOOL_NAMES], ['craft_apps', 'craft_tools', 'craft_call'])
-  assert.deepEqual(loadCraftConfig({ catalogFile, selection: '[]' }), [])
+  assert.deepEqual(loadCraftConfig({ selection: '[]' }), [])
   for (const selection of ['null', '{}', '[{"app":"../evil"}]', JSON.stringify([{ app: config[0].app, release: { ...config[0], args: ['bad'] } }])]) {
-    assert.throws(() => loadCraftConfig({ catalogFile, selection }), /Invalid ArtCraft/)
+    assert.throws(() => loadCraftConfig({ selection }), /Invalid ArtCraft/)
   }
-  assert.deepEqual(loadCraftConfig({ catalogFile: '/missing/catalog.json' }), [])
+  assert.deepEqual(loadCraftConfig({ selection: '' }), [])
   const tools = []
   registerCraftTools({ registerTool: tool => tools.push(tool) }, [])
   assert.equal(tools.length, 0)

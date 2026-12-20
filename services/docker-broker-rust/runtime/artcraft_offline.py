@@ -10,7 +10,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-MAX_ARCHIVE = 256 * 1024 * 1024
+MAX_ARCHIVE = 384 * 1024 * 1024
 
 
 def install_offline(spec, target: Path, installer):

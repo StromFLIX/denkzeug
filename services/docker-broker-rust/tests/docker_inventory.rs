@@ -844,7 +844,7 @@ async fn docker_real_artcraft_probe_reuses_release_and_preserves_a_referenced_fa
         volumes: Vec::new(),
     };
     let catalog: Value = serde_json::from_str(include_str!(
-        "../../../images/pi-base/artcraft/catalog.json"
+        "../../../tests/fixtures/artcraft-catalog.json"
     ))
     .unwrap();
     let arch = std::env::consts::ARCH;

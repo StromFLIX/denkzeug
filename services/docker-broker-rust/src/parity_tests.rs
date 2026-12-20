@@ -497,7 +497,7 @@ impl Fixture {
     }
     fn seed_artcraft(&self) -> Vec<(String, Value)> {
         let catalog: Value = serde_json::from_str(include_str!(
-            "../../../images/pi-base/artcraft/catalog.json"
+            "../../../tests/fixtures/artcraft-catalog.json"
         ))
         .unwrap();
         let arch = std::env::consts::ARCH;

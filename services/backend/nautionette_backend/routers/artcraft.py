@@ -23,7 +23,10 @@ router = APIRouter(dependencies=[Depends(require_user)])
 
 def _app(value: str) -> str:
     try:
-        return app_id(value)
+        app = app_id(value)
+        if artcraft.known(app):
+            return app
+        raise ValueError("Unknown ArtCraft app")
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
 
@@ -34,10 +37,12 @@ async def list_creative_apps() -> ArtcraftAppsListResponse:
 
     Changes apply to new agent turns. Existing turns retain their pinned binaries.
     """
+    await artcraft.refresh_catalog()
     state = artcraft.updates()
     return ArtcraftAppsListResponse(
         apps=[ArtcraftAppResponse.model_validate(item) for item in artcraft.apps()],
         architecture=architecture(),
+        catalog_error=artcraft.catalog_error(),
         updates={key: value for key, value in state.items() if key != "latest"},
     )
 
@@ -60,7 +65,7 @@ async def configure_creative_app_updates(
     """
     artcraft.configure_updates(payload)
     if payload["automatic"] and artcraft.begin_check():
-        spawn(artcraft.check_updates(enabled_only=True), name="artcraft-auto-update-check")
+        spawn(artcraft.check_updates(), name="artcraft-auto-update-check")
     return await list_creative_apps()
 
 
@@ -76,6 +81,7 @@ async def update_all_creative_apps() -> ArtcraftApplyUpdatesResponse:
     return ArtcraftApplyUpdatesResponse(
         apps=listing.apps,
         architecture=listing.architecture,
+        catalog_error=listing.catalog_error,
         updates=listing.updates,
         queued=queued,
     )
@@ -83,12 +89,13 @@ async def update_all_creative_apps() -> ArtcraftApplyUpdatesResponse:
 
 @router.post("/api/artcraft/cleanup")
 async def cleanup_creative_apps() -> ArtcraftCleanupResponse:
-    """Remove unused ArtCraft versions while keeping active, pending, default and in-use volumes."""
+    """Remove unused ArtCraft versions while keeping active, pending and in-use volumes."""
     result = await artcraft.cleanup_unused()
     listing = await list_creative_apps()
     return ArtcraftCleanupResponse(
         apps=listing.apps,
         architecture=listing.architecture,
+        catalog_error=listing.catalog_error,
         updates=listing.updates,
         removed=result["removed"],
         kept=result["kept"],
@@ -108,11 +115,12 @@ async def list_creative_app_releases(app: str, refresh: bool = False) -> Artcraf
 
 @router.put("/api/artcraft/apps/{app}")
 async def configure_creative_app(app: str, payload: dict[str, Any] = Body(...)) -> ArtcraftAppResponse:
-    """Enable an app or install an exact version; 'bundled' restores the deployment default.
+    """Install, enable, disable, or reinstall an opt-in creative app.
 
     Installation is asynchronous: poll list_creative_apps until ready. Failed
     verification preserves the previous version. Do not claim a started update succeeded.
     """
+    await artcraft.refresh_catalog()
     app = _app(app)
     pending = await artcraft.configure(app, payload)
     if pending:

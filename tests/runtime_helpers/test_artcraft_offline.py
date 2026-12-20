@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from nautionette.artcraft import bundled_release
+from nautionette.artcraft import architecture
 
 SOURCE = Path(__file__).resolve().parents[2] / "services/docker-broker-rust/runtime/artcraft_offline.py"
 spec = importlib.util.spec_from_file_location("artcraft_offline", SOURCE)
@@ -19,7 +19,12 @@ def staged(tmp_path):
     target.mkdir()
     (target / ".install.py").write_text("fixed helper")
     (target / ".release.tar.gz").write_bytes(b"archive")
-    spec = {**bundled_release("cadcraft"), "sha256": hashlib.sha256(b"archive").hexdigest()}
+    spec = {
+        "app": "cadcraft",
+        "version": "1.0.0",
+        "arch": architecture(),
+        "sha256": hashlib.sha256(b"archive").hexdigest(),
+    }
     installer = Mock()
     installer.validate.side_effect = lambda value: value
 

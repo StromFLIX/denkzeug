@@ -1,4 +1,4 @@
-"""Pinned ArtCraft CLI installation. Used at image build and by the fixed broker installer.
+"""Pinned ArtCraft CLI extraction and offline verification.
 
 No shell, package scripts or desktop binaries. Keep upstream documentation/licenses.
 """
@@ -20,8 +20,8 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text())
-MAX_ARCHIVE = 256 * 1024 * 1024
+APP = re.compile(r"[a-z][a-z0-9-]{0,62}")
+MAX_ARCHIVE = 384 * 1024 * 1024
 MAX_EXTRACTED = 512 * 1024 * 1024
 VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]{0,40})?")
 
@@ -38,7 +38,7 @@ def validate(spec: Any) -> dict[str, str]:
         raise ValueError("Invalid ArtCraft release specification")
     if (
         not isinstance(spec["app"], str)
-        or spec["app"] not in CATALOG
+        or not APP.fullmatch(spec["app"])
         or not isinstance(spec["version"], str)
         or not VERSION.fullmatch(spec["version"])
     ):
@@ -52,9 +52,9 @@ def validate(spec: Any) -> dict[str, str]:
     return dict(spec)
 
 
-def asset_url(spec: dict[str, str]) -> str:
+def asset_url(spec: dict[str, str], *, cli: bool = False) -> str:
     app, version, arch = (spec[key] for key in ("app", "version", "arch"))
-    suffix = "-cli" if CATALOG[app].get("cli_archive") else ""
+    suffix = "-cli" if cli else ""
     return f"https://github.com/storytold/{app}/releases/download/v{version}/{app}{suffix}-{version}-linux-{arch}.tar.gz"
 
 
@@ -71,7 +71,7 @@ def download(spec: dict[str, str], target: Path) -> None:
                 while chunk := response.read(1024 * 1024):
                     size += len(chunk)
                     if size > MAX_ARCHIVE:
-                        raise ValueError("Release archive exceeds 256 MiB")
+                        raise ValueError("Release archive exceeds 384 MiB")
                     digest.update(chunk)
                     out.write(chunk)
             if digest.hexdigest() != spec["sha256"]:
@@ -141,12 +141,13 @@ def probe(target: Path, app: str) -> None:
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
     ]
+    args = ["--headless"] if app == "vectorcraft" else []
     with tempfile.TemporaryDirectory() as work:
         # Bound stdout on disk rather than accumulating arbitrary native output
         # in the installer process. Docker also bounds the helper's resources.
         with tempfile.TemporaryFile() as output:
             result = subprocess.run(  # noqa: S603 - allowlisted installed CLI, no shell
-                [str(target / "bin" / f"{app}-cli"), "mcp", *CATALOG[app].get("mcp_args", [])],
+                [str(target / "bin" / f"{app}-cli"), "mcp", *args],
                 input="".join(json.dumps(item) + "\n" for item in messages).encode(),
                 stdout=output,
                 stderr=subprocess.DEVNULL,
@@ -198,19 +199,8 @@ def verify(spec: dict[str, str], target: Path) -> dict[str, str]:
 def main() -> None:
     if len(sys.argv) == 2 and sys.argv[1] == "--verify":
         print(json.dumps(verify(json.loads(os.environ["ARTCRAFT_RELEASE"]), Path("/artifact"))), flush=True)
-    elif len(sys.argv) == 2 and sys.argv[1] == "--bundle":
-        for app, item in CATALOG.items():
-            spec = {
-                "app": app,
-                "version": item["version"],
-                "arch": architecture(),
-                "sha256": item["sha256"][architecture()],
-            }
-            install(spec, Path("/opt/artcraft") / app)
-            print(f"Verified {app} {item['version']}", flush=True)
     else:
-        result = install(json.loads(os.environ["ARTCRAFT_RELEASE"]), Path("/artifact"))
-        print(json.dumps(result), flush=True)
+        raise SystemExit("Use --verify or the broker's offline installer")
 
 
 if __name__ == "__main__":

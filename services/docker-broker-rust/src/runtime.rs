@@ -543,7 +543,7 @@ impl RunnerEngine for Driver {
                 .cloned()
                 .collect::<Vec<_>>()
                 .join(", ");
-            details.push(format!("Unavailable ArtCraft apps: {apps}. Restore their artifacts or choose Restore default in Settings > Creative apps."));
+            details.push(format!("Unavailable ArtCraft apps: {apps}. Restore their artifacts or reinstall them in Settings > Creative apps."));
         }
         if !missing.packages.is_empty() {
             details.push(format!(

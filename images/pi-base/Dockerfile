@@ -29,8 +29,8 @@ RUN npm install -g --ignore-scripts playwright@${PLAYWRIGHT_VERSION} \
   && npm cache clean --force \
   && rm -rf /var/lib/apt/lists/*
 
-# Keep only the pinned catalog and fixed installer in the image. The broker
-# prepares verified, immutable CLI volumes before advertising agent readiness.
+# Keep only the fixed verifier in the image. The broker prepares immutable
+# CLI volumes only for apps explicitly installed through Settings.
 # Runtime mounts are read-only; no app downloads or extra capabilities in turns.
 COPY artcraft/ /usr/local/lib/nautionette/artcraft/
 

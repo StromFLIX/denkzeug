@@ -14,7 +14,9 @@ use axum::{
     http::{Method, StatusCode},
     response::{IntoResponse, Response},
 };
-use futures_util::{Stream, StreamExt, stream};
+#[cfg(test)]
+use futures_util::stream;
+use futures_util::{Stream, StreamExt};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -33,14 +35,9 @@ const API: &str = "/v1.45";
 const DEPLOY: &str = "nautionette.deployment";
 const LABEL: &str = "nautionette.artcraft";
 const HELPER: &str = "nautionette.artcraft.installer";
-const MAX_ARCHIVE: usize = 256 * 1024 * 1024;
+const MAX_ARCHIVE: usize = 384 * 1024 * 1024;
 const OFFLINE: &[u8] = include_bytes!("../runtime/artcraft_offline.py");
-static CATALOG: LazyLock<BTreeMap<String, Value>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
-        "../../../images/pi-base/artcraft/catalog.json"
-    ))
-    .expect("checked-in ArtCraft catalog")
-});
+static APP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{0,62}$").unwrap());
 static VERSION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]{0,40})?$").unwrap()
 });
@@ -58,7 +55,7 @@ impl Release {
     fn parse(value: Value) -> Result<Self, &'static str> {
         let release: Self =
             serde_json::from_value(value).map_err(|_| "Invalid ArtCraft release specification")?;
-        if !CATALOG.contains_key(&release.app) {
+        if !APP.is_match(&release.app) {
             return Err("Unknown ArtCraft app");
         }
         if !VERSION.is_match(&release.version) {
@@ -83,13 +80,12 @@ impl Release {
         short_hash(canonical.as_bytes(), 32)
     }
     fn name(&self) -> String {
-        let cli = if CATALOG[&self.app]["cli_archive"] == true {
-            "-cli"
-        } else {
-            ""
-        };
+        self.archive_name(false)
+    }
+    fn archive_name(&self, cli: bool) -> String {
+        let suffix = if cli { "-cli" } else { "" };
         format!(
-            "{}{cli}-{}-linux-{}.tar.gz",
+            "{}{suffix}-{}-linux-{}.tar.gz",
             self.app, self.version, self.arch
         )
     }
@@ -98,9 +94,18 @@ impl Release {
     }
 }
 
+#[cfg(test)]
 fn defaults() -> Result<Vec<Release>, &'static str> {
+    fixture_releases(include_str!(
+        "../../../tests/fixtures/artcraft-catalog.json"
+    ))
+}
+
+fn fixture_releases(fixture: &str) -> Result<Vec<Release>, &'static str> {
+    let catalog: BTreeMap<String, Value> =
+        serde_json::from_str(fixture).map_err(|_| "Invalid ArtCraft test fixture")?;
     let arch = std::env::consts::ARCH;
-    CATALOG.iter().map(|(app,entry)|Release::parse(json!({"app":app,"version":entry["version"],"arch":arch,"sha256":entry["sha256"][arch]}))).collect()
+    catalog.iter().map(|(app,entry)|Release::parse(json!({"app":app,"version":entry["version"],"arch":arch,"sha256":entry["sha256"][arch]}))).collect()
 }
 fn volume(namespace: &str, id: &str) -> String {
     format!(
@@ -117,7 +122,7 @@ fn labels_match(actual: &Value, expected: &Value) -> bool {
 pub(crate) fn selection(value: Value) -> Result<Vec<(String, Release)>, &'static str> {
     let items = value
         .as_array()
-        .filter(|v| v.len() <= CATALOG.len())
+        .filter(|v| v.len() <= 64)
         .ok_or("Invalid ArtCraft runtime selection")?;
     let mut seen = BTreeSet::new();
     items
@@ -245,11 +250,14 @@ fn pinned_asset_api_url(spec: &Release, bytes: &[u8]) -> Result<String, Installe
         ));
     }
     let expected = spec.name();
+    let cli = spec.archive_name(true);
+    let digest = format!("sha256:{}", spec.sha256);
     let id = metadata["assets"]
         .as_array()
         .and_then(|assets| {
             assets.iter().find_map(|asset| {
-                if asset["name"] == expected {
+                if (asset["name"] == expected || asset["name"] == cli) && asset["digest"] == digest
+                {
                     asset["id"].as_u64().filter(|id| *id > 0)
                 } else {
                     None
@@ -288,9 +296,9 @@ impl DownloadIntegrity {
         self.size = self
             .size
             .checked_add(bytes.len())
-            .ok_or(InstallerError::Invalid("Release archive exceeds 256 MiB"))?;
+            .ok_or(InstallerError::Invalid("Release archive exceeds 384 MiB"))?;
         if self.size > self.limit {
-            return Err(InstallerError::Invalid("Release archive exceeds 256 MiB"));
+            return Err(InstallerError::Invalid("Release archive exceeds 384 MiB"));
         }
         self.digest.update(bytes);
         Ok(())
@@ -320,6 +328,11 @@ async fn download_using(
                 .get(&url, use_api)
                 .await
                 .map_err(|_| InstallerError::Daemon)?;
+            if response.status == 404 && !use_api {
+                return Err(InstallerError::Invalid(
+                    "Pinned ArtCraft release archive was not found",
+                ));
+            }
             if matches!(response.status, 400 | 401 | 403 | 404 | 410) {
                 return Err(InstallerError::Invalid(
                     "Pinned ArtCraft release archive is unavailable",
@@ -346,6 +359,9 @@ async fn download_using(
         .await;
         match result {
             Err(InstallerError::Daemon) if attempt < 2 => (),
+            Err(InstallerError::Invalid(
+                "Pinned ArtCraft release archive was not found" | "Release checksum mismatch",
+            )) if !use_api && attempt == 0 => (),
             other => return other,
         }
         if !use_api {
@@ -540,7 +556,6 @@ impl Broker {
         if items.is_empty() {
             return Ok(Vec::new());
         }
-        let bundled = defaults().map_err(str::to_owned)?;
         let mut mounts = Vec::new();
         for (id, spec) in items {
             let name = volume(&self.config.workflows_volume, id);
@@ -555,60 +570,46 @@ impl Broker {
                     spec.app, spec.version
                 )
             };
-            let exists = self
-                .artcraft_volume(id, spec)
-                .await
-                .map_err(error)?
-                .is_some();
-            if !exists || !self.verified_artcraft.lock().unwrap().contains(&name) {
+            let result = async {
+                let exists = self.artcraft_volume(id, spec).await?.is_some();
                 if !exists {
                     self.verified_artcraft.lock().unwrap().remove(&name);
+                    return Err(InstallerError::Invalid("ArtCraft artifact unavailable; restore it or reinstall the app in Settings"));
                 }
-                let repairable = *id == spec.id() && bundled.contains(spec);
-                if !exists && !repairable {
+                if !self.verified_artcraft.lock().unwrap().contains(&name) {
+                    let broker = self.clone();
+                    let (id, spec) = (id.clone(), spec.clone());
+                    let slot = self.artcraft_slots.clone().acquire_owned().await.map_err(|_| InstallerError::Daemon)?;
+                    tokio::spawn(async move {
+                        let _slot = slot;
+                        let image = broker.get_pinned_image("default").await?;
+                        broker.prepare_artcraft(&id, &spec, image, &lease.name, true, false).await
+                    }).await.map_err(|_| InstallerError::Daemon)??;
+                }
+                Ok(())
+            }.await;
+            match result {
+                Ok(()) => (),
+                Err(err @ InstallerError::Invalid(_)) if missing.is_some() => {
+                    eprintln!("{}", error(err));
                     if let Some(missing) = missing.as_deref_mut() {
                         missing.insert(spec.app.clone());
-                        continue;
                     }
-                    return Err(error(InstallerError::Invalid(
-                        "ArtCraft artifact unavailable; restore it or reinstall the app in Settings",
-                    )));
+                    continue;
                 }
-                let broker = self.clone();
-                let (id, spec) = (id.clone(), spec.clone());
-                let slot = self
-                    .artcraft_slots
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| error(InstallerError::Daemon))?;
-                // Detach only after taking the lease and slot. The helper must
-                // finish Docker cleanup even if the turn stops or times out.
-                tokio::spawn(async move {
-                    let _slot = slot;
-                    let image = broker.get_pinned_image("default").await?;
-                    broker
-                        .prepare_artcraft(&id, &spec, image, &lease.name, exists, repairable)
-                        .await
-                })
-                .await
-                .map_err(|_| error(InstallerError::Invalid("ArtCraft preparation interrupted")))?
-                .map_err(error)?;
+                Err(err) => return Err(error(err)),
             }
             mounts.push(json!({"Type":"volume","Source":name,"Target":format!("/opt/artcraft/{}",spec.app),"ReadOnly":true}));
         }
         Ok(mounts)
     }
 
-    pub(crate) async fn artcraft_ready(&self) -> bool {
-        let Ok(items) = defaults() else {
-            return false;
-        };
+    async fn artcraft_ready_for(&self, items: &[Release]) -> bool {
         for spec in items {
             let id = spec.id();
             let name = volume(&self.config.workflows_volume, &id);
             if !self.verified_artcraft.lock().unwrap().contains(&name)
-                || !matches!(self.artcraft_volume(&id, &spec).await, Ok(Some(_)))
+                || !matches!(self.artcraft_volume(&id, spec).await, Ok(Some(_)))
             {
                 return false;
             }
@@ -616,28 +617,39 @@ impl Broker {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) async fn artcraft_ready(&self) -> bool {
+        self.artcraft_ready_for(&defaults().unwrap()).await
+    }
+
+    #[cfg(test)]
     pub(crate) async fn prepare_artcraft_defaults(
         self: &Arc<Self>,
         image: &str,
     ) -> Result<(), InstallerError> {
-        let _warm = self.artcraft_warm.lock().await;
-        let items = defaults().map_err(InstallerError::Invalid)?;
-        // Drive all spawned installs to completion, including cleanup on error.
-        let results = stream::iter(items)
-            .map(|spec| async move {
-                let id = spec.id();
-                let name = volume(&self.config.workflows_volume, &id);
-                if self.verified_artcraft.lock().unwrap().contains(&name)
-                    && matches!(self.artcraft_volume(&id, &spec).await, Ok(Some(_)))
-                {
-                    return Ok(());
-                }
-                self.install_artcraft(&id, &spec, image).await
-            })
-            .buffer_unordered(1)
-            .collect::<Vec<_>>()
-            .await;
-        results.into_iter().collect()
+        self.prepare_fixture_releases(image, &defaults().map_err(InstallerError::Invalid)?)
+            .await
+    }
+
+    async fn prepare_fixture_releases(
+        self: &Arc<Self>,
+        image: &str,
+        items: &[Release],
+    ) -> Result<(), InstallerError> {
+        let mut result = Ok(());
+        for spec in items {
+            let id = spec.id();
+            let name = volume(&self.config.workflows_volume, &id);
+            if self.verified_artcraft.lock().unwrap().contains(&name)
+                && matches!(self.artcraft_volume(&id, spec).await, Ok(Some(_)))
+            {
+                continue;
+            }
+            if let Err(error) = self.install_artcraft(&id, spec, image).await {
+                result = Err(error);
+            }
+        }
+        result
     }
 
     async fn install_artcraft(
@@ -727,10 +739,6 @@ impl Broker {
         keep_ids: &BTreeSet<String>,
     ) -> Result<Value, InstallerError> {
         let deployment = &self.config.workflows_volume;
-        let mut keep = keep_ids.clone();
-        for spec in defaults().map_err(InstallerError::Invalid)? {
-            keep.insert(spec.id());
-        }
         let filter = json!({"label":[format!("{DEPLOY}={deployment}"),LABEL]}).to_string();
         let query = form_urlencoded::Serializer::new(String::new())
             .append_pair("filters", &filter)
@@ -762,7 +770,7 @@ impl Broker {
             if row["Name"].as_str() != Some(expected_name.as_str()) {
                 continue;
             }
-            if keep.contains(id) || installing.contains(&expected_name) {
+            if keep_ids.contains(id) || installing.contains(&expected_name) {
                 kept += 1;
                 continue;
             }
@@ -885,14 +893,31 @@ pub async fn prepare_test_artifacts(
     config: crate::Config,
     image: &str,
     verify_only: bool,
+    fixture: &str,
 ) -> Result<Vec<String>, &'static str> {
-    prepare_fixture_artifacts(crate::new_state(config), image, verify_only).await
+    prepare_fixture(
+        crate::new_state(config),
+        image,
+        verify_only,
+        &fixture_releases(fixture)?,
+    )
+    .await
 }
 
+#[cfg(test)]
 pub(crate) async fn prepare_fixture_artifacts(
     broker: Arc<Broker>,
     image: &str,
     verify_only: bool,
+) -> Result<Vec<String>, &'static str> {
+    prepare_fixture(broker, image, verify_only, &defaults()?).await
+}
+
+async fn prepare_fixture(
+    broker: Arc<Broker>,
+    image: &str,
+    verify_only: bool,
+    items: &[Release],
 ) -> Result<Vec<String>, &'static str> {
     let path = form_urlencoded::byte_serialize(image.as_bytes()).collect::<String>();
     let (status, found) = broker
@@ -914,30 +939,30 @@ pub(crate) async fn prepare_fixture_artifacts(
     if verify_only {
         // A separate CLI invocation starts with no in-memory verification state.
         // Never install, delete, repair or download on the verification path.
-        for spec in defaults()? {
+        for spec in items {
             let id = spec.id();
             let name = broker
-                .artcraft_volume(&id, &spec)
+                .artcraft_volume(&id, spec)
                 .await
                 .map_err(|_| "Native artifact ownership mismatch")?
                 .ok_or("Native artifact is missing")?;
             broker
-                .artcraft_helper(&id, &spec, image_id, true)
+                .artcraft_helper(&id, spec, image_id, true)
                 .await
                 .map_err(|_| "Cannot reverify persisted native artifacts")?;
             broker.verified_artcraft.lock().unwrap().insert(name);
         }
     } else {
         broker
-            .prepare_artcraft_defaults(image_id)
+            .prepare_fixture_releases(image_id, items)
             .await
             .map_err(|_| "Cannot prepare pinned native artifacts")?;
     }
-    if !broker.artcraft_ready().await {
+    if !broker.artcraft_ready_for(items).await {
         return Err("Native artifact readiness verification failed");
     }
     let namespace = &broker.config.workflows_volume;
-    Ok(defaults()?
+    Ok(items
         .iter()
         .map(|spec| {
             format!(
@@ -1081,7 +1106,7 @@ mod tests {
         assert!(wrong.verify(&spec.sha256).is_err());
         let mut oversized = DownloadIntegrity::new(2);
         assert!(oversized.push(b"archive").is_err());
-        let metadata = json!({"tag_name":format!("v{}",spec.version),"assets":[{"id":12345,"name":spec.name(),"browser_download_url":"https://untrusted.invalid/ignored"}]});
+        let metadata = json!({"tag_name":format!("v{}",spec.version),"assets":[{"id":12345,"name":spec.name(),"digest":format!("sha256:{}",spec.sha256),"browser_download_url":"https://untrusted.invalid/ignored"}]});
         assert_eq!(
             pinned_asset_api_url(&spec, metadata.to_string().as_bytes())
                 .ok()
@@ -1141,7 +1166,7 @@ mod tests {
             "https://api.github.com/repos/storytold/cadcraft/releases/tags/v{}",
             spec.version
         );
-        let metadata=json!({"tag_name":format!("v{}",spec.version),"assets":[{"id":12345,"name":spec.name(),"browser_download_url":"https://untrusted.invalid/ignored"}]}).to_string();
+        let metadata=json!({"tag_name":format!("v{}",spec.version),"assets":[{"id":12345,"name":spec.name(),"digest":format!("sha256:{}",spec.sha256),"browser_download_url":"https://untrusted.invalid/ignored"}]}).to_string();
         let steps = || {
             std::collections::VecDeque::from([
                 HttpStep {
@@ -1174,8 +1199,9 @@ mod tests {
         file.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes, b"archive");
         assert!(client.0.lock().unwrap().is_empty());
-        spec.sha256 = "0".repeat(64);
-        let client = ScriptedHttp(std::sync::Mutex::new(steps()));
+        let mut wrong_bytes = steps();
+        wrong_bytes.back_mut().unwrap().body = b"wrong archive".to_vec();
+        let client = ScriptedHttp(std::sync::Mutex::new(wrong_bytes));
         assert!(matches!(
             download_using(&spec, &client, false).await,
             Err(InstallerError::Invalid("Release checksum mismatch"))
@@ -1186,7 +1212,7 @@ mod tests {
     #[tokio::test]
     async fn unavailable_assets_do_not_retry_and_bad_tag_metadata_cannot_switch_the_version() {
         let spec = defaults().unwrap().remove(0);
-        for status in [400, 401, 403, 404, 410] {
+        for status in [400, 401, 403, 410] {
             let client = ScriptedHttp(std::sync::Mutex::new(std::collections::VecDeque::from([
                 HttpStep {
                     url: archive_url(&spec),

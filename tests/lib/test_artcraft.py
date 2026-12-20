@@ -11,9 +11,6 @@ import pytest
 from nautionette.artcraft import (
     architecture,
     asset_name,
-    bundled_release,
-    bundled_selection,
-    catalog,
     release,
     release_installation_id,
     runtime_selection,
@@ -30,16 +27,15 @@ def installer(repo_root):
     return module
 
 
-def test_catalog_is_architecture_complete_and_shared_with_installer(installer):
-    assert installer.CATALOG == catalog() and len(catalog()) == 13
-    for app, item in catalog().items():
-        assert set(item["sha256"]) == {"x86_64", "aarch64"}
-        assert installer.validate(bundled_release(app)) == release(bundled_release(app))
-        assert installer.asset_url(bundled_release(app)).endswith(
-            asset_name(app, item["version"], architecture())
-        )
-    assert catalog()["vectorcraft"]["mcp_args"] == ["--headless"]
-    assert "/pdfcraft-cli-" in installer.asset_url(bundled_release("pdfcraft"))
+def fixture_release(app: str) -> dict[str, str]:
+    return {"app": app, "arch": architecture(), "version": "1.2.0", "sha256": "a" * 64}
+
+
+def test_new_app_ids_need_no_shipped_catalog(installer):
+    spec = fixture_release("new-official-app")
+    assert installer.validate(spec) == release(spec)
+    assert installer.asset_url(spec).endswith(asset_name(spec["app"], spec["version"], spec["arch"]))
+    assert "/pdfcraft-cli-" in installer.asset_url(fixture_release("pdfcraft"), cli=True)
 
 
 @pytest.mark.parametrize(
@@ -57,14 +53,14 @@ def test_catalog_is_architecture_complete_and_shared_with_installer(installer):
     ],
 )
 def test_release_contracts_reject_unfixed_sources(installer, change):
-    bad = {**bundled_release("cadcraft"), **change}
+    bad = {**fixture_release("cadcraft"), **change}
     for validate in (installer.validate, release):
         with pytest.raises(ValueError):
             validate(bad)
 
 
 def test_runtime_pins_require_owned_artifacts_and_unique_apps():
-    item = {"app": "cadcraft", "release": bundled_release("cadcraft")}
+    item = {"app": "cadcraft", "release": fixture_release("cadcraft")}
     assert runtime_selection([item]) == [item]
     updated = {**item, "release": {**item["release"], "version": "1.2.3"}}
     for bad in (
@@ -80,7 +76,7 @@ def test_runtime_pins_require_owned_artifacts_and_unique_apps():
     assert runtime_selection([{**updated, "installation_id": "a" * 32}])
     # Older queued defaults are still exact pins, not silently upgraded.
     assert runtime_selection([updated]) == [updated]
-    selected = bundled_selection("cadcraft")
+    selected = {"installation_id": release_installation_id(item["release"])}
     assert selected["installation_id"] == release_installation_id(item["release"])
     assert (
         release_installation_id(dict(reversed(list(item["release"].items())))) == selected["installation_id"]
@@ -156,12 +152,12 @@ def test_download_verifies_exact_bytes_before_any_extraction(installer, tmp_path
         return io.BytesIO(data)
 
     monkeypatch.setattr(installer.urllib.request, "urlopen", open_url)
-    spec = {**bundled_release("cadcraft"), "sha256": hashlib.sha256(data).hexdigest()}
+    spec = {**fixture_release("cadcraft"), "sha256": hashlib.sha256(data).hexdigest()}
     installer.download(spec, tmp_path / "download")
     assert (tmp_path / "download").read_bytes() == data
     assert calls[0].startswith("https://github.com/storytold/cadcraft/releases/download/v")
     with pytest.raises(ValueError, match="checksum"):
-        installer.download(bundled_release("cadcraft"), tmp_path / "bad")
+        installer.download(fixture_release("cadcraft"), tmp_path / "bad")
     monkeypatch.setattr(installer, "MAX_ARCHIVE", 4)
     with pytest.raises(ValueError, match="exceeds"):
         installer.download(spec, tmp_path / "large")
@@ -205,13 +201,13 @@ def test_manifest_published_only_after_successful_probe_and_no_overwrite(install
     monkeypatch.setattr(installer, "probe", fail)
     target = tmp_path / "artifact"
     with pytest.raises(ValueError):
-        installer.install(bundled_release("cadcraft"), target)
+        installer.install(fixture_release("cadcraft"), target)
     assert not (target / "manifest.json").exists()
     monkeypatch.setattr(installer, "probe", lambda *args: None)
-    installer.install(bundled_release("cadcraft"), target)
-    assert json.loads((target / "manifest.json").read_text()) == bundled_release("cadcraft")
+    installer.install(fixture_release("cadcraft"), target)
+    assert json.loads((target / "manifest.json").read_text()) == fixture_release("cadcraft")
     with pytest.raises(ValueError, match="empty"):
-        installer.install(bundled_release("cadcraft"), target)
+        installer.install(fixture_release("cadcraft"), target)
 
 
 def test_persisted_artifacts_require_matching_manifest_and_a_real_cli_before_reuse(
@@ -219,7 +215,7 @@ def test_persisted_artifacts_require_matching_manifest_and_a_real_cli_before_reu
 ):
     target = tmp_path / "artifact"
     (target / "bin").mkdir(parents=True)
-    spec = bundled_release("cadcraft")
+    spec = fixture_release("cadcraft")
     (target / "manifest.json").write_text(json.dumps(spec))
     calls = []
     monkeypatch.setattr(installer, "probe", lambda *args: calls.append(args))

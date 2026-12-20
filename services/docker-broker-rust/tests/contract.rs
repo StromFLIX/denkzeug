@@ -766,7 +766,7 @@ async fn artifact_installer_inputs_fail_closed_before_docker() {
         ),
         (
             "/artcraft/install",
-            json!({"installation_id":"a".repeat(32),"release":{"app":"not-catalog","arch":std::env::consts::ARCH,"version":"1.0.0","sha256":"a".repeat(64)}}),
+            json!({"installation_id":"a".repeat(32),"release":{"app":"../invalid","arch":std::env::consts::ARCH,"version":"1.0.0","sha256":"a".repeat(64)}}),
         ),
         (
             "/artcraft/install",

@@ -1,20 +1,20 @@
 // Runs offline against the shipped CLIs, not stubs. CI runs this in the actual image.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { loadCraftConfig, registerCraftTools } from '../../images/agent-sets/default/extensions/nautionette/artcraft.ts'
 import { registerOutputTools } from '../../images/agent-sets/default/extensions/nautionette/outputs.ts'
 import { outputTransport } from './output_fixture.mjs'
 
-const catalogFile = fileURLToPath(new URL('../../images/pi-base/artcraft/catalog.json', import.meta.url))
-const config = loadCraftConfig({ catalogFile, selection: undefined })
+const catalog = JSON.parse(readFileSync(new URL('../fixtures/artcraft-catalog.json', import.meta.url), 'utf8'))
+const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
+const config = loadCraftConfig({ selection: JSON.stringify(Object.entries(catalog).map(([app, item]) => ({ app, release: { app, arch, version: item.version, sha256: item.sha256[arch] } }))) })
 const root = process.env.ARTCRAFT_TEST_ROOT || '/opt/artcraft'
 const available = config.every(item => existsSync(join(root, item.app, 'manifest.json')))
-if (process.env.ARTCRAFT_REQUIRE_NATIVE) assert.ok(available, 'The agent image must contain all 13 native applications')
+if (process.env.ARTCRAFT_REQUIRE_NATIVE) assert.ok(available, 'All native fixture mounts must be present')
 const parse = result => JSON.parse(result.content.filter(part => part.type === 'text').map(part => part.text).join('\n'))
 
 function agent(cwd, rpc) {
@@ -35,7 +35,7 @@ async function workspace(t) {
   return cwd
 }
 
-test('every bundled ArtCraft app exposes real headless MCP tool schemas without a display/network', { skip: !available, timeout: 180000 }, async t => {
+test('every native ArtCraft test fixture exposes real headless MCP tool schemas without a display/network', { skip: !available, timeout: 180000 }, async t => {
   const cwd = await workspace(t), session = agent(cwd)
   t.after(session.close)
   for (const item of config) {

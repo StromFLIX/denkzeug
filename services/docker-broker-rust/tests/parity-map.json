@@ -34,7 +34,7 @@
     {
       "reference": "tests/broker/test_artcraft.py::test_defaults_are_prepared_once_reverified_offline_and_pruned_volumes_are_detected",
       "rust": [
-        "parity_tests::artifact_cases::artifacts_are_pinned_readonly_and_defaults_reverify_after_restart",
+        "parity_tests::artifact_cases::artifacts_are_pinned_readonly_and_reverify_after_restart",
         "parity_tests::image_cases::artifact_failure_blocks_readiness_and_can_be_repaired_without_rebuilding_images"
       ],
       "shared": false
@@ -88,7 +88,7 @@
     {
       "reference": "tests/broker/test_artcraft.py::test_override_mounts_are_read_only_scoped_to_deployment_app_release_and_digest",
       "rust": [
-        "parity_tests::artifact_cases::artifacts_are_pinned_readonly_and_defaults_reverify_after_restart",
+        "parity_tests::artifact_cases::artifacts_are_pinned_readonly_and_reverify_after_restart",
         "parity_tests::image_cases::artifact_failure_blocks_readiness_and_can_be_repaired_without_rebuilding_images"
       ],
       "shared": false

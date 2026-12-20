@@ -16,7 +16,7 @@ if __name__ == "__main__":
     installer = importlib.util.module_from_spec(module)
     module.loader.exec_module(installer)
     arch = installer.architecture()
-    release = installer.CATALOG["gridcraft"]
+    release = json.loads((root / "tests/fixtures/artcraft-catalog.json").read_text())["gridcraft"]
     spec = {
         "app": "gridcraft",
         "version": release["version"],

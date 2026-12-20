@@ -238,7 +238,7 @@ async fn capacity_and_slots_and_missing_images_fail_before_resources_are_created
 }
 
 #[tokio::test]
-async fn artifacts_are_pinned_readonly_and_defaults_reverify_after_restart() {
+async fn artifacts_are_pinned_readonly_and_reverify_after_restart() {
     let fixture = Fixture::new().await;
     let (id, spec, name) = artifact(&fixture, 0);
     fixture
@@ -307,25 +307,24 @@ async fn artifacts_are_pinned_readonly_and_defaults_reverify_after_restart() {
         BTreeSet::from([spec["app"].as_str().unwrap().to_owned()])
     );
     assert_eq!(state.artcraft_mounts(&[], None).await.unwrap().len(), 0);
-    assert_eq!(
+    assert!(
         state
             .artcraft_mounts(&selected, Some(&mut missing))
             .await
-            .unwrap(),
-        mounts
+            .unwrap()
+            .is_empty()
     );
-    assert!(fixture.daemon.lock().unwrap().volumes.contains_key(&name));
+    assert!(!fixture.daemon.lock().unwrap().volumes.contains_key(&name));
 }
 
 #[tokio::test]
 async fn concurrent_turn_waits_for_artifact_publication_instead_of_verifying_partial_volume() {
     let fixture = Fixture::new().await;
-    let (id, spec, name) = artifact(&fixture, 0);
+    let (id, spec, _) = artifact(&fixture, 0);
     let gate = Arc::new(tokio::sync::Barrier::new(2));
     {
         let mut d = fixture.daemon.lock().unwrap();
         d.images.insert("fixture-agent:v1".into());
-        d.volumes.remove(&name);
         d.wait_gate = Some(gate.clone());
     }
     let state = fixture.state(fixture.settings());
@@ -376,7 +375,7 @@ async fn concurrent_turn_waits_for_artifact_publication_instead_of_verifying_par
 }
 
 #[tokio::test]
-async fn runtime_repairs_invalid_bundled_artifact_but_never_replaces_custom_artifact() {
+async fn runtime_skips_bad_artifact_in_chat_but_never_replaces_it() {
     for bundled in [true, false] {
         let fixture = Fixture::new().await;
         let (id, spec, name) = artifact(&fixture, 0);
@@ -400,18 +399,22 @@ async fn runtime_repairs_invalid_bundled_artifact_but_never_replaces_custom_arti
         let selected =
             artcraft::selection(json!([{"app":spec["app"],"release":spec,"installation_id":id}]))
                 .unwrap();
-        let result = state.artcraft_mounts(&selected, None).await;
-        assert_eq!(result.is_ok(), bundled, "{result:?}");
-        if let Err(message) = result {
-            assert!(message.contains("headless MCP verification"), "{message}");
-        }
+        let mut missing = BTreeSet::new();
+        assert!(
+            state
+                .artcraft_mounts(&selected, Some(&mut missing))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(missing.contains(spec["app"].as_str().unwrap()));
         let d = fixture.daemon.lock().unwrap();
         assert_eq!(
             d.calls
                 .iter()
                 .filter(|(method, p, _)| method == "DELETE" && p.starts_with("/volumes/"))
                 .count(),
-            usize::from(bundled)
+            0
         );
         assert!(d.volumes.contains_key(&name));
     }
@@ -686,7 +689,7 @@ async fn stale_helpers_and_unused_legacy_networks_are_reaped_without_artifact_de
 }
 
 #[tokio::test]
-async fn artcraft_cleanup_removes_unused_volumes_and_keeps_active_defaults() {
+async fn artcraft_cleanup_removes_unused_volumes_and_keeps_selected() {
     let fixture = Fixture::new().await;
     let ns_hash = packages::short_hash(b"fixture-workflows", 12);
     let keep_id = "1".repeat(32);
@@ -741,13 +744,13 @@ async fn artcraft_cleanup_removes_unused_volumes_and_keeps_active_defaults() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["removed"], 1);
+    assert_eq!(body["removed"], 14);
     assert_eq!(body["in_use"], 0);
     assert_eq!(body["failed"], 0);
     let d = fixture.daemon.lock().unwrap();
     assert!(!d.volumes.contains_key(&unused_vol));
     assert!(d.volumes.contains_key(&keep_vol));
-    assert!(d.volumes.contains_key(&default_vol));
+    assert!(!d.volumes.contains_key(&default_vol));
     assert!(d.volumes.contains_key(&other_vol));
     assert!(
         !state

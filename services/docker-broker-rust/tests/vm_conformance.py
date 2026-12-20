@@ -232,8 +232,10 @@ def image_root(work, qemu, kind):
         for lib in (stdlib / "lib-dynload").glob("*.so"):
             binary(lib, root)
         (root / "usr/local/bin/python3").symlink_to(str(exe))
-        for name in ["install.py", "catalog.json"]:
-            put(REPO / "images/pi-base/artcraft" / name, root / "usr/local/lib/nautionette/artcraft" / name)
+        put(
+            REPO / "images/pi-base/artcraft/install.py",
+            root / "usr/local/lib/nautionette/artcraft/install.py",
+        )
         for path in set(
             re.findall(
                 r"(/[\w/.+\-]+\.so(?:\.\d+)*)",

@@ -119,7 +119,7 @@ const sections = [
     key: 'creative-apps', label: 'Creative apps', icon: 'draw', group: 'Build & connect', scope: 'Instance',
     load: () => import('./components/settings/CreativeAppsPane.vue'),
     entries: [
-      entry('creative-apps', 'ArtCraft applications', 'Native creative tools. See outdated apps, update all, enable automatic updates or choose exact versions.', 'PhotoCraft VectorCraft FilmCraft LightCraft PdfCraft EffectCraft DesignCraft FigCraft WordCraft SoundCraft DeckCraft CADCraft GridCraft images PDF CAD spreadsheets slides audio video Rust headless latest automatic updates outdated releases')
+      entry('creative-apps', 'ArtCraft applications', 'Install optional native tools, manage versions, and enable automatic updates.', 'install images PDF CAD spreadsheets slides audio video headless updates releases')
     ]
   },
   {

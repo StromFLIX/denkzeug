@@ -33,6 +33,7 @@ def main():
                 "--",
                 mode,
                 "nautionette/pi-agent-default:dev",
+                str(ROOT / "tests/fixtures/artcraft-catalog.json"),
             ],
             check=True,
             stdout=subprocess.DEVNULL if mode == "prepare-test-artifacts" else None,

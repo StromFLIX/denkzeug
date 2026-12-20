@@ -29,7 +29,6 @@ COPY pyproject.toml uv.lock ./
 COPY services/workflow-mcp/pyproject.toml services/workflow-mcp/
 COPY services/worker/pyproject.toml services/worker/
 COPY libs/ libs/
-COPY images/pi-base/artcraft/catalog.json /etc/nautionette/artcraft-catalog.json
 COPY services/backend/ services/backend/
 COPY --from=cli-installer /installers/ /opt/denkzeug-cli/
 RUN uv sync --locked --no-dev --package nautionette-backend

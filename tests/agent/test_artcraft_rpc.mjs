@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { piMessages, piTools, writePiText, writePiToolCall } from './pi_messages_mock.mjs'
 import { createServer } from 'node:http'
@@ -14,7 +14,9 @@ import { loadCraftConfig } from '../../images/agent-sets/default/extensions/naut
 import { outputTransport } from './output_fixture.mjs'
 
 const source = fileURLToPath(new URL('../../images/agent-sets/default/extensions/nautionette/', import.meta.url))
-const config = loadCraftConfig({ catalogFile: fileURLToPath(new URL('../../images/pi-base/artcraft/catalog.json', import.meta.url)), selection: undefined })
+const catalog = JSON.parse(readFileSync(new URL('../fixtures/artcraft-catalog.json', import.meta.url), 'utf8'))
+const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
+const config = loadCraftConfig({ selection: JSON.stringify(Object.entries(catalog).map(([app, item]) => ({ app, release: { app, arch, version: item.version, sha256: item.sha256[arch] } }))) })
 const root = process.env.ARTCRAFT_TEST_ROOT || '/opt/artcraft'
 const available = existsSync(join(root, 'cadcraft', 'manifest.json')) && spawnSync('pi', ['--version']).status === 0
 if (process.env.ARTCRAFT_REQUIRE_NATIVE) assert.ok(available, 'Real Pi and CADCraft must be installed in the agent image')

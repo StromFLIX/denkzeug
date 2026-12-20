@@ -7,13 +7,13 @@ async function mockApps (context) {
   const live = await mockAgents(context)
   const state = { writes: [], actions: [], fail: false, outage: false, releaseOutage: false, updates: { automatic: false, checking: false, checked_at: Date.now() / 1000, revision: 0 }, apps: names.map(name => ({
     id: name.toLowerCase(), name, description: `Native ${name} headless tools`, repository: `https://github.com/storytold/${name.toLowerCase()}`,
-    version: '0.8.0', bundled_version: '0.8.0', bundled: true, enabled: true, revision: 0, status: 'ready', pending_version: null, error: '',
+    version: '0.8.0', enabled: true, revision: 0, status: 'ready', pending_version: null, error: '',
     latest_version: '1.0.0', update_available: true, checked_at: Date.now() / 1000, update_error: ''
   })) }
   state.notify = () => live.pendingEvents.push('artcraft.changed')
   state.finish = (id, error = '') => {
     const app = state.apps.find(app => app.id === id)
-    if (!error) { app.version = app.pending_version; app.bundled = false; app.update_available = app.version !== app.latest_version }
+    if (!error) { app.version = app.pending_version; app.update_available = app.version !== app.latest_version }
     Object.assign(app, { pending_version: null, status: 'ready', error, revision: app.revision + 1 })
   }
   const response = () => ({ apps: state.apps, updates: state.updates, architecture: 'x86_64' })
@@ -48,8 +48,8 @@ async function mockApps (context) {
     if (state.fail) return route.fulfill({ status: 422, json: { detail: 'Release failed validation' } })
     if (body.expected_revision !== app.revision) return route.fulfill({ status: 409, json: { detail: 'App settings changed; reload before saving' } })
     if ('enabled' in body) app.enabled = body.enabled
-    if (body.version === 'bundled') Object.assign(app, { version: app.bundled_version, bundled: true, error: '', update_available: true })
-    else if (body.version) Object.assign(app, { pending_version: body.version, status: 'queued', error: '' })
+    const selected = body.reinstall ? app.version : (body.version || (!app.version && body.enabled ? app.latest_version : null))
+    if (selected) Object.assign(app, { pending_version: selected, status: 'queued', error: '' })
     app.revision += 1
     return route.fulfill({ json: app })
   })
@@ -57,7 +57,7 @@ async function mockApps (context) {
 }
 
 for (const width of [1440, 320]) {
-  test(`outdated apps are visible immediately and one-click updates/default restore work at ${width}px`, async ({ page, context }) => {
+  test(`outdated apps are visible immediately and one-click updates/reinstall work at ${width}px`, async ({ page, context }) => {
     const state = await mockApps(context)
     await page.setViewportSize({ width, height: 1000 })
     await page.goto('/settings/creative-apps')
@@ -72,14 +72,14 @@ for (const width of [1440, 320]) {
     expect(state.writes[0]).toEqual({ id: 'cadcraft', enabled: false, expected_revision: 0 })
     await app.getByRole('button', { name: 'Update to 1.0.0', exact: true }).click()
     await expect(app.getByRole('status')).toContainText('Queued 1.0.0')
-    await expect(app).toContainText('Active: 0.8.0')
+    await expect(app).toContainText('Installed: 0.8.0')
     state.finish('cadcraft')
-    await expect(app).toContainText('Active: 1.0.0')
+    await expect(app).toContainText('Installed: 1.0.0')
     await expect(app).toContainText('Up to date')
     await app.locator('summary').click()
-    await app.getByRole('button', { name: 'Restore default 0.8.0', exact: true }).click()
-    await expect(app).toContainText('Active: 0.8.0')
-    expect(state.writes.at(-1)).toEqual({ id: 'cadcraft', version: 'bundled', expected_revision: 3 })
+    await app.getByRole('button', { name: 'Reinstall 1.0.0', exact: true }).click()
+    await expect(app.getByRole('status')).toContainText('Queued 1.0.0')
+    expect(state.writes.at(-1)).toEqual({ id: 'cadcraft', reinstall: true, expected_revision: 3 })
     expect(await page.locator('.settings__body').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   })
 
@@ -109,10 +109,10 @@ test('failed verification preserves active version and offers a one-click retry'
   await expect(app.getByRole('status')).toBeVisible()
   state.finish('cadcraft', 'Update failed verification. The previous version is unchanged.')
   await expect(app.getByRole('alert')).toContainText('previous version is unchanged')
-  await expect(app).toContainText('Active: 0.8.0')
+  await expect(app).toContainText('Installed: 0.8.0')
   await app.getByRole('button', { name: 'Update to 1.0.0', exact: true }).click()
   state.finish('cadcraft')
-  await expect(app).toContainText('Active: 1.0.0')
+  await expect(app).toContainText('Installed: 1.0.0')
   await expect(app.getByRole('alert')).toHaveCount(0)
 })
 
@@ -173,7 +173,7 @@ test('load/release outages are retryable, attention filtering works and rejected
   await app.getByRole('button', { name: 'Apply version', exact: true }).click()
   await expect(app.getByRole('alert')).toContainText('Release failed validation')
   await expect(app.getByLabel('Exact version', { exact: true })).toHaveValue('1.0.0')
-  await expect(app).toContainText('Active: 0.8.0')
+  await expect(app).toContainText('Installed: 0.8.0')
 })
 
 test('an open pane follows background checks and updates from other clients without reloading', async ({ page, context }) => {
@@ -190,14 +190,14 @@ test('an open pane follows background checks and updates from other clients with
   await expect(card.getByRole('status')).toContainText('Installing and verifying 2.0.0')
   state.finish('cadcraft')
   state.notify()
-  await expect(card).toContainText('Active: 2.0.0')
+  await expect(card).toContainText('Installed: 2.0.0')
   await expect(card).toContainText('Up to date')
 })
 
 test('settings search discovers native apps without visiting the pane first', async ({ page, context }) => {
   await mockApps(context)
   await page.goto('/settings/general')
-  await searchWorkspace(page, 'settings', 'CADCraft')
+  await searchWorkspace(page, 'settings', 'ArtCraft')
   await workspaceSearch(page).getByRole('option', { name: 'ArtCraft applications', exact: true }).click()
   await expect(page).toHaveURL(/\/settings\/creative-apps#creative-apps/)
   await expect(page.getByRole('article', { name: 'CADCraft', exact: true })).toBeVisible()
@@ -213,4 +213,20 @@ test('remove unused versions reclaims old installations and reports in-use count
   await page.getByRole('button', { name: 'Creative app maintenance', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Remove unused versions', exact: true }).click()
   await expect(page.getByRole('region', { name: 'App updates' })).toContainText('No unused versions to remove.')
+})
+
+
+test('catalog entries are opt-in and an install enables just the selected app', async ({ page, context }) => {
+  const state = await mockApps(context)
+  for (const app of state.apps) Object.assign(app, { version: null, enabled: false, update_available: false })
+  await page.goto('/settings/creative-apps')
+  await expect(page.getByRole('heading', { name: 'No apps installed' })).toBeVisible()
+  expect(state.writes).toHaveLength(0)
+  const app = page.getByRole('article', { name: 'CADCraft', exact: true })
+  await app.getByRole('button', { name: 'Install', exact: true }).click()
+  await expect(app.getByRole('status')).toContainText('Queued 1.0.0')
+  expect(state.writes).toEqual([{ id: 'cadcraft', enabled: true, expected_revision: 0 }])
+  state.finish('cadcraft')
+  await expect(app.getByRole('checkbox', { name: 'Enable CADCraft' })).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Install', exact: true })).toHaveCount(12)
 })

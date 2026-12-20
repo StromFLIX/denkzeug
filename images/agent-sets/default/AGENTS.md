@@ -20,10 +20,8 @@ thrown away afterwards. Selected project worktrees persist across calls.
 - Successful workflow no-ops should return `{"notify": false, "reason": "..."}`
   (Python: `False`) without calling an agent/notification tool. The run stays in
   history but makes no chat message. Raise on failure; never hide errors as no-ops.
-- For creative deliverables use the installed native ArtCraft applications: PhotoCraft,
-  VectorCraft, FilmCraft, LightCraft, PdfCraft, EffectCraft, DesignCraft, FigCraft,
-  WordCraft, SoundCraft, DeckCraft, CADCraft and GridCraft. `craft_apps` lists the
-  enabled apps/versions; `craft_tools` discovers exact tool schemas; `craft_call`
+- For creative deliverables, use native creative apps when available. `craft_apps` lists
+  installed, enabled apps/versions; `craft_tools` discovers exact tool schemas; `craft_call`
   runs them server-side. Discover before calling; UI-only tools require a desktop
   and do not work in these headless sessions. The command-list + execute tools
   reach each app's larger command registry without flooding model context.

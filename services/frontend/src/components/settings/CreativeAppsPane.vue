@@ -1,9 +1,9 @@
 <template>
-  <SettingsPageHeader title="Creative apps" description="Server-side tools for creative files. Apps start on demand; published results appear in the chat’s Workspace." />
+  <SettingsPageHeader title="Creative apps" description="Server-side tools for creative files. Install only the apps you want agents to use. Published results appear in the chat’s Workspace." />
   <section class="craft-updates" aria-label="App updates">
     <div class="craft-updates__head">
       <div class="grow">
-        <h3>{{ loading ? 'Loading app status…' : !apps.length ? 'App status unavailable' : outdated.length ? `${outdated.length} app update${outdated.length === 1 ? '' : 's'} available` : updates.checking ? 'Checking for updates…' : unchecked ? 'Release status not yet known' : 'Your apps are up to date' }}</h3>
+        <h3>{{ loading ? 'Loading app status…' : catalogError ? 'Catalog unavailable' : !installed.length ? 'No apps installed' : outdated.length ? `${outdated.length} app update${outdated.length === 1 ? '' : 's'} available` : updates.checking ? 'Checking for updates…' : unchecked ? 'Release status not yet known' : 'Your apps are up to date' }}</h3>
         <p class="caption dim">{{ summary }} <span v-if="updates.checked_at">Last checked {{ checkedAt }}.</span></p>
       </div>
       <SettingsActionsMenu label="Creative app maintenance">
@@ -17,23 +17,25 @@
     <p v-if="queued" class="caption" role="status">{{ queued }} Updates run two at a time. You can leave this page.</p>
     <p v-if="cleanupMessage" class="caption" role="status">{{ cleanupMessage }}</p>
   </section>
+  <p v-if="catalogError" class="caption field-hint--bad" role="alert">{{ catalogError }} <button type="button" class="btn btn--sm" :disabled="action || updates.checking" @click="checkUpdates">Retry catalog</button></p>
   <p v-if="error" class="caption field-hint--bad" role="alert">{{ error }} <button type="button" class="btn btn--sm" @click="load">Retry loading</button></p>
   <p v-if="loading" class="caption dim" role="status">Loading creative apps…</p>
   <div v-if="!loading" class="craft-filters">
     <label class="caption" for="craft-filter">Show</label>
     <select id="craft-filter" v-model="filter" class="field"><option value="all">All apps ({{ apps.length }})</option><option value="updates">Updates available ({{ outdated.length }})</option><option value="attention">Needs attention ({{ attention }})</option></select>
   </div>
-  <p v-if="!loading && !visibleApps.length" class="caption dim" role="status">No apps match this filter.</p>
+  <p v-if="!loading && !visibleApps.length && !catalogError" class="caption dim" role="status">No apps match this filter.</p>
   <article v-for="item in visibleApps" :key="item.id" class="craft-app" :class="{ 'craft-app--outdated': item.update_available }" :aria-label="item.name">
     <div class="craft-app__head">
       <div class="grow"><h3>{{ item.name }} <span class="craft-badge" :class="{ 'craft-badge--update': item.update_available }">{{ badge(item) }}</span></h3><p class="caption dim">{{ item.description }}</p></div>
-      <label class="craft-app__enabled caption"><input type="checkbox" :checked="item.enabled" :disabled="busy[item.id] || item.status !== 'ready'" :aria-label="`Enable ${item.name}`" @change="configure(item, { enabled: $event.target.checked })" /> Enabled</label>
+      <label v-if="item.version" class="craft-app__enabled caption"><input type="checkbox" :checked="item.enabled" :disabled="busy[item.id] || item.status !== 'ready'" :aria-label="`Enable ${item.name}`" @change="configure(item, { enabled: $event.target.checked })" /> Enabled</label>
+      <button v-else type="button" class="btn btn--sm btn--primary" :disabled="!!catalogError || !item.latest_version || busy[item.id] || item.status !== 'ready'" @click="configure(item, { enabled: true })">Install</button>
     </div>
     <div class="craft-app__current">
-      <p class="caption">Active: <strong>{{ item.version }}</strong><span v-if="item.latest_version" class="dim">{{ item.update_available ? ' → ' : ' · ' }}Latest stable: <strong>{{ item.latest_version }}</strong></span><span class="dim"> · {{ item.bundled ? 'Deployment default' : 'Verified update' }}{{ item.enabled ? '' : ' · Disabled for new turns' }}</span></p>
+      <p class="caption"><span v-if="item.version">Installed: <strong>{{ item.version }}</strong></span><span v-else>Not installed</span><span v-if="item.latest_version" class="dim">{{ item.update_available ? ' → ' : ' · ' }}Latest stable: <strong>{{ item.latest_version }}</strong></span><span v-if="item.version && !item.enabled" class="dim"> · Disabled for new turns</span></p>
       <button v-if="item.update_available && item.status === 'ready'" type="button" class="btn btn--sm btn--primary" :disabled="busy[item.id] || action" @click="configure(item, { version: item.latest_version })">Update to {{ item.latest_version }}</button>
     </div>
-    <p v-if="item.status !== 'ready'" class="caption" role="status">{{ item.status === 'queued' ? 'Queued' : 'Installing and verifying' }} {{ item.pending_version }}… The active version stays available.</p>
+    <p v-if="item.status !== 'ready'" class="caption" role="status">{{ item.status === 'queued' ? 'Queued' : 'Installing and verifying' }} {{ item.pending_version }}… {{ item.version ? 'The installed version is unchanged until verification succeeds.' : 'The app is available after verification succeeds.' }}</p>
     <p v-if="item.error || errors[item.id]" class="caption field-hint--bad" role="alert">{{ errors[item.id] || item.error }}</p>
     <p v-if="item.update_error" class="caption field-hint--bad" role="alert">{{ item.update_error }} <button type="button" class="btn btn--sm" :disabled="action || updates.checking" @click="checkUpdates">Retry release check</button></p>
     <SettingsDisclosure class="craft-advanced" title="Version options &amp; documentation">
@@ -42,8 +44,8 @@
         <input :id="`craft-version-${item.id}`" v-model="draft[item.id]" class="field" :list="`craft-releases-${item.id}`" placeholder="0.8.0" :disabled="busy[item.id] || item.status !== 'ready'" autocapitalize="none" autocomplete="off" spellcheck="false" />
         <datalist :id="`craft-releases-${item.id}`"><option v-for="version in releases[item.id] || []" :key="version" :value="version" /></datalist>
         <button type="button" class="btn btn--sm" :disabled="busy[item.id] || item.status !== 'ready'" @click="checkReleases(item)">List versions</button>
-        <button type="button" class="btn btn--sm" :disabled="busy[item.id] || item.status !== 'ready' || !draft[item.id]?.trim() || draft[item.id].trim() === item.version" @click="configure(item, { version: draft[item.id].trim() })">Apply version</button>
-        <button v-if="!item.bundled" type="button" class="btn btn--sm" :disabled="busy[item.id] || item.status !== 'ready'" @click="configure(item, { version: 'bundled' })">Restore default {{ item.bundled_version }}</button>
+        <button type="button" class="btn btn--sm" :disabled="busy[item.id] || item.status !== 'ready' || !draft[item.id]?.trim() || draft[item.id].trim() === item.version" @click="configure(item, { version: draft[item.id].trim(), ...(!item.version && { enabled: true }) })">Apply version</button>
+        <button v-if="item.version" type="button" class="btn btn--sm" :disabled="busy[item.id] || item.status !== 'ready'" @click="configure(item, { reinstall: true })">Reinstall {{ item.version }}</button>
       </div>
       <p v-if="releases[item.id]" class="caption dim">{{ releases[item.id].length ? `Available: ${releases[item.id].join(', ')}.` : 'No verified stable releases found for this architecture.' }}</p>
       <a :href="item.repository" class="caption dim" target="_blank" rel="noopener noreferrer">Upstream releases &amp; documentation ↗</a>
@@ -58,6 +60,7 @@ import SettingsPageHeader from './SettingsPageHeader.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
 import { onLiveEvent } from '../../store'
+const catalogError = ref('')
 const apps = ref([]), updates = ref({ automatic: false, revision: 0, checking: false }), draft = ref({}), releases = ref({}), busy = ref({}), errors = ref({}), loading = ref(true), error = ref(''), action = ref(false), cleaning = ref(false), filter = ref('all'), queued = ref(''), cleanupMessage = ref('')
 let timer, disposed = false
 const unsubscribe = onLiveEvent(event => {
@@ -66,16 +69,18 @@ const unsubscribe = onLiveEvent(event => {
     timer = setTimeout(load, 150)
   }
 })
+const installed = computed(() => apps.value.filter(item => item.version))
 const outdated = computed(() => apps.value.filter(item => item.update_available))
 const attention = computed(() => apps.value.filter(item => item.error || item.update_error).length)
-const unchecked = computed(() => apps.value.some(item => !item.latest_version || item.update_error))
-const summary = computed(() => `${apps.value.length} apps · ${apps.value.filter(item => item.status !== 'ready').length} queued or installing.${attention.value ? ` ${attention.value} need attention; their release status may be unknown.` : ''}`)
+const unchecked = computed(() => installed.value.some(item => !item.latest_version || item.update_error))
+const summary = computed(() => `${installed.value.length} installed · ${apps.value.filter(item => item.status !== 'ready').length} queued or installing.${attention.value ? ` ${attention.value} need attention; their release status may be unknown.` : ''}`)
 const checkedAt = computed(() => updates.value.checked_at ? new Date(updates.value.checked_at * 1000).toLocaleString() : '')
 const visibleApps = computed(() => apps.value.filter(item => filter.value === 'all' || (filter.value === 'updates' ? item.update_available : item.error || item.update_error)).slice().sort((a, b) => Number(b.update_available) - Number(a.update_available)))
 function badge (item) {
   if (item.status === 'queued') return 'Queued'
-  if (item.status === 'installing') return 'Updating'
-  if (item.error) return 'Update failed'
+  if (item.status === 'installing') return item.version ? 'Updating' : 'Installing'
+  if (item.error) return item.version ? 'Update failed' : 'Install failed'
+  if (!item.version) return 'Not installed'
   if (item.update_error) return 'Check failed'
   if (item.update_available) return 'Update available'
   if (!item.latest_version) return updates.value.checking ? 'Checking…' : 'Not checked'
@@ -85,8 +90,9 @@ function accept (data) {
   if (disposed) return
   for (const item of data.apps) {
     const previous = apps.value.find(old => old.id === item.id)
-    if (!(item.id in draft.value) || (previous?.status !== 'ready' && item.status === 'ready' && !item.error)) draft.value[item.id] = item.version
+    if (!(item.id in draft.value) || (previous?.status !== 'ready' && item.status === 'ready' && !item.error)) draft.value[item.id] = item.version || ''
   }
+  catalogError.value = data.catalog_error || ''
   apps.value = data.apps
   updates.value = data.updates
   clearTimeout(timer)
@@ -140,7 +146,7 @@ async function configure (item, payload) {
     const updated = await api.configureCreativeApp(item.id, { ...payload, expected_revision: item.revision })
     if (disposed) return
     apps.value = apps.value.map(old => old.id === updated.id ? updated : old)
-    if (updated.status === 'ready') draft.value[item.id] = updated.version
+    if (updated.status === 'ready') draft.value[item.id] = updated.version || ''
     await load()
   } catch (failure) { if (!disposed) { errors.value[item.id] = failure.message; await load() } }
   finally { busy.value[item.id] = false }

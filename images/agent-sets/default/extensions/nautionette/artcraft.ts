@@ -1,7 +1,7 @@
 // On-demand native applications. Nothing is spawned until a tool actually uses an app.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -12,19 +12,16 @@ const VERSION = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]
 type Config = { app: string; name: string; description: string; version: string; sha256: string; arch: string; args: string[] };
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; clean: () => void };
 
-export function loadCraftConfig({ catalogFile = "/usr/local/lib/nautionette/artcraft/catalog.json", selection = process.env.NAUTIONETTE_ARTCRAFT_JSON } = {}): Config[] {
-  // Older/custom images can still answer chats without a native catalog.
-  if (!existsSync(catalogFile)) return [];
-  const catalog = JSON.parse(readFileSync(catalogFile, "utf8"));
+export function loadCraftConfig({ selection = process.env.NAUTIONETTE_ARTCRAFT_JSON } = {}): Config[] {
+  if (!selection) return [];
   const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
-  const selected = selection ? JSON.parse(selection) : Object.entries(catalog).map(([app, item]: [string, any]) => ({ app, release: { app, version: item.version, sha256: item.sha256[arch], arch } }));
-  if (!Array.isArray(selected) || selected.length > 13) throw new Error("Invalid ArtCraft runtime selection");
+  const selected = JSON.parse(selection);
+  if (!Array.isArray(selected) || selected.length > 64) throw new Error("Invalid ArtCraft runtime selection");
   const seen = new Set();
   return selected.map(item => {
-    if (!item || !Object.hasOwn(catalog, item.app) || seen.has(item.app) || item.release?.app !== item.app || typeof item.release?.version !== "string" || !VERSION.test(item.release.version) || typeof item.release.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.release.sha256) || item.release.arch !== arch || Object.keys(item.release).some(key => !["app", "version", "sha256", "arch"].includes(key))) throw new Error("Invalid ArtCraft runtime entry");
+    if (!item || typeof item.app !== "string" || !/^[a-z][a-z0-9-]{0,62}$/.test(item.app) || seen.has(item.app) || item.release?.app !== item.app || typeof item.release?.version !== "string" || !VERSION.test(item.release.version) || typeof item.release.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.release.sha256) || item.release.arch !== arch || Object.keys(item.release).some(key => !["app", "version", "sha256", "arch"].includes(key))) throw new Error("Invalid ArtCraft runtime entry");
     seen.add(item.app);
-    const metadata = catalog[item.app];
-    return { app: item.app, name: metadata.name, description: metadata.description, args: metadata.mcp_args || [], ...item.release };
+    return { ...item.release, name: item.app, description: "", args: item.app === "vectorcraft" ? ["--headless"] : [] };
   });
 }
 
@@ -148,7 +145,7 @@ export class CraftSession {
   }
 }
 
-const appProperty = { type: "string", description: "App ID from craft_apps, for example cadcraft, wordcraft or deckcraft" };
+const appProperty = { type: "string", description: "App ID from craft_apps" };
 const textResult = (value: any) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }], details: value });
 
 export function registerCraftTools(pi: ExtensionAPI, config = loadCraftConfig(), { root = "/opt/artcraft", maxSessions = 3, timeout = 180_000 } = {}) {

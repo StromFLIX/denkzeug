@@ -1,4 +1,4 @@
-"""The fixed ArtCraft catalog and release/mount contracts (no arbitrary code sources)."""
+"""ArtCraft release and mount contracts (no arbitrary code sources)."""
 
 from __future__ import annotations
 
@@ -6,27 +6,19 @@ import hashlib
 import json
 import platform
 import re
-from functools import lru_cache
-from pathlib import Path
 from typing import Any
 
 TOOL_NAMES = frozenset({"craft_apps", "craft_tools", "craft_call"})
 _VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]{0,40})?")
 
 
-@lru_cache(maxsize=1)
-def catalog() -> dict[str, Any]:
-    # Docker services get the same file the Pi image uses. Editable workspace
-    # installs read it directly; never fetch defaults from the internet at boot.
-    path = Path("/etc/nautionette/artcraft-catalog.json")
-    if not path.exists():
-        path = Path(__file__).resolve().parents[4] / "images/pi-base/artcraft/catalog.json"
-    return json.loads(path.read_text())
+MAX_APPS = 64
+MAX_ARCHIVE_BYTES = 384 * 1024 * 1024
 
 
 def app_id(value: Any) -> str:
-    if not isinstance(value, str) or value not in catalog():
-        raise ValueError("Unknown ArtCraft app")
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", value):
+        raise ValueError("Invalid ArtCraft app ID")
     return value
 
 
@@ -61,15 +53,9 @@ def installation_id(value: Any) -> str:
     return value
 
 
-def asset_name(app: str, selected_version: str, arch: str) -> str:
-    suffix = "-cli" if catalog()[app].get("cli_archive") else ""
+def asset_name(app: str, selected_version: str, arch: str, *, cli: bool = False) -> str:
+    suffix = "-cli" if cli else ""
     return f"{app}{suffix}-{selected_version}-linux-{arch}.tar.gz"
-
-
-def bundled_release(app: str) -> dict[str, str]:
-    item = catalog()[app_id(app)]
-    arch = architecture()
-    return {"app": app, "version": item["version"], "arch": arch, "sha256": item["sha256"][arch]}
 
 
 def release_installation_id(spec: dict[str, str]) -> str:
@@ -77,13 +63,8 @@ def release_installation_id(spec: dict[str, str]) -> str:
     return hashlib.sha256(json.dumps(release(spec), sort_keys=True).encode()).hexdigest()[:32]
 
 
-def bundled_selection(app: str) -> dict[str, Any]:
-    spec = bundled_release(app)
-    return {"app": app, "release": spec, "installation_id": release_installation_id(spec)}
-
-
 def runtime_selection(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list) or len(value) > len(catalog()):
+    if not isinstance(value, list) or len(value) > MAX_APPS:
         raise ValueError("Invalid ArtCraft runtime selection")
     seen = set()
     for item in value:

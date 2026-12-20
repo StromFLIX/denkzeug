@@ -1382,13 +1382,11 @@ class ArtcraftAppResponse(BaseModel):
     name: str
     description: str
     repository: str
-    bundled_version: str
-    version: str
+    version: str | None
     latest_version: str | None = None
     update_available: bool
     update_error: str
     checked_at: float | None = None
-    bundled: bool
     enabled: bool
     revision: int
     status: str
@@ -1397,6 +1395,7 @@ class ArtcraftAppResponse(BaseModel):
 
 
 class ArtcraftAppsListResponse(BaseModel):
+    catalog_error: str = ""
     apps: list[ArtcraftAppResponse]
     architecture: str
     updates: dict[str, Any]
