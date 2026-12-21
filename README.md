@@ -45,7 +45,7 @@ or run Pi on your own machine with the [Denkzeug CLI](docs/cli.md).
 ### Create
 
 Go from a conversation to software, a document, an editable presentation or a CAD
-model. Agents use [Pi](https://pi.dev/). Optional native [ArtCraft applications](https://getartcraft.com/apps) can be installed individually under **Settings → Creative apps**. For self-hosting, keep host-wide Docker volume pruning disabled: installed tools live in named volumes that may be idle between turns. Use **Remove unused versions** in Creative apps to reclaim old tool versions.
+model. Agents use [Pi](https://pi.dev/). Optional native [ArtCraft applications](https://getartcraft.com/apps) can be installed individually under **Settings → Creative apps**. For self-hosting, keep host-wide Docker volume pruning disabled: installed tools live in named volumes that may be idle between turns. Use an app’s actions menu to uninstall it for future turns, or **Remove unused versions** to reclaim old tool versions. Running turns keep their tool volumes until they finish.
 Published files, previews and editable sources stay with the chat in its **Workspace** tab.
 
 <a id="workflows-are-python-files"></a>

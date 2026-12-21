@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from nautionette.artcraft import app_id, architecture
 
 from .. import artcraft
@@ -111,6 +111,16 @@ async def list_creative_app_releases(app: str, refresh: bool = False) -> Artcraf
     return ArtcraftReleasesResponse(
         versions=[item["version"] for item in await artcraft.releases(_app(app), refresh)]
     )
+
+
+@router.delete("/api/artcraft/apps/{app}")
+async def uninstall_creative_app(app: str, expected_revision: int = Query(ge=0)) -> ArtcraftAppResponse:
+    """Deselect an installed or queued app without touching creative files or running turns."""
+    app = _app(app)
+    removed_ids = artcraft.uninstall(app, expected_revision)
+    if removed_ids:
+        spawn(artcraft.cleanup_after_uninstall(removed_ids), name="artcraft-uninstall-cleanup")
+    return ArtcraftAppResponse.model_validate(next(item for item in artcraft.apps() if item["id"] == app))
 
 
 @router.put("/api/artcraft/apps/{app}")

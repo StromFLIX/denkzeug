@@ -13,7 +13,7 @@
       <button type="button" class="btn btn--sm btn--primary" :disabled="loading || action || !outdated.some(item => item.status === 'ready')" @click="updateAll">Update all{{ outdated.length ? ` (${outdated.length})` : '' }}</button>
     </div>
     <label class="craft-auto"><input type="checkbox" :checked="updates.automatic" :disabled="loading || action" @change="setAutomatic($event)" /><span><strong>Automatically update enabled apps</strong><span class="caption dim">Hourly stable updates, even with Settings closed. Replaces version pins for enabled apps.</span></span></label>
-    <SettingsDisclosure class="craft-policy" title="How updates work"><p class="caption dim">Downloads are checksum-verified and tested before activation. Failed updates keep the working version; running turns retain their exact versions. Already queued updates continue if automatic updates are switched off. Unused older versions are cleaned up automatically during update checks and can also be removed manually without affecting active turns. Apps are prepared in read-only tool volumes, not inside the Pi image.</p></SettingsDisclosure>
+    <SettingsDisclosure class="craft-policy" title="How updates work"><p class="caption dim">Catalog releases are signed, and downloads are checksum-verified and tested in headless mode before activation. Failed updates keep the working version; running turns retain their exact versions. Already queued updates continue if automatic updates are switched off. Unused older versions are cleaned up automatically during update checks and can also be removed manually without affecting active turns. Apps are prepared in read-only tool volumes, not inside the Pi image.</p></SettingsDisclosure>
     <p v-if="queued" class="caption" role="status">{{ queued }} Updates run two at a time. You can leave this page.</p>
     <p v-if="cleanupMessage" class="caption" role="status">{{ cleanupMessage }}</p>
   </section>
@@ -28,8 +28,13 @@
   <article v-for="item in visibleApps" :key="item.id" class="craft-app" :class="{ 'craft-app--outdated': item.update_available }" :aria-label="item.name">
     <div class="craft-app__head">
       <div class="grow"><h3>{{ item.name }} <span class="craft-badge" :class="{ 'craft-badge--update': item.update_available }">{{ badge(item) }}</span></h3><p class="caption dim">{{ item.description }}</p></div>
-      <label v-if="item.version" class="craft-app__enabled caption"><input type="checkbox" :checked="item.enabled" :disabled="busy[item.id] || item.status !== 'ready'" :aria-label="`Enable ${item.name}`" @change="configure(item, { enabled: $event.target.checked })" /> Enabled</label>
-      <button v-else type="button" class="btn btn--sm btn--primary" :disabled="!!catalogError || !item.latest_version || busy[item.id] || item.status !== 'ready'" @click="configure(item, { enabled: true })">Install</button>
+      <div v-if="item.version || item.status !== 'installing'" class="craft-app__actions">
+        <label v-if="item.version" class="craft-app__enabled caption"><input type="checkbox" :checked="item.enabled" :disabled="busy[item.id] || item.status !== 'ready'" :aria-label="`Enable ${item.name}`" @change="configure(item, { enabled: $event.target.checked })" /> Enabled</label>
+        <button v-else-if="item.status === 'ready'" type="button" class="btn btn--sm btn--primary" :disabled="!!catalogError || !item.latest_version || busy[item.id]" @click="configure(item, { enabled: true })">Install</button>
+        <SettingsActionsMenu v-if="item.version || item.status === 'queued'" :label="`${item.name} actions`" :disabled="busy[item.id] || item.status === 'installing'">
+          <q-item v-close-popup clickable @click="uninstall(item)"><q-item-section>{{ item.version ? 'Uninstall' : 'Cancel installation' }}</q-item-section></q-item>
+        </SettingsActionsMenu>
+      </div>
     </div>
     <div class="craft-app__current">
       <p class="caption"><span v-if="item.version">Installed: <strong>{{ item.version }}</strong></span><span v-else>Not installed</span><span v-if="item.latest_version" class="dim">{{ item.update_available ? ' → ' : ' · ' }}Latest stable: <strong>{{ item.latest_version }}</strong></span><span v-if="item.version && !item.enabled" class="dim"> · Disabled for new turns</span></p>
@@ -139,11 +144,18 @@ async function setAutomatic (event) {
     if (!data && failure) error.value = failure
   }
 }
-async function configure (item, payload) {
+function uninstall (item) {
+  if (item.version && !window.confirm(`Uninstall ${item.name}? New turns won't have this app. Running turns and Workspace files are unchanged.`)) return
+  return changeApp(item, () => api.uninstallCreativeApp(item.id, item.revision))
+}
+function configure (item, payload) {
+  return changeApp(item, () => api.configureCreativeApp(item.id, { ...payload, expected_revision: item.revision }))
+}
+async function changeApp (item, call) {
   if (busy.value[item.id]) return
   busy.value[item.id] = true; errors.value[item.id] = ''
   try {
-    const updated = await api.configureCreativeApp(item.id, { ...payload, expected_revision: item.revision })
+    const updated = await call()
     if (disposed) return
     apps.value = apps.value.map(old => old.id === updated.id ? updated : old)
     if (updated.status === 'ready') draft.value[item.id] = updated.version || ''
@@ -180,6 +192,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); unsubscribe() })
 .craft-app h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .craft-app p { margin: 10px 0; line-height: 1.6; }
 .craft-app__head p { margin-bottom: 0; }
+.craft-app__actions { display: flex; align-items: center; gap: 8px; }
 .craft-app__enabled { display: flex; align-items: center; gap: 6px; }
 .craft-app__current { justify-content: space-between; margin: 8px 0; }
 .craft-badge { font-size: 0.6875rem; padding: 3px 7px; border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--text-muted); font-weight: 500; }

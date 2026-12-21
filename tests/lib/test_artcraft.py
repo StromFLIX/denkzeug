@@ -183,12 +183,36 @@ def test_probe_uses_allowlisted_headless_argv_bounded_time_and_no_inherited_secr
 
     monkeypatch.setattr(installer.subprocess, "run", run)
     monkeypatch.setenv("INTERNAL_TOKEN", "private")
-    installer.probe(tmp_path, "vectorcraft")
+    installer.probe(tmp_path, "vectorcraft", "0.27.0")
     args, kwargs = captured[0]
     assert args == [str(tmp_path / "bin/vectorcraft-cli"), "mcp", "--headless"]
     assert kwargs["timeout"] == 45 and "INTERNAL_TOKEN" not in kwargs["env"]
     assert not kwargs.get("shell")
     assert json.loads(kwargs["input"].splitlines()[0])["method"] == "initialize"
+
+
+@pytest.mark.parametrize(
+    ("app", "version", "headless"),
+    [
+        ("anicraft", "0.3.0", False),
+        ("designcraft", "0.22.0", False),
+        ("designcraft", "0.23.0", True),
+        ("figcraft", "0.18.1", False),
+        ("figcraft", "0.21.0", True),
+        ("wordcraft", "0.19.1", False),
+        ("wordcraft", "0.21.0", True),
+        ("texturecraft", "0.7.4", True),
+    ],
+)
+def test_mcp_launch_pins_required_file_roots(installer, tmp_path, app, version, headless):
+    expected = ["mcp", "--headless"] if headless else ["mcp"]
+    assert installer.mcp_args(app, version, str(tmp_path)) == [
+        *expected,
+        "--automation-read-root",
+        str(tmp_path),
+        "--automation-write-root",
+        str(tmp_path),
+    ]
 
 
 def test_manifest_published_only_after_successful_probe_and_no_overwrite(installer, tmp_path, monkeypatch):
@@ -223,7 +247,7 @@ def test_persisted_artifacts_require_matching_manifest_and_a_real_cli_before_reu
         installer.verify(spec, target)
     (target / "bin/cadcraft-cli").write_bytes(b"CLI")
     assert installer.verify(spec, target) == spec
-    assert calls == [(target, "cadcraft")]
+    assert calls == [(target, "cadcraft", spec["version"])]
     with pytest.raises(ValueError, match="manifest"):
         installer.verify({**spec, "version": "9.0.0"}, target)
 

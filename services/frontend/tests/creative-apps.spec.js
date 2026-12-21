@@ -44,6 +44,13 @@ async function mockApps (context) {
     }
     const id = path.split('/')[4], app = state.apps.find(item => item.id === id)
     if (path.endsWith('/releases')) return state.releaseOutage ? route.fulfill({ status: 502, json: { detail: 'Release lookup rate limited; retry later' } }) : route.fulfill({ json: { versions: ['1.0.0', '0.8.0'] } })
+    if (request.method() === 'DELETE') {
+      const expectedRevision = Number(new URL(request.url()).searchParams.get('expected_revision'))
+      state.writes.push({ id, uninstall: true, expected_revision: expectedRevision })
+      if (app.revision !== expectedRevision || app.status === 'installing') return route.fulfill({ status: 409, json: { detail: 'App settings changed; reload before uninstalling' } })
+      Object.assign(app, { version: null, pending_version: null, enabled: false, update_available: false, status: 'ready', error: '', revision: app.revision + 1 })
+      return route.fulfill({ json: app })
+    }
     const body = request.postDataJSON(); state.writes.push({ id, ...body })
     if (state.fail) return route.fulfill({ status: 422, json: { detail: 'Release failed validation' } })
     if (body.expected_revision !== app.revision) return route.fulfill({ status: 409, json: { detail: 'App settings changed; reload before saving' } })
@@ -100,6 +107,25 @@ for (const width of [1440, 320]) {
     expect(await page.locator('.settings__body').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   })
 }
+
+test('uninstall is available for disabled apps and removes the active version at 390px', async ({ page, context }) => {
+  const state = await mockApps(context)
+  state.apps.find(app => app.id === 'cadcraft').enabled = false
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/settings/creative-apps')
+  const app = page.getByRole('article', { name: 'CADCraft', exact: true })
+  await app.getByRole('button', { name: 'CADCraft actions' }).click()
+  await page.screenshot({ path: test.info().outputPath('creative-app-uninstall-390.png') })
+  page.once('dialog', async dialog => {
+    expect(dialog.message()).toContain('Running turns and Workspace files are unchanged')
+    await dialog.accept()
+  })
+  await page.getByRole('menuitem', { name: 'Uninstall', exact: true }).click()
+  await expect(app.getByRole('button', { name: 'Install', exact: true })).toBeVisible()
+  await expect(app).not.toContainText('Installed: 0.8.0')
+  expect(state.writes.at(-1)).toEqual({ id: 'cadcraft', uninstall: true, expected_revision: 0 })
+  expect(await page.locator('.settings__body').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+})
 
 test('failed verification preserves active version and offers a one-click retry', async ({ page, context }) => {
   const state = await mockApps(context)

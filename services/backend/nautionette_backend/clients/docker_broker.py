@@ -98,11 +98,16 @@ class BrokerClient:
         data = response.json()
         return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
-    async def cleanup_artcraft(self, keep_installation_ids: Sequence[str]) -> dict[str, int]:
+    async def cleanup_artcraft(
+        self, keep_installation_ids: Sequence[str], *, only_ids: Sequence[str] | None = None
+    ) -> dict[str, int]:
+        payload = {"keep_installation_ids": list(keep_installation_ids)}
+        if only_ids is not None:
+            payload["only_installation_ids"] = list(only_ids)
         response = await shared().post(
             f"{self.base_url}/artcraft/cleanup",
             headers=internal_headers(),
-            json={"keep_installation_ids": list(keep_installation_ids)},
+            json=payload,
             timeout=120,
         )
         response.raise_for_status()

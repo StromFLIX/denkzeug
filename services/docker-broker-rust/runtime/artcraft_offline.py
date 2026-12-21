@@ -31,7 +31,7 @@ def install_offline(spec, target: Path, installer):
         if any(target.iterdir()):
             raise ValueError("Installation target must be empty")
         installer.extract(archive, target, spec["app"])
-    installer.probe(target, spec["app"])
+    installer.probe(target, spec["app"], spec["version"])
     (target / "manifest.json").write_text(json.dumps(spec))
     return spec
 

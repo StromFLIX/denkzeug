@@ -44,7 +44,7 @@ def test_offline_helper_rechecks_bytes_removes_staging_and_publishes_only_after_
     assert json.loads((target / "manifest.json").read_text()) == spec
     assert not list(target.glob(".*"))
     installer.validate.assert_called_once_with(spec)
-    installer.probe.assert_called_once_with(target, "cadcraft")
+    installer.probe.assert_called_once_with(target, "cadcraft", spec["version"])
 
 
 @pytest.mark.parametrize("failure", ["checksum", "size", "symlink", "probe", "nonempty"])

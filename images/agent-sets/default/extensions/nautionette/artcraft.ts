@@ -12,6 +12,19 @@ const VERSION = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]
 type Config = { app: string; name: string; description: string; version: string; sha256: string; arch: string; args: string[] };
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; clean: () => void };
 
+// Keep in sync with mcp_args in the offline installation probe.
+export function craftMcpArgs(app: string, version: string, cwd: string): string[] {
+  const minimum = new Map([
+    ["designcraft", [23, 0]], ["figcraft", [21, 0]], ["wordcraft", [21, 0]], ["texturecraft", [7, 4]],
+  ]).get(app);
+  const [major, minor, patch] = version.split("-")[0].split(".").map(Number);
+  const atLeastMinimum = minimum !== undefined && (major > 0 || minor > minimum[0] || (minor === minimum[0] && patch >= minimum[1]));
+  const args = app === "vectorcraft" || atLeastMinimum ? ["--headless"] : [];
+  if (minimum !== undefined || app === "anicraft")
+    args.push("--automation-read-root", cwd, "--automation-write-root", cwd);
+  return args;
+}
+
 export function loadCraftConfig({ selection = process.env.NAUTIONETTE_ARTCRAFT_JSON } = {}): Config[] {
   if (!selection) return [];
   const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
@@ -21,7 +34,7 @@ export function loadCraftConfig({ selection = process.env.NAUTIONETTE_ARTCRAFT_J
   return selected.map(item => {
     if (!item || typeof item.app !== "string" || !/^[a-z][a-z0-9-]{0,62}$/.test(item.app) || seen.has(item.app) || item.release?.app !== item.app || typeof item.release?.version !== "string" || !VERSION.test(item.release.version) || typeof item.release.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.release.sha256) || item.release.arch !== arch || Object.keys(item.release).some(key => !["app", "version", "sha256", "arch"].includes(key))) throw new Error("Invalid ArtCraft runtime entry");
     seen.add(item.app);
-    return { ...item.release, name: item.app, description: "", args: item.app === "vectorcraft" ? ["--headless"] : [] };
+    return { ...item.release, name: item.app, description: "", args: [] };
   });
 }
 
@@ -181,7 +194,7 @@ export function registerCraftTools(pi: ExtensionAPI, config = loadCraftConfig(),
         try {
           const manifest = JSON.parse(readFileSync(join(root, app, "manifest.json"), "utf8"));
           if (["app", "version", "arch", "sha256"].some(key => manifest[key] !== item[key as keyof Config])) throw new Error("Installed application does not match this turn's pinned version");
-          session = new CraftSession(join(root, app, "bin", `${app}-cli`), item.args, cwd, timeout);
+          session = new CraftSession(join(root, app, "bin", `${app}-cli`), [...craftMcpArgs(app, item.version, cwd), ...item.args], cwd, timeout);
           processes.set(app, session);
           await session.initialize(signal);
           return session;

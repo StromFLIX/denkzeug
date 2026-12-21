@@ -177,6 +177,7 @@ export const api = {
   publishApp: payload => request('/api/apps', { method: 'POST', ...json(payload) }),
   editApp: (id, payload) => request(`/api/apps/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(payload) }),
   creativeApps: () => request('/api/artcraft/apps'),
+  uninstallCreativeApp: (app, revision) => request(`/api/artcraft/apps/${encodeURIComponent(app)}?expected_revision=${encodeURIComponent(revision)}`, { method: 'DELETE' }),
   checkCreativeAppUpdates: () => request('/api/artcraft/updates/check', { method: 'POST' }),
   updateAllCreativeApps: () => request('/api/artcraft/updates/apply', { method: 'POST' }),
   cleanupCreativeApps: () => request('/api/artcraft/cleanup', { method: 'POST' }),

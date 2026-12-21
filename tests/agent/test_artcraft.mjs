@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { CRAFT_TOOL_NAMES, loadCraftConfig, registerCraftTools } from '../../images/agent-sets/default/extensions/nautionette/artcraft.ts'
+import { CRAFT_TOOL_NAMES, craftMcpArgs, loadCraftConfig, registerCraftTools } from '../../images/agent-sets/default/extensions/nautionette/artcraft.ts'
 
 const catalog = JSON.parse(readFileSync(new URL('../fixtures/artcraft-catalog.json', import.meta.url), 'utf8'))
 const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
@@ -64,6 +64,18 @@ test('only explicit validated turn pins expose creative tools', () => {
   const tools = []
   registerCraftTools({ registerTool: tool => tools.push(tool) }, [])
   assert.equal(tools.length, 0)
+})
+
+test('headless MCP startup scopes required file roots to the turn workspace', () => {
+  const cwd = '/workspace/path with spaces'
+  const roots = ['--automation-read-root', cwd, '--automation-write-root', cwd]
+  assert.deepEqual(craftMcpArgs('anicraft', '0.3.0', cwd), roots)
+  assert.deepEqual(craftMcpArgs('designcraft', '0.22.0', cwd), roots)
+  assert.deepEqual(craftMcpArgs('designcraft', '0.23.0', cwd), ['--headless', ...roots])
+  assert.deepEqual(craftMcpArgs('figcraft', '0.21.0', cwd), ['--headless', ...roots])
+  assert.deepEqual(craftMcpArgs('wordcraft', '0.21.0', cwd), ['--headless', ...roots])
+  assert.deepEqual(craftMcpArgs('texturecraft', '0.7.4', cwd), ['--headless', ...roots])
+  assert.deepEqual(craftMcpArgs('gridcraft', '0.20.0', cwd), [])
 })
 
 test('listing is lazy, bounded discovery returns full schemas on demand, and children receive no grants', async t => {

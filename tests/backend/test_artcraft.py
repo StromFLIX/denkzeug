@@ -146,19 +146,26 @@ async def test_verified_updates_are_atomic_and_reinstall_keeps_exact_release(db,
     assert artcraft.for_run() == [active]
 
 
-@pytest.mark.parametrize("failure", ["error", "mismatched-release"])
+@pytest.mark.parametrize("failure", ["error", "mismatched-release", "checksum"])
 async def test_failed_update_never_switches_working_version_or_leaks_logs(db, resolved, monkeypatch, failure):
+    seed_installed(db, "cadcraft")
     pending = await artcraft.configure("cadcraft", {"version": "1.0.0"})
 
     async def install(*args):
         if failure == "error":
             raise RuntimeError("secret-diagnostic")
+        if failure == "checksum":
+            request = httpx.Request("POST", "http://broker/artcraft/install")
+            response = httpx.Response(422, json={"detail": "Release checksum mismatch"}, request=request)
+            raise httpx.HTTPStatusError("checksum", request=request, response=response)
         return {**pending["release"], "version": "9.9.9"}
 
     monkeypatch.setattr(artcraft.broker, "install_artcraft", install)
     await artcraft.finish_install(pending)
-    assert app()["version"] is None and app()["status"] == "ready"
+    assert app()["version"] == fixture_release("cadcraft")["version"] and app()["status"] == "ready"
     assert "previous version is unchanged" in app()["error"]
+    if failure == "checksum":
+        assert "did not match the pinned checksum" in app()["error"]
     assert "secret-diagnostic" not in json.dumps(artcraft.apps())
 
 
@@ -476,6 +483,55 @@ def test_release_discovery_uses_semantic_order_and_never_promotes_prerelease_tag
         200, json=[release_data("1.9.9"), release_data("1.10.0"), release_data("9.0.0-beta")]
     )
     assert client.get("/api/artcraft/apps/cadcraft/releases").json() == {"versions": ["1.10.0", "1.9.9"]}
+
+
+async def test_uninstall_revokes_future_pins_and_cancels_queued_update(
+    client, anonymous, db, resolved, monkeypatch
+):
+    seed_installed(db, "cadcraft", "wordcraft")
+    before = artcraft.for_run()
+    pending = await artcraft.configure("cadcraft", {"version": "1.0.0"})
+    db.set_setting(artcraft._CATALOG_KEY, {"offers": {}, "error": "Catalog unavailable"})
+    cleanup_jobs = []
+
+    def spawn(coro, *, name):
+        coro.close()
+        cleanup_jobs.append(name)
+
+    monkeypatch.setattr(routes, "spawn", spawn)
+    url = "/api/artcraft/apps/cadcraft?expected_revision="
+    assert anonymous.delete(url + "1").status_code == 401
+    assert client.delete(url + "0").status_code == 409
+    with db.transaction() as conn:
+        artcraft._write(conn, "cadcraft", {**artcraft._read("cadcraft", conn), "installing": True})
+    assert client.delete(url + "1").status_code == 409
+    with db.transaction() as conn:
+        artcraft._write(conn, "cadcraft", {**artcraft._read("cadcraft", conn), "installing": False})
+    response = client.delete(url + "1")
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated["version"] is None and updated["pending_version"] is None
+    assert not updated["enabled"]
+    assert response.json()["revision"] == 2
+    assert [app["app"] for app in before] == ["cadcraft", "wordcraft"]
+    assert artcraft.for_run() == before[1:]
+    assert artcraft.retained_installation_ids() == [before[1]["installation_id"]]
+    assert artcraft._read("cadcraft")["pending"] != pending
+    assert cleanup_jobs == ["artcraft-uninstall-cleanup"]
+
+
+async def test_uninstall_cleanup_only_targets_removed_artifacts(db, monkeypatch):
+    seed_installed(db, "cadcraft", "wordcraft")
+    selected = artcraft.for_run()
+    removed_ids = artcraft.uninstall("cadcraft", 0)
+
+    async def cleanup(keep, *, only_ids):
+        assert only_ids == removed_ids == [selected[0]["installation_id"]]
+        assert keep == [selected[1]["installation_id"]]
+        return {"in_use": 1}
+
+    monkeypatch.setattr(artcraft.broker, "cleanup_artcraft", cleanup)
+    await artcraft.cleanup_after_uninstall(removed_ids)
 
 
 async def test_manual_cleanup_endpoint_retains_active_and_pending(client, anonymous, resolved, monkeypatch):

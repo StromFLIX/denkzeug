@@ -729,6 +729,8 @@ async fn artcraft_cleanup_removes_unused_volumes_and_keeps_selected() {
         json!({}),
         json!({"keep_installation_ids": ["not-hex"]}),
         json!({"keep_installation_ids": [], "extra": true}),
+        json!({"keep_installation_ids": [], "only_installation_ids": null}),
+        json!({"keep_installation_ids": [], "only_installation_ids": ["not-hex"]}),
     ] {
         let (status, _) = fixture
             .request(app.clone(), "/artcraft/cleanup", invalid)
@@ -738,13 +740,31 @@ async fn artcraft_cleanup_removes_unused_volumes_and_keeps_selected() {
 
     let (status, body) = fixture
         .request(
+            app.clone(),
+            "/artcraft/cleanup",
+            json!({"keep_installation_ids": [keep_id], "only_installation_ids": [keep_id, unused_id, other_id]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["removed"], 1);
+    assert!(
+        fixture
+            .daemon
+            .lock()
+            .unwrap()
+            .volumes
+            .contains_key(&default_vol)
+    );
+
+    let (status, body) = fixture
+        .request(
             app,
             "/artcraft/cleanup",
             json!({"keep_installation_ids": [keep_id]}),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["removed"], 14);
+    assert_eq!(body["removed"], 13);
     assert_eq!(body["in_use"], 0);
     assert_eq!(body["failed"], 0);
     let d = fixture.daemon.lock().unwrap();

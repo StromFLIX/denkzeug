@@ -737,6 +737,7 @@ impl Broker {
     pub(crate) async fn cleanup_artcraft(
         &self,
         keep_ids: &BTreeSet<String>,
+        only_ids: Option<&BTreeSet<String>>,
     ) -> Result<Value, InstallerError> {
         let deployment = &self.config.workflows_volume;
         let filter = json!({"label":[format!("{DEPLOY}={deployment}"),LABEL]}).to_string();
@@ -770,7 +771,10 @@ impl Broker {
             if row["Name"].as_str() != Some(expected_name.as_str()) {
                 continue;
             }
-            if keep_ids.contains(id) || installing.contains(&expected_name) {
+            if only_ids.is_some_and(|ids| !ids.contains(id))
+                || keep_ids.contains(id)
+                || installing.contains(&expected_name)
+            {
                 kept += 1;
                 continue;
             }
@@ -1040,35 +1044,50 @@ pub(super) async fn cleanup(
             "Backup or restore maintenance is in progress; retry shortly",
         );
     }
-    if !body
-        .as_object()
-        .is_some_and(|v| v.len() == 1 && v.contains_key("keep_installation_ids"))
-    {
+    if !body.as_object().is_some_and(|v| {
+        v.contains_key("keep_installation_ids")
+            && v.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "keep_installation_ids" | "only_installation_ids"
+                )
+            })
+    }) {
         return fail(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Provide keep_installation_ids",
+            "Provide keep_installation_ids and optionally only_installation_ids",
         );
     }
-    let Some(items) = body["keep_installation_ids"]
-        .as_array()
-        .filter(|v| v.len() <= 256)
-    else {
-        return fail(
+    let parse_ids = |value: &Value| -> Option<BTreeSet<String>> {
+        value
+            .as_array()
+            .filter(|items| items.len() <= 256)?
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .filter(|id| valid_revision(id))
+                    .map(str::to_owned)
+            })
+            .collect()
+    };
+    let invalid = || {
+        fail(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Invalid ArtCraft installation ID list",
-        );
+        )
     };
-    let mut keep = BTreeSet::new();
-    for item in items {
-        let Some(id) = item.as_str().filter(|v| valid_revision(v)) else {
-            return fail(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Invalid ArtCraft installation ID",
-            );
+    let Some(keep) = parse_ids(&body["keep_installation_ids"]) else {
+        return invalid();
+    };
+    let only = if let Some(value) = body.get("only_installation_ids") {
+        let Some(ids) = parse_ids(value) else {
+            return invalid();
         };
-        keep.insert(id.to_owned());
-    }
-    match broker.cleanup_artcraft(&keep).await {
+        Some(ids)
+    } else {
+        None
+    };
+    match broker.cleanup_artcraft(&keep, only.as_ref()).await {
         Ok(reply) => Json(reply).into_response(),
         Err(InstallerError::Invalid(msg)) => fail(StatusCode::UNPROCESSABLE_ENTITY, msg),
         Err(InstallerError::Daemon) => fail(

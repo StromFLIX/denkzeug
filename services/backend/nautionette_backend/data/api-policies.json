@@ -9,6 +9,11 @@
     "authentication": "account",
     "resource": "agent:agent_id"
   },
+  "DELETE /api/artcraft/apps/{app}": {
+    "scope": "artcraft:manage",
+    "authentication": "account",
+    "resource": null
+  },
   "DELETE /api/auth/bootstrap/restore/uploads/{upload_id}": {
     "scope": "system:control",
     "authentication": "protocol",

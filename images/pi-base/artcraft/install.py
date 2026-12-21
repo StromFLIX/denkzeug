@@ -126,7 +126,27 @@ def extract(archive: Path, target: Path, app: str) -> None:
         raise ValueError("Release contains no native CLI")
 
 
-def probe(target: Path, app: str) -> None:
+def mcp_args(app: str, selected: str, work: str) -> list[str]:
+    # Keep in sync with craftMcpArgs in the Pi ArtCraft extension. These apps
+    # require explicit file roots; never give the probe access beyond its temp dir.
+    headless_since = {
+        "designcraft": (0, 23, 0),
+        "figcraft": (0, 21, 0),
+        "wordcraft": (0, 21, 0),
+        "texturecraft": (0, 7, 4),
+    }
+    args = ["mcp"]
+    minimum = headless_since.get(app)
+    if app == "vectorcraft" or (
+        minimum is not None and tuple(map(int, selected.split("-")[0].split("."))) >= minimum
+    ):
+        args.append("--headless")
+    if minimum is not None or app == "anicraft":
+        args.extend(["--automation-read-root", work, "--automation-write-root", work])
+    return args
+
+
+def probe(target: Path, app: str, selected: str) -> None:
     messages = [
         {
             "jsonrpc": "2.0",
@@ -141,13 +161,12 @@ def probe(target: Path, app: str) -> None:
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
     ]
-    args = ["--headless"] if app == "vectorcraft" else []
     with tempfile.TemporaryDirectory() as work:
         # Bound stdout on disk rather than accumulating arbitrary native output
         # in the installer process. Docker also bounds the helper's resources.
         with tempfile.TemporaryFile() as output:
             result = subprocess.run(  # noqa: S603 - allowlisted installed CLI, no shell
-                [str(target / "bin" / f"{app}-cli"), "mcp", *args],
+                [str(target / "bin" / f"{app}-cli"), *mcp_args(app, selected, work)],
                 input="".join(json.dumps(item) + "\n" for item in messages).encode(),
                 stdout=output,
                 stderr=subprocess.DEVNULL,
@@ -180,7 +199,7 @@ def install(spec: dict[str, str], target: Path) -> dict[str, str]:
         archive = Path(work) / "release.tar.gz"
         download(spec, archive)
         extract(archive, target, spec["app"])
-    probe(target, spec["app"])
+    probe(target, spec["app"], spec["version"])
     (target / "manifest.json").write_text(json.dumps(spec))
     return spec
 
@@ -192,7 +211,7 @@ def verify(spec: dict[str, str], target: Path) -> dict[str, str]:
     binary = target / "bin" / f"{spec['app']}-cli"
     if binary.is_symlink() or not binary.is_file():
         raise ValueError("Artifact has no regular native CLI")
-    probe(target, spec["app"])
+    probe(target, spec["app"], spec["version"])
     return spec
 
 

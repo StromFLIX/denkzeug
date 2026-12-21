@@ -289,6 +289,37 @@ async def resolve(app: str, selected: str) -> dict[str, str]:
         ) from exc
 
 
+def uninstall(app: str, expected_revision: int) -> list[str]:
+    with db.transaction() as conn:
+        state = _read(app, conn)
+        if state["revision"] != expected_revision:
+            raise HTTPException(409, "App settings changed; reload before uninstalling")
+        if state["installing"]:
+            raise HTTPException(409, "Wait for verification to finish before uninstalling")
+        removed_ids: list[str] = []
+        for entry in (state["active"], state["pending"]):
+            if entry:
+                identifier = entry.get("installation_id")
+                removed_ids.append(
+                    identifier if isinstance(identifier, str) else release_installation_id(entry["release"])
+                )
+        if not removed_ids:
+            return []
+        # Keep the revision (including for apps still in the catalog) so a
+        # stale client cannot immediately re-enable a removed installation.
+        state.update(
+            active=None,
+            pending=None,
+            installing=False,
+            enabled=False,
+            error="",
+            revision=state["revision"] + 1,
+        )
+        _write(conn, app, state)
+    bus.publish("artcraft.changed", {"app": app})
+    return removed_ids
+
+
 async def configure(app: str, payload: dict[str, Any]) -> dict[str, Any] | None:
     app_id(app)
     if not payload.keys() & {"enabled", "version", "reinstall"} or payload.keys() - {
@@ -354,10 +385,15 @@ def retained_installation_ids() -> list[str]:
     return sorted(keep)
 
 
-async def cleanup_unused() -> ArtcraftCleanupResult:
-    """Remove unused ArtCraft volumes while keeping defaults, active, pending and in-use turns."""
+async def cleanup_unused(only_ids: list[str] | None = None) -> ArtcraftCleanupResult:
+    """Remove unused ArtCraft volumes while keeping active, pending and in-use turns."""
     try:
-        raw = await broker.cleanup_artcraft(retained_installation_ids())
+        keep = retained_installation_ids()
+        raw = (
+            await broker.cleanup_artcraft(keep)
+            if only_ids is None
+            else await broker.cleanup_artcraft(keep, only_ids=only_ids)
+        )
     except httpx.HTTPError as exc:
         raise HTTPException(
             503, "Unused version cleanup is temporarily unavailable; try again shortly."
@@ -372,6 +408,29 @@ async def cleanup_unused() -> ArtcraftCleanupResult:
     if result["removed"]:
         bus.publish("artcraft.changed", {})
     return result
+
+
+@background_writer
+async def cleanup_after_uninstall(removed_ids: list[str]) -> None:
+    try:
+        await cleanup_unused(removed_ids)
+    except HTTPException:
+        log.warning("ArtCraft uninstall cleanup unavailable; unused versions remain eligible for cleanup")
+
+
+_INSTALL_FAILURES = {
+    "ArtCraft release failed checksum/extraction/headless MCP verification": (
+        "The signed release could not be unpacked or did not pass the headless MCP check."
+    ),
+    "Pinned ArtCraft release asset is unavailable": "The pinned archive is no longer available from GitHub.",
+    "Pinned ArtCraft release archive is unavailable": "GitHub did not serve the pinned archive.",
+    "Pinned ArtCraft release archive was not found": "GitHub did not find the pinned archive.",
+    "Release checksum mismatch": "The downloaded archive did not match the pinned checksum.",
+    "Release archive exceeds 384 MiB": "The archive exceeds Denkzeug’s 384 MiB download limit.",
+    "Could not stage the verified ArtCraft archive": (
+        "The installer could not copy the archive into its tool volume."
+    ),
+}
 
 
 def _broker_detail(exc: httpx.HTTPStatusError) -> str:
@@ -432,10 +491,7 @@ async def finish_install(pending: dict[str, Any]) -> bool:
                     "Use Remove unused versions to free space, then retry."
                 )
             else:
-                error = (
-                    "Update failed verification. The previous version is unchanged. "
-                    "Check image readiness, release compatibility and available disk space, then retry."
-                )
+                error = _INSTALL_FAILURES.get(detail, "The installer could not verify this release.")
             break
     with db.transaction() as conn:
         state = _read(pending["app"], conn)
@@ -443,6 +499,8 @@ async def finish_install(pending: dict[str, Any]) -> bool:
             return True
         if not error:
             state["active"] = pending
+        elif not retry and state["active"]:
+            error += " The previous version is unchanged."
         state.update(
             pending=pending if retry else None, installing=False, error=error, revision=state["revision"] + 1
         )
