@@ -354,6 +354,11 @@
     "authentication": "session",
     "resource": null
   },
+  "GET /api/cli/v1/sessions/{chat_id}": {
+    "scope": "cli:connect",
+    "authentication": "api_key",
+    "resource": null
+  },
   "GET /api/cli/v1/targets": {
     "scope": "cli:connect",
     "authentication": "session",

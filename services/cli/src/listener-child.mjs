@@ -1,5 +1,5 @@
 // Each browser chat runs its own Pi process and never replaces a terminal chat.
-import { connectSession, disconnectSession } from './sessions.mjs'
+import { connectSession, disconnectSession, resumeCommand } from './sessions.mjs'
 import { startPi } from './pi.mjs'
 
 process.once('message', async ({ connection, id, agentId, deviceName, shareToolDetails }) => {
@@ -8,7 +8,7 @@ process.once('message', async ({ connection, id, agentId, deviceName, shareToolD
   process.once('disconnect', () => { if (!session) process.exit(0) })
   try {
     session = await connectSession({ connection, id, cwd: process.cwd(), agentId, deviceName, browser: true, shareToolDetails })
-    await startPi(session, { headless: true, onReady: () => process.send?.({ ready: true }) })
+    await startPi(session, { headless: true, onReady: () => process.send?.({ ready: true, resume: resumeCommand(session) }) })
   } catch (error) {
     console.error(`Could not start CLI chat: ${error.message}`)
     process.exitCode = 1

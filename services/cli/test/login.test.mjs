@@ -33,19 +33,30 @@ async function fixture (t) {
   return home
 }
 
-async function instance (t, token, name) {
+async function instance (t, token, name, reference) {
   const requests = []
-  const server = createServer((request, response) => {
+  const sessionRequests = []
+  const server = createServer(async (request, response) => {
     const authorized = request.headers.authorization === `Bearer ${token}`
     requests.push({ path: request.url, authorized })
+    if (authorized && request.url === '/api/cli/v1/sessions') {
+      let body = ''
+      for await (const chunk of request) body += chunk
+      sessionRequests.push(JSON.parse(body))
+    }
     const agents = request.url === '/api/cli/v1/agents'
+    if (authorized && reference && request.url === `/api/cli/v1/sessions/${reference.chatId}`) {
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ session_id: reference.id }))
+      return
+    }
     response.writeHead(!authorized ? 401 : agents ? 200 : 403, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(!authorized ? { detail: 'Key rejected.' }
       : agents ? { agents: [{ id: name, name }] } : { detail: 'Stopped before opening Pi.' }))
   })
   t.after(() => new Promise(resolve => server.close(resolve)))
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
-  return { origin: `http://127.0.0.1:${server.address().port}`, requests }
+  return { origin: `http://127.0.0.1:${server.address().port}`, requests, sessionRequests }
 }
 
 test('piped API-key login stays plain and does not print the credential', async t => {
@@ -85,7 +96,9 @@ test('login --open requires a terminal and starts a session after sign-in', asyn
 
 test('an installed CLI switches only after verification and resumes on the original instance', async t => {
   const home = await fixture(t)
-  const first = await instance(t, key, 'Installer default')
+  const id = '12345678-1234-1234-1234-123456789abc'
+  const chatId = 'ch_123456789abc'
+  const first = await instance(t, key, 'Installer default', { id, chatId })
   const otherKey = 'dz_key_otherfixture000000000000'
   const second = await instance(t, otherKey, 'Other instance')
   const install = join(home, 'install')
@@ -95,7 +108,6 @@ test('an installed CLI switches only after verification and resumes on the origi
   const binding = join(install, 'instance.json')
   await writeFile(binding, JSON.stringify({ origin: first.origin }))
   const root = join(home, '.denkzeug-cli')
-  const id = '12345678-1234-1234-1234-123456789abc'
   const session = join(root, 'sessions', id)
   await mkdir(session, { recursive: true })
   const original = JSON.stringify({ origin: first.origin, key })
@@ -109,10 +121,41 @@ test('an installed CLI switches only after verification and resumes on the origi
   assert.equal((await cli(['login', second.origin], { input: otherKey })).status, 0)
   assert.equal((await cli(['agents'])).stdout, 'Other instance\tOther instance\n')
   const secondRequests = second.requests.length
-  const resumed = await cli(['--resume', id, '--no-browser'], { interactive: true })
-  assert.equal(resumed.status, 1)
-  assert.match(resumed.stderr, /Stopped before opening Pi/)
-  assert.deepEqual(first.requests.at(-1), { path: '/api/cli/v1/sessions', authorized: true })
+  const connectRequest = { path: '/api/cli/v1/sessions', authorized: true }
+  const lookupRequest = { path: `/api/cli/v1/sessions/${chatId}`, authorized: true }
+  let count = first.requests.length
+  const verifyResume = async args => {
+    const resumed = await cli([...args, '--no-browser'], { interactive: true })
+    assert.equal(resumed.status, 1)
+    assert.match(resumed.stderr, /Stopped before opening Pi/)
+    const body = first.sessionRequests.at(-1)
+    assert.equal(body.session_id, id)
+    assert.equal(body.resume, true)
+    assert.equal(body.browser, false)
+  }
+  await verifyResume(['--resume', id])
+  assert.deepEqual(first.requests.slice(count), [connectRequest])
+
+  count = first.requests.length
+  await verifyResume(['resume', chatId])
+  assert.deepEqual(first.requests.slice(count), [lookupRequest, connectRequest])
+
+  const metadata = join(session, 'connection.json')
+  await writeFile(metadata, JSON.stringify({ origin: first.origin, cwd: home, chat_id: chatId }))
+  count = first.requests.length
+  await verifyResume(['--resume', chatId])
+  assert.deepEqual(first.requests.slice(count), [connectRequest])
+
+  // An unrelated local UUID does not let us start the remote chat without its files.
+  await rm(session, { recursive: true })
+  const otherSession = join(root, 'sessions', '87654321-4321-4321-4321-123456789abc')
+  await mkdir(otherSession)
+  await writeFile(join(otherSession, 'connection.json'), JSON.stringify({ origin: first.origin, cwd: home }))
+  count = first.requests.length
+  const missing = await cli(['resume', chatId], { interactive: true })
+  assert.equal(missing.status, 1)
+  assert.match(missing.stderr, /No matching local session/)
+  assert.deepEqual(first.requests.slice(count), [lookupRequest])
   assert.equal(second.requests.length, secondRequests)
   assert.equal((await cli(['agents'])).stdout, 'Other instance\tOther instance\n')
 

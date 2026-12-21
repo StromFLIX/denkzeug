@@ -1,7 +1,7 @@
 import { fulfillAccount } from './account-fixture.js'
 import { createSSEFixture, snapshotFrame } from './sse-fixture.js'
 
-export async function mockDesign (context) {
+export async function mockDesign (context, { chatId = 'alpha' } = {}) {
   const sse = await createSSEFixture(context)
   const now = Date.now() / 1000
   const settings = { default_model: 'test/model', default_agent_set: 'default', history_chars: 0,
@@ -18,7 +18,7 @@ export async function mockDesign (context) {
   }
   const workflow = { name: 'digest', title: 'Morning digest', description: 'The updates that matter.', graph, code: `# A deliberately long source line\nsource = '${'a'.repeat(250)}'\nasync def digest():\n    return source\n`, manifest: { inputs: { type: 'object', properties: {} } }, runs: [], settings: {} }
   const data = {
-    chat: { id: 'alpha', title: 'Design review', agent_set: 'default', model: 'test/model', tools: null, project_ids: [], created_at: now - 120, updated_at: now, read_revision: 0, last_read_message_id: 'answer' },
+    chat: { id: chatId, title: 'Design review', agent_set: 'default', model: 'test/model', tools: null, project_ids: [], created_at: now - 120, updated_at: now, read_revision: 0, last_read_message_id: 'answer' },
     messages: [
       { id: 'question', role: 'user', content: 'Make room for what matters.', meta: {}, created_at: now - 120 },
       { id: 'answer', role: 'assistant', content: '## A quieter workspace\n\nKeep the power. Lose the clutter.\n\n```javascript\nconst theme = "orbit"\n```', meta: {}, created_at: now - 60 }
@@ -61,16 +61,16 @@ export async function mockDesign (context) {
         semantic: { state: 'disabled', pending: 0 }
       })
     }
-    if (path === '/api/chats/alpha/stream') return sse(route, () => snapshotFrame(data))
-    if (path === '/api/chats/alpha/messages' && method === 'POST') {
+    if (path === `/api/chats/${chatId}/stream`) return sse(route, () => snapshotFrame(data))
+    if (path === `/api/chats/${chatId}/messages` && method === 'POST') {
       const payload = route.request().postDataJSON()
       state.sent.push(payload)
-      const message = { id: payload.message_id, chat_id: 'alpha', role: 'user', content: payload.text, meta: {}, created_at: now }
+      const message = { id: payload.message_id, chat_id: chatId, role: 'user', content: payload.text, meta: {}, created_at: now }
       data.messages.push(message)
       return route.fulfill({ status: 202, json: { message, turn_id: payload.message_id } })
     }
-    if (path === '/api/chats/alpha/read-state') return reply(data.chat)
-    if (path === '/api/chats/alpha') {
+    if (path === `/api/chats/${chatId}/read-state`) return reply(data.chat)
+    if (path === `/api/chats/${chatId}`) {
       if (method === 'PATCH') { Object.assign(data.chat, route.request().postDataJSON()); return reply(data.chat) }
       return reply(data)
     }

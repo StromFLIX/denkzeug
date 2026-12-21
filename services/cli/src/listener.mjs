@@ -24,7 +24,7 @@ export async function listen ({ connection, name = hostname(), cwd = process.cwd
     const child = fork(new URL('./listener-child.mjs', import.meta.url), { cwd, stdio: ['pipe', 'ignore', 'inherit', 'ipc'] })
     children.add(child)
     let reported = false
-    function report (ready) {
+    function report (ready, resume) {
       if (reported) return
       reported = true
       const complete = () => request(`/listener/launches/${id}`, { method: 'POST', body: { ready }, timeout: 5000, signal: stop.signal })
@@ -32,13 +32,13 @@ export async function listen ({ connection, name = hostname(), cwd = process.cwd
         if (error.status && error.status < 500) throw error
         return complete()
       }).then(() => {
-        if (ready) onStatus(`Session ready · ${sessionId}`)
+        if (ready) onStatus(`Session ready · ${resume}`)
       }).catch(error => {
         if (!stop.signal.aborted) onStatus(`Could not confirm the new session: ${error.message}`)
         child.stdin.end()
       })
     }
-    child.on('message', message => { if (message?.ready === true) report(true) })
+    child.on('message', message => { if (message?.ready === true) report(true, message.resume) })
     child.once('error', error => { onStatus(error.message); report(false) })
     child.once('close', () => { children.delete(child); report(false) })
     child.stdin.on('error', () => {})

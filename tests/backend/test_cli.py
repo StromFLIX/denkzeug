@@ -317,11 +317,13 @@ def test_resume_fences_ownership_and_stops_expired_turn(client, db, available):
     assert result.status_code == 200, result.text
     turn_id = result.json()["turn_id"]
     other = {"runner_id": str(uuid4()), "session_id": session_id, "resume": True}
+    assert http.get(path).json() == {"session_id": session_id}
+    assert client.get(path).status_code == 403
+    assert http.get(f"{BASE}/sessions/ch_000000000000").status_code == 404
+    different_key = external(create(client, ("cli:connect",))["secret"])
+    assert different_key.get(path).status_code == 404
+    assert different_key.post(f"{BASE}/sessions", json=other).status_code == 404
     assert http.post(f"{BASE}/sessions", json=other).status_code == 409
-    assert (
-        external(create(client, ("cli:connect",))["secret"]).post(f"{BASE}/sessions", json=other).status_code
-        == 404
-    )
     db.execute("UPDATE cli_chats SET connected_until=? WHERE chat_id=?", (time.time() - 1, chat_id))
     stopped = client.post(f"/api/chats/{chat_id}/stop", json={"turn_id": turn_id})
     assert stopped.status_code == 200 and stopped.json()["active_turn"] is None

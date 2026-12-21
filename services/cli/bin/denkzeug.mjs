@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { activeOrigin, credentials, makeClient, removeCredentials, saveCredentials, serverOrigin, validKey } from '../src/client.mjs'
 import { pairDevice } from '../src/pairing.mjs'
-import { browserPrompts, connectSession, disconnectSession, resumeCommand, sessionDirectory, toolDetailOptions, toolDetailsEnabled } from '../src/sessions.mjs'
+import { browserPrompts, connectSession, disconnectSession, resolveSession, resumeCommand, toolDetailOptions, toolDetailsEnabled } from '../src/sessions.mjs'
 import { terminal, terminalText } from '../src/terminal.mjs'
 
 const previewOverride = values => values['no-share-tool-details'] ? false : values['share-tool-details'] ? true : undefined
@@ -31,7 +29,8 @@ function showHelp () {
   group('Start a session', [
     ['denkzeug', 'Pair if needed, then open Pi'],
     ['denkzeug --agent <id|name>', 'Start with a saved agent'],
-    ['denkzeug --resume <session-id>', 'Reopen a local session'],
+    ['denkzeug resume <chat-id>', 'Reopen a session on its original device'],
+    ['denkzeug --resume <session-uuid>', 'Resume with the original local UUID'],
     ['denkzeug listen', 'Accept new chats from your signed-in account']
   ])
   group('Account', [
@@ -93,6 +92,11 @@ async function connectTo (origin, { resume = false, interactive = false } = {}) 
 
 async function main (args) {
   if (args[0] === '--help' || args[0] === '-h') return showHelp()
+  if (args[0] === 'resume') {
+    if (args.length === 2 && ['--help', '-h'].includes(args[1])) return showHelp()
+    if (!args[1] || args[1].startsWith('-')) throw new Error('Usage: denkzeug resume <chat-id>')
+    return startSession(args.slice(2), undefined, args[1])
+  }
   const open = args.length === 3 && args[2] === '--open'
   if (args[0] === 'login' && (args.length === 2 || open)) {
     const origin = serverOrigin(args[1])
@@ -135,26 +139,17 @@ async function main (args) {
   return startSession(args)
 }
 
-async function startSession (args, signedIn) {
+async function startSession (args, signedIn, resumeReference) {
   const { values } = parseArgs({ args, options: {
-    agent: { type: 'string' }, resume: { type: 'string' },
+    agent: { type: 'string' }, ...(resumeReference === undefined ? { resume: { type: 'string' } } : {}),
     'no-browser': { type: 'boolean' }, 'allow-browser': { type: 'boolean' },
     ...toolDetailOptions
   } })
   browserPrompts(values) // Validate conflicting flags before connecting.
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Start Denkzeug in an interactive terminal.')
-  if (values.agent && values.resume) throw new Error('A resumed session keeps its original agent.')
-  if (values.resume && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(values.resume)) {
-    throw new Error('Use the session ID shown when the original CLI session started.')
-  }
-  let original
-  if (values.resume) {
-    const metadataPath = join(sessionDirectory(values.resume), 'connection.json')
-    try { original = JSON.parse(await readFile(metadataPath, 'utf8')) } catch (error) {
-      if (error.code === 'ENOENT') throw new Error('This machine does not have that session.')
-      throw error
-    }
-  }
+  const reference = resumeReference ?? values.resume
+  if (values.agent !== undefined && reference !== undefined) throw new Error('A resumed session keeps its original agent.')
+  const original = reference === undefined ? null : await resolveSession(reference)
   const origin = signedIn?.connection.origin ?? (original ? serverOrigin(original.origin) : await activeOrigin())
   const connection = signedIn?.connection ?? await connectTo(origin, { resume: Boolean(original), interactive: true })
   if (original) process.chdir(original.cwd)
@@ -168,11 +163,11 @@ async function startSession (args, signedIn) {
     if (matches.length !== 1) throw new Error('Use an unambiguous agent ID from denkzeug agents.')
     agentId = matches[0].id
   }
-  const session = await connectSession({ connection, id: values.resume, cwd: process.cwd(), agentId,
+  const session = await connectSession({ connection, id: original?.id, cwd: process.cwd(), agentId,
     resume: Boolean(original), browser, shareToolDetails: previewOverride(values) })
   try {
     out.heading(original ? 'Resume session' : 'New session')
-    out.write(`  ${out.strong('Session:')}  ${session.id}`,
+    out.write(`  ${out.strong('Chat:')}     ${session.bootstrap.chat_id}`,
       `  ${out.strong('Browser:')}  ${connection.origin}/chats/${encodeURIComponent(session.bootstrap.chat_id)}`,
       `  ${out.strong('Browser prompts:')} ${browser ? 'On for your account (use --no-browser to turn off)' : 'Off'}`,
       `  ${out.strong('Tool details:')} ${toolDetailsEnabled(session) ? 'Previews saved in chat; use --no-share-tool-details to turn off' : 'Only local tool names and status sync'}`,

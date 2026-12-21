@@ -306,7 +306,6 @@ for (const width of [1280, 390]) {
     await expect(details.getByText('app.denkzeug.ai', { exact: true })).toBeVisible()
     await expect(details.getByText('read', { exact: true })).toBeVisible()
     await expect(details.getByText('Not shared')).toBeVisible()
-    await expect(details.getByText(`denkzeug --resume ${cli.session_id} --no-share-tool-details`)).toBeVisible()
   })
 }
 

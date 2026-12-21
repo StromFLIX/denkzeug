@@ -2,18 +2,18 @@ import { test, expect } from './account-fixture.js'
 import { mockDesign } from './design-fixture.js'
 import { createSSEFixture, snapshotFrame } from './sse-fixture.js'
 
-async function fixture (context, { failure = false } = {}) {
-  const state = await mockDesign(context)
+async function fixture (context, { failure = false, chatId = 'alpha' } = {}) {
+  const state = await mockDesign(context, { chatId })
   const sse = await createSSEFixture(context)
   state.branches = []
   state.data.chat.message_count = state.data.messages.length
   const branch = {
-    chat: { ...state.data.chat, id: 'branched', title: 'Branch: Design review', parent_chat_id: 'alpha', parent_chat_title: 'Design review' },
+    chat: { ...state.data.chat, id: 'branched', title: 'Branch: Design review', parent_chat_id: chatId, parent_chat_title: 'Design review' },
     messages: structuredClone(state.data.messages).map(message => ({ ...message, id: `branch-${message.id}` })),
     active_turn: null, outputs: []
   }
   await context.route('**/api/chats', route => route.fulfill({ json: { chats: [state.data.chat, ...state.branches] } }))
-  await context.route('**/api/chats/alpha/branch', async route => {
+  await context.route(`**/api/chats/${chatId}/branch`, async route => {
     state.branchCalls = (state.branchCalls || 0) + 1
     if (failure) return route.fulfill({ status: 409, json: { detail: 'Wait for the active agent to finish before branching' } })
     state.branches.push(branch.chat)
@@ -61,18 +61,31 @@ for (const width of [1440, 390]) {
   })
 }
 
-test('an offline CLI offers a hosted branch on mobile without accepting prompts', async ({ page, context }) => {
-  const state = await fixture(context)
-  state.data.chat.cli = { connected: false, browser_enabled: true }
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/chats/alpha')
-  await expect(page.getByText('The CLI is offline.', { exact: false })).toBeVisible()
-  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).not.toBeEditable()
-  await expect(page.getByRole('button', { name: 'Attach files' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Continue in hosted branch', exact: true }).click()
-  await expect(page).toHaveURL(/\/chats\/branched$/)
-  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEditable()
-})
+for (const width of [1440, 390]) {
+  test(`an offline CLI shows how to resume on its original device at ${width}px`, async ({ page, context }) => {
+    const chatId = 'ch_123456789abc'
+    const state = await fixture(context, { chatId })
+    state.data.chat.cli = { connected: false, browser_enabled: false, device_name: 'Studio laptop' }
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedText = text } } })
+    })
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto(`/chats/${chatId}`)
+    const command = `denkzeug resume ${chatId} --no-browser --no-share-tool-details`
+    await expect(page.getByText('The CLI is offline.', { exact: false })).toContainText('Studio laptop')
+    await expect(page.getByText(command, { exact: true })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).not.toBeEditable()
+    await expect(page.getByRole('button', { name: 'Attach files' })).toHaveCount(0)
+    expect(await page.locator('body').evaluate(element => element.scrollWidth <= innerWidth)).toBe(true)
+    if (process.env.TARGET_PREVIEWS) await page.locator('.thread__cli-note').screenshot({ path: `/workspace/cli-resume-${width}.png` })
+    await page.getByRole('button', { name: 'Copy resume command', exact: true }).click()
+    await expect(page.getByText('Resume command copied', { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => window.copiedText)).toBe(command)
+    await page.getByRole('button', { name: 'Continue in hosted branch', exact: true }).click()
+    await expect(page).toHaveURL(/\/chats\/branched$/)
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEditable()
+  })
+}
 
 test('branch action works from the chat list without first opening the source', async ({ page, context }) => {
   const state = await fixture(context)

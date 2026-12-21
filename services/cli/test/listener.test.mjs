@@ -128,7 +128,7 @@ test('the listener starts a separate native Pi session and syncs tool previews b
     assert.equal(done.call_id, start.call_id)
     assert.equal(done.error, false)
     assert.equal(done.text, fileText)
-    assert.match(logs, /Session ready/)
+    assert.match(logs, /Session ready · denkzeug resume ch_test/)
     assert.doesNotMatch(logs, /dz_key_/)
   } catch (error) {
     throw new Error(`${error.message}\nCLI output:\n${logs}`, { cause: error })

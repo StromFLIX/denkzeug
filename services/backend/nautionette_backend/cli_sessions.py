@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal, cast
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from nautionette.ids import new_id
+from nautionette.ids import CHAT_ID_PATTERN, new_id
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import access, account_streams, agent_profiles, backup_runtime, chat_attachments, cli_preferences
@@ -42,6 +42,13 @@ class Connect(Form):
     resume: bool = False
     browser: bool = False
     device_name: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+ChatReference = Annotated[str, Field(pattern=CHAT_ID_PATTERN)]
+
+
+class SessionReference(Form):
+    session_id: UUID
 
 
 class Prompt(Form):
@@ -101,6 +108,22 @@ def owned_chat(chat_id: str, who: Principal) -> dict[str, Any]:
     if chat is None:
         raise HTTPException(404, "Chat not found")
     return chat
+
+
+def session_reference(who: Principal, chat_id: str) -> SessionReference:
+    # Older local installs don't record a chat ID. Resolve it without acquiring
+    # a runner lease, and only for the original credential and chat owner.
+    if not who.token_id:
+        raise HTTPException(403, "A CLI device key is required")
+    cli_preferences.require_enabled(who.user_id)
+    row = db.one(
+        "SELECT cli_chats.session_id FROM cli_chats JOIN chats ON chats.id=cli_chats.chat_id "
+        "WHERE cli_chats.chat_id=? AND cli_chats.device_id=? AND chats.owner_user_id=?",
+        (chat_id, who.token_id, who.user_id),
+    )
+    if row is None:
+        raise HTTPException(404, "No CLI session for this chat and device key")
+    return SessionReference(session_id=UUID(row["session_id"]))
 
 
 def connect(who: Principal, body: Connect) -> tuple[str, dict[str, Any]]:

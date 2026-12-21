@@ -159,6 +159,12 @@ async def listener_complete(
     cli_listeners.complete(who, runner, launch_id, body)
 
 
+@router.get("/sessions/{chat_id}")
+async def session_reference(chat_id: cli_sessions.ChatReference, who: User) -> cli_sessions.SessionReference:
+    throttle(f"cli-resolve:{who.token_id}", 60, window=60)
+    return cli_sessions.session_reference(who, chat_id)
+
+
 @router.post("/sessions")
 async def connect(body: cli_sessions.Connect, who: User) -> dict[str, Any]:
     throttle(f"cli-connect:{who.token_id}", 60, window=60)

@@ -45,9 +45,6 @@
             <dd>No agent timeout</dd>
           </template>
         </template>
-        <p v-if="cliResume" class="caption dim thread__cli-resume">
-          Resume on the original machine with the original device key: <code>{{ cliResume }}</code>
-        </p>
         <p v-if="chat?.parent_chat_id" class="caption dim" role="note">
           Branched from <RouterLink :to="chatLocation(chat.parent_chat_id)">{{ chat.parent_chat_title || 'original chat' }}</RouterLink>.
           Messages and project work are independent. Earlier outputs remain in the original chat.
@@ -152,9 +149,18 @@
       <ProjectChanges v-if="chatId && chat?.project_ids?.length" :key="chatId"
         :chat-id="chatId" :project-ids="chat.project_ids" :running="streaming" />
       <p v-if="workflowRunning" class="caption dim workflow-chat-note" role="status">Follow-up messages open when the run ends.</p>
-      <div v-if="chat?.cli && (!chat.cli.connected || !chat.cli.browser_enabled)" class="thread__cli-note" role="status">
-        <p>{{ chat.cli.connected ? 'Browser prompts are off for this CLI.' : 'The CLI is offline.' }} <span class="dim">Continue in a hosted branch without local files, or reopen the terminal session with browser prompts enabled.</span></p>
-        <button class="btn btn--outline btn--sm" type="button" :disabled="streaming || branchBusy" @click="branch">{{ branchBusy ? 'Creating branch…' : 'Continue in hosted branch' }}</button>
+      <div v-if="cliReadOnly" class="thread__cli-note">
+        <p v-if="chat.cli.connected" role="status">Browser prompts are off for this CLI. <span class="dim">Reopen the terminal session with browser prompts enabled to continue here.</span></p>
+        <p v-else role="status">The CLI is offline. <span class="dim">Run this on {{ cliDevice === 'CLI device' ? 'the original device' : cliDevice }} with the original CLI key.</span></p>
+        <div v-if="cliResume" class="thread__cli-resume">
+          <code>{{ cliResume }}</code>
+          <button class="btn btn--outline btn--sm" type="button" @click="copy(cliResume, 'Resume command')">Copy resume command</button>
+        </div>
+        <div class="thread__cli-alternative">
+          <button class="btn btn--sm" type="button" :disabled="streaming || branchBusy" @click="branch">{{ branchBusy ? 'Creating branch…' : 'Continue in hosted branch' }}</button>
+          <span class="caption dim">Without local files</span>
+        </div>
+        <p v-if="cliResume" class="caption dim thread__cli-copy-status" aria-live="polite">{{ copyStatus }}</p>
       </div>
       <Composer
         :key="composerKey"
@@ -230,6 +236,7 @@ import { reducedMotion } from '../preferences'
 import { CONFIG_KEYS, belongsToAgent } from '../agent-config'
 import { useSelectionSnapshot } from '../selection-snapshot'
 import { useChatBranch } from '../chat-branch'
+import { useCopyStatus } from '../use-copy-status'
 
 const $q = useQuasar()
 const route = useRoute()
@@ -257,9 +264,11 @@ const cliDevice = computed(() => chat.value?.cli?.device_name || chat.value?.cli
 const cliHost = computed(() => chat.value?.cli?.runtime?.server_host || new URL(server.url || location.href).host)
 const cliResume = computed(() => {
   const cli = chat.value?.cli
-  if (!cli?.session_id || cli.connected) return ''
-  return `denkzeug --resume ${cli.session_id}${cli.browser_enabled ? '' : ' --no-browser'}${cli.runtime?.tool_previews ? '' : ' --no-share-tool-details'}`
+  const id = chat.value?.id
+  if (!cli || cli.connected || !/^(?:ch_)?[0-9a-f]{12}$/.test(id)) return ''
+  return `denkzeug resume ${id}${cli.browser_enabled ? '' : ' --no-browser'}${cli.runtime?.tool_previews ? '' : ' --no-share-tool-details'}`
 })
+const { copy, copyStatus } = useCopyStatus()
 const { branch, branchBusy } = useChatBranch(() => chat.value)
 const activeTab = ref('chat')
 const selectedOutputId = ref('')
@@ -721,10 +730,13 @@ onUnmounted(() => {
 .archive-overview h2 { margin: 12px 0 8px; color: var(--text); font-size: 1.25rem; font-weight: 600; }
 .archive-overview p { margin: 0; }
 .workflow-chat-note { margin: 0 4px 6px; }
-.thread__cli-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; }
-.thread__cli-note p { flex: 1 1 22rem; margin: 0; font-size: .875rem; }
+.thread__cli-note { display: grid; gap: var(--space-2); padding: var(--space-2) 0; }
+.thread__cli-note p { margin: 0; }
+.thread__cli-note p[role="status"] { font-size: .875rem; }
+.thread__cli-copy-status:empty { position: absolute; }
 .thread__cli-tools { overflow-wrap: anywhere; }
-.thread__cli-resume code { display: block; overflow-wrap: anywhere; user-select: all; }
+.thread__cli-resume, .thread__cli-alternative { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.thread__cli-resume code { min-width: 0; font-size: .8125rem; overflow-wrap: anywhere; user-select: all; }
 .msg--search-match { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-sm); scroll-margin: 24px; }
 .thread__queued-images { display: flex; flex-wrap: wrap; gap: 8px; }
 .thread {

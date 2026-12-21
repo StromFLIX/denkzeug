@@ -11,6 +11,7 @@ import { TurnEvents } from '../src/replication.mjs'
 import { browserPrompts, resumeCommand, toolDetailsEnabled } from '../src/sessions.mjs'
 
 const origin = 'https://denkzeug.example'
+const chat = { chat_id: 'ch_123456789abc' }
 const baseUrl = `${origin}/api/cli/v1/sessions/ch/v1`
 const key = 'dz_key_testfixture00000000000000'
 
@@ -31,8 +32,8 @@ test('browser prompts default on for new and resumed sessions with an explicit o
     assert.equal(browserPrompts({ ...options, 'no-browser': true }), false)
     assert.throws(() => browserPrompts({ ...options, 'allow-browser': true, 'no-browser': true }), /not both/)
   }
-  assert.equal(resumeCommand({ id: 'session', browser: true }), 'denkzeug --resume session')
-  assert.equal(resumeCommand({ id: 'session', browser: false }), 'denkzeug --resume session --no-browser')
+  assert.equal(resumeCommand({ bootstrap: chat, browser: true }), 'denkzeug resume ch_123456789abc')
+  assert.equal(resumeCommand({ bootstrap: chat, browser: false }), 'denkzeug resume ch_123456789abc --no-browser')
 })
 
 test('tool previews default on only on supported instances and the resume command preserves opt-out', () => {
@@ -40,8 +41,8 @@ test('tool previews default on only on supported instances and the resume comman
   assert.equal(toolDetailsEnabled({ bootstrap }), true)
   assert.equal(toolDetailsEnabled({ bootstrap, shareToolDetails: false }), false)
   assert.equal(toolDetailsEnabled({ bootstrap: {} }), false)
-  assert.equal(resumeCommand({ id: 'session', browser: true, shareToolDetails: true }), 'denkzeug --resume session')
-  assert.equal(resumeCommand({ id: 'session', browser: false, shareToolDetails: false }), 'denkzeug --resume session --no-browser --no-share-tool-details')
+  assert.equal(resumeCommand({ bootstrap: chat, browser: true, shareToolDetails: true }), 'denkzeug resume ch_123456789abc')
+  assert.equal(resumeCommand({ bootstrap: chat, browser: false, shareToolDetails: false }), 'denkzeug resume ch_123456789abc --no-browser --no-share-tool-details')
 })
 
 test('device authentication is pinned to one HTTPS origin without redirects', async () => {
